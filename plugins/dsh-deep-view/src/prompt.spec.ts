@@ -28,7 +28,7 @@ describe('model-facing Deep View protocols', () => {
     for (const expected of ['Canvas visual and motion discipline', 'prefers-reduced-motion: reduce', 'tabular-nums', '140–240ms', '`transition: all`', 'WCAG AA', 'segmented toggle']) {
       expect(DEEP_VIEW_SKILL).toContain(expected)
     }
-    expect(DEEP_VIEW_PROMPT).toContain('load the `deep-view` skill')
+    expect(DEEP_VIEW_PROMPT).toContain('before writing a Tier 2 or Tier 3 page, load the `deep-view` skill')
     for (const unexpected of ['tabular-nums', 'prefers-reduced-motion', 'Canvas visual and motion discipline']) {
       expect(DEEP_VIEW_PROMPT).not.toContain(unexpected)
     }
