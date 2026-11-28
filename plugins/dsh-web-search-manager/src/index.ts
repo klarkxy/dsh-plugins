@@ -8,6 +8,7 @@ import { registerBuiltins } from './builtins.ts'
 import { registerHostRpc, type HostRpcContext } from './host-rpc.ts'
 import { WebSearchManager } from './manager.ts'
 import { updateSchema, webSettingsDomain } from './storage.ts'
+import { DEEP_RESEARCH_SKILL, DEEP_RESEARCH_SKILL_DESCRIPTION, DEEP_RESEARCH_SKILL_NAME, DEEP_RESEARCH_SKILL_WHEN_TO_USE } from './skill.ts'
 export { WebSearchManager } from './manager.ts'
 export type { ProviderDescriptor, ProviderOptions, SearchProviderFactory, FetchProviderFactory } from './contracts.ts'
 export const name = '@klarkxy/dsh-web-search-manager'
@@ -17,8 +18,30 @@ declare module '@deepseek-ai/cordis' { interface Context { webSearchManager: Web
 type Host = Context & HostRpcContext & {
   credentials: { resolve(ref: ReturnType<typeof credentialRef>): Promise<{ value: string } | undefined> }
 }
+type SkillsHost = Context & {
+  skills: {
+    register(skill: {
+      name: string
+      description: string
+      whenToUse: string
+      content: string
+      source: string
+      invocation: { modelInvocable: boolean; userInvocable: boolean }
+    }): () => void
+  }
+}
 export async function apply(ctx: Context): Promise<void> {
   const logger = installPluginLogger(ctx, name)
+  ctx.inject(['skills'], inner => {
+    inner.effect(() => (inner as SkillsHost).skills.register({
+      name: DEEP_RESEARCH_SKILL_NAME,
+      description: DEEP_RESEARCH_SKILL_DESCRIPTION,
+      whenToUse: DEEP_RESEARCH_SKILL_WHEN_TO_USE,
+      content: DEEP_RESEARCH_SKILL,
+      source: 'runtime',
+      invocation: { modelInvocable: true, userInvocable: true },
+    }), 'web-search-manager.skill')
+  })
   const host = ctx as Host
   const domain = await ctx.storageDomain.open(webSettingsDomain).catch(error => {
     logger.fault('storage.open-failed', 'Failed to open web search settings domain.', error)

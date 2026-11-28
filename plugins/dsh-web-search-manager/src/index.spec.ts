@@ -3,6 +3,15 @@ import { Context } from '@deepseek-ai/cordis'
 import { WebRuntime } from '@deepseek-ai/dsh-web'
 import { apply } from './index.ts'
 import { defaultSettings } from './contracts.ts'
+import { DEEP_RESEARCH_SKILL } from './skill.ts'
+
+function provideRunnableHost(ctx: Context): void {
+  new WebRuntime(ctx, { searchProvider: { get: () => undefined }, fetchProvider: { get: () => undefined } } as never)
+  ctx.provide('storageDomain', { open: async () => ({ table: () => ({ get: () => defaultSettings() }), close: async () => {} }) } as never)
+  ctx.provide('credentials', { resolve: async () => undefined } as never)
+  ctx.provide('webServer', { register: () => () => {} } as never)
+  ctx.provide('connection', {} as never)
+}
 
 it('closes the opened storage domain if registry compatibility fails during apply', async () => {
   const ctx = new Context()
@@ -69,4 +78,41 @@ it('finishes a pending settings write before closing storage during actual Cordi
   await pending
   await unloading
   expect(events).toEqual(['saving', 'saved', 'closed'])
+})
+
+it('registers the deep-research skill when the host skills service is available', async () => {
+  const ctx = new Context()
+  provideRunnableHost(ctx)
+  const unregister = vi.fn()
+  const register = vi.fn(() => unregister)
+  ctx.provide('skills', { register })
+  await apply(ctx)
+  await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
+  expect(register.mock.calls[0]?.[0]).toMatchObject({
+    name: 'deep-research',
+    content: DEEP_RESEARCH_SKILL,
+    source: 'runtime',
+    invocation: { modelInvocable: true, userInvocable: true },
+  })
+  await ctx.fiber.dispose()
+  expect(unregister).toHaveBeenCalledOnce()
+})
+
+it('starts web search orchestration without a host skills service', async () => {
+  const ctx = new Context()
+  provideRunnableHost(ctx)
+  await apply(ctx)
+  await Promise.resolve()
+  expect(ctx.webSearchManager).toBeDefined()
+  await ctx.fiber.dispose()
+})
+
+it('keeps the deep-research skill content focused on the web research workflow', () => {
+  for (const expected of ['web_search', 'web_fetch', 'Orient first', '8–12 tool steps', 'Unresolved', "user's language", 'stalled']) {
+    expect(DEEP_RESEARCH_SKILL).toContain(expected)
+  }
+  expect(DEEP_RESEARCH_SKILL).toContain('Check the tools')
+  expect(DEEP_RESEARCH_SKILL).toContain('snippet-based rather than verified')
+  expect(DEEP_RESEARCH_SKILL).toContain('when `interrupt_agent` is available')
+  expect(DEEP_RESEARCH_SKILL).not.toContain('Simplified Technical English')
 })
