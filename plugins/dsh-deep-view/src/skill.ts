@@ -1,6 +1,14 @@
 import { DEEP_VIEW_PROMPT } from './prompt.ts'
 
-export const DEEP_VIEW_SKILL_DESCRIPTION = 'Deep View reference for interactive math planes (math), linked scatter data exploration (explore), geographic maps (map), composite multi-select/multi-field forms (choice/form/submit), blocking ask_view vs non-blocking show_view, and view revisions. 中文：交互数学图、联动散点探索、地图与多选复合表单参考。'
+// The "Canvas visual and motion discipline" section is condensed from
+// google-gemini/demolab skills/gemini-frontend-design/SKILL.md (commit
+// 6a5e364114af46a31afd64f833a41e3d83271da6), Copyright Google LLC, licensed
+// under the Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
+// Changes: rewritten for single-file show_canvas sandbox pages and host theme
+// tokens; model-specific palette corrections, image generation, and dev-server
+// screenshot review are omitted.
+
+export const DEEP_VIEW_SKILL_DESCRIPTION = 'Deep View reference for interactive math planes (math), linked scatter data exploration (explore), geographic maps (map), composite multi-select/multi-field forms (choice/form/submit), blocking ask_view vs non-blocking show_view, view revisions, and visual/motion rules for show_canvas pages. 中文：交互数学图、联动散点探索、地图、多选复合表单与 show_canvas 页面排版动效规范参考。'
 
 export const DEEP_VIEW_SKILL = `# Deep View reference
 
@@ -25,6 +33,16 @@ ${DEEP_VIEW_PROMPT}
 - **\`submit\`**: \`{"type":"submit","id":string,"label"?:string}\` — submits all current local input values (\`slider\`, \`number\`, \`choice\` including \`multi\`/\`allowCustom\`, \`toggle\`, \`math\`, \`flow\`, \`explore\`, \`map\`) in one validated action.
 
 Choose \`ask_view\` when your current turn needs the user's answer before continuing (the card docks above the composer and resolves \`ask_view\` directly with \`status: "answered"\`, \`values\`, and \`answer\`; if the user clicks "Continue first", \`ask_view\` resolves immediately with \`status: "pending"\` while leaving the card open for an asynchronous reply). Choose \`show_view\` for live progress updates (\`view_id\` + \`base_revision\`) or optional non-blocking cards at the end of a turn. When declarative \`ViewNode\` widgets cannot express a bespoke interactive SVG stepper or custom visual simulation, write \`.dsh/deep-view/<slug>.html\` and call \`show_canvas\` with \`surface: \"inline\"\` (keeping \`sandbox=\"allow-scripts\"\` opaque isolation, \`data-card-sizing=\"content\"\`, and host \`--dsw-alias-bg-base\` theme tokens). Each session keeps one active answer card at a time; a new ordinary user message supersedes an unanswered card.
+
+## Canvas visual and motion discipline
+
+Apply these rules to every \`show_canvas\` page, inline card or sidebar:
+
+- **Match the first view to the page type**: dashboards, analysis tools, documents, data views, and inline cards open directly on their core content or interactive workspace. Reserve a distinctive hero for full showcase or feature pages, and compose it for that subject instead of a stock 50/50 text-and-image split with a KPI strip underneath.
+- **Use host theme tokens first**: take colors from the bridged official \`--dsw-*\` tokens (\`--dsw-alias-bg-base\`, \`--dsw-alias-bg-layer-1\`, \`--dsw-alias-label-primary\`, \`--dsw-alias-label-secondary\`, \`--dsw-alias-border-l2\`, \`--dsw-alias-brand-primary\`, \`--dsw-alias-state-*-primary\`) with fallbacks that respect the bridged \`color-scheme\`, so light and dark themes both keep WCAG AA contrast (4.5:1 for body text).
+- **Typography**: use at most 2 font families and 3 type sizes (title, body, small supporting text; 4 for dense data tables). Set \`font-variant-numeric: tabular-nums\` on numbers and stat columns instead of adding a monospace font, and keep first-view text at 13px or larger.
+- **Plain structure**: start each section directly with its \`<h1>\` or \`<h2>\`. Leave out eyebrow labels above headings, non-interactive decorative pills, badges, and tags, cards nested inside cards, decorative \`01\`/\`02\` numbering, and fake \`LIVE\` or \`SCROLL\` indicators. Give each content area at most one primary call to action, and present mode or filter switches as a segmented toggle, tabs, radio group, or \`<select>\`.
+- **Motion hygiene**: keep interactive transitions at 140–240ms with an ease-out curve, list the transitioned properties explicitly (such as \`transform\` and \`opacity\`; avoid \`transition: all\`), and always include a \`@media (prefers-reduced-motion: reduce)\` rule that removes or shortens nonessential motion.
 
 ## Worked examples
 
