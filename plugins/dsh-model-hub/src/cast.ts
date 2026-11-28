@@ -151,11 +151,14 @@ export function buildCastPrompt(enabled: boolean, routes: readonly CastRoute[]):
   const withEffort = routes.filter(route => typeof route.reasoningEffort === 'string' && route.reasoningEffort.trim())
   // Global settings can differ from a Session's saved route policy. Discovery
   // and the actual tool schema, not this section, determine what it can select.
+  // The slow-route parallelism line follows google-gemini/demolab
+  // skills/deep-research/SKILL.md (Apache-2.0, commit 6a5e364).
   const guidance = [
     'Subagent model selection:',
     'When delegating an independent task, actively select a model suited to the subtask. When list_subagent_models and delegation tools with provider/model parameters are available, call list_subagent_models once before the first model-selectable delegation, reuse that catalog for subsequent delegations, and supply provider and model together explicitly.',
     'Pass provider and model as separate fields. When discovery displays a combined "provider/model" label, strip only the leading "<provider>/" prefix and keep any internal slashes in the model id — for example, for provider "example-provider" and label "example-provider/team/model-a", pass {"provider":"example-provider","model":"team/model-a"} (illustrative example only). When discovery returns separate provider and model fields, copy each value verbatim.',
     'For independent code review, alternative designs, or second-opinion verification, prefer a distinct capable model when available; choose your own model whenever it best fits the task or constraints, keeping task decomposition driven strictly by actual work scope.',
+    'When the selected route runs at high reasoning effort or is a slow reasoning model, split parallel work into fewer tracks (about 2–3) so slow workers do not hold up the combined result.',
     'Follow the current Session\'s live discovery results and tool schema as authoritative (allowed routes are snapshotted at top-level Session creation and inherited by child agents; configured notes below apply only when their route appears in discovery). On tools without model-selection fields (such as subagent_fork) or when discovery is unavailable, rely on standard route inheritance. Include reasoning_effort only when verified as supported by the selected route.',
   ]
   if (annotated.length) guidance.push(

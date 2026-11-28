@@ -436,6 +436,8 @@ describe('buildCastPrompt', () => {
     expect(text).toContain('prefer a distinct capable model')
     expect(text).toContain('choose your own model whenever it best fits')
     expect(text).toContain('task decomposition driven strictly by actual work scope')
+    expect(text).toContain('high reasoning effort or is a slow reasoning model')
+    expect(text).toContain('about 2–3')
     expect(text).toContain('discovery results and tool schema as authoritative')
     expect(text).toContain('snapshotted at top-level Session creation')
     expect(text).toContain('standard route inheritance')
