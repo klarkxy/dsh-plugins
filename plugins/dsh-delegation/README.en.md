@@ -30,7 +30,7 @@ Behavior details:
 
 - **Remembered choice**: the chip remembers your latest successful toggle on the new-session page and applies it to subsequent new sessions (including after restarts). If no choice has been remembered yet, new sessions use any previously saved global default.
 - **Fork inheritance**: a session forked from an existing one inherits its parent's delegation state without changing the remembered choice for new sessions.
-- **Coordinator & executor flow**: when on, the main agent may still answer simple tasks directly, while larger or multi-part tasks are scoped, delegated to subagents, and verified before reporting; spawned subagents automatically receive executor guidance.
+- **Coordinator & executor flow**: when on, the main agent may still answer simple tasks directly, while larger or multi-part tasks are scoped, delegated to subagents, and verified before reporting; spawned subagents automatically receive executor guidance. For read-only research or exploration, each track receives a step budget and returns verified findings plus gaps when it runs out; if one parallel branch stalls after most finish, the coordinator may cancel it and continue.
 - **Combined entry**: install `@klarkxy/dsh-model-hub` for a combined entry to subagent model configuration and Delegation Mode; this package remains available as a standalone compatibility option.
 
 ## Limitations

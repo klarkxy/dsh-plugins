@@ -35,6 +35,10 @@ describe('delegation prompt contracts', () => {
       expect(text).toContain(heading)
     }
     expect(text).toContain('disjoint write set')
+    expect(text).toContain('8–12 tool steps')
+    expect(text).toContain('remaining gaps with status `partial`')
+    expect(text).toContain('primary evidence')
+    expect(text).toContain('cancel the stalled worker')
     expect(text).toContain('tool availability, sandbox boundaries, and approvals')
   })
 
@@ -42,6 +46,8 @@ describe('delegation prompt contracts', () => {
     for (const heading of ['Status:', 'Result:', 'Changed:', 'Verification:', 'Assumptions and open issues:']) {
       expect(EXECUTOR_PROMPT).toContain(heading)
     }
+    expect(EXECUTOR_PROMPT).toContain('stated step budget')
+    expect(EXECUTOR_PROMPT).toContain('remaining gaps as `partial`')
     expect(EXECUTOR_PROMPT).toContain('reserve `complete` for fully satisfied criteria')
     expect(EXECUTOR_PROMPT).toContain("host's enforced tool, filesystem, and approval controls")
   })
