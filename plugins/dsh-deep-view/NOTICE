@@ -66,3 +66,9 @@ Bundled third-party components retain their original license notices and metadat
 
 These notices supplement, and do not replace, the licenses distributed with the
 corresponding pinned npm dependencies.
+
+The "Canvas visual and motion discipline" section of src/skill.ts is condensed
+from skills/gemini-frontend-design/SKILL.md in google-gemini/demolab
+(https://github.com/google-gemini/demolab, commit
+6a5e364114af46a31afd64f833a41e3d83271da6), Copyright Google LLC, licensed under
+the Apache License 2.0 (see LICENSE).
