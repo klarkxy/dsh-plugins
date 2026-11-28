@@ -111,5 +111,8 @@ it('keeps the deep-research skill content focused on the web research workflow',
   for (const expected of ['web_search', 'web_fetch', 'Orient first', '8–12 tool steps', 'Unresolved', "user's language", 'stalled']) {
     expect(DEEP_RESEARCH_SKILL).toContain(expected)
   }
+  expect(DEEP_RESEARCH_SKILL).toContain('Check the tools')
+  expect(DEEP_RESEARCH_SKILL).toContain('snippet-based rather than verified')
+  expect(DEEP_RESEARCH_SKILL).toContain('when `interrupt_agent` is available')
   expect(DEEP_RESEARCH_SKILL).not.toContain('Simplified Technical English')
 })

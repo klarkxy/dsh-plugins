@@ -68,7 +68,7 @@ Presets that already include the host `tool-web` plugin automatically use this o
 
 The model receives `web_search` and `web_fetch` while search and page reading are active with a ready backend.
 
-The plugin also registers a `deep-research` skill that the model loads on demand (and users can invoke manually) for broad multi-angle research: it splits the question into a few tracks, runs them in parallel through subagents when available, checks primary sources with `web_fetch`, and returns a report with inline source links plus an **Unresolved** part for conflicting or missing data; replies follow the user's language.
+The plugin also registers a `deep-research` skill that the model loads on demand (and users can invoke manually) for broad multi-angle research: it splits the question into a few tracks, runs them in parallel through subagents when available, checks primary sources with `web_fetch`, and returns a report with inline source links plus an **Unresolved** part for conflicting or missing data; replies follow the user's language. The skill requires web search to be on; without page reading it can only cite search snippets rather than verified page content.
 
 ## Limitations
 
@@ -81,4 +81,4 @@ The plugin also registers a `deep-research` skill that the model loads on demand
 
 [SATA License 2.1](LICENSE)
 
-The `deep-research` workflow is adapted from [google-gemini/demolab](https://github.com/google-gemini/demolab) (Apache-2.0).
+The `deep-research` workflow is adapted from [google-gemini/demolab](https://github.com/google-gemini/demolab) (Apache-2.0); see [NOTICE.md](NOTICE.md).
