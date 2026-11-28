@@ -41,6 +41,7 @@ dsh plugin --profile web add @klarkxy/dsh-deep-view
 
 ### 画布预览
 
+- **画布排版与动效规范**：`deep-view` skill 还携带画布页面的布局、字体与动效规则——首屏直接呈现核心内容，跟随宿主主题色并保持可读对比度，限制字体与字号数量，避免装饰性堆砌，并使用遵守减弱动态效果设置的短过渡。
 - **双尺寸体制与宿主主题桥接**：沙箱严格保持不透明源 `sandbox="allow-scripts"`（不启用 `allow-same-origin`），自动向根元素注入 `<html data-card-sizing="content|viewport">`（聊天内联为 `content` 内容定高并经 `ResizeObserver` 平滑同步高度，右侧栏为 `viewport` 视口定高，防止 `100vh` 自激死循环），同时将宿主当前生效的 `--dsw-*` 官方主题令牌与 `color-scheme`（明暗切换实时同步）只读桥接至沙箱内部；受阻或断链的 `<img>` 自动回退为 `alt` 说明占位（上述 `data-card-sizing` 双尺寸体制、宽度区间裁剪与断链图片占位设计参考了 [liliMozi/showcard](https://github.com/liliMozi/showcard) Agent Showcard 1.0 规范）。
 - **需要开启「显示代码工作视图」**：画布只在宿主的「显示代码工作视图」开关开启时注册并运行脚本；关闭时工具结果卡片会提示开启状态并提供快捷开启入口，未开启前侧栏回落为原生静态 HTML 预览。
 - **错误条与填入输入框**：预览脚本抛错、未处理的 Promise 拒绝、`console.error` 以及 `<img src>` / `<script src>` / `<link rel="stylesheet">` 子资源加载失败都会汇总在预览下方的错误条中（相同报错合并计数，打包的本地脚本自动映射回工作区相对文件名与行号）。点 **填入输入框** 会把错误列表写入草稿交给模型修复——已有草稿时先询问替换或追加，绝不自动发送；也可复制错误。
@@ -81,7 +82,7 @@ dsh plugin --profile web add @klarkxy/dsh-deep-view
 
 ## 署名
 
-上游来源与第三方组件声明见 [NOTICE](NOTICE)。画布静态凭据脱敏预检、`data-card-sizing` 双尺寸体制防自激及断链图片 `alt` 占位垫层的设计灵感参考了 [liliMozi/showcard](https://github.com/liliMozi/showcard)（Agent Showcard 1.0 规范）。
+上游来源与第三方组件声明见 [NOTICE](NOTICE)。画布静态凭据脱敏预检、`data-card-sizing` 双尺寸体制防自激及断链图片 `alt` 占位垫层的设计灵感参考了 [liliMozi/showcard](https://github.com/liliMozi/showcard)（Agent Showcard 1.0 规范）。画布视觉与动效规则凝练自 [google-gemini/demolab](https://github.com/google-gemini/demolab)（Apache-2.0）。
 
 ## 许可证
 

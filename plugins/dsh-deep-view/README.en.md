@@ -41,6 +41,7 @@ Common node graphs, charts, comparison tables, steps, adjustable estimates (incl
 
 ### Canvas Preview
 
+- **Canvas layout and motion rules**: The `deep-view` skill also carries layout, typography, and motion rules for canvas pages — open on the core content, follow host theme colors with readable contrast, limit fonts and sizes, avoid decorative clutter, and use short transitions that honor reduced-motion settings.
 - **Dual sizing regime and host theme bridge**: Both inline and sidebar frames keep strict opaque-origin `sandbox="allow-scripts"` isolation (never `allow-same-origin`), stamp `<html data-card-sizing="content|viewport">` (`content` with bounded `ResizeObserver` height sync in chat vs `viewport` in the right Sidebar, preventing `100vh` feedback loops), bridge active official `--dsw-*` theme tokens and `color-scheme` (`light` / `dark`, updated live on theme switches) into the sandbox, and replace broken or blocked `<img>` elements with clean `alt` placeholders (sizing regime, width clamping, and image fallback inspired by [liliMozi/showcard](https://github.com/liliMozi/showcard), Agent Showcard 1.0 Specification).
 - **Requires "Show coding view"**: The canvas only registers and runs scripts while the host's "Show coding view" switch is on; when it is off, the tool card surfaces a notice with a one-click enable action while files fall back to the builtin static HTML preview.
 - **Error bar and Fill composer**: Script exceptions, unhandled rejections, `console.error` calls, and `<img src>` / `<script src>` / `<link rel="stylesheet">` subresource load failures collect in an error bar below the preview (identical reports merge into a count, and packed local scripts map `blob:` URLs back to workspace relative paths and line numbers). **Fill composer** writes the error list into the composer for the model to fix — asking whether to replace or append when a draft exists — and never sends silently; errors can also be copied.
@@ -81,7 +82,7 @@ All surfaces share the same component set and reactive card state:
 
 ## Attribution
 
-See [NOTICE](NOTICE) for upstream attribution and bundled third-party component notices. Redacted static credential precheck, `data-card-sizing` dual sizing regime, and broken-image `alt` placeholder design are inspired by [liliMozi/showcard](https://github.com/liliMozi/showcard) (Agent Showcard 1.0 Specification).
+See [NOTICE](NOTICE) for upstream attribution and bundled third-party component notices. Redacted static credential precheck, `data-card-sizing` dual sizing regime, and broken-image `alt` placeholder design are inspired by [liliMozi/showcard](https://github.com/liliMozi/showcard) (Agent Showcard 1.0 Specification). The canvas visual and motion rules are condensed from [google-gemini/demolab](https://github.com/google-gemini/demolab) (Apache-2.0).
 
 ## License
 

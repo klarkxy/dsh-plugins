@@ -24,6 +24,15 @@ describe('model-facing Deep View protocols', () => {
     }
   })
 
+  it('keeps canvas visual and motion rules in the on-demand skill only', () => {
+    for (const expected of ['Canvas visual and motion discipline', 'prefers-reduced-motion: reduce', 'tabular-nums', '140–240ms', '`transition: all`', 'WCAG AA', 'segmented toggle']) {
+      expect(DEEP_VIEW_SKILL).toContain(expected)
+    }
+    for (const unexpected of ['tabular-nums', 'prefers-reduced-motion', 'Canvas visual and motion discipline']) {
+      expect(DEEP_VIEW_PROMPT).not.toContain(unexpected)
+    }
+  })
+
   it('provides comparison and architecture examples without loading a skill', () => {
     const views = examples(DEEP_VIEW_PROMPT).map(body => compileDeepUi(body))
     const types = views.flatMap(result => result.state === 'complete' ? [result.shown.view.type] : [])
