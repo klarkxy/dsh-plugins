@@ -68,6 +68,8 @@ dsh plugin --profile web add @klarkxy/dsh-web-search-manager
 
 当搜索或网页读取处于开启且存在可用后端的状态时，模型会分别获得 `web_search` 与 `web_fetch` 工具。
 
+插件还会注册 `deep-research` 技能，模型可按需加载（也可手动调用）进行多角度广度调研：把问题拆成若干条线索并行推进（可用子代理时交给子代理），用 `web_fetch` 核对一手来源，并返回带行内来源链接的报告；冲突或缺失数据会列入「Unresolved」，回复跟随用户语言。
+
 ## 主要限制
 
 - 付费服务可能按次或按积分收费，开启「允许参与多源并发／回退」后每次搜索或回退会向对应服务发起真实请求，实际消耗与账单以各服务商账户为准。
@@ -78,3 +80,5 @@ dsh plugin --profile web add @klarkxy/dsh-web-search-manager
 ## 许可证
 
 [SATA License 2.1](LICENSE)
+
+`deep-research` 工作流程改编自 [google-gemini/demolab](https://github.com/google-gemini/demolab)（Apache-2.0）。
