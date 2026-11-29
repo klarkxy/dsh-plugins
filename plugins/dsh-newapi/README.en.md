@@ -6,6 +6,8 @@
 
 Connect New API sites to DeepSeek Harness: manage multiple site accounts, sync model catalogs, group ratios and balance, then enable groups to create or reuse group tokens and generate native custom model providers. The host's built-in pi-ai adapter handles requests, streaming, images, reasoning, retries and usage accounting.
 
+![Two sites connected at once; ticked groups appear as generated providers in the native model picker and settings, and disappear immediately when unticked](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/newapi-pi-providers.gif)
+
 ## Install
 
 ```sh
