@@ -50,6 +50,7 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 
 | 包 | 生命周期 | 说明 |
 | --- | --- | --- |
+| [@klarkxy/dsh-newapi](plugins/dsh-newapi/README.md) | 草稿 (`draft`) | 新移植的 New API 网关插件仍在本地端到端验收，尚未进行首次 npm 发布。 |
 | [@klarkxy/dsh-quick-review](plugins/dsh-quick-review/README.md) | 测试中 (`testing`) | 只读评审会话与侧边栏标签页已完成首次发布验收；首次 npm 发布走手动 first_release 流程。 |
 | [@klarkxy/dsh-shortcuts](plugins/dsh-shortcuts/README.md) | 草稿 (`draft`) | 新增快捷键管理与可扩展命令面板，待完成首次发布验收。 |
 | [@klarkxy/dsh-sidebar-layout](plugins/dsh-sidebar-layout/README.md) | 已发布 (`published`) | 已有 npm 发布记录；后续版本按正常更新流程维护。 |

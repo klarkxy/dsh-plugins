@@ -2,6 +2,14 @@
   "schemaVersion": 2,
   "packages": [
     {
+      "name": "@klarkxy/dsh-newapi",
+      "state": "draft",
+      "reason": {
+        "zh": "新移植的 New API 网关插件仍在本地端到端验收，尚未进行首次 npm 发布。",
+        "en": "The newly ported New API gateway plugin is still under local end-to-end acceptance and has not had a first npm release."
+      }
+    },
+    {
       "name": "@klarkxy/dsh-quick-review",
       "state": "testing",
       "reason": {

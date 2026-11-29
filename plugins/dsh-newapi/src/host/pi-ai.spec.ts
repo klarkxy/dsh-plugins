@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest'
+import { buildPiAiProviderProfile, createGroupProviderRecord, pickerPriceBadge } from './pi-ai-profiles.js'
+import { PiAiSettingsWriter, planProfileMutations } from './pi-ai-settings.js'
+import type { MergedModelCatalogItem, NewapiSite, StoredGroupProvider } from '../protocol.js'
+
+function model(over: Partial<MergedModelCatalogItem>): MergedModelCatalogItem {
+  return {
+    siteId: 'site-a', providerId: 'newapi-site-a', bareModel: 'mock-gpt', displayName: 'mock-gpt', supportedEndpointTypes: ['openai'],
+    contextWindow: 128000, maxOutputTokens: 8192, inputModalities: ['text'], toolCall: true, reasoning: false, reasoningEfforts: [], metadataSource: 'default',
+    groups: [{ group: 'vip', description: 'VIP', groupRatio: 0.5, quotaType: 0, inputUsdPer1M: 1, outputUsdPer1M: 2, badgeLabel: 'vip · 0.5x · $1/$2' }],
+    ...over,
+  } as MergedModelCatalogItem
+}
+function site(): NewapiSite {
+  return { id: 'site-a', providerId: 'newapi-site-a', baseUrl: 'http://manage.test', relayBaseUrl: 'http://relay.test', userId: '1', alias: 'Site A', enabled: true, disabledModels: [], modelMeta: {}, groupProviders: {}, createdAt: 1, updatedAt: 1 }
+}
+function group(group = 'vip'): StoredGroupProvider {
+  return { group, providerId: `newapi-site-a-${group}`, credentialRef: `NEWAPI_SITE_A_${group.toUpperCase()}`, enabled: true, tokenStatus: 'ready', createdAt: 1, updatedAt: 1 }
+}
+
+describe('pi-ai profile generation', () => {
+  it('builds priced relay-backed profiles and maps reasoning efforts identically', () => {
+    const rows = [
+      model({ bareModel: 'mock-gpt' }),
+      model({ bareModel: 'mock-reasoner', reasoning: true, reasoningEfforts: ['low', 'high'] }),
+      model({ bareModel: 'other-group', groups: [{ group: 'cheap', description: '', groupRatio: 1, quotaType: 0, badgeLabel: '' }] }),
+    ]
+    const profile = buildPiAiProviderProfile({ site: site(), group: group(), models: rows })
+    expect(profile).toMatchObject({
+      displayName: 'Site A · vip', api: 'openai-completions', baseURL: 'http://relay.test/v1', apiKeyEnv: 'NEWAPI_SITE_A_VIP',
+    })
+    expect(profile?.models).toEqual([
+      expect.objectContaining({ id: 'mock-gpt', name: 'mock-gpt · $1.0/$2.0', input: ['text'], reasoningEfforts: false, maxTokens: 8192 }),
+      expect.objectContaining({ id: 'mock-reasoner', reasoningEfforts: { low: 'low', high: 'high' } }),
+    ])
+    expect(profile).not.toHaveProperty('compat')
+    const aliasless = { ...site(), alias: undefined, baseUrl: 'http://gateway.example.com' }
+    expect(buildPiAiProviderProfile({ site: aliasless, group: group(), models: rows })?.displayName).toBe('gateway.example.com · vip')
+  })
+
+  it('creates stable lowercase ids and unique credential refs for slug collisions', () => {
+    const first = createGroupProviderRecord('site-a', 'vip+one', [])
+    const second = createGroupProviderRecord('site-a', 'vip_one', [first])
+    expect(first.providerId).toMatch(/^newapi-site-a-vip-one$/)
+    expect(first.credentialRef).toBe('NEWAPI_SITE_A_VIP_ONE')
+    expect(second.providerId).not.toBe(first.providerId)
+    expect(second.credentialRef).not.toBe(first.credentialRef)
+    expect(second.providerId).toMatch(/^[a-z0-9-]+$/)
+    expect(second.credentialRef).toMatch(/^[A-Za-z_][A-Za-z0-9_]*$/)
+  })
+
+  it('shortens pricing badges for picker rows', () => {
+    expect(pickerPriceBadge({ group: 'vip', description: '', groupRatio: 1, quotaType: 0, inputUsdPer1M: 1.5, outputUsdPer1M: 3, badgeLabel: '' })).toBe('$1.50/$3.0')
+    expect(pickerPriceBadge({ group: 'vip', description: '', groupRatio: 1, quotaType: 1, perCallUsd: 0.02, badgeLabel: '' })).toBe('$0.02/call')
+  })
+})
+
+describe('pi-ai settings mutation planning', () => {
+  const owned = ['newapi-site-a-vip']
+  const desiredValue = buildPiAiProviderProfile({ site: site(), group: group(), models: [model({})] })!
+  it('touches only owned keys, writes diffs, and unsets owned removals', () => {
+    const userLayer = { providers: { 'user-owned': { displayName: 'keep' }, 'newapi-site-a-vip': { ...desiredValue, displayName: 'hand edited' }, 'newapi-site-a-cheap': { displayName: 'old' } } }
+    const ops = planProfileMutations({ userLayer, desired: new Map([[owned[0], desiredValue]]), ownedProviderIds: owned })
+    expect(ops).toEqual([{ op: 'set', path: ['providers', 'newapi-site-a-vip'], value: desiredValue }])
+    expect(JSON.stringify(ops)).not.toContain('user-owned')
+    expect(JSON.stringify(ops)).not.toContain('newapi-site-a-cheap')
+  })
+  it('makes no write when the generated value is unchanged', () => {
+    expect(planProfileMutations({ userLayer: { providers: { [owned[0]]: desiredValue } }, desired: new Map([[owned[0], desiredValue]]), ownedProviderIds: owned })).toEqual([])
+  })
+  it('plans unset when an owned provider is disabled', () => {
+    expect(planProfileMutations({ userLayer: { providers: { [owned[0]]: desiredValue } }, desired: new Map([[owned[0], undefined]]), ownedProviderIds: owned })).toEqual([{ op: 'unset', path: ['providers', owned[0]] }])
+  })
+
+  it('retries once after a revision conflict', async () => {
+    let revision = 1
+    let calls = 0
+    const settings = {
+      describe: () => [{ ns: 'llm-pi-ai', revision, user: { providers: {} }, value: { providers: {} } }],
+      async mutate() { calls += 1; if (calls === 1) { revision = 2; throw Object.assign(new Error('changed since it was read'), { code: 'SETTINGS_CONFLICT' }) } },
+    }
+    const writer = new PiAiSettingsWriter(settings as never)
+    const result = await writer.apply({ desired: new Map([[owned[0], desiredValue]]), ownedProviderIds: owned })
+    expect(result).toMatchObject({ available: true, changed: true, ops: 1 })
+    expect(calls).toBe(2)
+  })
+})

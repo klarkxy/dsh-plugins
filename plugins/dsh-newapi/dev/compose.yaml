@@ -1,0 +1,48 @@
+networks:
+  newapi-dev:
+    driver: bridge
+
+volumes:
+  newapi-data:
+  newapi-data-2:
+
+services:
+  mock-upstream:
+    image: dsh-newapi-mock-upstream:dev
+    build:
+      context: ./mock-upstream
+    networks:
+      - newapi-dev
+    restart: unless-stopped
+
+  new-api:
+    image: calciumion/new-api:v1.0.0-rc.51
+    depends_on:
+      - mock-upstream
+    networks:
+      - newapi-dev
+    volumes:
+      - newapi-data:/data
+    ports:
+      - "127.0.0.1:13300:3000"
+    environment:
+      TZ: Asia/Shanghai
+      SESSION_SECRET: dsh-newapi-local-dev-secret
+      CRITICAL_RATE_LIMIT_DURATION: "5"
+    restart: unless-stopped
+
+  new-api-2:
+    image: calciumion/new-api:v1.0.0-rc.51
+    depends_on:
+      - mock-upstream
+    networks:
+      - newapi-dev
+    volumes:
+      - newapi-data-2:/data
+    ports:
+      - "127.0.0.1:13301:3000"
+    environment:
+      TZ: Asia/Shanghai
+      SESSION_SECRET: dsh-newapi-local-dev-secret-2
+      CRITICAL_RATE_LIMIT_DURATION: "5"
+    restart: unless-stopped
