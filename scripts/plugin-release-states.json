@@ -3,10 +3,10 @@
   "packages": [
     {
       "name": "@klarkxy/dsh-newapi",
-      "state": "draft",
+      "state": "testing",
       "reason": {
-        "zh": "新移植的 New API 网关插件仍在本地端到端验收，尚未进行首次 npm 发布。",
-        "en": "The newly ported New API gateway plugin is still under local end-to-end acceptance and has not had a first npm release."
+        "zh": "双站点隔离 Web 验收与审查修复已完成；首次 npm 发布走手动 first_release 流程。",
+        "en": "Dual-site isolated web acceptance and review fixes are complete; the first npm release goes through the manual first_release workflow."
       }
     },
     {
