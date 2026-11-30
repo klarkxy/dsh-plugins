@@ -153,7 +153,7 @@ describe('New API settings page', () => {
         expect(fold.querySelector('.newapi-disclosure-body')?.getAttribute('hidden')).toBe('until-found')
       }
       expect(account.textContent).not.toContain('移除站点')
-      expect(dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')?.parentElement?.hasAttribute('hidden')).toBe(true)
+      expect(dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')).toBeNull()
       for (const section of ['overview', 'groups', 'models', 'account', 'remove']) {
         expect(dom.window.document.querySelector(`[data-section="${section}"]`)).not.toBeNull()
       }
@@ -202,12 +202,12 @@ describe('New API settings page', () => {
       await act(async () => Simulate.change(filter, { target: { value: 'model-9' } } as never))
       const match = dom.window.document.querySelector('[data-model="model-9"]')
       expect(match).not.toBeNull()
-      expect(match?.querySelector('.newapi-caps')?.parentElement?.hasAttribute('hidden')).toBe(true)
+      expect(match?.querySelector('.newapi-caps')).toBeNull()
       await act(async () => {
         const toggle = [...match!.querySelectorAll('button')].find(item => item.textContent === '能力覆盖')
         toggle?.click()
       })
-      expect(match?.querySelector('.newapi-caps')?.parentElement?.hasAttribute('hidden')).toBe(false)
+      expect(match?.querySelector('.newapi-caps')).not.toBeNull()
       expect(match?.textContent).toContain('上下文窗口')
       expect(match?.textContent).toContain('保存能力')
       expect(dom.window.document.querySelector('[data-model="model-1"]')).toBeNull()
@@ -253,6 +253,40 @@ describe('New API settings page', () => {
     } finally { await cleanup() }
   })
 
+  it('opens capability fields from the model values at that moment', async () => {
+    let contextWindow = 1000
+    const client = {
+      locale: { getSnapshot: () => ({ active: 'zh-CN' }) },
+      connection: { rpc: { call: async (_channel: string, endpoint: string) => {
+        if (endpoint === 'newapi.site.sync') contextWindow = 4096
+        if (endpoint === 'newapi.state.get') {
+          return { ok: true, value: snapshot([site({
+            catalog: { siteId: 'lab', providerId: 'newapi-lab', usableGroups: [], models: [model('mock-gpt', { contextWindow })] },
+            noticeText: undefined, usingOfflineSnapshot: false,
+          })]) }
+        }
+        return { ok: true, value: [] }
+      } } },
+    }
+    const { dom, render, button, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      await settle()
+      await act(async () => button('账号维护').click())
+      await act(async () => button('同步').click())
+      await settle()
+      await settle()
+      const row = dom.window.document.querySelector('[data-model="mock-gpt"]')!
+      expect(row.querySelector('.newapi-caps')).toBeNull()
+      await act(async () => {
+        const toggle = [...row.querySelectorAll('button')].find(item => item.textContent === '能力覆盖')
+        toggle?.click()
+      })
+      expect(row.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('4096')
+    } finally { await cleanup() }
+  })
+
   it('keeps the add form short and explains the token', async () => {
     const { client } = clientFor('en-US', snapshot([]))
     const { dom, render, cleanup } = domFixture()
@@ -283,8 +317,13 @@ describe('New API settings page', () => {
       expect(body).toContain('Groups and providers')
       expect(body).toContain('Model catalog')
       expect(body).toContain('Account')
-      expect(body).toContain('Context window')
-      expect(dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')?.parentElement?.hasAttribute('hidden')).toBe(true)
+      expect(dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')).toBeNull()
+      await act(async () => {
+        const toggle = [...dom.window.document.querySelectorAll('[data-model="mock-gpt"] button')].find(item => item.textContent === 'Capabilities')
+        toggle?.click()
+      })
+      expect(body).not.toContain('Context window')
+      expect(dom.window.document.body.textContent).toContain('Context window')
       const account = dom.window.document.querySelector('[data-section="account"]')!
       expect(account.querySelector('[aria-expanded="false"]')).not.toBeNull()
       expect(account.querySelector('.newapi-disclosure-body')?.getAttribute('hidden')).toBe('until-found')

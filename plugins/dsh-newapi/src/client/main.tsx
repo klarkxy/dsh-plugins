@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Button, Checkbox, DisclosureRow, IconDataOutlineRegular, IconSettingsOutlineRegular, IconWarningOutlineRegular, Input, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { IconModelNetworkSettings, registerSettingsSectionIcon } from '@klarkxy/dsh-plugin-kit/client-utils'
-import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react'
 import type { ChangelogEvent, GroupTokenStatus, ManualModelMeta, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.js'
 
 export const name = 'dsh-newapi-client'
@@ -20,7 +20,7 @@ interface Client {
     register(options: unknown, component: unknown): unknown
   }
   connection: { rpc: { call(channel: string, endpoint: string, payload: unknown): Promise<RpcValue<unknown>> } }
-  locale?: { getSnapshot(): { active: string } }
+  locale?: { getSnapshot(): { active: string }; subscribe?(listener: () => void): () => void }
   effect?(callback: () => unknown): unknown
 }
 
@@ -51,13 +51,19 @@ export const newapiScopedCss = `
 .dsh-newapi-root .newapi-fold + .newapi-fold { margin-top: 2px; }
 .dsh-newapi-root .newapi-disclosure-body { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 8px; min-width: 0; }
 @supports (content-visibility: hidden) {
-  .dsh-newapi-root .newapi-disclosure-body[hidden='until-found'] { display: block !important; content-visibility: hidden; }
+  .dsh-newapi-root .newapi-disclosure-body[hidden='until-found'] { display: block !important; content-visibility: hidden; padding: 0; }
 }
 `
 const css = `${officialUiCss('dsh-newapi-root')}\n${newapiScopedCss}`
 
-function isZh(client: Client): boolean {
-  return (client.locale?.getSnapshot().active ?? 'zh').toLowerCase().startsWith('zh')
+function useZh(client: Client): boolean {
+  const subscribe = useCallback((listener: () => void) => client.locale?.subscribe?.(listener) ?? (() => {}), [client])
+  const active = useSyncExternalStore(
+    subscribe,
+    () => client.locale?.getSnapshot().active ?? 'zh',
+    () => client.locale?.getSnapshot().active ?? 'zh',
+  )
+  return active.toLowerCase().startsWith('zh')
 }
 function text(zh: boolean, zhText: string, enText: string): string {
   return zh ? zhText : enText
@@ -120,7 +126,7 @@ function GrowInput(props: ComponentProps<typeof Input>) {
 }
 
 export function NewApiSettingsPage({ client }: { client: Client }) {
-  const zh = isZh(client)
+  const zh = useZh(client)
   const [state, setState] = useState<NewapiStateSnapshot>({ sites: [], activeAlerts: [], piAiAvailable: true })
   const [baseUrl, setBaseUrl] = useState('')
   const [pat, setPat] = useState('')
@@ -214,7 +220,7 @@ function Fold({ title, icon, testId, section, quiet, children }: {
     node.addEventListener('beforematch', reveal)
     return () => node.removeEventListener('beforematch', reveal)
   }, [])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = bodyRef.current
     if (!node) return
     // React 18 treats hidden as a boolean, which would drop the until-found value
@@ -266,7 +272,7 @@ function SiteCard({ zh, site, state, busy, run, client }: {
     await callRpc(client, 'newapi.site.update', { siteId: site.siteId, pat: replacement })
     setReplacement('')
   }, text(zh, '令牌已更换', 'Token replaced'))
-  const heading = (suffix: string) => `${site.siteId}-${suffix}`
+  const heading = (suffix: string) => `newapi-${site.siteId}-${suffix}`
 
   return <section className="dsh-ui-card" data-testid={`newapi-site-${site.siteId}`} aria-label={site.siteName}>
     <div data-section="overview">
@@ -279,7 +285,7 @@ function SiteCard({ zh, site, state, busy, run, client }: {
           </div>
         </div>
         <div className="newapi-switch">
-          <span className="dsh-ui-label">{text(zh, '启用站点', 'Enable site')}</span>
+          <span className="dsh-ui-label" aria-hidden="true">{text(zh, '启用站点', 'Enable site')}</span>
           <Switch checked={site.enabled !== false} disabled={busy} label={text(zh, '启用站点', 'Enable site')} onChange={enabled => void run(() => callRpc(client, 'newapi.site.update', { siteId: site.siteId, enabled }), enabled ? text(zh, '站点已启用', 'Site enabled') : text(zh, '站点已停用', 'Site disabled'))} />
         </div>
       </div>
@@ -287,19 +293,19 @@ function SiteCard({ zh, site, state, busy, run, client }: {
       {alerts.length ? <div className="dsh-ui-banner dsh-ui-banner--info"><strong className="dsh-ui-banner-title">{text(zh, '站点变化提醒', 'Site change alerts')}</strong>{alerts.map(alert => <p key={alert.id}>{alert.summary}</p>)}<div className="dsh-ui-actions"><Button size="sm" variant="outline" onClick={() => void run(() => callRpc(client, 'newapi.changelog.dismissAlerts', { ids: alerts.map(alert => alert.id) }), text(zh, '提醒已忽略', 'Alerts dismissed'))}>{text(zh, '忽略提醒', 'Dismiss')}</Button></div></div> : null}
       {site.lastError ? <div className="dsh-ui-banner dsh-ui-banner--danger"><p>{site.lastError}</p></div> : null}
 
-      <div className="dsh-ui-fields-grid" data-section="glance">
+      <dl className="dsh-ui-fields-grid" data-section="glance">
         <Readout label={text(zh, '余额', 'Balance')} value={site.balance ? `$${site.balance.balanceUsd.toFixed(2)}` : text(zh, '未知', 'Unknown')} />
         <Readout label={text(zh, '最近同步', 'Last sync')} value={fmtTime(site.lastSyncAt)} />
-      </div>
+      </dl>
       <Fold quiet testId={`newapi-site-details-${site.siteId}`} title={text(zh, '站点详情', 'Site details')} icon={<IconDataOutlineRegular />}>
-        <div className="dsh-ui-fields-grid">
+        <dl className="dsh-ui-fields-grid">
           <Readout label={text(zh, '用户 ID', 'User ID')} value={site.userId} />
           {site.balance?.username ? <Readout label={text(zh, '账户', 'Account')} value={site.balance.username} /> : null}
           {site.patMasked ? <Readout label={text(zh, '访问令牌', 'Access token')} value={site.patMasked} /> : null}
           <Readout wide label={text(zh, '站点地址', 'Site URL')} value={site.baseUrl} />
           {site.relayBaseUrl ? <Readout wide label={text(zh, '模型 API 地址', 'Model API origin')} value={site.relayBaseUrl} /> : null}
           <Readout wide label={text(zh, '站点标识', 'Site id')} value={site.providerId} />
-        </div>
+        </dl>
       </Fold>
       {site.noticeText ? <Fold quiet testId={`newapi-notice-${site.siteId}`} title={text(zh, '站点公告', 'Site notice')} icon={<IconDataOutlineRegular />}>
         <p className="dsh-ui-help newapi-notice">{site.noticeText}</p>
@@ -312,7 +318,7 @@ function SiteCard({ zh, site, state, busy, run, client }: {
         <span className="dsh-ui-meta">{site.groups?.length ?? 0}</span>
       </div>
       {site.groups?.length ? site.groups.map(group => <div className="newapi-block" key={group.name}>
-        <Checkbox className="newapi-check" checked={group.enabled} label={text(zh, `启用分组 ${group.name}`, `Enable group ${group.name}`)} onChange={enabled => void run(() => callRpc(client, 'newapi.groups.setEnabled', { siteId: site.siteId, group: group.name, enabled }), enabled ? text(zh, '分组已启用', 'Group enabled') : text(zh, '分组已停用', 'Group disabled'))} />
+        <Checkbox className="newapi-check" checked={group.enabled} disabled={busy} label={text(zh, `启用分组 ${group.name}`, `Enable group ${group.name}`)} onChange={enabled => void run(() => callRpc(client, 'newapi.groups.setEnabled', { siteId: site.siteId, group: group.name, enabled }), enabled ? text(zh, '分组已启用', 'Group enabled') : text(zh, '分组已停用', 'Group disabled'))} />
         {group.description && group.description !== group.name ? <p className="dsh-ui-meta">{group.description}</p> : null}
         <div className="newapi-tags">
           <Tag tone={group.ratio < 1 ? 'info' : group.ratio > 1 ? 'warning' : 'neutral'}>{text(zh, '倍率', 'Ratio')} ×{group.ratio}</Tag>
@@ -339,7 +345,7 @@ function SiteCard({ zh, site, state, busy, run, client }: {
           </Button>
         </div> : null}
         {showModels && filtered.length === 0 ? <p className="dsh-ui-muted">{text(zh, '没有匹配的模型。', 'No matching models.')}</p> : null}
-        {showModels ? filtered.map(model => <ModelRow key={model.bareModel} zh={zh} client={client} run={run} siteId={site.siteId} model={model} disabled={(site.disabledModels ?? []).includes(model.bareModel)} override={(site.modelMeta ?? {})[model.bareModel] as ManualModelMeta | undefined} />) : null}
+        {showModels ? filtered.map(model => <ModelRow key={model.bareModel} zh={zh} busy={busy} client={client} run={run} siteId={site.siteId} model={model} disabled={(site.disabledModels ?? []).includes(model.bareModel)} override={(site.modelMeta ?? {})[model.bareModel] as ManualModelMeta | undefined} />) : null}
       </> : <p className="dsh-ui-muted">{text(zh, '同步后显示可用模型。', 'Available models appear after synchronization.')}</p>}
     </section>
 
@@ -385,8 +391,9 @@ function modelSummary(zh: boolean, model: MergedModelCatalogItem): string {
   return parts.join(' · ')
 }
 
-function ModelRow({ zh, client, run, siteId, model, disabled, override }: {
+function ModelRow({ zh, busy, client, run, siteId, model, disabled, override }: {
   zh: boolean
+  busy: boolean
   client: Client
   run: (fn: () => Promise<unknown>, message?: string) => Promise<void>
   siteId: string
@@ -396,15 +403,13 @@ function ModelRow({ zh, client, run, siteId, model, disabled, override }: {
 }) {
   const [capsOpen, setCapsOpen] = useState(false)
   return <article className="newapi-block" data-model={model.bareModel}>
-    <Checkbox className="newapi-check" checked={!disabled} label={text(zh, `启用 ${model.bareModel}`, `Enable ${model.bareModel}`)} onChange={enabled => void run(() => callRpc(client, 'newapi.models.setEnabled', { siteId, id: model.bareModel, enabled }))} />
+    <Checkbox className="newapi-check" checked={!disabled} disabled={busy} label={text(zh, `启用 ${model.bareModel}`, `Enable ${model.bareModel}`)} onChange={enabled => void run(() => callRpc(client, 'newapi.models.setEnabled', { siteId, id: model.bareModel, enabled }))} />
     <p className="dsh-ui-meta">{modelSummary(zh, model)}</p>
     {model.groups.length ? <div className="newapi-tags">{model.groups.map(group => <Tag key={group.group} tone={group.groupRatio < 1 ? 'info' : 'neutral'}>{group.badgeLabel}</Tag>)}</div> : null}
     <div className="dsh-ui-actions">
       <Button size="sm" variant="outline" aria-expanded={capsOpen} onClick={() => setCapsOpen(open => !open)}>{capsOpen ? text(zh, '收起能力', 'Hide capabilities') : text(zh, '能力覆盖', 'Capabilities')}</Button>
     </div>
-    <div hidden={!capsOpen}>
-      <CapabilityEditor zh={zh} client={client} run={run} siteId={siteId} model={model} override={override} />
-    </div>
+    {capsOpen ? <CapabilityEditor zh={zh} busy={busy} client={client} run={run} siteId={siteId} model={model} override={override} /> : null}
   </article>
 }
 
@@ -433,8 +438,17 @@ function RemoveControls({ shown, zh, busy, siteName, onRemove }: {
   </>
 }
 
-function CapabilityEditor({ zh, client, run, siteId, model, override }: {
+function draftInt(raw: string): { ok: true; value?: number } | { ok: false } {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed === '0') return { ok: true }
+  if (!/^[1-9]\d*$/.test(trimmed)) return { ok: false }
+  const value = Number(trimmed)
+  return Number.isSafeInteger(value) ? { ok: true, value } : { ok: false }
+}
+
+function CapabilityEditor({ zh, busy, client, run, siteId, model, override }: {
   zh: boolean
+  busy: boolean
   client: Client
   run: (fn: () => Promise<unknown>, message?: string) => Promise<void>
   siteId: string
@@ -445,16 +459,21 @@ function CapabilityEditor({ zh, client, run, siteId, model, override }: {
   const [out, setOut] = useState(String(override?.maxOutputTokens ?? model.maxOutputTokens ?? ''))
   const [image, setImage] = useState(Boolean(override?.inputModalities?.includes('image') ?? model.inputModalities.includes('image')))
   const [reasoning, setReasoning] = useState(Boolean(override?.reasoning ?? model.reasoning))
-  const save = () => run(() => callRpc(client, 'newapi.models.setMeta', {
-    siteId,
-    model: model.bareModel,
-    meta: {
-      contextWindow: Number(ctx) > 0 ? Number(ctx) : undefined,
-      maxOutputTokens: Number(out) > 0 ? Number(out) : undefined,
-      inputModalities: image ? ['text', 'image'] : ['text'],
-      reasoning,
-    },
-  }), text(zh, '能力覆盖已保存，正在重新同步', 'Capability override saved; resyncing'))
+  const context = draftInt(ctx)
+  const output = draftInt(out)
+  const save = () => {
+    if (!context.ok || !output.ok) return
+    void run(() => callRpc(client, 'newapi.models.setMeta', {
+      siteId,
+      model: model.bareModel,
+      meta: {
+        contextWindow: context.value,
+        maxOutputTokens: output.value,
+        inputModalities: image ? ['text', 'image'] : ['text'],
+        reasoning,
+      },
+    }), text(zh, '能力覆盖已保存', 'Capability override saved'))
+  }
   return <div className="newapi-caps" aria-label={text(zh, `${model.bareModel} 能力覆盖`, `${model.bareModel} capability override`)}>
     <span className="dsh-ui-label">{text(zh, '能力覆盖', 'Capability override')}</span>
     <div className="dsh-ui-fields-grid">
@@ -466,10 +485,10 @@ function CapabilityEditor({ zh, client, run, siteId, model, override }: {
       </Field>
     </div>
     <div className="newapi-cap-options">
-      <Checkbox checked={image} label={text(zh, '图像输入', 'Image input')} onChange={setImage} />
-      <Checkbox checked={reasoning} label={text(zh, '推理', 'Reasoning')} onChange={setReasoning} />
+      <Checkbox checked={image} disabled={busy} label={text(zh, '图像输入', 'Image input')} onChange={setImage} />
+      <Checkbox checked={reasoning} disabled={busy} label={text(zh, '推理', 'Reasoning')} onChange={setReasoning} />
     </div>
-    <div className="dsh-ui-actions"><Button size="sm" variant="outline" onClick={() => void save()}>{text(zh, '保存能力', 'Save capabilities')}</Button></div>
+    <div className="dsh-ui-actions"><Button size="sm" variant="outline" disabled={busy || !context.ok || !output.ok} onClick={save}>{text(zh, '保存能力', 'Save capabilities')}</Button></div>
   </div>
 }
 
