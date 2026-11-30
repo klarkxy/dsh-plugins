@@ -12,7 +12,8 @@ export function normalizeSecretSegment(raw: string, prefix: string): string {
   const base = raw.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').replace(/-{2,}/g, '-')
   const digest = createHash('sha256').update(raw, 'utf8').digest('hex').slice(0, 10)
   const candidate = (base || 'item').replace(/^[^a-z]+/, '')
-  return `${prefix}-${candidate || 'x'}-${digest}`.slice(0, 80)
+  const head = `${prefix}-${candidate || 'x'}`.slice(0, 80 - 11)
+  return `${head}-${digest}`
 }
 
 export function patCredentialKey(siteId: string): CredentialKey {

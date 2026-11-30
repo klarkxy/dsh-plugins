@@ -17,7 +17,6 @@ export const NEW_API_BASE_USD_PER_1M = 2.0
 
 const CHAT_ENDPOINT_TYPES = new Set([
   'openai',
-  'openai-response',
   'anthropic',
   'gemini',
 ])
@@ -85,7 +84,7 @@ export function isChatCapablePricingItem(item: NewApiRawPricingItem): boolean {
  * Compute USD pricing for one `(model, group)` pair aligned with QuantumNous/new-api billing source:
  * - quota_type === 0 (per-token):
  *   input ($/1M) = model_ratio * 2 * R_g
- *   output ($/1M) = model_ratio * (completion_ratio || 1) * 2 * R_g
+ *   output ($/1M) = model_ratio * (completion_ratio ?? 1) * 2 * R_g
  *   cacheRead ($/1M) = input * cache_ratio (when disclosed)
  * - quota_type === 1 (per-call):
  *   perCall ($/call) = model_price * R_g
@@ -125,7 +124,7 @@ export function computeGroupPricing(params: {
     ? item.model_ratio
     : 0
   const completionRatio =
-    typeof item.completion_ratio === 'number' && item.completion_ratio > 0
+    typeof item.completion_ratio === 'number' && Number.isFinite(item.completion_ratio) && item.completion_ratio >= 0
       ? item.completion_ratio
       : 1
 

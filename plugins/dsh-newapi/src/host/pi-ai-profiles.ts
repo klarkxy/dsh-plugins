@@ -36,20 +36,20 @@ function credentialSegment(raw: string, fallback: string): string {
 }
 
 /** Build the stable route key and credential reference for one site × group, resolving slug collisions deterministically. */
-export function createGroupProviderRecord(siteId: string, group: string, existing: readonly StoredGroupProvider[], now = Date.now()): StoredGroupProvider {
+export function createGroupProviderRecord(siteId: string, group: string, existing: readonly StoredGroupProvider[], now = Date.now(), reservedProviderIds: ReadonlySet<string> = new Set()): StoredGroupProvider {
   const groupSlug = slugifySiteId(group).replace(/^site$/, 'group')
   const baseProviderId = `newapi-${slugifySiteId(siteId)}-${groupSlug}`
   const baseRef = `NEWAPI_${credentialSegment(siteId, 'SITE')}_${credentialSegment(group, 'GROUP')}`
   let providerId = baseProviderId
   let credentialRef = baseRef
-  const collision = existing.some(row => row.providerId === providerId)
+  const collision = existing.some(row => row.providerId === providerId) || reservedProviderIds.has(providerId)
   const refCollision = existing.some(row => row.credentialRef === credentialRef)
   if (collision || refCollision) {
     const suffix = shortHash(`${siteId}\0${group}`)
     providerId = `${baseProviderId}-${suffix}`
     credentialRef = `${baseRef}_${suffix.toUpperCase()}`
   }
-  for (let index = 2; existing.some(row => row.providerId === providerId || row.credentialRef === credentialRef); index += 1) {
+  for (let index = 2; existing.some(row => row.providerId === providerId || row.credentialRef === credentialRef) || reservedProviderIds.has(providerId); index += 1) {
     providerId = `${baseProviderId}-${shortHash(`${siteId}\0${group}`)}-${index}`
     credentialRef = `${baseRef}_${shortHash(`${siteId}\0${group}`).toUpperCase()}_${index}`
   }
@@ -64,13 +64,13 @@ export function createGroupProviderRecord(siteId: string, group: string, existin
   }
 }
 
-export function ensureGroupProviderRecord(site: NewapiSite, group: string, allSites: readonly NewapiSite[], now = Date.now()): StoredGroupProvider {
+export function ensureGroupProviderRecord(site: NewapiSite, group: string, allSites: readonly NewapiSite[], reservedProviderIds: ReadonlySet<string> = new Set(), now = Date.now()): StoredGroupProvider {
   const existing = site.groupProviders[group]
   if (existing) return existing
   const others = allSites.flatMap(row => Object.entries(row.groupProviders)
     .filter(([name]) => row !== site || name !== group)
     .map(([, record]) => record))
-  const record = createGroupProviderRecord(site.id, group, others, now)
+  const record = createGroupProviderRecord(site.id, group, others, now, reservedProviderIds)
   site.groupProviders[group] = record
   return record
 }

@@ -9,7 +9,10 @@ import {
   type ChangelogEvent, type GroupRuntimeView, type ModelMetaOverride, type MergedModelCatalogItem,
   type NewapiSite, type NewapiStateSnapshot, type SiteStateSnapshot, type StoredGroupProvider,
 } from './protocol.js'
-import { NewApiClient, normalizeBaseUrl, normalizeRelayBaseUrl, normalizeUserId } from './host/pat-client.js'
+import {
+  NewApiClient, normalizeBaseUrl, normalizeRelayBaseUrl, normalizeUserId,
+  type NewApiGroupDescriptor, type NewApiPricingResponse,
+} from './host/pat-client.js'
 import { NewApiSecretStore } from './host/secrets.js'
 import { GroupTokenManager } from './host/token-manager.js'
 import { ModelsDevCatalog } from './host/models-dev.js'
@@ -31,6 +34,13 @@ export const Config = Schema.object({
 })
 
 interface PersistedState { version: 1; sites: NewapiSite[] }
+interface PersistedCatalogInput {
+  version: 1
+  userDefaultGroup: string
+  userGroups: Record<string, NewApiGroupDescriptor> | null
+  pricing: NewApiPricingResponse
+  quotaPerUnit?: number
+}
 const emptyState = (): PersistedState => ({ version: 1, sites: [] })
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
@@ -96,7 +106,9 @@ export class NewApiRuntime {
   disposed = false
   private timer: ReturnType<typeof setInterval> | undefined
   private syncing = new Map<string, Promise<unknown>>()
+  private removing = new Set<string>()
   private saveQueue: Promise<void> = Promise.resolve()
+  private catalogInputHook?: (siteId: string) => Promise<void>
   private readonly log: (...args: unknown[]) => void
 
   constructor(readonly ctx: Context, readonly config: { syncIntervalMinutes: number; defaultContextWindow: number; defaultMaxOutputTokens: number }, stateDir: string) {
@@ -207,7 +219,40 @@ export class NewApiRuntime {
     }
   }
 
+  private catalogFromInput(site: NewapiSite, input: PersistedCatalogInput): SiteCatalogContext {
+    const merged = buildMergedCatalog({
+      siteId: site.id, providerId: site.providerId, userDefaultGroup: input.userDefaultGroup, userGroups: input.userGroups,
+      pricing: input.pricing, modelsDev: this.modelsDev, modelMeta: site.modelMeta,
+      defaultContextWindow: this.config.defaultContextWindow, defaultMaxOutputTokens: this.config.defaultMaxOutputTokens,
+    })
+    return {
+      siteId: site.id, providerId: site.providerId, displayName: site.alias || site.baseUrl, defaultGroup: input.userDefaultGroup,
+      quotaPerUnit: input.quotaPerUnit, usableGroups: merged.usableGroups, models: merged.models,
+    }
+  }
+
+  private async readCatalogInput(siteId: string): Promise<PersistedCatalogInput | undefined> {
+    try {
+      const parsed = JSON.parse(await readFile(join(siteDataDir(this.stateDir, siteId), 'catalog-input.json'), 'utf8')) as PersistedCatalogInput
+      return parsed?.version === 1 && parsed.pricing && typeof parsed.pricing === 'object' ? parsed : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  private async writeCatalogInput(siteId: string, input: PersistedCatalogInput): Promise<void> {
+    await this.catalogInputHook?.(siteId)
+    const dir = siteDataDir(this.stateDir, siteId)
+    await mkdir(dir, { recursive: true })
+    const target = join(dir, 'catalog-input.json')
+    const tmp = join(dir, `catalog-input.json.${process.pid}.${randomUUID()}.tmp`)
+    await writeFile(tmp, `${JSON.stringify(input)}\n`, 'utf8')
+    await rename(tmp, target)
+  }
+
   private async catalogFromSnapshot(site: NewapiSite): Promise<SiteCatalogContext | undefined> {
+    const input = await this.readCatalogInput(site.id)
+    if (input) return this.catalogFromInput(site, input)
     const persisted = await new SiteCatalogWatcher(this.stateDir, site.id).loadSnapshot()
     if (!persisted) return undefined
     const groupRatio = Object.fromEntries(persisted.payload.groups.map(group => [group.name, group.ratio]))
@@ -275,10 +320,11 @@ export class NewApiRuntime {
   }
 
   private isLive(site: NewapiSite): boolean {
-    return !this.disposed && this.state.sites.includes(site) && site.enabled !== false
+    return !this.disposed && !this.removing.has(site.id) && this.state.sites.includes(site) && site.enabled !== false
   }
 
   async syncSite(siteId: string): Promise<{ ok: boolean; error?: string }> {
+    if (this.removing.has(siteId)) return { ok: false, error: 'site is being removed' }
     const running = this.syncing.get(siteId)
     if (running) return running as Promise<{ ok: boolean; error?: string }>
     const task = this.doSyncSite(siteId).finally(() => this.syncing.delete(siteId))
@@ -286,14 +332,20 @@ export class NewApiRuntime {
     return task
   }
 
-  async provisionEnabledGroups(site: NewapiSite, client: NewApiClient): Promise<Map<string, string>> {
+  async provisionEnabledGroups(site: NewapiSite, client: NewApiClient, usableGroups: ReadonlySet<string>): Promise<Map<string, string>> {
     const keys = new Map<string, string>()
     for (const record of Object.values(site.groupProviders).filter(row => row.enabled)) {
+      if (!usableGroups.has(record.group)) {
+        record.tokenStatus = 'invalid'
+        record.lastError = 'group no longer available'
+        record.updatedAt = Date.now()
+        continue
+      }
       try {
         let key = await this.groupKeys.readGroupToken(site.id, record.group)
         if (!key) key = await this.tokens.getOrCreateGroupKey(site.id, record.group, client)
         let verification = await verifyInferenceKey(site, key)
-        if (verification.unauthorized) {
+        if (verification.unauthorized && record.tokenStatus !== 'invalid') {
           await this.tokens.invalidateGroupKey(site.id, record.group)
           key = await this.tokens.createFreshGroupKey(site.id, record.group, client)
           verification = await verifyInferenceKey(site, key)
@@ -348,9 +400,10 @@ export class NewApiRuntime {
         siteId: site.id, providerId: site.providerId, displayName: site.alias || site.baseUrl, defaultGroup: self.group || 'default',
         quotaPerUnit: status.quota_per_unit, usableGroups: merged.usableGroups, models: merged.models,
       }
+      const previousCatalog = this.catalogs.get(site.id)
       this.catalogs.set(site.id, catalog)
 
-      await this.provisionEnabledGroups(site, client)
+      await this.provisionEnabledGroups(site, client, new Set(merged.usableGroups.map(group => group.name)))
       if (!this.isLive(site)) return { ok: false, error: 'site removed or disabled' }
       await this.reconcileSiteProfiles(site)
 
@@ -365,9 +418,16 @@ export class NewApiRuntime {
       }
       const watcher = new SiteCatalogWatcher(this.stateDir, site.id)
       if (!this.isLive(site)) return { ok: false, error: 'site removed or disabled' }
+      await this.writeCatalogInput(site.id, {
+        version: 1, userDefaultGroup: self.group || 'default', userGroups, pricing, quotaPerUnit: status.quota_per_unit,
+      })
+      const enabledModels = [...new Set([
+        ...enabledBareModels(site.disabledModels, previousCatalog?.models ?? []),
+        ...enabledBareModels(site.disabledModels, merged.models),
+      ])]
       const diffOutcome = await watcher.commitAndDiff({
         siteId: site.id, siteName: site.alias || site.baseUrl, quotaPerUnit: status.quota_per_unit ?? 500_000,
-        payload: normalizedPayload, enabledModels: enabledBareModels(site.disabledModels, merged.models), activeRoutes: [],
+        payload: normalizedPayload, enabledModels, activeRoutes: [],
       })
       if (!this.isLive(site)) return { ok: false, error: 'site removed or disabled' }
       if (diffOutcome.activeAlerts.length > 0) {
@@ -437,7 +497,10 @@ export class NewApiRuntime {
     await this.syncing.get(site.id)?.catch(() => {})
     const storedPat = nextPat ? await this.secrets.readPat(site.id) : undefined
     const endpointChanged = nextBaseUrl !== site.baseUrl || nextRelayBaseUrl !== site.relayBaseUrl || nextUserId !== site.userId
-    if (endpointChanged || (nextPat && nextPat !== storedPat)) {
+    let keysEvicted = false
+    const evictGroupKeys = async () => {
+      if (keysEvicted) return
+      keysEvicted = true
       for (const record of Object.values(site.groupProviders)) {
         await this.groupKeys.deleteGroupToken(site.id, record.group)
         record.tokenStatus = 'missing'
@@ -445,11 +508,13 @@ export class NewApiRuntime {
         record.updatedAt = Date.now()
       }
     }
+    if (endpointChanged || (nextPat && nextPat !== storedPat)) await evictGroupKeys()
     site.baseUrl = nextBaseUrl
     site.userId = nextUserId
     site.relayBaseUrl = nextRelayBaseUrl
     if (input.alias !== undefined) site.alias = input.alias.trim() || undefined
     if (input.enabled !== undefined) site.enabled = Boolean(input.enabled)
+    if (site.enabled === false) await evictGroupKeys()
     site.updatedAt = Date.now()
     if (nextPat) await this.secrets.writePat(site.id, nextPat)
     await this.save()
@@ -467,16 +532,22 @@ export class NewApiRuntime {
   async removeSite(siteId: string): Promise<void> {
     const site = this.state.sites.find(row => row.id === siteId)
     if (!site) throw new Error('site not found')
-    const owned = Object.values(site.groupProviders).map(row => row.providerId)
-    await this.piAi.apply({ desired: new Map(owned.map(id => [id, undefined])), ownedProviderIds: owned }).catch(error => this.log('failed to unset generated providers', error))
-    await this.groupKeys.deleteSite(siteId)
-    this.state.sites = this.state.sites.filter(row => row.id !== siteId)
-    this.catalogs.delete(siteId)
-    this.snapshots.delete(siteId)
-    this.activeAlerts = this.activeAlerts.filter(alert => alert.siteId !== siteId)
-    await this.secrets.deleteSite(siteId)
-    await rm(siteDataDir(this.stateDir, siteId), { recursive: true, force: true }).catch(() => {})
-    await this.save()
+    this.removing.add(siteId)
+    try {
+      await this.syncing.get(siteId)?.catch(() => {})
+      const owned = Object.values(site.groupProviders).map(row => row.providerId)
+      await this.piAi.apply({ desired: new Map(owned.map(id => [id, undefined])), ownedProviderIds: owned }).catch(error => this.log('failed to unset generated providers', error))
+      await this.groupKeys.deleteSite(siteId)
+      this.state.sites = this.state.sites.filter(row => row.id !== siteId)
+      this.catalogs.delete(siteId)
+      this.snapshots.delete(siteId)
+      this.activeAlerts = this.activeAlerts.filter(alert => alert.siteId !== siteId)
+      await this.secrets.deleteSite(siteId)
+      await rm(siteDataDir(this.stateDir, siteId), { recursive: true, force: true }).catch(() => {})
+      await this.save()
+    } finally {
+      this.removing.delete(siteId)
+    }
   }
 
   async setGroupEnabled(siteId: string, group: string, enabled: boolean): Promise<StoredGroupProvider> {
@@ -484,9 +555,12 @@ export class NewApiRuntime {
     if (!site) throw new Error('site not found')
     const name = group.trim()
     if (!name) throw new Error('group is required')
+    if (enabled && site.enabled === false) throw new Error('site disabled')
     const catalog = this.catalogs.get(siteId)
     if (enabled && catalog && catalog.usableGroups.length > 0 && !catalog.usableGroups.some(row => row.name === name)) throw new Error(`group is not available: ${name}`)
-    const record = ensureGroupProviderRecord(site, name, this.state.sites)
+    const ownedProviderIds = new Set(this.state.sites.flatMap(row => Object.values(row.groupProviders).map(record => record.providerId)))
+    const reservedProviderIds = new Set([...this.piAi.providerIds()].filter(id => !ownedProviderIds.has(id)))
+    const record = ensureGroupProviderRecord(site, name, this.state.sites, reservedProviderIds)
     record.enabled = enabled
     record.updatedAt = Date.now()
     await this.save()
@@ -522,8 +596,10 @@ export class NewApiRuntime {
 
   async testGroup(siteId: string, group: string): Promise<{ ok: boolean; status: string; error?: string }> {
     const site = this.state.sites.find(row => row.id === siteId)
-    const record = site?.groupProviders[group]
-    if (!site || !record) throw new Error('group provider not found')
+    if (!site) throw new Error('group provider not found')
+    if (site.enabled === false) throw new Error('site disabled')
+    const record = site.groupProviders[group]
+    if (!record) throw new Error('group provider not found')
     const client = await this.clientFor(site)
     let key = await this.groupKeys.readGroupToken(siteId, group)
     if (!key) key = await this.tokens.getOrCreateGroupKey(siteId, group, client)

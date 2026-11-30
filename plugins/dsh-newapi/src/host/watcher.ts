@@ -73,7 +73,7 @@ export function computeSnapshotSha256(input: NormalizedSitePayload): string {
 function effectiveModelBaseCost(m: CanonicalModelSnapshot): number {
   if (m.quota_type === 1) return m.model_price
   // Weighted benchmark: 1x input + 1x completion unit
-  return m.model_ratio * (1 + (m.completion_ratio || 1))
+  return m.model_ratio * (1 + (m.completion_ratio ?? 1))
 }
 
 function pctDelta(oldVal: number, newVal: number): number | null {

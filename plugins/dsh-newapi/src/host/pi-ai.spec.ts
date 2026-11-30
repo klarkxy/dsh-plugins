@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildPiAiProviderProfile, createGroupProviderRecord, pickerPriceBadge } from './pi-ai-profiles.js'
 import { PiAiSettingsWriter, planProfileMutations } from './pi-ai-settings.js'
 import type { MergedModelCatalogItem, NewapiSite, StoredGroupProvider } from '../protocol.js'
+import { buildMergedCatalog } from './sync-engine.js'
 
 function model(over: Partial<MergedModelCatalogItem>): MergedModelCatalogItem {
   return {
@@ -56,6 +57,20 @@ describe('pi-ai profile generation', () => {
     expect(first.credentialRef).toBe('NEWAPI_MY_API_VIP')
     expect(second.providerId).not.toBe(first.providerId)
     expect(second.credentialRef).not.toBe(first.credentialRef)
+  })
+
+  it('excludes Responses-only models from generated providers', () => {
+    const row = (model_name: string, supported_endpoint_types: string[]) => ({
+      model_name, quota_type: 0, model_ratio: 1, completion_ratio: 1, model_price: 0,
+      enable_groups: ['vip'], supported_endpoint_types,
+    })
+    const merged = buildMergedCatalog({
+      siteId: 'site-a', providerId: 'newapi-site-a', userDefaultGroup: 'default', userGroups: { vip: { desc: 'VIP', ratio: 1 } },
+      pricing: { data: [row('chat-model', ['openai', 'openai-response']), row('responses-only', ['openai-response'])], group_ratio: { vip: 1 }, usable_group: { vip: 'VIP' } } as never,
+    })
+    const profile = buildPiAiProviderProfile({ site: site(), group: group(), models: merged.models })
+    expect(merged.models.map(row => row.bareModel)).toEqual(['chat-model'])
+    expect(profile?.models.map(row => row.id)).toEqual(['chat-model'])
   })
 
   it('shortens pricing badges for picker rows', () => {

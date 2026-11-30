@@ -84,6 +84,16 @@ function fakeNewApi() {
     get validKeys() { return defaultHost.validKeys },
     get createCount() { return defaultHost.createCount },
   }
+  const behavior = { acceptNewKeys: true }
+  const remoteCatalog = {
+    userGroups: { default: { desc: 'Default', ratio: 1 }, vip: { desc: 'VIP', ratio: 0.5 }, cheap: { desc: 'Cheap', ratio: 0.8 }, 'api-vip': { desc: 'API VIP', ratio: 1 } } as Record<string, { desc: string; ratio: number }>,
+    pricingItems: [
+      { model_name: 'mock-reasoner', quota_type: 0, model_ratio: 1, completion_ratio: 1, model_price: 0, enable_groups: ['default', 'vip', 'cheap', 'api-vip'], supported_endpoint_types: ['openai'] },
+      { model_name: 'mock-gpt', quota_type: 0, model_ratio: 1, completion_ratio: 1, model_price: 0, enable_groups: ['default', 'vip', 'cheap', 'api-vip'], supported_endpoint_types: ['openai'] },
+    ] as Array<Record<string, unknown>>,
+    groupRatio: { default: 1, vip: 0.5, cheap: 0.8, 'api-vip': 1 } as Record<string, number>,
+    usableGroup: { default: 'Default', vip: 'VIP', cheap: 'Cheap', 'api-vip': 'API VIP' } as Record<string, string>,
+  }
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
@@ -100,17 +110,14 @@ function fakeNewApi() {
     if (url.pathname === '/api/status') return json(200, { success: true, data: { quota_per_unit: 500000, display_in_currency: true } })
     if (url.pathname === '/api/user/self') return json(200, { success: true, data: { id: 1, username: 'tester', quota: 1000000, used_quota: 0, group: 'default' } })
     if (url.pathname === '/api/user/self/groups') {
-      return json(200, { success: true, data: { default: { desc: 'Default', ratio: 1 }, vip: { desc: 'VIP', ratio: 0.5 }, cheap: { desc: 'Cheap', ratio: 0.8 }, 'api-vip': { desc: 'API VIP', ratio: 1 } } })
+      return json(200, { success: true, data: remoteCatalog.userGroups })
     }
     if (url.pathname === '/api/pricing') {
       return json(200, {
         success: true,
-        data: [
-          { model_name: 'mock-reasoner', quota_type: 0, model_ratio: 1, completion_ratio: 1, model_price: 0, enable_groups: ['default', 'vip', 'cheap', 'api-vip'], supported_endpoint_types: ['openai'] },
-          { model_name: 'mock-gpt', quota_type: 0, model_ratio: 1, completion_ratio: 1, model_price: 0, enable_groups: ['default', 'vip', 'cheap', 'api-vip'], supported_endpoint_types: ['openai'] },
-        ],
-        group_ratio: { default: 1, vip: 0.5, cheap: 0.8, 'api-vip': 1 },
-        usable_group: { default: 'Default', vip: 'VIP', cheap: 'Cheap', 'api-vip': 'API VIP' },
+        data: remoteCatalog.pricingItems,
+        group_ratio: remoteCatalog.groupRatio,
+        usable_group: remoteCatalog.usableGroup,
       })
     }
     if (url.pathname === '/api/notice') return json(200, { success: true, data: 'notice' })
@@ -120,7 +127,7 @@ function fakeNewApi() {
       globalCreateCount += 1
       const row = { id: globalCreateCount, name: body.name, key: `sk-token-${String(globalCreateCount).padStart(16, '0')}`, status: 1, group: body.group, expired_time: -1, unlimited_quota: true, remain_quota: 0, model_limits_enabled: false }
       host.tokens.unshift(row)
-      host.validKeys.add(row.key)
+      if (behavior.acceptNewKeys) host.validKeys.add(row.key)
       return json(200, { success: true, data: { key: row.key } })
     }
     if (url.pathname === '/api/token/') return json(200, { success: true, data: { items: host.tokens } })
@@ -139,7 +146,7 @@ function fakeNewApi() {
     if (valid) host.validKeys.add(key)
     return row
   }
-  return { state, requests, hooks, seedToken, fetchImpl }
+  return { state, requests, hooks, seedToken, fetchImpl, remoteCatalog, behavior }
 }
 async function setup(settings: ReturnType<typeof memorySettings>, site = siteRow()) {
   const credentials = memoryCredentials()
@@ -148,7 +155,7 @@ async function setup(settings: ReturnType<typeof memorySettings>, site = siteRow
   runtime.state.sites.push(site)
   runtime.catalogs.set(site.id, catalog(site.id))
   await runtime.secrets.writePat(site.id, 'nap_test_secret')
-  return { runtime, credentials, site }
+  return { runtime, credentials, site, ctx }
 }
 afterEach(() => { vi.unstubAllGlobals() })
 
@@ -201,7 +208,7 @@ describe('runtime group provider flows', () => {
     remote.state.validKeys.delete('sk-token-0000000000000001')
     settings.mutations.length = 0
 
-    await runtime.provisionEnabledGroups(site, await runtime.clientFor(site))
+    await runtime.provisionEnabledGroups(site, await runtime.clientFor(site), new Set(['vip']))
     expect(remote.state.createCount).toBe(2)
     expect(credentials.refs.get(record.credentialRef)).toBe('sk-token-0000000000000002')
     expect(record.tokenStatus).toBe('ready')
@@ -387,14 +394,210 @@ describe('runtime group provider flows', () => {
     gatePricing = true
     const syncPromise = runtime.syncSite('site-a')
     await pricingRequested
-    await runtime.removeSite('site-a')
-    expect(settings.user.providers[record.providerId]).toBeUndefined()
+    const removePromise = runtime.removeSite('site-a')
     releasePricing()
 
     await expect(syncPromise).resolves.toEqual({ ok: false, error: 'site removed or disabled' })
+    await removePromise
     expect(settings.user.providers[record.providerId]).toBeUndefined()
     expect(existsSync(siteDir)).toBe(false)
     runtime.dispose()
   })
+
+
+  it('avoids manual pi-ai provider ids without changing the manual provider', async () => {
+    const settings = memorySettings()
+    const manual = { displayName: 'Manual', api: 'openai-completions', models: [] }
+    settings.user.providers['newapi-site-a-vip'] = manual
+    const { runtime } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    expect(record.providerId).not.toBe('newapi-site-a-vip')
+    expect(settings.user.providers['newapi-site-a-vip']).toBe(manual)
+    await runtime.setGroupEnabled('site-a', 'vip', false)
+    expect(settings.user.providers['newapi-site-a-vip']).toBe(manual)
+    runtime.dispose()
+  })
+
+  it('marks disappeared groups invalid without churning tokens', async () => {
+    const settings = memorySettings()
+    const { runtime } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    expect(remote.state.createCount).toBe(1)
+    delete remote.remoteCatalog.userGroups.vip
+
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    expect(record.tokenStatus).toBe('invalid')
+    expect(record.lastError).toBe('group no longer available')
+    expect(settings.user.providers[record.providerId]).toBeUndefined()
+    expect(remote.state.createCount).toBe(1)
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    expect(remote.state.createCount).toBe(1)
+    runtime.dispose()
+  })
+
+  it('does not rotate a group token repeatedly when fresh keys also fail verification', async () => {
+    const settings = memorySettings()
+    const { runtime } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    expect(remote.state.createCount).toBe(1)
+    remote.state.validKeys.clear()
+    remote.behavior.acceptNewKeys = false
+
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    expect(record.tokenStatus).toBe('invalid')
+    expect(remote.state.createCount).toBe(2)
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    expect(remote.state.createCount).toBe(2)
+    runtime.dispose()
+  })
+
+  it('evicts keys for a disabled site and reuses the remote token after re-enabling', async () => {
+    const settings = memorySettings()
+    const { runtime, credentials } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    const key = credentials.refs.get(record.credentialRef)
+    expect(remote.state.createCount).toBe(1)
+
+    await runtime.updateSite({ siteId: 'site-a', enabled: false })
+    expect(credentials.refs.get(record.credentialRef)).toBeUndefined()
+    await expect(runtime.testGroup('site-a', 'vip')).rejects.toThrow('site disabled')
+    await expect(runtime.setGroupEnabled('site-a', 'vip', true)).rejects.toThrow('site disabled')
+    await runtime.updateSite({ siteId: 'site-a', enabled: true })
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    expect(remote.state.createCount).toBe(1)
+    expect(credentials.refs.get(record.credentialRef)).toBe(key)
+    runtime.dispose()
+  })
+
+  it('preserves gateway capability fields through metadata rebuilds and offline restore', async () => {
+    const settings = memorySettings()
+    const { runtime, ctx } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    remote.remoteCatalog.pricingItems = [
+      { model_name: 'model-a', quota_type: 0, model_ratio: 1, completion_ratio: 1, model_price: 0, enable_groups: ['vip'], supported_endpoint_types: ['openai'] },
+      { model_name: 'model-b', quota_type: 0, model_ratio: 1, completion_ratio: 1, model_price: 0, enable_groups: ['vip'], supported_endpoint_types: ['openai'], context_window: 32000, input_modalities: ['text', 'image'], reasoning_levels: ['low', 'high'] },
+    ]
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    const catalogB = () => JSON.parse(JSON.stringify(runtime.catalogs.get('site-a')?.models.find(row => row.bareModel === 'model-b')))
+    const profileB = () => {
+      const provider = settings.user.providers[record.providerId] as { models?: Array<{ id: string }> }
+      return JSON.parse(JSON.stringify(provider.models?.find(row => row.id === 'model-b')))
+    }
+    const onlineCatalogB = catalogB()
+    const onlineProfileB = profileB()
+    expect(onlineCatalogB).toMatchObject({ contextWindow: 32000, inputModalities: ['text', 'image'], reasoningEfforts: ['low', 'high'] })
+
+    await runtime.setModelMeta('site-a', 'model-a', { contextWindow: 12345 })
+    expect(profileB()).toEqual(onlineProfileB)
+    const offline = new NewApiRuntime(ctx as never, options, runtime.stateDir)
+    await offline.load()
+    const restoredB = offline.catalogs.get('site-a')?.models.find(row => row.bareModel === 'model-b')
+    expect(JSON.parse(JSON.stringify(restoredB))).toEqual(catalogB())
+    offline.dispose()
+    runtime.dispose()
+  })
+
+
+
+  it('does not resurrect a provider when removal starts during the settings write', async () => {
+    const settings = memorySettings()
+    const { runtime } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    const siteDir = siteDataDir(runtime.stateDir, 'site-a')
+    expect(existsSync(siteDir)).toBe(true)
+    delete settings.user.providers[record.providerId]
+
+    let releaseMutate!: () => void
+    let markMutateEntered!: () => void
+    const mutateGate = new Promise<void>(resolve => { releaseMutate = resolve })
+    const mutateEntered = new Promise<void>(resolve => { markMutateEntered = resolve })
+    let armed = false
+    const baseMutate = settings.mutate
+    settings.mutate = async (ns, ops, expectedRevision) => {
+      if (armed) {
+        armed = false
+        markMutateEntered()
+        await mutateGate
+      }
+      return baseMutate(ns, ops, expectedRevision)
+    }
+    armed = true
+    const syncPromise = runtime.syncSite('site-a')
+    await mutateEntered
+    const removePromise = runtime.removeSite('site-a')
+    releaseMutate()
+
+    await syncPromise
+    await removePromise
+    expect(settings.user.providers[record.providerId]).toBeUndefined()
+    expect(existsSync(siteDir)).toBe(false)
+    runtime.dispose()
+  })
+
+  it('does not recreate the snapshot directory when removal starts during catalog input write', async () => {
+    const settings = memorySettings()
+    const { runtime } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    const siteDir = siteDataDir(runtime.stateDir, 'site-a')
+    expect(existsSync(siteDir)).toBe(true)
+
+    let releaseWrite!: () => void
+    let markWriteEntered!: () => void
+    const writeGate = new Promise<void>(resolve => { releaseWrite = resolve })
+    const writeEntered = new Promise<void>(resolve => { markWriteEntered = resolve })
+    let armed = true
+    const hooked = runtime as unknown as { catalogInputHook?: (siteId: string) => Promise<void> }
+    hooked.catalogInputHook = async () => {
+      if (!armed) return
+      armed = false
+      markWriteEntered()
+      await writeGate
+    }
+    const syncPromise = runtime.syncSite('site-a')
+    await writeEntered
+    const removePromise = runtime.removeSite('site-a')
+    releaseWrite()
+
+    await syncPromise
+    await removePromise
+    expect(settings.user.providers[record.providerId]).toBeUndefined()
+    expect(existsSync(siteDir)).toBe(false)
+    runtime.dispose()
+  })
+
+  it('raises active delisting alerts for enabled models but not disabled models', async () => {
+    const settings = memorySettings()
+    const { runtime } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    await runtime.setModelEnabled('site-a', 'mock-gpt', false)
+    runtime.activeAlerts = []
+    remote.remoteCatalog.pricingItems = []
+
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    const delisted = runtime.activeAlerts.filter(event => event.details?.action === 'model_removed')
+    expect(delisted.some(event => event.severity === 'active' && event.details?.model === 'mock-reasoner')).toBe(true)
+    expect(delisted.some(event => event.severity === 'active' && event.details?.model === 'mock-gpt')).toBe(false)
+    runtime.dispose()
+  })
+
 
 })

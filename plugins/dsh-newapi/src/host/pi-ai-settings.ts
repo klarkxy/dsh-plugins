@@ -63,6 +63,11 @@ export class PiAiSettingsWriter {
     return this.descriptor() !== undefined
   }
 
+  providerIds(): Set<string> {
+    const descriptor = this.descriptor()
+    return new Set([...Object.keys(providersOf(descriptor?.user)), ...Object.keys(providersOf(descriptor?.value))])
+  }
+
   async apply(params: {
     desired: ReadonlyMap<string, PiAiProviderProfileValue | undefined>
     ownedProviderIds: readonly string[]

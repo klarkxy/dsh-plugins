@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { NewApiRuntime, enabledBareModels } from './index.js'
-import { SiteCatalogWatcher } from './host/watcher.js'
-import { buildMergedCatalog } from './host/sync-engine.js'
+import { SiteCatalogWatcher, diffSnapshots } from './host/watcher.js'
+import { buildMergedCatalog, computeGroupPricing } from './host/sync-engine.js'
+import { normalizeSecretSegment } from './host/secrets.js'
 
 function memoryCredentials() {
   const records = new Map<string, unknown>()
@@ -84,6 +85,38 @@ describe('runtime persisted state', () => {
     expect(await watcher.readRecentChangelog(0)).toHaveLength(1)
     expect(await watcher.readRecentChangelog(Number.NaN)).toHaveLength(50)
     expect(await watcher.readRecentChangelog(500)).toHaveLength(200)
+  })
+
+  it('keeps secret key digests while truncating long site ids', () => {
+    expect(normalizeSecretSegment('site-a', 'pat')).toBe('pat-site-a-d74a1ffe00')
+    const shared = 'a'.repeat(95)
+    const first = normalizeSecretSegment(`${shared}1`, 'pat')
+    const second = normalizeSecretSegment(`${shared}2`, 'pat')
+    expect(first).not.toBe(second)
+    expect(first.length).toBeLessThanOrEqual(80)
+    expect(second.length).toBeLessThanOrEqual(80)
+  })
+
+  it('preserves explicit zero completion ratios and defaults only missing values', () => {
+    const pricing = (completionRatio: number | undefined) => computeGroupPricing({
+      group: 'default', description: 'Default', groupRatio: 1,
+      item: { model_name: 'mock-gpt', quota_type: 0, model_ratio: 1, ...(completionRatio !== undefined ? { completion_ratio: completionRatio } : {}) } as never,
+    })
+    expect(pricing(0).outputUsdPer1M).toBe(0)
+    expect(pricing(undefined).outputUsdPer1M).toBe(2)
+  })
+
+  it('treats zero completion ratio as a real watcher cost', () => {
+    const model = (completion_ratio: number) => ({
+      model_name: 'mock-gpt', quota_type: 0 as const, model_ratio: 1, completion_ratio, model_price: 0,
+      enable_groups: ['default'], supported_endpoint_types: ['openai'],
+    })
+    const events = diffSnapshots(
+      { noticeContent: '', groups: [], models: [model(0)] },
+      { noticeContent: '', groups: [], models: [model(1)] },
+      { siteId: 'site', siteName: 'site', enabledModels: ['mock-gpt'] },
+    )
+    expect(events.find(event => event.kind === 'pricing_changed')?.severity).toBe('active')
   })
 
   it('deduplicates pricing rows by trimmed bare model with the first row winning', () => {

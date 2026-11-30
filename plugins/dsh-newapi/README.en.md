@@ -27,6 +27,7 @@ Replace `web` with your profile name, then restart the profile. The host must in
 ## Limits
 
 - One provider is generated per site × group. Only models available in that group and not disabled in the plugin are included.
+- Models that only support the Responses API are not added to generated providers.
 - Sync rewrites generated `newapi-*` providers. Hand edits to those providers in Settings → Models are overwritten on the next sync; other providers are never touched.
 - Disabling or removing a site removes its providers and local credential references; remote group tokens are not revoked. Uninstalling the plugin does not delete generated providers or credentials. To remove everything, delete the sites in the plugin page first.
 - Capabilities prefer New API metadata and the public models.dev catalog; missing data falls back to conservative defaults. Balances and prices use the site's public ratios; actual billing is authoritative in the New API console.
