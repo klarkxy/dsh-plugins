@@ -1,7 +1,7 @@
 {
   "name": "@klarkxy/dsh-newapi",
   "version": "0.1.0",
-  "description": "Manage New API accounts and generate native custom model providers for each enabled group.",
+  "description": "Manage New API site accounts with model catalog, group ratios and balance sync, generating native model providers for each enabled group.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "main": "./lib/index.js",
