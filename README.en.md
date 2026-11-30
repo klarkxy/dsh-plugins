@@ -50,7 +50,7 @@ Published cataloged packages listed above follow the normal update workflow; the
 
 | Package | Lifecycle | Notes |
 | --- | --- | --- |
-| [@klarkxy/dsh-newapi](plugins/dsh-newapi/README.en.md) | Testing (`testing`) | Dual-site isolated web acceptance and review fixes are complete; the first npm release goes through the manual first_release workflow. |
+| [@klarkxy/dsh-newapi](plugins/dsh-newapi/README.en.md) | Published (`published`) | Published on npm; subsequent versions follow the normal update workflow. |
 | [@klarkxy/dsh-quick-review](plugins/dsh-quick-review/README.en.md) | Testing (`testing`) | Read-only review session and sidebar tab passed first-release acceptance; the first npm release goes through the manual first_release workflow. |
 | [@klarkxy/dsh-shortcuts](plugins/dsh-shortcuts/README.en.md) | Draft (`draft`) | New shortcut manager and extensible command palette; awaiting first-release acceptance. |
 | [@klarkxy/dsh-sidebar-layout](plugins/dsh-sidebar-layout/README.en.md) | Published (`published`) | Published on npm; subsequent versions follow the normal update workflow. |
