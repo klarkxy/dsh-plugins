@@ -39,6 +39,7 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 | Models and the web | [`@klarkxy/dsh-zhihu`](plugins/dsh-zhihu/README.en.md) | **Zhihu**: Search Zhihu and the web, browse hot lists, Zhida, knowledge bases, Q&A, creator data, and drafts, and export local reports for deep research, opinion comparison, and rolling 30-day briefings. |
 | Models and the web | [`@klarkxy/dsh-model-hub`](plugins/dsh-model-hub/README.en.md) | **Subagents**: Configure subagent models and reasoning effort, review their last-used models, and enable Delegation Mode per session. |
 | Models and the web | [`@klarkxy/dsh-model-picker`](plugins/dsh-model-picker/README.en.md) | **Model picker**: Pick a model and reasoning effort in the composer from periodic-table style cards or a searchable list; other plugins can reuse it. |
+| Models and the web | [`@klarkxy/dsh-newapi`](plugins/dsh-newapi/README.en.md) | **New API Gateway**: Manage New API site accounts with model catalog, group ratios and balance sync, generating native model providers for each enabled group. |
 | Plugin development | [`@klarkxy/dsh-dev-index`](plugins/dsh-dev-index/README.en.md) | **DSH Docs**: Browse official DSH developer documentation in the Plugins page; in Creator mode the agent also gets two read-only tools to search docs and inspect plugins across the catalog, npm, and GitHub (dsh_docs, dsh_plugins). |
 | Plugin development | [`@klarkxy/dsh-update`](plugins/dsh-update/README.en.md) | **Update and Changelog Preview**: Intercepts automatic version downloads and adds plugin-level updates: preview the release changelog across the version range first, then apply after confirmation. |
 
@@ -50,7 +51,6 @@ Published cataloged packages listed above follow the normal update workflow; the
 
 | Package | Lifecycle | Notes |
 | --- | --- | --- |
-| [@klarkxy/dsh-newapi](plugins/dsh-newapi/README.en.md) | Published (`published`) | Published on npm; subsequent versions follow the normal update workflow. |
 | [@klarkxy/dsh-quick-review](plugins/dsh-quick-review/README.en.md) | Testing (`testing`) | Read-only review session and sidebar tab passed first-release acceptance; the first npm release goes through the manual first_release workflow. |
 | [@klarkxy/dsh-shortcuts](plugins/dsh-shortcuts/README.en.md) | Draft (`draft`) | New shortcut manager and extensible command palette; awaiting first-release acceptance. |
 | [@klarkxy/dsh-sidebar-layout](plugins/dsh-sidebar-layout/README.en.md) | Published (`published`) | Published on npm; subsequent versions follow the normal update workflow. |

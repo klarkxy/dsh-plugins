@@ -8,6 +8,10 @@ Connect New API sites to DeepSeek Harness: manage multiple site accounts, sync m
 
 ![Two sites connected at once; ticked groups appear as generated providers in the native model picker and settings, and disappear immediately when unticked](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/newapi-pi-providers.gif)
 
+## Downloads
+
+[![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-newapi.svg)](https://www.npmjs.com/package/@klarkxy/dsh-newapi)
+
 ## Install
 
 ```sh
@@ -26,6 +30,7 @@ Replace `web` with your profile name, then restart the profile. The host must in
 
 ## Limits
 
+- The host must include the built-in `llm-pi-ai` adapter (bundled with DSH).
 - One provider is generated per site × group. Only models available in that group and not disabled in the plugin are included.
 - Models that only support the Responses API are not added to generated providers.
 - Sync rewrites generated `newapi-*` providers. Hand edits to those providers in Settings → Models are overwritten on the next sync; other providers are never touched.

@@ -8,6 +8,10 @@
 
 ![同时接入两个站点，勾选分组后在原生模型选择器与设置页出现生成的供应商，取消勾选实时消失](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/newapi-pi-providers.gif)
 
+## 下载量
+
+[![npm 每日下载量趋势](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-newapi.svg)](https://www.npmjs.com/package/@klarkxy/dsh-newapi)
+
 ## 安装
 
 ```sh
@@ -26,6 +30,7 @@ dsh plugin --profile web add @klarkxy/dsh-newapi
 
 ## 主要限制
 
+- 宿主需要包含内置的 `llm-pi-ai` 适配器（DSH 自带）。
 - 每个「站点 × 分组」生成一个提供商；只有勾选分组可用且未在插件中禁用的模型会进入该提供商。
 - 只支持 Responses 接口的模型不会进入生成的提供商。
 - 同步会重写插件生成的 `newapi-*` 提供商；在「设置 → Models」中手工修改这些提供商后，下次同步会被覆盖，其他提供商不受影响。

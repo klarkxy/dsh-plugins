@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "New API 网关",
-    "description": "接入 New API 站点账号，并按启用分组生成原生自定义模型提供商。"
+    "description": "接入 New API 站点账号，同步模型目录、分组倍率与余额，并按勾选分组生成宿主原生模型提供商。"
   }
 }

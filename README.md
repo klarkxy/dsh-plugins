@@ -39,6 +39,7 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 | 模型与联网 | [`@klarkxy/dsh-zhihu`](plugins/dsh-zhihu/README.md) | **知乎**：知乎站内与全网搜索、热榜、直答、知识库、问题与创作数据、草稿配图，以及深度研究、知乎观察和近 30 天速览的取证与本地报告。 |
 | 模型与联网 | [`@klarkxy/dsh-model-hub`](plugins/dsh-model-hub/README.md) | **子代理**：配置子代理模型与思考强度、查看最后使用的模型，并按会话开启委派模式。 |
 | 模型与联网 | [`@klarkxy/dsh-model-picker`](plugins/dsh-model-picker/README.md) | **模型选择器**：在输入框用元素周期表式卡片或可搜索列表选择模型和思考强度；其他插件可复用。 |
+| 模型与联网 | [`@klarkxy/dsh-newapi`](plugins/dsh-newapi/README.md) | **New API 网关**：接入 New API 站点账号，同步模型目录、分组倍率与余额，并按勾选分组生成宿主原生模型提供商。 |
 | 插件开发 | [`@klarkxy/dsh-dev-index`](plugins/dsh-dev-index/README.md) | **DSH 文档**：在插件页浏览 DSH 官方开发文档；Creator 模式下智能体另获两个只读工具检索文档与核对插件（dsh_docs、dsh_plugins）。 |
 | 插件开发 | [`@klarkxy/dsh-update`](plugins/dsh-update/README.md) | **更新与变更预览**：拦截「新版本」自动下载并提供插件级更新能力，先展示版本区间的 Release 变更日志，用户确认后再更新生效。 |
 
@@ -50,7 +51,6 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 
 | 包 | 生命周期 | 说明 |
 | --- | --- | --- |
-| [@klarkxy/dsh-newapi](plugins/dsh-newapi/README.md) | 已发布 (`published`) | 已有 npm 发布记录；后续版本按正常更新流程维护。 |
 | [@klarkxy/dsh-quick-review](plugins/dsh-quick-review/README.md) | 测试中 (`testing`) | 只读评审会话与侧边栏标签页已完成首次发布验收；首次 npm 发布走手动 first_release 流程。 |
 | [@klarkxy/dsh-shortcuts](plugins/dsh-shortcuts/README.md) | 草稿 (`draft`) | 新增快捷键管理与可扩展命令面板，待完成首次发布验收。 |
 | [@klarkxy/dsh-sidebar-layout](plugins/dsh-sidebar-layout/README.md) | 已发布 (`published`) | 已有 npm 发布记录；后续版本按正常更新流程维护。 |
