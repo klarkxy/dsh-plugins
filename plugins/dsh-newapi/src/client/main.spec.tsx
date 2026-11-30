@@ -119,7 +119,8 @@ describe('settings copy', () => {
     expect(tokens.length).toBeGreaterThan(0)
     for (const token of tokens) expect(OFFICIAL_THEME_TOKEN_NAMES).toContain(token)
     expect(newapiScopedCss).not.toMatch(/var\(\s*--[a-z0-9-]+\s*,\s*(#|rgb|hsl|\d)/i)
-    expect(newapiScopedCss).not.toContain('width: 88px')
+      expect(newapiScopedCss).not.toContain('width: 88px')
+      expect(newapiScopedCss).toContain("@supports (content-visibility: hidden)")
   })
 })
 
@@ -176,6 +177,12 @@ describe('New API settings page', () => {
       expect(removesBefore()).toEqual([])
       expect(remove.textContent).toContain('确认移除「实验室」')
       expect(dom.window.document.activeElement).toBe(button('取消'))
+      await act(async () => button('移除站点').click())
+      await act(async () => button('移除站点').click())
+      expect(remove.textContent).not.toContain('确认移除')
+      const again = remove.querySelector('.newapi-remove') as HTMLButtonElement
+      await act(async () => again.click())
+      expect(remove.textContent).toContain('确认移除「实验室」')
       await act(async () => button('确认移除').click())
       await settle()
       expect(removesBefore()).toEqual([{ channel: '/dsh-newapi', endpoint: 'newapi.site.remove', payload: { siteId: 'lab' } }])

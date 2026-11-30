@@ -50,7 +50,9 @@ export const newapiScopedCss = `
 .dsh-newapi-root .newapi-fold { min-width: 0; }
 .dsh-newapi-root .newapi-fold + .newapi-fold { margin-top: 2px; }
 .dsh-newapi-root .newapi-disclosure-body { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 8px; min-width: 0; }
-.dsh-newapi-root .newapi-disclosure-body[hidden='until-found'] { display: block !important; content-visibility: hidden; }
+@supports (content-visibility: hidden) {
+  .dsh-newapi-root .newapi-disclosure-body[hidden='until-found'] { display: block !important; content-visibility: hidden; }
+}
 `
 const css = `${officialUiCss('dsh-newapi-root')}\n${newapiScopedCss}`
 
@@ -200,7 +202,7 @@ function Fold({ title, icon, testId, section, quiet, children }: {
   testId?: string
   section?: string
   quiet?: boolean
-  children: ReactNode
+  children: ReactNode | ((open: boolean) => ReactNode)
 }) {
   const [open, setOpen] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -222,7 +224,7 @@ function Fold({ title, icon, testId, section, quiet, children }: {
   }, [open])
   return <div className={quiet ? 'newapi-fold' : 'dsh-ui-section newapi-fold'} data-testid={testId} data-section={section}>
     <DisclosureRow icon={icon} title={title} open={open} expandable expandOnRowClick onToggle={toggle} />
-    <div ref={bodyRef} className="newapi-disclosure-body">{children}</div>
+    <div ref={bodyRef} className="newapi-disclosure-body">{typeof children === 'function' ? children(open) : children}</div>
   </div>
 }
 
@@ -363,8 +365,10 @@ function SiteCard({ zh, site, state, busy, run, client }: {
     </Fold>
 
     <Fold section="remove" title={text(zh, '移除站点', 'Remove site')} icon={<IconWarningOutlineRegular />}>
-      <p className="dsh-ui-hint">{text(zh, '删除本机上的站点、生成的提供商和密钥引用。远端已创建的分组令牌不会吊销。', 'Deletes the local site, generated providers and credential references. Remote group tokens are not revoked.')}</p>
-      <RemoveControls zh={zh} busy={busy} siteName={site.siteName} onRemove={() => void run(() => callRpc(client, 'newapi.site.remove', { siteId: site.siteId }))} />
+      {open => <>
+        <p className="dsh-ui-hint">{text(zh, '删除本机上的站点、生成的提供商和密钥引用。远端已创建的分组令牌不会吊销。', 'Deletes the local site, generated providers and credential references. Remote group tokens are not revoked.')}</p>
+        <RemoveControls shown={open} zh={zh} busy={busy} siteName={site.siteName} onRemove={() => void run(() => callRpc(client, 'newapi.site.remove', { siteId: site.siteId }))} />
+      </>}
     </Fold>
 
     {logs.length ? <Fold title={text(zh, `最近变化（${logs.length}）`, logs.length === 1 ? '1 recent change' : `${logs.length} recent changes`)} icon={<IconDataOutlineRegular />}>
@@ -404,7 +408,8 @@ function ModelRow({ zh, client, run, siteId, model, disabled, override }: {
   </article>
 }
 
-function RemoveControls({ zh, busy, siteName, onRemove }: {
+function RemoveControls({ shown, zh, busy, siteName, onRemove }: {
+  shown: boolean
   zh: boolean
   busy: boolean
   siteName: string
@@ -412,6 +417,7 @@ function RemoveControls({ zh, busy, siteName, onRemove }: {
 }) {
   const [armed, setArmed] = useState(false)
   const cancelRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (!shown) setArmed(false) }, [shown])
   useEffect(() => { if (armed) cancelRef.current?.focus() }, [armed])
   if (!armed) {
     return <div className="dsh-ui-actions">
