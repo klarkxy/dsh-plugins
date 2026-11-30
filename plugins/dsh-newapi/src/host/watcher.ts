@@ -309,14 +309,18 @@ export function diffSnapshots(
   return events
 }
 
+export function siteDataDir(dataDir: string, siteId: string): string {
+  const safeId = siteId.replace(/[^a-zA-Z0-9_-]/g, '_')
+  return join(dataDir, 'sites', safeId)
+}
+
 export class SiteCatalogWatcher {
   private readonly siteDir: string
   private readonly snapshotPath: string
   private readonly changelogPath: string
 
   constructor(dataDir: string, siteId: string) {
-    const safeId = siteId.replace(/[^a-zA-Z0-9_-]/g, '_')
-    this.siteDir = join(dataDir, 'sites', safeId)
+    this.siteDir = siteDataDir(dataDir, siteId)
     this.snapshotPath = join(this.siteDir, 'snapshot.json')
     this.changelogPath = join(this.siteDir, 'changelog.jsonl')
   }
@@ -408,13 +412,14 @@ export class SiteCatalogWatcher {
   }
 
   async readRecentChangelog(limit = 50): Promise<ChangelogEvent[]> {
+    const boundedLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.floor(limit))) : 50
     try {
       const raw = await readFile(this.changelogPath, 'utf8')
       const lines = raw
         .split('\n')
         .map((l) => l.trim())
         .filter(Boolean)
-      const slice = lines.slice(-limit).reverse()
+      const slice = lines.slice(-boundedLimit).reverse()
       const out: ChangelogEvent[] = []
       for (const line of slice) {
         try {

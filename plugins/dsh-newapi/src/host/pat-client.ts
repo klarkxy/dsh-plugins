@@ -240,9 +240,15 @@ export class NewApiClient {
       )
       const res = await this.fetchImpl(url, {
         ...init,
+        redirect: 'manual',
         headers,
         signal: controller.signal,
       })
+
+      if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel().catch(() => {})
+        throw new NewApiError(`接口 ${path} 返回重定向 (HTTP ${res.status})，请检查站点地址是否正确`, 'REDIRECT', res.status)
+      }
 
       const text = await res.text()
       let parsed: any = null

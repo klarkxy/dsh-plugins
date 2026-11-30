@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -14,7 +15,7 @@ import { GroupTokenManager } from './host/token-manager.js'
 import { ModelsDevCatalog } from './host/models-dev.js'
 import { buildMergedCatalog } from './host/sync-engine.js'
 import { DebouncedBalanceTracker } from './host/billing.js'
-import { SiteCatalogWatcher, type NormalizedSitePayload } from './host/watcher.js'
+import { SiteCatalogWatcher, siteDataDir, type NormalizedSitePayload } from './host/watcher.js'
 import { ReferenceGroupKeyStore } from './host/group-keys.js'
 import { buildPiAiProviderProfile, ensureGroupProviderRecord, type PiAiProviderProfileValue } from './host/pi-ai-profiles.js'
 import { PiAiSettingsWriter } from './host/pi-ai-settings.js'
@@ -61,10 +62,19 @@ export async function verifyInferenceKey(
 ): Promise<InferenceKeyVerification> {
   const base = (site.relayBaseUrl || site.baseUrl).replace(/\/+$/, '')
   try {
-    const res = await fetchImpl(`${base}/v1/models`, { headers: { authorization: `Bearer ${key}`, accept: 'application/json' } })
-    if (res.ok) return { ok: true, unauthorized: false }
-    const unauthorized = res.status === 401 || res.status === 403
-    return { ok: false, unauthorized, error: `HTTP ${res.status}` }
+    const res = await fetchImpl(`${base}/v1/models`, {
+      headers: { authorization: `Bearer ${key}`, accept: 'application/json' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10_000),
+    })
+    try {
+      if (res.status >= 300 && res.status < 400) return { ok: false, unauthorized: false, error: `HTTP ${res.status} redirect` }
+      if (res.ok) return { ok: true, unauthorized: false }
+      const unauthorized = res.status === 401 || res.status === 403
+      return { ok: false, unauthorized, error: `HTTP ${res.status}` }
+    } finally {
+      await res.body?.cancel().catch(() => {})
+    }
   } catch (error) {
     return { ok: false, unauthorized: false, error: error instanceof Error ? error.message : String(error) }
   }
@@ -86,6 +96,7 @@ export class NewApiRuntime {
   disposed = false
   private timer: ReturnType<typeof setInterval> | undefined
   private syncing = new Map<string, Promise<unknown>>()
+  private saveQueue: Promise<void> = Promise.resolve()
   private readonly log: (...args: unknown[]) => void
 
   constructor(readonly ctx: Context, readonly config: { syncIntervalMinutes: number; defaultContextWindow: number; defaultMaxOutputTokens: number }, stateDir: string) {
@@ -111,6 +122,7 @@ export class NewApiRuntime {
         }
       }
     } catch {}
+    await this.modelsDev.loadCached()
     for (const site of this.state.sites) await this.restoreCachedCatalog(site)
   }
 
@@ -131,14 +143,17 @@ export class NewApiRuntime {
     this.disposed = true
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
-    this.billing.dispose()
   }
 
   async save(): Promise<void> {
-    await mkdir(this.stateDir, { recursive: true })
-    const tmp = `${this.statePath}.${process.pid}.tmp`
-    await writeFile(tmp, `${JSON.stringify(this.state, null, 2)}\n`, 'utf8')
-    await rename(tmp, this.statePath)
+    const task = this.saveQueue.then(async () => {
+      await mkdir(this.stateDir, { recursive: true })
+      const tmp = `${this.statePath}.${process.pid}.${randomUUID()}.tmp`
+      await writeFile(tmp, `${JSON.stringify(this.state, null, 2)}\n`, 'utf8')
+      await rename(tmp, this.statePath)
+    })
+    this.saveQueue = task.catch(() => {})
+    return task
   }
 
   async clientFor(site: NewapiSite): Promise<NewApiClient> {
@@ -192,31 +207,40 @@ export class NewApiRuntime {
     }
   }
 
+  private async catalogFromSnapshot(site: NewapiSite): Promise<SiteCatalogContext | undefined> {
+    const persisted = await new SiteCatalogWatcher(this.stateDir, site.id).loadSnapshot()
+    if (!persisted) return undefined
+    const groupRatio = Object.fromEntries(persisted.payload.groups.map(group => [group.name, group.ratio]))
+    const usableGroup = Object.fromEntries(persisted.payload.groups.map(group => [group.name, group.description]))
+    const defaultGroup = groupRatio.default !== undefined ? 'default' : persisted.payload.groups[0]?.name || 'default'
+    const merged = buildMergedCatalog({
+      siteId: site.id,
+      providerId: site.providerId,
+      userDefaultGroup: defaultGroup,
+      userGroups: Object.fromEntries(persisted.payload.groups.map(group => [group.name, { ratio: group.ratio, desc: group.description }])) as never,
+      pricing: { data: persisted.payload.models, group_ratio: groupRatio, usable_group: usableGroup } as never,
+      modelsDev: this.modelsDev,
+      modelMeta: site.modelMeta,
+      defaultContextWindow: this.config.defaultContextWindow,
+      defaultMaxOutputTokens: this.config.defaultMaxOutputTokens,
+    })
+    return {
+      siteId: site.id, providerId: site.providerId, displayName: site.alias || site.baseUrl, defaultGroup,
+      quotaPerUnit: persisted.quotaPerUnit, usableGroups: merged.usableGroups, models: merged.models,
+    }
+  }
+
   async restoreCachedCatalog(site: NewapiSite): Promise<boolean> {
-    const watcher = new SiteCatalogWatcher(this.stateDir, site.id)
-    const persisted = await watcher.loadSnapshot()
+    const persisted = await new SiteCatalogWatcher(this.stateDir, site.id).loadSnapshot()
     if (!persisted) {
       this.snapshots.set(site.id, this.emptySnapshot(site, { patMasked: await this.maskedPat(site.id) }))
       return false
     }
     try {
-      const groupRatio = Object.fromEntries(persisted.payload.groups.map(group => [group.name, group.ratio]))
-      const usableGroup = Object.fromEntries(persisted.payload.groups.map(group => [group.name, group.description]))
-      const defaultGroup = groupRatio.default !== undefined ? 'default' : persisted.payload.groups[0]?.name || 'default'
-      const merged = buildMergedCatalog({
-        siteId: site.id,
-        providerId: site.providerId,
-        userDefaultGroup: defaultGroup,
-        userGroups: Object.fromEntries(persisted.payload.groups.map(group => [group.name, { ratio: group.ratio, desc: group.description }])) as never,
-        pricing: { data: persisted.payload.models, group_ratio: groupRatio, usable_group: usableGroup } as never,
-        modelsDev: this.modelsDev,
-        modelMeta: site.modelMeta,
-        defaultContextWindow: this.config.defaultContextWindow,
-        defaultMaxOutputTokens: this.config.defaultMaxOutputTokens,
-      })
-      const catalog: SiteCatalogContext = {
-        siteId: site.id, providerId: site.providerId, displayName: site.alias || site.baseUrl, defaultGroup,
-        quotaPerUnit: persisted.quotaPerUnit, usableGroups: merged.usableGroups, models: merged.models,
+      const catalog = await this.catalogFromSnapshot(site)
+      if (!catalog) {
+        this.snapshots.set(site.id, this.emptySnapshot(site, { patMasked: await this.maskedPat(site.id) }))
+        return false
       }
       if (site.enabled !== false) this.catalogs.set(site.id, catalog)
       this.snapshots.set(site.id, this.snapshotFor(site, catalog, 'idle', {
@@ -245,8 +269,13 @@ export class NewApiRuntime {
   }
 
   patchSnapshot(siteId: string, patch: Partial<SiteStateSnapshot>): void {
+    if (!this.state.sites.some(site => site.id === siteId)) return
     const previous = this.snapshots.get(siteId)
     this.snapshots.set(siteId, { ...(previous ?? {}), ...patch } as SiteStateSnapshot)
+  }
+
+  private isLive(site: NewapiSite): boolean {
+    return !this.disposed && this.state.sites.includes(site) && site.enabled !== false
   }
 
   async syncSite(siteId: string): Promise<{ ok: boolean; error?: string }> {
@@ -307,7 +336,9 @@ export class NewApiRuntime {
       const client = await this.clientFor(site)
       const [status, self, userGroups, pricing] = await Promise.all([client.getStatus(), client.getUserSelf(), client.getUserGroups(), client.getPricing()])
       const notice = await client.getNotice().catch(() => '')
-      await this.modelsDev.ensureFresh().catch(() => {})
+      await this.modelsDev.ensureFresh(AbortSignal.timeout(8_000)).catch(() => {})
+      if (!this.isLive(site)) return { ok: false, error: 'site removed or disabled' }
+
       const merged = buildMergedCatalog({
         siteId: site.id, providerId: site.providerId, userDefaultGroup: self.group || 'default', userGroups, pricing,
         modelsDev: this.modelsDev, modelMeta: site.modelMeta,
@@ -319,11 +350,8 @@ export class NewApiRuntime {
       }
       this.catalogs.set(site.id, catalog)
 
-      if (Object.keys(site.groupProviders).length === 0) {
-        const defaultGroup = self.group || 'default'
-        if (merged.usableGroups.some(group => group.name === defaultGroup)) ensureGroupProviderRecord(site, defaultGroup)
-      }
       await this.provisionEnabledGroups(site, client)
+      if (!this.isLive(site)) return { ok: false, error: 'site removed or disabled' }
       await this.reconcileSiteProfiles(site)
 
       const normalizedPayload: NormalizedSitePayload = {
@@ -336,10 +364,12 @@ export class NewApiRuntime {
         })),
       }
       const watcher = new SiteCatalogWatcher(this.stateDir, site.id)
+      if (!this.isLive(site)) return { ok: false, error: 'site removed or disabled' }
       const diffOutcome = await watcher.commitAndDiff({
         siteId: site.id, siteName: site.alias || site.baseUrl, quotaPerUnit: status.quota_per_unit ?? 500_000,
         payload: normalizedPayload, enabledModels: enabledBareModels(site.disabledModels, merged.models), activeRoutes: [],
       })
+      if (!this.isLive(site)) return { ok: false, error: 'site removed or disabled' }
       if (diffOutcome.activeAlerts.length > 0) {
         this.activeAlerts = [...this.activeAlerts, ...diffOutcome.activeAlerts]
           .filter((event, index, rows) => rows.findIndex(row => row.id === event.id) === index).slice(-20)
@@ -347,15 +377,17 @@ export class NewApiRuntime {
       site.lastSyncAt = Date.now()
       site.lastError = undefined
       await this.save()
+      if (!this.isLive(site)) return { ok: false, error: 'site removed or disabled' }
       await this.billing.refreshNow(site.id, client, status.quota_per_unit, status.display_in_currency).catch(() => undefined)
-      if (!this.disposed) {
-        this.patchSnapshot(siteId, this.snapshotFor(site, catalog, 'idle', {
-          patMasked: await this.maskedPat(site.id), noticeText: notice, usingOfflineSnapshot: false, online: true, lastError: undefined,
-        }))
-      }
+      const patMasked = await this.maskedPat(site.id)
+      if (!this.isLive(site)) return { ok: false, error: 'site removed or disabled' }
+      this.patchSnapshot(siteId, this.snapshotFor(site, catalog, 'idle', {
+        patMasked, noticeText: notice, usingOfflineSnapshot: false, online: true, lastError: undefined,
+      }))
       return { ok: true }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+      if (!this.state.sites.includes(site)) return { ok: false, error: message }
       site.lastError = message
       await this.save().catch(() => {})
       this.patchSnapshot(siteId, { syncStatus: 'error', lastError: message, online: false })
@@ -400,14 +432,26 @@ export class NewApiRuntime {
     const nextBaseUrl = input.baseUrl !== undefined ? normalizeBaseUrl(input.baseUrl) : site.baseUrl
     const nextUserId = input.userId !== undefined ? normalizeUserId(input.userId) : site.userId
     const nextRelayBaseUrl = input.relayBaseUrl !== undefined ? normalizeRelayBaseUrl(input.relayBaseUrl) : site.relayBaseUrl
+    const nextPat = input.pat?.trim()
     if (this.state.sites.some(row => row.id !== site.id && row.baseUrl === nextBaseUrl && row.userId === nextUserId)) throw new Error('site already exists')
+    await this.syncing.get(site.id)?.catch(() => {})
+    const storedPat = nextPat ? await this.secrets.readPat(site.id) : undefined
+    const endpointChanged = nextBaseUrl !== site.baseUrl || nextRelayBaseUrl !== site.relayBaseUrl || nextUserId !== site.userId
+    if (endpointChanged || (nextPat && nextPat !== storedPat)) {
+      for (const record of Object.values(site.groupProviders)) {
+        await this.groupKeys.deleteGroupToken(site.id, record.group)
+        record.tokenStatus = 'missing'
+        record.lastError = undefined
+        record.updatedAt = Date.now()
+      }
+    }
     site.baseUrl = nextBaseUrl
     site.userId = nextUserId
     site.relayBaseUrl = nextRelayBaseUrl
     if (input.alias !== undefined) site.alias = input.alias.trim() || undefined
     if (input.enabled !== undefined) site.enabled = Boolean(input.enabled)
     site.updatedAt = Date.now()
-    if (input.pat?.trim()) await this.secrets.writePat(site.id, input.pat.trim())
+    if (nextPat) await this.secrets.writePat(site.id, nextPat)
     await this.save()
     if (site.enabled === false) {
       await this.reconcileSiteProfiles(site).catch(error => this.log('failed to remove generated providers', error))
@@ -422,17 +466,16 @@ export class NewApiRuntime {
 
   async removeSite(siteId: string): Promise<void> {
     const site = this.state.sites.find(row => row.id === siteId)
-    if (site) {
-      const owned = Object.values(site.groupProviders).map(row => row.providerId)
-      await this.piAi.apply({ desired: new Map(owned.map(id => [id, undefined])), ownedProviderIds: owned }).catch(error => this.log('failed to unset generated providers', error))
-      await this.groupKeys.deleteSite(siteId)
-    }
+    if (!site) throw new Error('site not found')
+    const owned = Object.values(site.groupProviders).map(row => row.providerId)
+    await this.piAi.apply({ desired: new Map(owned.map(id => [id, undefined])), ownedProviderIds: owned }).catch(error => this.log('failed to unset generated providers', error))
+    await this.groupKeys.deleteSite(siteId)
     this.state.sites = this.state.sites.filter(row => row.id !== siteId)
     this.catalogs.delete(siteId)
     this.snapshots.delete(siteId)
     this.activeAlerts = this.activeAlerts.filter(alert => alert.siteId !== siteId)
     await this.secrets.deleteSite(siteId)
-    await rm(join(this.stateDir, 'sites', siteId), { recursive: true, force: true }).catch(() => {})
+    await rm(siteDataDir(this.stateDir, siteId), { recursive: true, force: true }).catch(() => {})
     await this.save()
   }
 
@@ -443,7 +486,7 @@ export class NewApiRuntime {
     if (!name) throw new Error('group is required')
     const catalog = this.catalogs.get(siteId)
     if (enabled && catalog && catalog.usableGroups.length > 0 && !catalog.usableGroups.some(row => row.name === name)) throw new Error(`group is not available: ${name}`)
-    const record = ensureGroupProviderRecord(site, name)
+    const record = ensureGroupProviderRecord(site, name, this.state.sites)
     record.enabled = enabled
     record.updatedAt = Date.now()
     await this.save()
@@ -454,7 +497,7 @@ export class NewApiRuntime {
         let verification = await verifyInferenceKey(site, key)
         if (verification.unauthorized) {
           await this.tokens.invalidateGroupKey(siteId, name)
-          key = await this.tokens.getOrCreateGroupKey(siteId, name, client)
+          key = await this.tokens.createFreshGroupKey(siteId, name, client)
           verification = await verifyInferenceKey(site, key)
         }
         record.tokenStatus = verification.ok ? 'ready' : verification.unauthorized ? 'invalid' : 'unknown'
@@ -536,8 +579,19 @@ export class NewApiRuntime {
     if (meta && Object.values(meta).some(value => value !== undefined)) site.modelMeta[model] = meta
     else delete site.modelMeta[model]
     await this.save()
-    this.patchSnapshot(siteId, { modelMeta: clone(site.modelMeta) })
-    if (site.enabled !== false) void this.syncSite(site.id)
+    await this.syncing.get(siteId)?.catch(() => {})
+    const catalog = await this.catalogFromSnapshot(site)
+    if (catalog && site.enabled !== false) {
+      this.catalogs.set(site.id, catalog)
+      this.patchSnapshot(siteId, {
+        catalog: { siteId: site.id, providerId: catalog.providerId, usableGroups: catalog.usableGroups, models: catalog.models },
+        modelsDevCoverage: { totalChatModels: catalog.models.length, matched: catalog.models.filter(row => row.metadataSource === 'models.dev').length },
+        modelMeta: clone(site.modelMeta),
+      })
+      await this.reconcileSiteProfiles(site)
+    } else {
+      this.patchSnapshot(siteId, { modelMeta: clone(site.modelMeta) })
+    }
   }
 }
 

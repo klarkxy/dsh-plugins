@@ -49,6 +49,15 @@ describe('pi-ai profile generation', () => {
     expect(second.credentialRef).toMatch(/^[A-Za-z_][A-Za-z0-9_]*$/)
   })
 
+  it('separates cross-site collisions created by concatenated slugs', () => {
+    const first = createGroupProviderRecord('my-api', 'vip', [])
+    const second = createGroupProviderRecord('my', 'api-vip', [first])
+    expect(first.providerId).toBe('newapi-my-api-vip')
+    expect(first.credentialRef).toBe('NEWAPI_MY_API_VIP')
+    expect(second.providerId).not.toBe(first.providerId)
+    expect(second.credentialRef).not.toBe(first.credentialRef)
+  })
+
   it('shortens pricing badges for picker rows', () => {
     expect(pickerPriceBadge({ group: 'vip', description: '', groupRatio: 1, quotaType: 0, inputUsdPer1M: 1.5, outputUsdPer1M: 3, badgeLabel: '' })).toBe('$1.50/$3.0')
     expect(pickerPriceBadge({ group: 'vip', description: '', groupRatio: 1, quotaType: 1, perCallUsd: 0.02, badgeLabel: '' })).toBe('$0.02/call')

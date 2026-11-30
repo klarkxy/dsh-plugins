@@ -42,14 +42,14 @@ export function createGroupProviderRecord(siteId: string, group: string, existin
   const baseRef = `NEWAPI_${credentialSegment(siteId, 'SITE')}_${credentialSegment(group, 'GROUP')}`
   let providerId = baseProviderId
   let credentialRef = baseRef
-  const collision = existing.some(row => row.group !== group && row.providerId === providerId)
-  const refCollision = existing.some(row => row.group !== group && row.credentialRef === credentialRef)
+  const collision = existing.some(row => row.providerId === providerId)
+  const refCollision = existing.some(row => row.credentialRef === credentialRef)
   if (collision || refCollision) {
     const suffix = shortHash(`${siteId}\0${group}`)
     providerId = `${baseProviderId}-${suffix}`
     credentialRef = `${baseRef}_${suffix.toUpperCase()}`
   }
-  for (let index = 2; existing.some(row => row.group !== group && (row.providerId === providerId || row.credentialRef === credentialRef)); index += 1) {
+  for (let index = 2; existing.some(row => row.providerId === providerId || row.credentialRef === credentialRef); index += 1) {
     providerId = `${baseProviderId}-${shortHash(`${siteId}\0${group}`)}-${index}`
     credentialRef = `${baseRef}_${shortHash(`${siteId}\0${group}`).toUpperCase()}_${index}`
   }
@@ -64,10 +64,13 @@ export function createGroupProviderRecord(siteId: string, group: string, existin
   }
 }
 
-export function ensureGroupProviderRecord(site: NewapiSite, group: string, now = Date.now()): StoredGroupProvider {
+export function ensureGroupProviderRecord(site: NewapiSite, group: string, allSites: readonly NewapiSite[], now = Date.now()): StoredGroupProvider {
   const existing = site.groupProviders[group]
   if (existing) return existing
-  const record = createGroupProviderRecord(site.id, group, Object.values(site.groupProviders), now)
+  const others = allSites.flatMap(row => Object.entries(row.groupProviders)
+    .filter(([name]) => row !== site || name !== group)
+    .map(([, record]) => record))
+  const record = createGroupProviderRecord(site.id, group, others, now)
   site.groupProviders[group] = record
   return record
 }

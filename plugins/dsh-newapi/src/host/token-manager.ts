@@ -15,7 +15,6 @@ export interface GroupTokenPersistence {
   readGroupToken(siteId: string, group: string): Promise<string | undefined>
   writeGroupToken(siteId: string, group: string, secret: string): Promise<void>
   deleteGroupToken(siteId: string, group: string): Promise<void>
-  deleteSite(siteId: string): Promise<void>
 }
 
 export interface TokenManagerOptions {
@@ -31,17 +30,8 @@ export class GroupTokenManager {
     this.secrets = options.secrets
   }
 
-  async hasCachedGroupKey(siteId: string, group: string): Promise<boolean> {
-    const cached = await this.secrets.readGroupToken(siteId, group)
-    return Boolean(cached && !isMaskedOrInvalidKey(cached))
-  }
-
   async invalidateGroupKey(siteId: string, group: string): Promise<void> {
     await this.secrets.deleteGroupToken(siteId, group)
-  }
-
-  async removeSiteTokens(siteId: string): Promise<void> {
-    await this.secrets.deleteSite(siteId)
   }
 
   async getOrCreateGroupKey(
@@ -62,7 +52,6 @@ export class GroupTokenManager {
     this.inflight.set(lockKey, task)
     return task
   }
-
 
   /** Create a replacement token even when an enabled remote row with the same name still exists. */
   async createFreshGroupKey(siteId: string, group: string, client: NewApiClient, signal?: AbortSignal): Promise<string> {
@@ -85,6 +74,8 @@ export class GroupTokenManager {
         if (t.status !== 1) return false
         if (t.group && t.group !== group) return false
         if (typeof t.expired_time === 'number' && t.expired_time > 0 && t.expired_time <= nowSec) return false
+        if (t.unlimited_quota === false && (t.remain_quota ?? 0) <= 0) return false
+        if (t.model_limits_enabled === true) return false
         return true
       })
       .sort((a, b) => b.id - a.id)[0]
@@ -104,37 +95,5 @@ export class GroupTokenManager {
     const finalKey = remoteKey ?? await client.createGroupToken(group, tokenName, signal)
     await this.secrets.writeGroupToken(siteId, group, finalKey)
     return finalKey
-  }
-
-  /** Replay an inference attempt once after evicting a credential rejected with 401. */
-  async with401SelfHeal<T>(params: {
-    siteId: string
-    group: string
-    client: NewApiClient
-    signal?: AbortSignal
-    attempt: (skKey: string, isRetry: boolean) => Promise<T>
-    isUnauthorizedResult?: (result: T) => boolean
-    isUnauthorizedError?: (error: unknown) => boolean
-  }): Promise<T> {
-    const { siteId, group, client, signal, attempt, isUnauthorizedResult, isUnauthorizedError } = params
-    const firstKey = await this.getOrCreateGroupKey(siteId, group, client, signal)
-    const heal = async () => {
-      await this.invalidateGroupKey(siteId, group)
-      let freshKey = await this.getOrCreateGroupKey(siteId, group, client, signal)
-      if (freshKey === firstKey) {
-        freshKey = await client.createGroupToken(group, buildManagedTokenName(group), signal)
-        await this.secrets.writeGroupToken(siteId, group, freshKey)
-      }
-      return freshKey
-    }
-    try {
-      const firstResult = await attempt(firstKey, false)
-      if (!isUnauthorizedResult?.(firstResult)) return firstResult
-      return await attempt(await heal(), true)
-    } catch (error) {
-      const shouldHeal = isUnauthorizedError?.(error) ?? (error instanceof NewApiError && error.status === 401)
-      if (!shouldHeal) throw error
-      return await attempt(await heal(), true)
-    }
   }
 }

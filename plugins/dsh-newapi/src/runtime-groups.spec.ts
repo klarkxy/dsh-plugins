@@ -1,9 +1,11 @@
-import { mkdtemp } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NewApiRuntime, type SiteCatalogContext } from './index.js'
 import type { MergedModelCatalogItem, NewapiSite } from './protocol.js'
+import { siteDataDir } from './host/watcher.js'
 
 const options = { syncIntervalMinutes: 60, defaultContextWindow: 128000, defaultMaxOutputTokens: 8192 }
 const userProvider = { displayName: 'Mine', api: 'openai-completions', models: [] }
@@ -42,54 +44,109 @@ function memoryCredentials() {
     async unset(ref: string) { calls.unset += 1; refs.delete(String(ref)) },
   }
 }
-function catalog(): SiteCatalogContext {
+function catalog(siteId = 'site-a', groups = ['vip']): SiteCatalogContext {
+  const groupPricings = groups.map(group => ({
+    group, description: group === 'vip' ? 'VIP' : group, groupRatio: group === 'vip' ? 0.5 : 1, quotaType: 0 as const,
+    inputUsdPer1M: 2, outputUsdPer1M: 2, badgeLabel: '',
+  }))
   const model = {
-    siteId: 'site-a', providerId: 'newapi-site-a', bareModel: 'mock-reasoner', displayName: 'mock-reasoner', supportedEndpointTypes: ['openai'],
+    siteId, providerId: `newapi-${siteId}`, bareModel: 'mock-reasoner', displayName: 'mock-reasoner', supportedEndpointTypes: ['openai'],
     contextWindow: 128000, maxOutputTokens: 8192, inputModalities: ['text'], toolCall: true, reasoning: true, reasoningEfforts: ['low', 'high'], metadataSource: 'default',
-    groups: [{ group: 'vip', description: 'VIP', groupRatio: 0.5, quotaType: 0, inputUsdPer1M: 2, outputUsdPer1M: 2, badgeLabel: '' }],
+    groups: groupPricings,
   } as MergedModelCatalogItem
-  return { siteId: 'site-a', providerId: 'newapi-site-a', displayName: 'site-a', defaultGroup: 'default', usableGroups: [{ name: 'vip', ratio: 0.5, description: 'VIP' }], models: [model] }
+  return {
+    siteId, providerId: `newapi-${siteId}`, displayName: siteId, defaultGroup: 'default',
+    usableGroups: groups.map(group => ({ name: group, ratio: group === 'vip' ? 0.5 : 1, description: group === 'vip' ? 'VIP' : group })),
+    models: [model],
+  }
 }
-function siteRow(): NewapiSite {
-  return { id: 'site-a', providerId: 'newapi-site-a', baseUrl: 'http://newapi.test', userId: '1', alias: 'site-a', enabled: true, disabledModels: [], modelMeta: {}, groupProviders: {}, createdAt: 1, updatedAt: 1 }
+function siteRow(id = 'site-a', baseUrl = 'http://newapi.test'): NewapiSite {
+  return { id, providerId: `newapi-${id}`, baseUrl, userId: '1', alias: id, enabled: true, disabledModels: [], modelMeta: {}, groupProviders: {}, createdAt: 1, updatedAt: 1 }
 }
 function fakeNewApi() {
-  const tokens: Array<{ id: number; name: string; key: string; status: number; group: string; expired_time: number }> = []
-  const validKeys = new Set<string>()
-  const state = { tokens, validKeys, createCount: 0 }
+  type TokenRow = { id: number; name: string; key: string; status: number; group: string; expired_time: number; unlimited_quota?: boolean; remain_quota?: number; model_limits_enabled?: boolean }
+  type HostState = { tokens: TokenRow[]; validKeys: Set<string>; createCount: number }
+  const hosts = new Map<string, HostState>()
+  const requests: Array<{ url: string; method: string; authorization?: string; headers: Record<string, string> }> = []
+  const hooks: { onRequest?: (url: URL, init?: RequestInit) => void | Promise<void> } = {}
+  let globalCreateCount = 0
+  const hostState = (origin: string): HostState => {
+    let host = hosts.get(origin)
+    if (!host) {
+      host = { tokens: [], validKeys: new Set(), createCount: 0 }
+      hosts.set(origin, host)
+    }
+    return host
+  }
+  const defaultHost = hostState('http://newapi.test')
+  const state = {
+    get tokens() { return defaultHost.tokens },
+    get validKeys() { return defaultHost.validKeys },
+    get createCount() { return defaultHost.createCount },
+  }
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
+    const plainHeaders = { ...(init?.headers as Record<string, string> | undefined) }
+    const authorization = Object.entries(plainHeaders).find(([name]) => name.toLowerCase() === 'authorization')?.[1]
+    requests.push({ url: String(input), method: init?.method ?? 'GET', authorization, headers: plainHeaders })
+    await hooks.onRequest?.(url, init)
+    if (url.origin === 'https://models.dev') return json(200, {})
+    const host = hostState(url.origin)
     if (url.pathname === '/v1/models') {
-      const key = String((init?.headers as Record<string, string> | undefined)?.authorization ?? '').replace(/^Bearer /, '')
-      return validKeys.has(key) ? json(200, { data: [] }) : json(401, { message: 'bad key' })
+      const key = String(authorization ?? '').replace(/^Bearer /, '')
+      return host.validKeys.has(key) ? json(200, { data: [] }) : json(401, { message: 'bad key' })
     }
+    if (url.pathname === '/api/status') return json(200, { success: true, data: { quota_per_unit: 500000, display_in_currency: true } })
+    if (url.pathname === '/api/user/self') return json(200, { success: true, data: { id: 1, username: 'tester', quota: 1000000, used_quota: 0, group: 'default' } })
+    if (url.pathname === '/api/user/self/groups') {
+      return json(200, { success: true, data: { default: { desc: 'Default', ratio: 1 }, vip: { desc: 'VIP', ratio: 0.5 }, cheap: { desc: 'Cheap', ratio: 0.8 }, 'api-vip': { desc: 'API VIP', ratio: 1 } } })
+    }
+    if (url.pathname === '/api/pricing') {
+      return json(200, {
+        success: true,
+        data: [
+          { model_name: 'mock-reasoner', quota_type: 0, model_ratio: 1, completion_ratio: 1, model_price: 0, enable_groups: ['default', 'vip', 'cheap', 'api-vip'], supported_endpoint_types: ['openai'] },
+          { model_name: 'mock-gpt', quota_type: 0, model_ratio: 1, completion_ratio: 1, model_price: 0, enable_groups: ['default', 'vip', 'cheap', 'api-vip'], supported_endpoint_types: ['openai'] },
+        ],
+        group_ratio: { default: 1, vip: 0.5, cheap: 0.8, 'api-vip': 1 },
+        usable_group: { default: 'Default', vip: 'VIP', cheap: 'Cheap', 'api-vip': 'API VIP' },
+      })
+    }
+    if (url.pathname === '/api/notice') return json(200, { success: true, data: 'notice' })
     if (url.pathname === '/api/token/' && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as { name: string; group: string }
-      state.createCount += 1
-      const row = { id: state.createCount, name: body.name, key: `sk-token-${String(state.createCount).padStart(16, '0')}`, status: 1, group: body.group, expired_time: -1 }
-      tokens.unshift(row)
-      validKeys.add(row.key)
+      host.createCount += 1
+      globalCreateCount += 1
+      const row = { id: globalCreateCount, name: body.name, key: `sk-token-${String(globalCreateCount).padStart(16, '0')}`, status: 1, group: body.group, expired_time: -1, unlimited_quota: true, remain_quota: 0, model_limits_enabled: false }
+      host.tokens.unshift(row)
+      host.validKeys.add(row.key)
       return json(200, { success: true, data: { key: row.key } })
     }
-    if (url.pathname === '/api/token/') return json(200, { success: true, data: { items: tokens } })
-    if (url.pathname === '/api/token/search') return json(200, { success: true, data: { items: tokens.filter(row => row.name === url.searchParams.get('keyword')) } })
+    if (url.pathname === '/api/token/') return json(200, { success: true, data: { items: host.tokens } })
+    if (url.pathname === '/api/token/search') return json(200, { success: true, data: { items: host.tokens.filter(row => row.name === url.searchParams.get('keyword')) } })
     const reveal = /^\/api\/token\/(\d+)\/key$/.exec(url.pathname)
     if (reveal && init?.method === 'POST') {
-      const row = tokens.find(item => item.id === Number(reveal[1]))
+      const row = host.tokens.find(item => item.id === Number(reveal[1]))
       return json(200, { success: true, data: { key: row?.key } })
     }
     return json(404, { message: 'not found' })
   }
-  return { state, fetchImpl }
+  const seedToken = (origin: string, key: string, valid = false) => {
+    const host = hostState(origin)
+    const row = { id: 900 + host.tokens.length, name: 'dsh-auto-vip', key, status: 1, group: 'vip', expired_time: -1, unlimited_quota: true, remain_quota: 0, model_limits_enabled: false }
+    host.tokens.unshift(row)
+    if (valid) host.validKeys.add(key)
+    return row
+  }
+  return { state, requests, hooks, seedToken, fetchImpl }
 }
-async function setup(settings: ReturnType<typeof memorySettings>) {
+async function setup(settings: ReturnType<typeof memorySettings>, site = siteRow()) {
   const credentials = memoryCredentials()
   const ctx = { credentials, get(name: string) { return name === 'settings' ? settings : undefined }, logger: { warn() {} } }
   const runtime = new NewApiRuntime(ctx as never, options, await mkdtemp(join(tmpdir(), 'newapi-groups-')))
-  const site = siteRow()
   runtime.state.sites.push(site)
-  runtime.catalogs.set(site.id, catalog())
+  runtime.catalogs.set(site.id, catalog(site.id))
   await runtime.secrets.writePat(site.id, 'nap_test_secret')
   return { runtime, credentials, site }
 }
@@ -169,4 +226,175 @@ describe('runtime group provider flows', () => {
     expect(settings.user.providers['my-gateway']).toBe(userProvider)
     runtime.dispose()
   })
+
+  it('does not auto-enable the default group during first sync', async () => {
+    const settings = memorySettings()
+    const { runtime, site } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    expect(site.groupProviders).toEqual({})
+    expect(settings.user.providers['my-gateway']).toBe(userProvider)
+    runtime.dispose()
+  })
+
+  it('rejects missing site ids before touching snapshot directories', async () => {
+    const settings = memorySettings()
+    const { runtime } = await setup(settings)
+    const otherDir = siteDataDir(runtime.stateDir, 'other')
+    await mkdir(otherDir, { recursive: true })
+    await writeFile(join(otherDir, 'snapshot.json'), '{}\n', 'utf8')
+
+    await expect(runtime.removeSite('')).rejects.toThrow('site not found')
+    await expect(runtime.removeSite('..')).rejects.toThrow('site not found')
+    expect(existsSync(join(otherDir, 'snapshot.json'))).toBe(true)
+    runtime.dispose()
+  })
+
+  it('evicts group keys before moving a site to a new base URL', async () => {
+    const settings = memorySettings()
+    const { runtime, credentials } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    const oldKey = credentials.refs.get(record.credentialRef)!
+    let releaseStatus!: () => void
+    let markStatusSeen!: () => void
+    const statusGate = new Promise<void>(resolve => { releaseStatus = resolve })
+    const statusSeen = new Promise<void>(resolve => { markStatusSeen = resolve })
+    let gateEnabled = false
+    remote.hooks.onRequest = async url => {
+      if (gateEnabled && url.origin === 'http://newapi-two.test' && url.pathname === '/api/status') {
+        markStatusSeen()
+        await statusGate
+      }
+    }
+
+    gateEnabled = true
+    await runtime.updateSite({ siteId: 'site-a', baseUrl: 'http://newapi-two.test' })
+    expect(credentials.refs.get(record.credentialRef)).toBeUndefined()
+    await statusSeen
+    releaseStatus()
+    const result = await runtime.syncSite('site-a')
+    expect(result.ok).toBe(true)
+    const newHostRequests = remote.requests.filter(request => new URL(request.url).origin === 'http://newapi-two.test')
+    expect(newHostRequests.length).toBeGreaterThan(0)
+    expect(JSON.stringify(newHostRequests)).not.toContain(oldKey)
+    expect(credentials.refs.get(record.credentialRef)).not.toBe(oldKey)
+    expect(credentials.refs.get(record.credentialRef)).toMatch(/^sk-token-/)
+    runtime.dispose()
+  })
+
+  it('waits for an in-flight old-endpoint sync before moving a site to a new base URL', async () => {
+    const settings = memorySettings()
+    const { runtime, credentials } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    const oldKey = credentials.refs.get(record.credentialRef)!
+    let releaseStatus!: () => void
+    let markStatusRequested!: () => void
+    const statusGate = new Promise<void>(resolve => { releaseStatus = resolve })
+    const statusRequested = new Promise<void>(resolve => { markStatusRequested = resolve })
+    let gateArmed = true
+    remote.hooks.onRequest = async url => {
+      if (gateArmed && url.origin === 'http://newapi.test' && url.pathname === '/api/status') {
+        gateArmed = false
+        markStatusRequested()
+        await statusGate
+      }
+    }
+
+    const staleSync = runtime.syncSite('site-a')
+    await statusRequested
+    let updateSettled = false
+    const updatePromise = runtime.updateSite({ siteId: 'site-a', baseUrl: 'http://newapi-two.test' }).then(() => { updateSettled = true })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(updateSettled).toBe(false)
+    releaseStatus()
+
+    await expect(staleSync).resolves.toMatchObject({ ok: true })
+    await updatePromise
+    expect(updateSettled).toBe(true)
+    const result = await runtime.syncSite('site-a')
+    expect(result.ok).toBe(true)
+    const newHostRequests = remote.requests.filter(request => new URL(request.url).origin === 'http://newapi-two.test')
+    expect(newHostRequests.length).toBeGreaterThan(0)
+    expect(JSON.stringify(newHostRequests)).not.toContain(oldKey)
+    expect(credentials.refs.get(record.credentialRef)).not.toBe(oldKey)
+    expect(credentials.refs.get(record.credentialRef)).toMatch(/^sk-token-/)
+    runtime.dispose()
+  })
+
+  it('creates a fresh token when an adopted remote token is rejected with 401', async () => {
+    const settings = memorySettings()
+    const { runtime, credentials } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const staleKey = 'sk-stale-remote-token-000000'
+    remote.seedToken('http://newapi.test', staleKey)
+
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    expect(remote.state.createCount).toBe(1)
+    expect(record.tokenStatus).toBe('ready')
+    expect(credentials.refs.get(record.credentialRef)).toBe('sk-token-0000000000000001')
+    expect(credentials.refs.get(record.credentialRef)).not.toBe(staleKey)
+    runtime.dispose()
+  })
+
+  it('separates colliding provider ids and credential refs across sites', async () => {
+    const first = siteRow('my-api', 'http://one.test')
+    const settings = memorySettings()
+    const { runtime } = await setup(settings, first)
+    const second = siteRow('my', 'http://two.test')
+    runtime.state.sites.push(second)
+    await runtime.secrets.writePat(second.id, 'nap_test_secret')
+    runtime.catalogs.set(first.id, catalog(first.id, ['vip']))
+    runtime.catalogs.set(second.id, catalog(second.id, ['api-vip']))
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+
+    const firstRecord = await runtime.setGroupEnabled(first.id, 'vip', true)
+    const secondRecord = await runtime.setGroupEnabled(second.id, 'api-vip', true)
+    expect(firstRecord.providerId).not.toBe(secondRecord.providerId)
+    expect(firstRecord.credentialRef).not.toBe(secondRecord.credentialRef)
+    runtime.dispose()
+  })
+
+  it('does not recreate providers or snapshot files when a site is removed mid-sync', async () => {
+    const settings = memorySettings()
+    const { runtime } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    expect(settings.user.providers[record.providerId]).toBeDefined()
+    const siteDir = siteDataDir(runtime.stateDir, 'site-a')
+    expect(existsSync(join(siteDir, 'snapshot.json'))).toBe(true)
+
+    let releasePricing!: () => void
+    let markPricingSeen!: () => void
+    const pricingGate = new Promise<void>(resolve => { releasePricing = resolve })
+    const pricingRequested = new Promise<void>(resolve => { markPricingSeen = resolve })
+    let gatePricing = false
+    remote.hooks.onRequest = async url => {
+      if (gatePricing && url.pathname === '/api/pricing') {
+        markPricingSeen()
+        await pricingGate
+      }
+    }
+    gatePricing = true
+    const syncPromise = runtime.syncSite('site-a')
+    await pricingRequested
+    await runtime.removeSite('site-a')
+    expect(settings.user.providers[record.providerId]).toBeUndefined()
+    releasePricing()
+
+    await expect(syncPromise).resolves.toEqual({ ok: false, error: 'site removed or disabled' })
+    expect(settings.user.providers[record.providerId]).toBeUndefined()
+    expect(existsSync(siteDir)).toBe(false)
+    runtime.dispose()
+  })
+
 })

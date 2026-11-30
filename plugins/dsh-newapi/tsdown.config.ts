@@ -4,7 +4,10 @@ export default defineConfig([
   {
     entry: { index: 'src/index.ts' },
     format: ['esm'], dts: true, clean: true, outDir: 'lib', platform: 'node', target: 'node22', sourcemap: true, hash: false,
-    deps: { neverBundle: ['@deepseek-ai/cordis', '@deepseek-ai/schemastery', '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-credentials', '@deepseek-ai/dsh-attachment', '@klarkxy/dsh-plugin-kit'] },
+    deps: {
+      neverBundle: ['@deepseek-ai/cordis', '@deepseek-ai/schemastery', '@deepseek-ai/dsh-credentials'],
+      alwaysBundle: ['@klarkxy/dsh-plugin-kit/host-rpc'],
+    },
     outExtensions: () => ({ dts: '.d.ts', js: '.js' }),
   },
   {

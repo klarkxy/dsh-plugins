@@ -298,10 +298,13 @@ export function buildMergedCatalog(input: SyncCatalogInput): SyncCatalogResult {
   }))
 
   const models: MergedModelCatalogItem[] = []
+  const seenModels = new Set<string>()
 
   for (const item of pricing.data ?? []) {
     if (!isChatCapablePricingItem(item)) continue
     const bareModel = item.model_name.trim()
+    if (seenModels.has(bareModel)) continue
+    seenModels.add(bareModel)
 
     // Intersect model.enable_groups with G_user
     const rawEnableGroups =

@@ -4,17 +4,6 @@ export const PLUGIN_ID = 'dsh-newapi'
 export const PLUGIN_ROOT_CLASS = 'dsh-newapi-root'
 export const DEFAULT_PROVIDER_PREFIX = 'newapi'
 
-export const HOST_RPC = {
-  getState: 'newapi.state.get',
-  saveSite: 'newapi.site.save',
-  removeSite: 'newapi.site.remove',
-  syncNow: 'newapi.sync.run',
-  setGroupEnabled: 'newapi.groups.setEnabled',
-  testGroup: 'newapi.groups.test',
-  listChangelog: 'newapi.changelog.list',
-  dismissAlerts: 'newapi.alerts.dismiss',
-} as const
-
 export type ReasoningEffortLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type SupportedModality = 'text' | 'image'
 
@@ -181,6 +170,6 @@ export type ModelMetaOverride = ManualModelMeta
 
 export function maskSecret(secret: string): string {
   const trimmed = secret.trim()
-  if (trimmed.length <= 8) return '****'
+  if (trimmed.length <= 12) return '****'
   return `${trimmed.slice(0, 4)}****${trimmed.slice(-4)}`
 }

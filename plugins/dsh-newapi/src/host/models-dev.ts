@@ -246,15 +246,7 @@ export class ModelsDevCatalog {
     this.loadedAt = Date.now()
   }
 
-  async ensureFresh(signal?: AbortSignal): Promise<void> {
-    const now = Date.now()
-    if (this.index.size > 0 && now - this.loadedAt < this.ttlMs) {
-      return
-    }
-
-    // 1. Try disk cache first
-    let diskPayload: Record<string, unknown> | null = null
-    let diskFetchedAt = 0
+  private async readDiskCache(): Promise<{ data: Record<string, unknown>; fetchedAt: number } | undefined> {
     try {
       const rawText = await readFile(this.cachePath, 'utf8')
       const wrapped = JSON.parse(rawText) as {
@@ -262,16 +254,32 @@ export class ModelsDevCatalog {
         data?: Record<string, unknown>
       }
       if (wrapped?.data && typeof wrapped.data === 'object') {
-        diskPayload = wrapped.data
-        diskFetchedAt = typeof wrapped.fetchedAt === 'number' ? wrapped.fetchedAt : 0
+        return { data: wrapped.data, fetchedAt: typeof wrapped.fetchedAt === 'number' ? wrapped.fetchedAt : 0 }
       }
     } catch {
       // Cache absent or corrupted
     }
+    return undefined
+  }
 
-    if (diskPayload && now - diskFetchedAt < this.ttlMs) {
-      this.loadFromPayload(diskPayload)
-      this.loadedAt = diskFetchedAt
+  async loadCached(): Promise<void> {
+    const disk = await this.readDiskCache()
+    if (!disk) return
+    this.loadFromPayload(disk.data)
+    this.loadedAt = disk.fetchedAt
+  }
+
+  async ensureFresh(signal?: AbortSignal): Promise<void> {
+    const now = Date.now()
+    if (this.index.size > 0 && now - this.loadedAt < this.ttlMs) {
+      return
+    }
+
+    // 1. Try disk cache first
+    const disk = await this.readDiskCache()
+    if (disk && now - disk.fetchedAt < this.ttlMs) {
+      this.loadFromPayload(disk.data)
+      this.loadedAt = disk.fetchedAt
       return
     }
 
@@ -286,8 +294,9 @@ export class ModelsDevCatalog {
       this.loadFromPayload(freshData)
       await this.writeDiskCache(freshData)
     } catch {
-      if (diskPayload) {
-        this.loadFromPayload(diskPayload)
+      if (disk) {
+        this.loadFromPayload(disk.data)
+        this.loadedAt = disk.fetchedAt
       }
     }
   }
