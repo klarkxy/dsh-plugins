@@ -717,6 +717,44 @@
       ]
     },
     {
+      "name": "@klarkxy/dsh-newapi",
+      "title": {
+        "zh": "New API 网关",
+        "en": "New API Gateway"
+      },
+      "description": {
+        "zh": "接入 New API 站点账号，同步模型目录、分组倍率与余额，并按勾选分组生成宿主原生模型提供商。",
+        "en": "Manage New API site accounts with model catalog, group ratios and balance sync, generating native model providers for each enabled group."
+      },
+      "author": "klarkxy",
+      "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/newapi/",
+      "repository": {
+        "url": "https://github.com/klarkxy/dsh-plugins",
+        "directory": "plugins/dsh-newapi"
+      },
+      "metadata": {
+        "category": "models",
+        "keywords": [
+          "dsh-plugin",
+          "new-api",
+          "llm-gateway",
+          "model-provider"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796018825,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5"
+          }
+        }
+      ]
+    },
+    {
       "name": "@klarkxy/dsh-workspace-folders",
       "title": {
         "zh": "工作区文件夹",

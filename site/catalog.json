@@ -394,6 +394,26 @@
       "directory": "plugins/dsh-secret-manager"
     },
     {
+      "slug": "newapi",
+      "package": "@klarkxy/dsh-newapi",
+      "category": "models",
+      "kind": "plugin",
+      "title": {
+        "zh": "New API 网关",
+        "en": "New API Gateway"
+      },
+      "summary": {
+        "zh": "接入 New API 站点账号，同步模型目录、分组倍率与余额，并按勾选分组生成宿主原生模型提供商。",
+        "en": "Manage New API site accounts with model catalog, group ratios and balance sync, generating native model providers for each enabled group."
+      },
+      "readme": {
+        "zh": "README.md",
+        "en": "README.en.md"
+      },
+      "repository": "https://github.com/klarkxy/dsh-plugins",
+      "directory": "plugins/dsh-newapi"
+    },
+    {
       "slug": "workspace-folders",
       "package": "@klarkxy/dsh-workspace-folders",
       "category": "sessions",
