@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { Button, Checkbox, Input, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, DisclosureRow, IconDataOutlineRegular, IconSettingsOutlineRegular, IconWarningOutlineRegular, Input, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { IconModelNetworkSettings, registerSettingsSectionIcon } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
@@ -47,9 +47,9 @@ export const newapiScopedCss = `
 .dsh-newapi-root .newapi-log-row time { color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
 .dsh-newapi-root .newapi-remove { color: var(--dsw-alias-state-error-primary); }
 .dsh-newapi-root .newapi-remove:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger); }
-.dsh-newapi-root .newapi-disclosure > summary { cursor: pointer; }
-.dsh-newapi-root .newapi-disclosure[open] > .newapi-disclosure-body { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; min-width: 0; }
-.dsh-newapi-root .newapi-quiet > summary { font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-secondary); }
+.dsh-newapi-root .newapi-fold { min-width: 0; }
+.dsh-newapi-root .newapi-fold + .newapi-fold { margin-top: 2px; }
+.dsh-newapi-root .newapi-disclosure-body { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 8px; min-width: 0; }
 `
 const css = `${officialUiCss('dsh-newapi-root')}\n${newapiScopedCss}`
 
@@ -193,6 +193,23 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
   </section>
 }
 
+function Fold({ title, icon, testId, section, quiet, children }: {
+  title: string
+  icon: ReactNode
+  testId?: string
+  section?: string
+  quiet?: boolean
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const toggle = useCallback(() => setOpen(value => !value), [])
+  return <div className={quiet ? 'newapi-fold' : 'dsh-ui-section newapi-fold'} data-testid={testId} data-section={section}>
+    <DisclosureRow icon={icon} title={title} open={open} expandable expandOnRowClick onToggle={toggle}>
+      <div className="newapi-disclosure-body">{children}</div>
+    </DisclosureRow>
+  </div>
+}
+
 function Readout({ label, value, wide }: { label: string; value: string; wide?: boolean }) {
   return <div className={wide ? 'dsh-ui-readonly newapi-span' : 'dsh-ui-readonly'}><dt>{label}</dt><dd>{value}</dd></div>
 }
@@ -256,23 +273,19 @@ function SiteCard({ zh, site, state, busy, run, client }: {
         <Readout label={text(zh, '余额', 'Balance')} value={site.balance ? `$${site.balance.balanceUsd.toFixed(2)}` : text(zh, '未知', 'Unknown')} />
         <Readout label={text(zh, '最近同步', 'Last sync')} value={fmtTime(site.lastSyncAt)} />
       </div>
-      <details className="newapi-disclosure newapi-quiet" data-testid={`newapi-site-details-${site.siteId}`}>
-        <summary>{text(zh, '站点详情', 'Site details')}</summary>
-        <div className="newapi-disclosure-body">
-          <div className="dsh-ui-fields-grid">
-            <Readout label={text(zh, '用户 ID', 'User ID')} value={site.userId} />
-            {site.balance?.username ? <Readout label={text(zh, '账户', 'Account')} value={site.balance.username} /> : null}
-            {site.patMasked ? <Readout label={text(zh, '访问令牌', 'Access token')} value={site.patMasked} /> : null}
-            <Readout wide label={text(zh, '站点地址', 'Site URL')} value={site.baseUrl} />
-            {site.relayBaseUrl ? <Readout wide label={text(zh, '模型 API 地址', 'Model API origin')} value={site.relayBaseUrl} /> : null}
-            <Readout wide label={text(zh, '站点标识', 'Site id')} value={site.providerId} />
-          </div>
+      <Fold quiet testId={`newapi-site-details-${site.siteId}`} title={text(zh, '站点详情', 'Site details')} icon={<IconDataOutlineRegular />}>
+        <div className="dsh-ui-fields-grid">
+          <Readout label={text(zh, '用户 ID', 'User ID')} value={site.userId} />
+          {site.balance?.username ? <Readout label={text(zh, '账户', 'Account')} value={site.balance.username} /> : null}
+          {site.patMasked ? <Readout label={text(zh, '访问令牌', 'Access token')} value={site.patMasked} /> : null}
+          <Readout wide label={text(zh, '站点地址', 'Site URL')} value={site.baseUrl} />
+          {site.relayBaseUrl ? <Readout wide label={text(zh, '模型 API 地址', 'Model API origin')} value={site.relayBaseUrl} /> : null}
+          <Readout wide label={text(zh, '站点标识', 'Site id')} value={site.providerId} />
         </div>
-      </details>
-      {site.noticeText ? <details className="newapi-disclosure newapi-quiet" data-testid={`newapi-notice-${site.siteId}`}>
-        <summary>{text(zh, '站点公告', 'Site notice')}</summary>
-        <div className="newapi-disclosure-body"><p className="dsh-ui-help newapi-notice">{site.noticeText}</p></div>
-      </details> : null}
+      </Fold>
+      {site.noticeText ? <Fold quiet testId={`newapi-notice-${site.siteId}`} title={text(zh, '站点公告', 'Site notice')} icon={<IconDataOutlineRegular />}>
+        <p className="dsh-ui-help newapi-notice">{site.noticeText}</p>
+      </Fold> : null}
     </div>
 
     <section className="dsh-ui-section" data-section="groups" aria-labelledby={heading('groups')}>
@@ -312,9 +325,7 @@ function SiteCard({ zh, site, state, busy, run, client }: {
       </> : <p className="dsh-ui-muted">{text(zh, '同步后显示可用模型。', 'Available models appear after synchronization.')}</p>}
     </section>
 
-    <details className="dsh-ui-section newapi-disclosure" data-section="account">
-      <summary id={heading('account')} className="dsh-ui-heading">{text(zh, '账号维护', 'Account')}</summary>
-      <div className="newapi-disclosure-body">
+    <Fold section="account" title={text(zh, '账号维护', 'Account')} icon={<IconSettingsOutlineRegular />}>
       <div className="dsh-ui-fields-grid">
         <Field label={text(zh, '站点别名', 'Site alias')} hint={text(zh, '留空则用站点地址作为名称。', 'Leave blank to use the site URL as the name.')}>
           <GrowInput value={aliasEdit} onChange={event => setAliasEdit(event.target.value)} placeholder={text(zh, '例如：公司网关', 'e.g. Company gateway')} />
@@ -333,21 +344,16 @@ function SiteCard({ zh, site, state, busy, run, client }: {
         <Button size="sm" variant="outline" disabled={busy || !replacement.trim()} onClick={() => void saveReplacement()}>{text(zh, '更换令牌', 'Replace token')}</Button>
         <Button size="sm" disabled={busy || site.enabled === false} onClick={() => void run(() => callRpc(client, 'newapi.site.sync', { siteId: site.siteId }), text(zh, '同步完成', 'Sync finished'))}>{text(zh, '同步', 'Sync')}</Button>
       </div>
-      </div>
-    </details>
+    </Fold>
 
-    <details className="dsh-ui-section newapi-disclosure" data-section="remove">
-      <summary id={heading('remove')} className="dsh-ui-heading">{text(zh, '移除站点', 'Remove site')}</summary>
-      <div className="newapi-disclosure-body">
-        <p className="dsh-ui-hint">{text(zh, '删除本机上的站点、生成的提供商和密钥引用。远端已创建的分组令牌不会吊销。', 'Deletes the local site, generated providers and credential references. Remote group tokens are not revoked.')}</p>
-        <RemoveControls zh={zh} busy={busy} siteName={site.siteName} onRemove={() => void run(() => callRpc(client, 'newapi.site.remove', { siteId: site.siteId }))} />
-      </div>
-    </details>
+    <Fold section="remove" title={text(zh, '移除站点', 'Remove site')} icon={<IconWarningOutlineRegular />}>
+      <p className="dsh-ui-hint">{text(zh, '删除本机上的站点、生成的提供商和密钥引用。远端已创建的分组令牌不会吊销。', 'Deletes the local site, generated providers and credential references. Remote group tokens are not revoked.')}</p>
+      <RemoveControls zh={zh} busy={busy} siteName={site.siteName} onRemove={() => void run(() => callRpc(client, 'newapi.site.remove', { siteId: site.siteId }))} />
+    </Fold>
 
-    {logs.length ? <details className="dsh-ui-section newapi-disclosure">
-      <summary id={heading('changes')} className="dsh-ui-heading">{text(zh, `最近变化（${logs.length}）`, logs.length === 1 ? '1 recent change' : `${logs.length} recent changes`)}</summary>
-      <div className="newapi-disclosure-body newapi-log">{logs.slice(0, 10).map(log => <div className="newapi-log-row" key={log.id}><span>{log.summary}</span><time>{fmtTime(log.timestamp)}</time></div>)}</div>
-    </details> : null}
+    {logs.length ? <Fold title={text(zh, `最近变化（${logs.length}）`, logs.length === 1 ? '1 recent change' : `${logs.length} recent changes`)} icon={<IconDataOutlineRegular />}>
+      <div className="newapi-log">{logs.slice(0, 10).map(log => <div className="newapi-log-row" key={log.id}><span>{log.summary}</span><time>{fmtTime(log.timestamp)}</time></div>)}</div>
+    </Fold> : null}
   </section>
 }
 

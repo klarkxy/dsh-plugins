@@ -143,29 +143,34 @@ describe('New API settings page', () => {
       expect(glance.textContent).toContain('最近同步')
       expect(glance.textContent).not.toContain('站点地址')
       expect(glance.textContent).not.toContain('状态')
-      const details = dom.window.document.querySelector('[data-testid="newapi-site-details-lab"]') as HTMLDetailsElement
-      const notice = dom.window.document.querySelector('[data-testid="newapi-notice-lab"]') as HTMLDetailsElement
-      const account = dom.window.document.querySelector('[data-section="account"]') as HTMLDetailsElement
-      const remove = dom.window.document.querySelector('[data-section="remove"]') as HTMLDetailsElement
-      expect(details.open).toBe(false)
-      expect(notice.open).toBe(false)
-      expect(notice.textContent).toContain('维护窗口 02:00')
-      expect(account.open).toBe(false)
-      expect(remove.open).toBe(false)
-      expect(details.textContent).toContain('站点地址')
-      expect(account.textContent).toContain('站点别名')
-      expect(account.textContent).toContain('更换访问令牌')
-      expect(account.textContent).toContain('同步')
+      const details = dom.window.document.querySelector('[data-testid="newapi-site-details-lab"]')!
+      const notice = dom.window.document.querySelector('[data-testid="newapi-notice-lab"]')!
+      const account = dom.window.document.querySelector('[data-section="account"]')!
+      const remove = dom.window.document.querySelector('[data-section="remove"]')!
+      expect(details.getAttribute('data-open')).toBeNull()
+      expect(details.textContent).not.toContain('站点地址')
+      expect(notice.textContent).not.toContain('维护窗口 02:00')
+      expect(account.textContent).not.toContain('同步')
       expect(account.textContent).not.toContain('移除站点')
-      expect(remove.textContent).not.toContain('更换令牌')
+      expect(remove.querySelector('.newapi-remove')).toBeNull()
       expect(dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')?.parentElement?.hasAttribute('hidden')).toBe(true)
       for (const section of ['overview', 'groups', 'models', 'account', 'remove']) {
         expect(dom.window.document.querySelector(`[data-section="${section}"]`)).not.toBeNull()
       }
+      await act(async () => button('站点详情').click())
+      expect(details.textContent).toContain('站点地址')
+      await act(async () => button('站点公告').click())
+      expect(notice.textContent).toContain('维护窗口 02:00')
+      await act(async () => button('账号维护').click())
+      expect(account.textContent).toContain('站点别名')
+      expect(account.textContent).toContain('更换访问令牌')
+      expect(account.textContent).toContain('同步')
 
       const removesBefore = () => calls.filter(call => call.endpoint === 'newapi.site.remove')
-      remove.open = true
       await act(async () => button('移除站点').click())
+      expect(removesBefore()).toEqual([])
+      const danger = remove.querySelector('.newapi-remove') as HTMLButtonElement
+      await act(async () => danger.click())
       expect(removesBefore()).toEqual([])
       expect(remove.textContent).toContain('确认移除「实验室」')
       expect(dom.window.document.activeElement).toBe(button('取消'))
@@ -230,7 +235,7 @@ describe('New API settings page', () => {
       await act(async () => button(`展开目录（${long.length}）`).click())
       await act(async () => button('收起目录').click())
       expect(dom.window.document.querySelector('[data-model="model-1"]')).toBeNull()
-      ;(dom.window.document.querySelector('[data-section="account"]') as HTMLDetailsElement).open = true
+      await act(async () => button('账号维护').click())
       await act(async () => button('同步').click())
       await settle()
       await settle()
@@ -271,7 +276,7 @@ describe('New API settings page', () => {
       expect(body).toContain('Account')
       expect(body).toContain('Context window')
       expect(dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')?.parentElement?.hasAttribute('hidden')).toBe(true)
-      expect((dom.window.document.querySelector('[data-section="account"]') as HTMLDetailsElement).open).toBe(false)
+      expect(dom.window.document.querySelector('[data-section="account"]')?.getAttribute('data-open')).toBeNull()
       expect(body).toContain('Remove site')
       expect(body).not.toMatch(/\b(idle|syncing|error|invalid)\b/)
     } finally { await cleanup() }
