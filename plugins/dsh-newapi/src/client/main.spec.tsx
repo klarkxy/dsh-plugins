@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
 import { OFFICIAL_THEME_TOKEN_NAMES } from '@klarkxy/dsh-plugin-kit/official-ui'
 import type { GroupTokenStatus, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.ts'
-import { MODEL_CATALOG_COLLAPSE_AFTER, NewApiSettingsPage, filterModels, newapiScopedCss, syncStatusLabel, tokenStatusLabel } from './main.tsx'
+import { MODEL_CATALOG_COLLAPSE_AFTER, NewApiSettingsPage, draftInt, filterModels, newapiScopedCss, syncStatusLabel, tokenStatusLabel } from './main.tsx'
 
 function model(id: string, patch: Partial<MergedModelCatalogItem> = {}): MergedModelCatalogItem {
   return {
@@ -105,6 +105,16 @@ describe('settings copy', () => {
     for (const label of [...statuses.map(status => tokenStatusLabel(false, status)), syncStatusLabel(false, 'idle', 1)]) {
       expect(label).not.toMatch(/^(idle|syncing|error|ready|missing|invalid|unknown)$/)
     }
+  })
+
+  it('accepts the positive integers a number field can produce', () => {
+    expect(draftInt('1e5')).toEqual({ ok: true, value: 100_000 })
+    expect(draftInt('100000')).toEqual({ ok: true, value: 100_000 })
+    expect(draftInt('0')).toEqual({ ok: true })
+    expect(draftInt('')).toEqual({ ok: true })
+    expect(draftInt('1.5').ok).toBe(false)
+    expect(draftInt('-1').ok).toBe(false)
+    expect(draftInt('Infinity').ok).toBe(false)
   })
 
   it('filters models by bare id or display name', () => {

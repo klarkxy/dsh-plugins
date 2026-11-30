@@ -438,12 +438,12 @@ function RemoveControls({ shown, zh, busy, siteName, onRemove }: {
   </>
 }
 
-function draftInt(raw: string): { ok: true; value?: number } | { ok: false } {
+export function draftInt(raw: string): { ok: true; value?: number } | { ok: false } {
   const trimmed = raw.trim()
-  if (!trimmed || trimmed === '0') return { ok: true }
-  if (!/^[1-9]\d*$/.test(trimmed)) return { ok: false }
+  if (!trimmed) return { ok: true }
   const value = Number(trimmed)
-  return Number.isSafeInteger(value) ? { ok: true, value } : { ok: false }
+  if (!Number.isSafeInteger(value) || value < 0) return { ok: false }
+  return value === 0 ? { ok: true } : { ok: true, value }
 }
 
 function CapabilityEditor({ zh, busy, client, run, siteId, model, override }: {
