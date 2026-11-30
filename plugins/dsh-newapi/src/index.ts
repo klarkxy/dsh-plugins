@@ -336,7 +336,7 @@ export class NewApiRuntime {
     const keys = new Map<string, string>()
     for (const record of Object.values(site.groupProviders).filter(row => row.enabled)) {
       if (!usableGroups.has(record.group)) {
-        record.tokenStatus = 'invalid'
+        record.tokenStatus = 'unknown'
         record.lastError = 'group no longer available'
         record.updatedAt = Date.now()
         continue

@@ -421,7 +421,7 @@ describe('runtime group provider flows', () => {
     runtime.dispose()
   })
 
-  it('marks disappeared groups invalid without churning tokens', async () => {
+  it('marks disappeared groups unavailable without churning tokens', async () => {
     const settings = memorySettings()
     const { runtime } = await setup(settings)
     const remote = fakeNewApi()
@@ -431,12 +431,39 @@ describe('runtime group provider flows', () => {
     delete remote.remoteCatalog.userGroups.vip
 
     expect((await runtime.syncSite('site-a')).ok).toBe(true)
-    expect(record.tokenStatus).toBe('invalid')
+    expect(record.tokenStatus).toBe('unknown')
     expect(record.lastError).toBe('group no longer available')
     expect(settings.user.providers[record.providerId]).toBeUndefined()
     expect(remote.state.createCount).toBe(1)
     expect((await runtime.syncSite('site-a')).ok).toBe(true)
     expect(remote.state.createCount).toBe(1)
+    runtime.dispose()
+  })
+
+  it('rotates a revoked key once when an unavailable group becomes usable again', async () => {
+    const settings = memorySettings()
+    const { runtime, credentials } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    const oldKey = credentials.refs.get(record.credentialRef)!
+    expect(record.tokenStatus).toBe('ready')
+    expect(remote.state.createCount).toBe(1)
+    delete remote.remoteCatalog.userGroups.vip
+    remote.state.validKeys.delete(oldKey)
+
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    expect(record.tokenStatus).toBe('unknown')
+    expect(remote.state.createCount).toBe(1)
+    expect(settings.user.providers[record.providerId]).toBeUndefined()
+    remote.remoteCatalog.userGroups.vip = { desc: 'VIP', ratio: 0.5 }
+
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    expect(remote.state.createCount).toBe(2)
+    expect(credentials.refs.get(record.credentialRef)).not.toBe(oldKey)
+    expect(credentials.refs.get(record.credentialRef)).toMatch(/^sk-token-/)
+    expect(record.tokenStatus).toBe('ready')
+    expect(settings.user.providers[record.providerId]).toMatchObject({ apiKeyEnv: record.credentialRef })
     runtime.dispose()
   })
 
