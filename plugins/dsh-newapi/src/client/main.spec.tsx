@@ -135,27 +135,40 @@ describe('New API settings page', () => {
       expect(body).toContain('已同步')
       expect(body).toContain('使用缓存')
       expect(body).toContain('$1.50')
-      expect(body).toContain('维护窗口 02:00')
       expect(body).toContain('已失效')
       expect(body).toContain('倍率 ×0.5')
       expect(body).not.toMatch(/\b(idle|syncing|invalid|cached)\b/)
-      for (const label of ['状态', '余额', '最近同步', '站点地址', '模型 API 地址', '站点别名', '更换访问令牌', '搜索模型', '上下文窗口', '最大输出', '图像输入', '推理']) {
-        expect(body).toContain(label)
-      }
+      const glance = dom.window.document.querySelector('[data-section="glance"]')!
+      expect(glance.textContent).toContain('余额')
+      expect(glance.textContent).toContain('最近同步')
+      expect(glance.textContent).not.toContain('站点地址')
+      expect(glance.textContent).not.toContain('状态')
+      const details = dom.window.document.querySelector('[data-testid="newapi-site-details-lab"]') as HTMLDetailsElement
+      const notice = dom.window.document.querySelector('[data-testid="newapi-notice-lab"]') as HTMLDetailsElement
+      const account = dom.window.document.querySelector('[data-section="account"]') as HTMLDetailsElement
+      const remove = dom.window.document.querySelector('[data-section="remove"]') as HTMLDetailsElement
+      expect(details.open).toBe(false)
+      expect(notice.open).toBe(false)
+      expect(notice.textContent).toContain('维护窗口 02:00')
+      expect(account.open).toBe(false)
+      expect(remove.open).toBe(false)
+      expect(details.textContent).toContain('站点地址')
+      expect(account.textContent).toContain('站点别名')
+      expect(account.textContent).toContain('更换访问令牌')
+      expect(account.textContent).toContain('同步')
+      expect(account.textContent).not.toContain('移除站点')
+      expect(remove.textContent).not.toContain('更换令牌')
+      expect(dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')?.parentElement?.hasAttribute('hidden')).toBe(true)
       for (const section of ['overview', 'groups', 'models', 'account', 'remove']) {
         expect(dom.window.document.querySelector(`[data-section="${section}"]`)).not.toBeNull()
       }
-      const account = dom.window.document.querySelector('[data-section="account"]')!
-      const remove = dom.window.document.querySelector('[data-section="remove"]')!
-      expect(account.textContent).toContain('同步')
-      expect(account.textContent).not.toContain('移除站点')
-      expect(remove.textContent).toContain('移除站点')
-      expect(remove.textContent).not.toContain('更换令牌')
 
       const removesBefore = () => calls.filter(call => call.endpoint === 'newapi.site.remove')
+      remove.open = true
       await act(async () => button('移除站点').click())
       expect(removesBefore()).toEqual([])
       expect(remove.textContent).toContain('确认移除「实验室」')
+      expect(dom.window.document.activeElement).toBe(button('取消'))
       await act(async () => button('确认移除').click())
       await settle()
       expect(removesBefore()).toEqual([{ channel: '/dsh-newapi', endpoint: 'newapi.site.remove', payload: { siteId: 'lab' } }])
@@ -175,6 +188,12 @@ describe('New API settings page', () => {
       await act(async () => Simulate.change(filter, { target: { value: 'model-9' } } as never))
       const match = dom.window.document.querySelector('[data-model="model-9"]')
       expect(match).not.toBeNull()
+      expect(match?.querySelector('.newapi-caps')?.parentElement?.hasAttribute('hidden')).toBe(true)
+      await act(async () => {
+        const toggle = [...match!.querySelectorAll('button')].find(item => item.textContent === '能力覆盖')
+        toggle?.click()
+      })
+      expect(match?.querySelector('.newapi-caps')?.parentElement?.hasAttribute('hidden')).toBe(false)
       expect(match?.textContent).toContain('上下文窗口')
       expect(match?.textContent).toContain('保存能力')
       expect(dom.window.document.querySelector('[data-model="model-1"]')).toBeNull()
@@ -183,6 +202,40 @@ describe('New API settings page', () => {
       expect(dom.window.document.querySelector('[data-model="model-1"]')).not.toBeNull()
       await act(async () => button('收起目录').click())
       expect(dom.window.document.querySelector('[data-model="model-1"]')).toBeNull()
+    } finally { await cleanup() }
+  })
+
+  it('shows the remaining models after a collapsed catalog shrinks to the threshold', async () => {
+    const long = Array.from({ length: MODEL_CATALOG_COLLAPSE_AFTER + 1 }, (_, index) => model(`model-${index + 1}`))
+    let models = long
+    const client = {
+      locale: { getSnapshot: () => ({ active: 'zh-CN' }) },
+      connection: { rpc: { call: async (_channel: string, endpoint: string) => {
+        if (endpoint === 'newapi.site.sync') models = long.slice(0, MODEL_CATALOG_COLLAPSE_AFTER)
+        if (endpoint === 'newapi.state.get') {
+          return { ok: true, value: snapshot([site({
+            catalog: { siteId: 'lab', providerId: 'newapi-lab', usableGroups: [], models },
+            noticeText: undefined, usingOfflineSnapshot: false,
+          })]) }
+        }
+        return { ok: true, value: [] }
+      } } },
+    }
+    const { dom, render, button, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      await settle()
+      expect(dom.window.document.querySelector('[data-model="model-1"]')).toBeNull()
+      await act(async () => button(`展开目录（${long.length}）`).click())
+      await act(async () => button('收起目录').click())
+      expect(dom.window.document.querySelector('[data-model="model-1"]')).toBeNull()
+      ;(dom.window.document.querySelector('[data-section="account"]') as HTMLDetailsElement).open = true
+      await act(async () => button('同步').click())
+      await settle()
+      await settle()
+      expect(dom.window.document.querySelector('[data-model="model-1"]')).not.toBeNull()
+      expect(dom.window.document.body.textContent).not.toContain('展开目录')
     } finally { await cleanup() }
   })
 
@@ -217,6 +270,8 @@ describe('New API settings page', () => {
       expect(body).toContain('Model catalog')
       expect(body).toContain('Account')
       expect(body).toContain('Context window')
+      expect(dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')?.parentElement?.hasAttribute('hidden')).toBe(true)
+      expect((dom.window.document.querySelector('[data-section="account"]') as HTMLDetailsElement).open).toBe(false)
       expect(body).toContain('Remove site')
       expect(body).not.toMatch(/\b(idle|syncing|error|invalid)\b/)
     } finally { await cleanup() }
