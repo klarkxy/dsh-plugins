@@ -6,7 +6,7 @@
 
 把 New API 站点接入 DeepSeek Harness：管理多个站点账号，同步模型目录、分组倍率与余额；勾选分组后自动创建或复用分组令牌，并生成宿主原生自定义模型提供商（由内置 pi-ai 适配器负责请求、流式输出、图像、推理、重试与用量统计）。
 
-![同时接入两个站点，勾选分组后在原生模型选择器与设置页出现生成的供应商，取消勾选实时消失](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/newapi-pi-providers.gif)
+![设置页默认只显示状态、余额和最近同步；站点详情、账号维护和移除收起，模型可搜索，能力覆盖按需展开，移除前需要确认](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/newapi-settings-page.gif)
 
 ## 下载量
 
