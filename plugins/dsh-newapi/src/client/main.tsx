@@ -50,6 +50,7 @@ export const newapiScopedCss = `
 .dsh-newapi-root .newapi-fold { min-width: 0; }
 .dsh-newapi-root .newapi-fold + .newapi-fold { margin-top: 2px; }
 .dsh-newapi-root .newapi-disclosure-body { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 8px; min-width: 0; }
+.dsh-newapi-root .newapi-disclosure-body[hidden='until-found'] { display: block !important; content-visibility: hidden; }
 `
 const css = `${officialUiCss('dsh-newapi-root')}\n${newapiScopedCss}`
 
@@ -202,11 +203,26 @@ function Fold({ title, icon, testId, section, quiet, children }: {
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
+  const bodyRef = useRef<HTMLDivElement>(null)
   const toggle = useCallback(() => setOpen(value => !value), [])
+  useEffect(() => {
+    const node = bodyRef.current
+    if (!node) return undefined
+    const reveal = () => setOpen(true)
+    node.addEventListener('beforematch', reveal)
+    return () => node.removeEventListener('beforematch', reveal)
+  }, [])
+  useEffect(() => {
+    const node = bodyRef.current
+    if (!node) return
+    // React 18 treats hidden as a boolean, which would drop the until-found value
+    // Chrome needs in order to search the collapsed body and fire beforematch.
+    if (open) node.removeAttribute('hidden')
+    else node.setAttribute('hidden', 'until-found')
+  }, [open])
   return <div className={quiet ? 'newapi-fold' : 'dsh-ui-section newapi-fold'} data-testid={testId} data-section={section}>
-    <DisclosureRow icon={icon} title={title} open={open} expandable expandOnRowClick onToggle={toggle}>
-      <div className="newapi-disclosure-body">{children}</div>
-    </DisclosureRow>
+    <DisclosureRow icon={icon} title={title} open={open} expandable expandOnRowClick onToggle={toggle} />
+    <div ref={bodyRef} className="newapi-disclosure-body">{children}</div>
   </div>
 }
 

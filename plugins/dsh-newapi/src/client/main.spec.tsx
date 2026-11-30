@@ -147,19 +147,21 @@ describe('New API settings page', () => {
       const notice = dom.window.document.querySelector('[data-testid="newapi-notice-lab"]')!
       const account = dom.window.document.querySelector('[data-section="account"]')!
       const remove = dom.window.document.querySelector('[data-section="remove"]')!
-      expect(details.getAttribute('data-open')).toBeNull()
-      expect(details.textContent).not.toContain('站点地址')
-      expect(notice.textContent).not.toContain('维护窗口 02:00')
-      expect(account.textContent).not.toContain('同步')
+      for (const fold of [details, notice, account, remove]) {
+        expect(fold.querySelector('[aria-expanded="false"]')).not.toBeNull()
+        expect(fold.querySelector('.newapi-disclosure-body')?.getAttribute('hidden')).toBe('until-found')
+      }
       expect(account.textContent).not.toContain('移除站点')
-      expect(remove.querySelector('.newapi-remove')).toBeNull()
       expect(dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')?.parentElement?.hasAttribute('hidden')).toBe(true)
       for (const section of ['overview', 'groups', 'models', 'account', 'remove']) {
         expect(dom.window.document.querySelector(`[data-section="${section}"]`)).not.toBeNull()
       }
       await act(async () => button('站点详情').click())
       expect(details.textContent).toContain('站点地址')
-      await act(async () => button('站点公告').click())
+      const noticeBody = notice.querySelector('.newapi-disclosure-body')!
+      await act(async () => { noticeBody.dispatchEvent(new dom.window.Event('beforematch')) })
+      expect(noticeBody.hasAttribute('hidden')).toBe(false)
+      expect(notice.querySelector('[aria-expanded="true"]')).not.toBeNull()
       expect(notice.textContent).toContain('维护窗口 02:00')
       await act(async () => button('账号维护').click())
       expect(account.textContent).toContain('站点别名')
@@ -276,7 +278,10 @@ describe('New API settings page', () => {
       expect(body).toContain('Account')
       expect(body).toContain('Context window')
       expect(dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')?.parentElement?.hasAttribute('hidden')).toBe(true)
-      expect(dom.window.document.querySelector('[data-section="account"]')?.getAttribute('data-open')).toBeNull()
+      const account = dom.window.document.querySelector('[data-section="account"]')!
+      expect(account.querySelector('[aria-expanded="false"]')).not.toBeNull()
+      expect(account.querySelector('.newapi-disclosure-body')?.getAttribute('hidden')).toBe('until-found')
+      expect(account.querySelector('input[placeholder="e.g. Company gateway"]')).not.toBeNull()
       expect(body).toContain('Remove site')
       expect(body).not.toMatch(/\b(idle|syncing|error|invalid)\b/)
     } finally { await cleanup() }
