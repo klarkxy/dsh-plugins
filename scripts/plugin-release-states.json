@@ -2,6 +2,14 @@
   "schemaVersion": 2,
   "packages": [
     {
+      "name": "@klarkxy/dsh-newapi",
+      "state": "testing",
+      "reason": {
+        "zh": "双站点隔离 Web 验收与审查修复已完成；首次 npm 发布走手动 first_release 流程。",
+        "en": "Dual-site isolated web acceptance and review fixes are complete; the first npm release goes through the manual first_release workflow."
+      }
+    },
+    {
       "name": "@klarkxy/dsh-quick-review",
       "state": "testing",
       "reason": {

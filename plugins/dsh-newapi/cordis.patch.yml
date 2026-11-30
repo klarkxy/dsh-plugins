@@ -1,0 +1,5 @@
+# New API gateway models, balance, pricing and token management.
+- insert:
+    - id: newapi
+      name: '@klarkxy/dsh-newapi'
+      disabled: false
