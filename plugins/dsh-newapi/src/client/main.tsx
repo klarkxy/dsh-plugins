@@ -2,14 +2,16 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Button, Checkbox, Input, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { IconModelNetworkSettings, registerSettingsSectionIcon } from '@klarkxy/dsh-plugin-kit/client-utils'
-import { useCallback, useEffect, useState } from 'react'
-import type { ChangelogEvent, ManualModelMeta, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.js'
+import { useCallback, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
+import type { ChangelogEvent, GroupTokenStatus, ManualModelMeta, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.js'
 
 export const name = 'dsh-newapi-client'
 export const inject = ['slots', 'connection', 'locale'] as const
 export const CHANNEL = '/dsh-newapi'
 export const SECTION_ID = 'newapi'
 export const SECTION_ORDER = 170
+/** Long catalogs start collapsed so the rest of the site card stays reachable. */
+export const MODEL_CATALOG_COLLAPSE_AFTER = 8
 
 interface RpcValue<T> { ok: boolean; value?: T; error?: { message?: string } }
 interface Client {
@@ -22,30 +24,63 @@ interface Client {
   effect?(callback: () => unknown): unknown
 }
 
-const scopedCss = `
-.dsh-newapi-root .newapi-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
-.dsh-newapi-root .newapi-table th { text-align: left; font-weight: 500; color: var(--dsw-alias-label-tertiary); padding: 6px 8px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
-.dsh-newapi-root .newapi-table td { padding: 7px 8px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); vertical-align: top; }
-.dsh-newapi-root .newapi-table tr:last-child td { border-bottom: 0; }
-.dsh-newapi-root .newapi-model { font-family: var(--ds-font-family-code); font-size: 12px; overflow-wrap: anywhere; }
-.dsh-newapi-root .newapi-site-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.dsh-newapi-root .newapi-site-title { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.dsh-newapi-root .newapi-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.dsh-newapi-root .newapi-inline input { width: 88px; }
-.dsh-newapi-root .newapi-token-input { width: min(280px, 100%); }
-.dsh-newapi-root .newapi-details summary { cursor: pointer; color: var(--dsw-alias-label-secondary); font-size: 13px; }
-.dsh-newapi-root .newapi-details > div { margin-top: 6px; color: var(--dsw-alias-label-secondary); font-size: 13px; overflow-wrap: anywhere; }
-.dsh-newapi-root .newapi-log { display: flex; flex-direction: column; gap: 4px; }
-.dsh-newapi-root .newapi-log-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+export const newapiScopedCss = `
+.dsh-newapi-root .newapi-site-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; min-width: 0; }
+.dsh-newapi-root .newapi-site-title { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+.dsh-newapi-root .newapi-site-title h3 { overflow-wrap: anywhere; min-width: 0; }
+.dsh-newapi-root .newapi-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.dsh-newapi-root .newapi-switch { display: flex; align-items: center; gap: 8px; flex: none; }
+.dsh-newapi-root .newapi-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
+.dsh-newapi-root .newapi-span { grid-column: 1 / -1; }
+.dsh-newapi-root .newapi-grow { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.dsh-newapi-root .newapi-block { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 12px; }
+.dsh-newapi-root .newapi-block + .newapi-block { border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.dsh-newapi-root .newapi-tags { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.dsh-newapi-root .newapi-check { display: flex; align-items: flex-start; max-width: 100%; min-width: 0; }
+.dsh-newapi-root .newapi-check span { min-width: 0; overflow-wrap: anywhere; }
+.dsh-newapi-root .newapi-caps { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
+.dsh-newapi-root .newapi-cap-options { display: flex; flex-wrap: wrap; gap: 12px 16px; min-width: 0; }
+.dsh-newapi-root .newapi-notice { overflow-wrap: anywhere; white-space: pre-wrap; }
+.dsh-newapi-root .newapi-log { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dsh-newapi-root .newapi-log-row { display: flex; justify-content: space-between; gap: 12px; min-width: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dsh-newapi-root .newapi-log-row span { min-width: 0; overflow-wrap: anywhere; }
 .dsh-newapi-root .newapi-log-row time { color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
+.dsh-newapi-root .newapi-remove { color: var(--dsw-alias-state-error-primary); --dsh-button-outline-color: var(--dsw-alias-state-error-primary); }
+.dsh-newapi-root .newapi-remove:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger); }
 `
-const css = `${officialUiCss('dsh-newapi-root')}\n${scopedCss}`
+const css = `${officialUiCss('dsh-newapi-root')}\n${newapiScopedCss}`
+
 function isZh(client: Client): boolean {
   return (client.locale?.getSnapshot().active ?? 'zh').toLowerCase().startsWith('zh')
 }
 function text(zh: boolean, zhText: string, enText: string): string {
   return zh ? zhText : enText
 }
+
+export function syncStatusLabel(zh: boolean, status: SiteStateSnapshot['syncStatus'], lastSyncAt?: number): string {
+  if (status === 'syncing') return text(zh, '同步中', 'Syncing')
+  if (status === 'error') return text(zh, '同步失败', 'Sync failed')
+  if (!lastSyncAt) return text(zh, '尚未同步', 'Not synced yet')
+  return text(zh, '已同步', 'Up to date')
+}
+
+export function tokenStatusLabel(zh: boolean, status: GroupTokenStatus): string {
+  if (status === 'ready') return text(zh, '可用', 'Ready')
+  if (status === 'missing') return text(zh, '未创建', 'Not created')
+  if (status === 'invalid') return text(zh, '已失效', 'Failed')
+  return text(zh, '未测试', 'Untested')
+}
+
+export function filterModels(models: readonly MergedModelCatalogItem[], query: string): MergedModelCatalogItem[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return [...models]
+  return models.filter(model => model.bareModel.toLowerCase().includes(needle) || model.displayName.toLowerCase().includes(needle))
+}
+
+function aliasFromSite(site: SiteStateSnapshot): string {
+  return site.siteName === site.baseUrl ? '' : site.siteName
+}
+
 async function callRpc<T>(client: Client, endpoint: string, payload: unknown): Promise<T> {
   const result = await client.connection.rpc.call(CHANNEL, endpoint, payload)
   if (!result?.ok) throw new Error(result?.error?.message || 'Request failed')
@@ -53,6 +88,29 @@ async function callRpc<T>(client: Client, endpoint: string, payload: unknown): P
 }
 function fmtTime(timestamp?: number): string {
   return timestamp ? new Date(timestamp).toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'
+}
+function tokenTone(status: GroupTokenStatus): 'success' | 'danger' | 'neutral' {
+  if (status === 'ready') return 'success'
+  if (status === 'invalid') return 'danger'
+  return 'neutral'
+}
+
+function Field({ label, hint, children, className, testId }: {
+  label: string
+  hint?: string
+  children: ReactNode
+  className?: string
+  testId?: string
+}) {
+  return <label className={className ? `dsh-ui-field ${className}` : 'dsh-ui-field'} data-testid={testId}>
+    <span className="dsh-ui-label">{label}</span>
+    {children}
+    {hint ? <span className="dsh-ui-hint">{hint}</span> : null}
+  </label>
+}
+
+function GrowInput(props: ComponentProps<typeof Input>) {
+  return <Input {...props} className={props.className ? `newapi-grow ${props.className}` : 'newapi-grow'} />
 }
 
 export function NewApiSettingsPage({ client }: { client: Client }) {
@@ -94,7 +152,7 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
     setBaseUrl(''); setPat(''); setUserId(''); setAlias(''); setRelayBaseUrl('')
   }, text(zh, '站点已保存，正在同步', 'Site saved; syncing'))
 
-  return <section className="dsh-newapi-root dsh-ui-page" aria-label="New API">
+  return <section className="dsh-newapi-root dsh-ui-page" aria-label="New API" data-testid="newapi-settings">
     <style>{css}</style>
     <div>
       <h2 className="dsh-ui-title">{text(zh, 'New API 网关', 'New API gateway')}</h2>
@@ -105,21 +163,35 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
     {notice ? <div className="dsh-ui-banner dsh-ui-banner--success" role="status"><p>{notice}</p></div> : null}
 
     {!showAdd ? <div className="dsh-ui-actions"><Button variant="outline" onClick={() => setShowAdd(true)}>{text(zh, '添加站点', 'Add site')}</Button></div> : null}
-    {showAdd ? <section className="dsh-ui-card">
+    {showAdd ? <section className="dsh-ui-card" data-testid="newapi-add-form">
       <div className="newapi-site-head"><h3 className="dsh-ui-heading">{text(zh, '添加站点', 'Add site')}</h3>{state.sites.length > 0 ? <Button size="sm" variant="outline" onClick={() => setShowAdd(false)}>{text(zh, '收起', 'Collapse')}</Button> : null}</div>
       <div className="dsh-ui-fields-grid">
-        <label className="dsh-ui-field"><span className="dsh-ui-label">{text(zh, '站点地址', 'Base URL')}</span><Input value={baseUrl} onChange={event => setBaseUrl(event.target.value)} placeholder="http://127.0.0.1:13300" /></label>
-        <label className="dsh-ui-field"><span className="dsh-ui-label">{text(zh, '用户 ID', 'User ID')}</span><Input value={userId} onChange={event => setUserId(event.target.value)} placeholder="1" /></label>
-        <label className="dsh-ui-field"><span className="dsh-ui-label">{text(zh, '别名（可选）', 'Alias (optional)')}</span><Input value={alias} onChange={event => setAlias(event.target.value)} /></label>
-        <label className="dsh-ui-field"><span className="dsh-ui-label">{text(zh, '个人访问令牌', 'Personal access token')}</span><Input value={pat} onChange={event => setPat(event.target.value)} type="password" placeholder="nap_…" /></label>
-        <label className="dsh-ui-field"><span className="dsh-ui-label">{text(zh, '模型 API 地址（可选）', 'Model API origin (optional)')}</span><Input value={relayBaseUrl} onChange={event => setRelayBaseUrl(event.target.value)} placeholder="https://relay.example.com" /></label>
+        <Field className="newapi-span" label={text(zh, '站点地址', 'Base URL')} hint={text(zh, '站点根地址，不要带 /v1 或 /api。', 'Site origin, without /v1 or /api.')}>
+          <GrowInput value={baseUrl} onChange={event => setBaseUrl(event.target.value)} placeholder="http://127.0.0.1:13300" />
+        </Field>
+        <Field label={text(zh, '用户 ID', 'User ID')} hint={text(zh, 'New API 的数字用户 ID。', 'Numeric New API user id.')}>
+          <GrowInput value={userId} onChange={event => setUserId(event.target.value)} placeholder="1" inputMode="numeric" />
+        </Field>
+        <Field label={text(zh, '别名（可选）', 'Alias (optional)')} hint={text(zh, '显示名称。留空则使用站点地址。', 'Display name. Leave blank to use the site URL.')}>
+          <GrowInput value={alias} onChange={event => setAlias(event.target.value)} placeholder={text(zh, '例如：公司网关', 'e.g. Company gateway')} />
+        </Field>
+        <Field className="newapi-span" label={text(zh, '个人访问令牌', 'Personal access token')} hint={text(zh, '以 nap_ 开头。需要 api_key:read、api_key:reveal、api_key:write、profile:read。', 'Starts with nap_. Requires api_key:read, api_key:reveal, api_key:write and profile:read.')}>
+          <GrowInput value={pat} onChange={event => setPat(event.target.value)} type="password" placeholder="nap_…" autoComplete="off" />
+        </Field>
+        <Field className="newapi-span" label={text(zh, '模型 API 地址（可选）', 'Model API origin (optional)')} hint={text(zh, '只填 http 或 https 的 origin。推理走这里，账号接口仍用站点地址。', 'An http(s) origin only. Inference uses it; account APIs stay on the site URL.')}>
+          <GrowInput value={relayBaseUrl} onChange={event => setRelayBaseUrl(event.target.value)} placeholder="https://relay.example.com" />
+        </Field>
       </div>
       <div className="dsh-ui-actions"><Button variant="primary" disabled={busy || !baseUrl.trim() || !pat.trim() || !userId.trim()} onClick={() => void addSite()}>{text(zh, '保存并同步', 'Save and sync')}</Button></div>
     </section> : null}
 
-    {state.sites.length === 0 ? <div className="dsh-ui-empty">{text(zh, '尚未配置 New API 站点。', 'No New API site configured yet.')}</div> : null}
+    {state.sites.length === 0 && !showAdd ? <div className="dsh-ui-empty">{text(zh, '尚未配置 New API 站点。', 'No New API site configured yet.')}</div> : null}
     {state.sites.map(site => <SiteCard key={site.siteId} zh={zh} site={site} state={state} busy={busy} run={run} client={client} />)}
   </section>
+}
+
+function Readout({ label, value, wide }: { label: string; value: string; wide?: boolean }) {
+  return <div className={wide ? 'dsh-ui-readonly newapi-span' : 'dsh-ui-readonly'}><dt>{label}</dt><dd>{value}</dd></div>
 }
 
 function SiteCard({ zh, site, state, busy, run, client }: {
@@ -131,11 +203,21 @@ function SiteCard({ zh, site, state, busy, run, client }: {
   client: Client
 }) {
   const [replacement, setReplacement] = useState('')
-  const [aliasEdit, setAliasEdit] = useState(site.siteName === site.baseUrl ? '' : site.siteName)
+  const [aliasEdit, setAliasEdit] = useState(aliasFromSite(site))
   const [relayEdit, setRelayEdit] = useState(site.relayBaseUrl ?? '')
   const [logs, setLogs] = useState<ChangelogEvent[]>([])
+  const [query, setQuery] = useState('')
+  const [catalogPref, setCatalogPref] = useState<'auto' | 'open' | 'closed'>('auto')
+  const [removeArmed, setRemoveArmed] = useState(false)
   const models = site.catalog?.models ?? []
+  const filtered = filterModels(models, query)
+  const filtering = query.trim().length > 0
+  const catalogOpen = catalogPref === 'open' || (catalogPref === 'auto' && models.length <= MODEL_CATALOG_COLLAPSE_AFTER)
+  const showModels = filtering || catalogOpen
   const alerts = state.activeAlerts.filter(alert => alert.siteId === site.siteId).slice(0, 5)
+  const statusLabel = syncStatusLabel(zh, site.syncStatus, site.lastSyncAt)
+  useEffect(() => { setAliasEdit(aliasFromSite(site)) }, [site.siteName, site.baseUrl])
+  useEffect(() => { setRelayEdit(site.relayBaseUrl ?? '') }, [site.relayBaseUrl])
   useEffect(() => {
     let alive = true
     void callRpc<ChangelogEvent[]>(client, 'newapi.changelog.list', { siteId: site.siteId, limit: 10 }).then(rows => { if (alive) setLogs(rows) }).catch(() => {})
@@ -145,52 +227,131 @@ function SiteCard({ zh, site, state, busy, run, client }: {
     await callRpc(client, 'newapi.site.update', { siteId: site.siteId, pat: replacement })
     setReplacement('')
   }, text(zh, '令牌已更换', 'Token replaced'))
+  const heading = (suffix: string) => `${site.siteId}-${suffix}`
 
-  return <section className="dsh-ui-card">
-    <div className="newapi-site-head">
-      <div className="newapi-site-title">
-        <div className="newapi-inline"><h3 className="dsh-ui-heading">{site.siteName}</h3><Tag tone={site.syncStatus === 'error' ? 'danger' : site.syncStatus === 'syncing' ? 'info' : 'success'}>{site.syncStatus}</Tag>{site.usingOfflineSnapshot ? <Tag tone="neutral">{text(zh, '缓存', 'cached')}</Tag> : null}</div>
-        <div className="dsh-ui-meta dsh-ui-wrap">{site.providerId} · {site.baseUrl} · user {site.userId}{site.relayBaseUrl ? ` · API ${site.relayBaseUrl}` : ''}{site.patMasked ? ` · ${site.patMasked}` : ''}</div>
+  return <section className="dsh-ui-card" data-testid={`newapi-site-${site.siteId}`} aria-label={site.siteName}>
+    <div data-section="overview">
+      <div className="newapi-site-head">
+        <div className="newapi-site-title">
+          <div className="newapi-title-row">
+            <h3 className="dsh-ui-heading">{site.siteName}</h3>
+            <Tag tone={site.syncStatus === 'error' ? 'danger' : site.syncStatus === 'syncing' ? 'info' : 'success'}>{statusLabel}</Tag>
+            {site.usingOfflineSnapshot ? <Tag tone="neutral">{text(zh, '使用缓存', 'Using cache')}</Tag> : null}
+          </div>
+        </div>
+        <div className="newapi-switch">
+          <span className="dsh-ui-label">{text(zh, '启用站点', 'Enable site')}</span>
+          <Switch checked={site.enabled !== false} disabled={busy} label={text(zh, '启用站点', 'Enable site')} onChange={enabled => void run(() => callRpc(client, 'newapi.site.update', { siteId: site.siteId, enabled }), enabled ? text(zh, '站点已启用', 'Site enabled') : text(zh, '站点已停用', 'Site disabled'))} />
+        </div>
       </div>
-      <Switch checked={site.enabled !== false} disabled={busy} label={text(zh, '启用站点', 'Enable site')} onChange={enabled => void run(() => callRpc(client, 'newapi.site.update', { siteId: site.siteId, enabled }), enabled ? text(zh, '站点已启用', 'Site enabled') : text(zh, '站点已停用', 'Site disabled'))} />
+
+      {alerts.length ? <div className="dsh-ui-banner dsh-ui-banner--info"><strong className="dsh-ui-banner-title">{text(zh, '站点变化提醒', 'Site change alerts')}</strong>{alerts.map(alert => <p key={alert.id}>{alert.summary}</p>)}<div className="dsh-ui-actions"><Button size="sm" variant="outline" onClick={() => void run(() => callRpc(client, 'newapi.changelog.dismissAlerts', { ids: alerts.map(alert => alert.id) }), text(zh, '提醒已忽略', 'Alerts dismissed'))}>{text(zh, '忽略提醒', 'Dismiss')}</Button></div></div> : null}
+      {site.lastError ? <div className="dsh-ui-banner dsh-ui-banner--danger"><p>{site.lastError}</p></div> : null}
+
+      <div className="dsh-ui-fields-grid">
+        <Readout label={text(zh, '状态', 'Status')} value={statusLabel} />
+        <Readout label={text(zh, '余额', 'Balance')} value={site.balance ? `$${site.balance.balanceUsd.toFixed(2)}` : text(zh, '未知', 'Unknown')} />
+        <Readout label={text(zh, '最近同步', 'Last sync')} value={fmtTime(site.lastSyncAt)} />
+        <Readout label={text(zh, '用户 ID', 'User ID')} value={site.userId} />
+        {site.balance?.username ? <Readout label={text(zh, '账户', 'Account')} value={site.balance.username} /> : null}
+        <Readout wide label={text(zh, '站点地址', 'Site URL')} value={site.baseUrl} />
+        {site.relayBaseUrl ? <Readout wide label={text(zh, '模型 API 地址', 'Model API origin')} value={site.relayBaseUrl} /> : null}
+        {site.patMasked ? <Readout label={text(zh, '访问令牌', 'Access token')} value={site.patMasked} /> : null}
+        <Readout wide label={text(zh, '站点标识', 'Site id')} value={site.providerId} />
+      </div>
+      {site.noticeText ? <div className="dsh-ui-field"><span className="dsh-ui-label">{text(zh, '站点公告', 'Site notice')}</span><p className="dsh-ui-help newapi-notice">{site.noticeText}</p></div> : null}
     </div>
 
-    {alerts.length ? <div className="dsh-ui-banner dsh-ui-banner--info"><strong className="dsh-ui-banner-title">{text(zh, '站点变化提醒', 'Site change alerts')}</strong>{alerts.map(alert => <p key={alert.id}>{alert.summary}</p>)}<div className="dsh-ui-actions"><Button size="sm" variant="outline" onClick={() => void run(() => callRpc(client, 'newapi.changelog.dismissAlerts', { ids: alerts.map(alert => alert.id) }), text(zh, '提醒已忽略', 'Alerts dismissed'))}>{text(zh, '忽略提醒', 'Dismiss')}</Button></div></div> : null}
-    {site.lastError ? <div className="dsh-ui-banner dsh-ui-banner--danger"><p>{site.lastError}</p></div> : null}
-    {site.noticeText ? <details className="newapi-details"><summary>{text(zh, '站点公告', 'Site notice')}</summary><div>{site.noticeText}</div></details> : null}
+    <section className="dsh-ui-section" data-section="groups" aria-labelledby={heading('groups')}>
+      <div className="newapi-section-head">
+        <h4 id={heading('groups')} className="dsh-ui-heading">{text(zh, '分组与提供商', 'Groups and providers')}</h4>
+        <span className="dsh-ui-meta">{site.groups?.length ?? 0}</span>
+      </div>
+      <p className="dsh-ui-hint">{text(zh, '勾选分组后生成对应的原生模型提供商。取消勾选会移除该提供商和本地密钥引用，远端令牌保留。', 'Ticked groups become native model providers. Unticking removes that provider and the local credential reference; the remote token stays.')}</p>
+      {site.groups?.length ? site.groups.map(group => <div className="newapi-block" key={group.name}>
+        <Checkbox className="newapi-check" checked={group.enabled} label={text(zh, `启用分组 ${group.name}`, `Enable group ${group.name}`)} onChange={enabled => void run(() => callRpc(client, 'newapi.groups.setEnabled', { siteId: site.siteId, group: group.name, enabled }), enabled ? text(zh, '分组已启用', 'Group enabled') : text(zh, '分组已停用', 'Group disabled'))} />
+        {group.description && group.description !== group.name ? <p className="dsh-ui-meta">{group.description}</p> : null}
+        <div className="newapi-tags">
+          <Tag tone={group.ratio < 1 ? 'info' : group.ratio > 1 ? 'warning' : 'neutral'}>{text(zh, '倍率', 'Ratio')} ×{group.ratio}</Tag>
+          <Tag tone={tokenTone(group.tokenStatus)}>{tokenStatusLabel(zh, group.tokenStatus)}</Tag>
+        </div>
+        {group.providerId ? <p className="dsh-ui-meta dsh-ui-wrap">{text(zh, '提供商', 'Provider')} {group.providerId}</p> : null}
+        <div className="dsh-ui-actions"><Button size="sm" variant="outline" disabled={busy || !group.enabled} onClick={() => void run(() => callRpc(client, 'newapi.groups.test', { siteId: site.siteId, group: group.name }), text(zh, '分组测试完成', 'Group test finished'))}>{text(zh, '测试', 'Test')}</Button></div>
+        {group.lastError ? <p className="dsh-ui-error">{group.lastError}</p> : null}
+      </div>) : <p className="dsh-ui-muted">{text(zh, '同步后显示分组。', 'Groups appear after synchronization.')}</p>}
+    </section>
 
-    <div className="dsh-ui-fields-grid">
-      <div className="dsh-ui-readonly"><dt>{text(zh, '余额', 'Balance')}</dt><dd>{site.balance ? `$${site.balance.balanceUsd.toFixed(2)}` : text(zh, '未知', 'Unknown')}</dd></div>
-      <div className="dsh-ui-readonly"><dt>{text(zh, '最近同步', 'Last sync')}</dt><dd>{fmtTime(site.lastSyncAt)}</dd></div>
-    </div>
-    {site.groups?.length ? <div className="newapi-log"><div className="dsh-ui-heading">{text(zh, '分组与生成提供商', 'Groups and generated providers')}</div>{site.groups.map(group => <div className="newapi-inline" key={group.name}>
-      <Checkbox checked={group.enabled} label={text(zh, `启用分组 ${group.name}`, `Enable group ${group.name}`)} onChange={enabled => void run(() => callRpc(client, 'newapi.groups.setEnabled', { siteId: site.siteId, group: group.name, enabled }), enabled ? text(zh, '分组已启用', 'Group enabled') : text(zh, '分组已停用', 'Group disabled'))} />
-      <Tag tone={group.ratio < 1 ? 'info' : group.ratio > 1 ? 'warning' : 'neutral'}>{group.name} ×{group.ratio}</Tag>
-      <Tag tone={group.tokenStatus === 'ready' ? 'success' : group.tokenStatus === 'invalid' ? 'danger' : 'neutral'}>{group.tokenStatus === 'ready' ? '✓' : group.tokenStatus === 'missing' ? text(zh, '未创建', 'not created') : group.tokenStatus === 'invalid' ? text(zh, '失效', 'invalid') : text(zh, '未测试', 'untested')}</Tag>
-      {group.providerId ? <span className="dsh-ui-meta">{group.providerId}</span> : null}
-      <Button size="sm" variant="outline" disabled={busy || !group.enabled} onClick={() => void run(() => callRpc(client, 'newapi.groups.test', { siteId: site.siteId, group: group.name }), text(zh, '分组测试完成', 'Group test finished'))}>{text(zh, '测试', 'Test')}</Button>
-      {group.lastError ? <span className="dsh-ui-meta">{group.lastError}</span> : null}
-    </div>)}</div> : null}
+    <section className="dsh-ui-section" data-section="models" aria-labelledby={heading('models')}>
+      <div className="newapi-section-head">
+        <h4 id={heading('models')} className="dsh-ui-heading">{text(zh, '模型目录', 'Model catalog')}</h4>
+        <span className="dsh-ui-meta">{text(zh, `${models.length} 个`, models.length === 1 ? '1 model' : `${models.length} models`)}</span>
+      </div>
+      <p className="dsh-ui-hint">{text(zh, '勾选的模型会进入已启用分组的提供商。能力覆盖保存后会重新同步。', 'Ticked models are included in enabled group providers. Saving a capability override syncs again.')}</p>
+      {models.length ? <>
+        <Field label={text(zh, '搜索模型', 'Search models')} testId={`newapi-model-filter-${site.siteId}`}>
+          <GrowInput type="search" value={query} placeholder={text(zh, '输入模型名', 'Model name')} onChange={event => setQuery(event.target.value)} />
+        </Field>
+        {models.length > MODEL_CATALOG_COLLAPSE_AFTER && !filtering ? <div className="dsh-ui-actions">
+          <Button size="sm" variant="outline" onClick={() => setCatalogPref(catalogOpen ? 'closed' : 'open')}>
+            {catalogOpen ? text(zh, '收起目录', 'Hide catalog') : text(zh, `展开目录（${models.length}）`, `Show catalog (${models.length})`)}
+          </Button>
+        </div> : null}
+        {!showModels ? <p className="dsh-ui-muted">{text(zh, `目录有 ${models.length} 个模型。搜索可先定位，或展开后修改启用状态和能力覆盖。`, `${models.length} models. Search to find one, or expand to change enablement and capabilities.`)}</p> : null}
+        {showModels && filtered.length === 0 ? <p className="dsh-ui-muted">{text(zh, '没有匹配的模型。', 'No matching models.')}</p> : null}
+        {showModels ? filtered.map(model => <ModelRow key={model.bareModel} zh={zh} client={client} run={run} siteId={site.siteId} model={model} disabled={(site.disabledModels ?? []).includes(model.bareModel)} override={(site.modelMeta ?? {})[model.bareModel] as ManualModelMeta | undefined} />) : null}
+      </> : <p className="dsh-ui-muted">{text(zh, '同步后显示可用模型。', 'Available models appear after synchronization.')}</p>}
+    </section>
 
-    <div className="newapi-inline">
-      <Input aria-label={text(zh, '站点别名', 'Site alias')} value={aliasEdit} onChange={event => setAliasEdit(event.target.value)} />
-      <Input aria-label={text(zh, '模型 API 地址', 'Model API origin')} value={relayEdit} placeholder={text(zh, '模型 API 地址（可选）', 'Model API origin (optional)')} onChange={event => setRelayEdit(event.target.value)} />
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => callRpc(client, 'newapi.site.update', { siteId: site.siteId, alias: aliasEdit, relayBaseUrl: relayEdit }), text(zh, '站点信息已保存', 'Site details saved'))}>{text(zh, '保存信息', 'Save details')}</Button>
-    </div>
+    <section className="dsh-ui-section" data-section="account" aria-labelledby={heading('account')}>
+      <h4 id={heading('account')} className="dsh-ui-heading">{text(zh, '账号维护', 'Account')}</h4>
+      <p className="dsh-ui-hint">{text(zh, '修改别名、推理地址或访问令牌。同步会刷新目录、分组和余额。', 'Update the alias, inference origin or access token. Sync refreshes the catalog, groups and balance.')}</p>
+      <div className="dsh-ui-fields-grid">
+        <Field label={text(zh, '站点别名', 'Site alias')} hint={text(zh, '留空则用站点地址作为名称。', 'Leave blank to use the site URL as the name.')}>
+          <GrowInput value={aliasEdit} onChange={event => setAliasEdit(event.target.value)} placeholder={text(zh, '例如：公司网关', 'e.g. Company gateway')} />
+        </Field>
+        <Field label={text(zh, '模型 API 地址', 'Model API origin')} hint={text(zh, '可选。只填 http 或 https 的 origin。', 'Optional. An http(s) origin only.')}>
+          <GrowInput value={relayEdit} placeholder="https://relay.example.com" onChange={event => setRelayEdit(event.target.value)} />
+        </Field>
+      </div>
+      <div className="dsh-ui-actions">
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => callRpc(client, 'newapi.site.update', { siteId: site.siteId, alias: aliasEdit, relayBaseUrl: relayEdit }), text(zh, '站点信息已保存', 'Site details saved'))}>{text(zh, '保存信息', 'Save details')}</Button>
+      </div>
+      <Field label={text(zh, '更换访问令牌', 'Replace access token')} hint={text(zh, '以 nap_ 开头。替换后会重新同步。', 'Starts with nap_. Replacing it syncs again.')}>
+        <GrowInput className="newapi-token-input" type="password" value={replacement} placeholder="nap_…" autoComplete="off" onChange={event => setReplacement(event.target.value)} />
+      </Field>
+      <div className="dsh-ui-actions">
+        <Button size="sm" variant="outline" disabled={busy || !replacement.trim()} onClick={() => void saveReplacement()}>{text(zh, '更换令牌', 'Replace token')}</Button>
+        <Button size="sm" disabled={busy || site.enabled === false} onClick={() => void run(() => callRpc(client, 'newapi.site.sync', { siteId: site.siteId }), text(zh, '同步完成', 'Sync finished'))}>{text(zh, '同步', 'Sync')}</Button>
+      </div>
+    </section>
 
-    <div className="newapi-inline">
-      <Input className="newapi-token-input" type="password" value={replacement} placeholder={text(zh, '输入新 nap_ 令牌', 'Enter new nap_ token')} onChange={event => setReplacement(event.target.value)} />
-      <Button size="sm" variant="outline" disabled={busy || !replacement.trim()} onClick={() => void saveReplacement()}>{text(zh, '更换令牌', 'Replace token')}</Button>
-      <Button size="sm" disabled={busy || site.enabled === false} onClick={() => void run(() => callRpc(client, 'newapi.site.sync', { siteId: site.siteId }), text(zh, '同步完成', 'Sync finished'))}>{text(zh, '同步', 'Sync')}</Button>
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => callRpc(client, 'newapi.site.remove', { siteId: site.siteId }))}>{text(zh, '移除', 'Remove')}</Button>
-    </div>
+    <section className="dsh-ui-section" data-section="remove" aria-labelledby={heading('remove')}>
+      <h4 id={heading('remove')} className="dsh-ui-heading">{text(zh, '移除站点', 'Remove site')}</h4>
+      <p className="dsh-ui-hint">{text(zh, '删除本机上的站点、生成的提供商和密钥引用。远端已创建的分组令牌不会吊销。', 'Deletes the local site, generated providers and credential references. Remote group tokens are not revoked.')}</p>
+      {removeArmed ? <p className="dsh-ui-help" role="status">{text(zh, `确认移除「${site.siteName}」？本地提供商和密钥引用会被删除。`, `Remove “${site.siteName}”? Local providers and credential references will be deleted.`)}</p> : null}
+      <div className="dsh-ui-actions">
+        {removeArmed ? <Button size="sm" variant="outline" disabled={busy} onClick={() => setRemoveArmed(false)}>{text(zh, '取消', 'Cancel')}</Button> : null}
+        <Button size="sm" variant="outline" className="newapi-remove" disabled={busy} onClick={() => {
+          if (!removeArmed) { setRemoveArmed(true); return }
+          setRemoveArmed(false)
+          void run(() => callRpc(client, 'newapi.site.remove', { siteId: site.siteId }))
+        }}>{removeArmed ? text(zh, '确认移除', 'Confirm remove') : text(zh, '移除站点', 'Remove site')}</Button>
+      </div>
+    </section>
 
-    {models.length ? <table className="newapi-table"><thead><tr><th>{text(zh, '启用', 'Enabled')}</th><th>{text(zh, '模型', 'Model')}</th><th>{text(zh, '分组与价格', 'Groups and prices')}</th><th>{text(zh, '能力覆盖', 'Capability override')}</th></tr></thead><tbody>
-      {models.map(model => <ModelRow key={model.bareModel} zh={zh} client={client} run={run} siteId={site.siteId} model={model} disabled={(site.disabledModels ?? []).includes(model.bareModel)} override={(site.modelMeta ?? {})[model.bareModel] as ManualModelMeta | undefined} />)}
-    </tbody></table> : <p className="dsh-ui-muted">{text(zh, '同步后显示可用模型。', 'Available models appear after synchronization.')}</p>}
-
-    {logs.length ? <div className="newapi-log"><div className="dsh-ui-heading">{text(zh, '最近变化', 'Recent changes')}</div>{logs.slice(0, 10).map(log => <div className="newapi-log-row" key={log.id}><span className="dsh-ui-truncate">{log.summary}</span><time>{fmtTime(log.timestamp)}</time></div>)}</div> : null}
+    {logs.length ? <section className="dsh-ui-section" aria-labelledby={heading('changes')}>
+      <h4 id={heading('changes')} className="dsh-ui-heading">{text(zh, '最近变化', 'Recent changes')}</h4>
+      <div className="newapi-log">{logs.slice(0, 10).map(log => <div className="newapi-log-row" key={log.id}><span>{log.summary}</span><time>{fmtTime(log.timestamp)}</time></div>)}</div>
+    </section> : null}
   </section>
+}
+
+function modelSummary(zh: boolean, model: MergedModelCatalogItem): string {
+  const parts = [`${text(zh, '上下文', 'Context')} ${model.contextWindow}`]
+  if (model.maxOutputTokens) parts.push(`${text(zh, '最大输出', 'Max output')} ${model.maxOutputTokens}`)
+  if (model.reasoning) parts.push(text(zh, '推理', 'Reasoning'))
+  if (model.inputModalities.includes('image')) parts.push(text(zh, '图像', 'Image'))
+  return parts.join(' · ')
 }
 
 function ModelRow({ zh, client, run, siteId, model, disabled, override }: {
@@ -202,12 +363,12 @@ function ModelRow({ zh, client, run, siteId, model, disabled, override }: {
   disabled: boolean
   override?: ManualModelMeta
 }) {
-  return <tr>
-    <td><Checkbox checked={!disabled} label={text(zh, `启用 ${model.bareModel}`, `Enable ${model.bareModel}`)} onChange={enabled => void run(() => callRpc(client, 'newapi.models.setEnabled', { siteId, id: model.bareModel, enabled }))} /></td>
-    <td><div className="newapi-model">{model.bareModel}</div><div className="dsh-ui-meta">{model.contextWindow} ctx{model.maxOutputTokens ? ` · ${model.maxOutputTokens} out` : ''}{model.reasoning ? ` · ${text(zh, '推理', 'reasoning')}` : ''}</div></td>
-    <td><div className="newapi-inline">{model.groups.map(group => <Tag key={group.group} tone={group.groupRatio < 1 ? 'info' : 'neutral'}>{group.badgeLabel}</Tag>)}</div></td>
-    <td><CapabilityEditor zh={zh} client={client} run={run} siteId={siteId} model={model} override={override} /></td>
-  </tr>
+  return <article className="newapi-block" data-model={model.bareModel}>
+    <Checkbox className="newapi-check" checked={!disabled} label={text(zh, `启用 ${model.bareModel}`, `Enable ${model.bareModel}`)} onChange={enabled => void run(() => callRpc(client, 'newapi.models.setEnabled', { siteId, id: model.bareModel, enabled }))} />
+    <p className="dsh-ui-meta">{modelSummary(zh, model)}</p>
+    {model.groups.length ? <div className="newapi-tags">{model.groups.map(group => <Tag key={group.group} tone={group.groupRatio < 1 ? 'info' : 'neutral'}>{group.badgeLabel}</Tag>)}</div> : null}
+    <CapabilityEditor zh={zh} client={client} run={run} siteId={siteId} model={model} override={override} />
+  </article>
 }
 
 function CapabilityEditor({ zh, client, run, siteId, model, override }: {
@@ -232,12 +393,21 @@ function CapabilityEditor({ zh, client, run, siteId, model, override }: {
       reasoning,
     },
   }), text(zh, '能力覆盖已保存，正在重新同步', 'Capability override saved; resyncing'))
-  return <div className="newapi-inline" aria-label={text(zh, `${model.bareModel} 能力覆盖`, `${model.bareModel} capability override`)}>
-    <Input aria-label={text(zh, '上下文窗口', 'Context window')} type="number" value={ctx} onChange={event => setCtx(event.target.value)} />
-    <Input aria-label={text(zh, '最大输出', 'Max output')} type="number" value={out} onChange={event => setOut(event.target.value)} />
-    <Checkbox checked={image} label={text(zh, '图像输入', 'Image input')} onChange={setImage} />
-    <Checkbox checked={reasoning} label={text(zh, '推理', 'Reasoning')} onChange={setReasoning} />
-    <Button size="sm" variant="outline" onClick={() => void save()}>{text(zh, '保存', 'Save')}</Button>
+  return <div className="newapi-caps" aria-label={text(zh, `${model.bareModel} 能力覆盖`, `${model.bareModel} capability override`)}>
+    <span className="dsh-ui-label">{text(zh, '能力覆盖', 'Capability override')}</span>
+    <div className="dsh-ui-fields-grid">
+      <Field label={text(zh, '上下文窗口', 'Context window')}>
+        <GrowInput type="number" min={1} value={ctx} onChange={event => setCtx(event.target.value)} />
+      </Field>
+      <Field label={text(zh, '最大输出', 'Max output')}>
+        <GrowInput type="number" min={1} value={out} onChange={event => setOut(event.target.value)} />
+      </Field>
+    </div>
+    <div className="newapi-cap-options">
+      <Checkbox checked={image} label={text(zh, '图像输入', 'Image input')} onChange={setImage} />
+      <Checkbox checked={reasoning} label={text(zh, '推理', 'Reasoning')} onChange={setReasoning} />
+    </div>
+    <div className="dsh-ui-actions"><Button size="sm" variant="outline" onClick={() => void save()}>{text(zh, '保存能力', 'Save capabilities')}</Button></div>
   </div>
 }
 

@@ -1,0 +1,224 @@
+import { act, type ReactNode } from 'react'
+import { Simulate } from 'react-dom/test-utils'
+import { createRoot } from 'react-dom/client'
+import { JSDOM } from 'jsdom'
+import { describe, expect, it } from 'vitest'
+import { OFFICIAL_THEME_TOKEN_NAMES } from '@klarkxy/dsh-plugin-kit/official-ui'
+import type { GroupTokenStatus, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.ts'
+import { MODEL_CATALOG_COLLAPSE_AFTER, NewApiSettingsPage, filterModels, newapiScopedCss, syncStatusLabel, tokenStatusLabel } from './main.tsx'
+
+function model(id: string, patch: Partial<MergedModelCatalogItem> = {}): MergedModelCatalogItem {
+  return {
+    siteId: 'lab', providerId: 'newapi-lab', bareModel: id, displayName: id,
+    supportedEndpointTypes: ['openai'],
+    groups: [{ group: 'default', description: 'Default', groupRatio: 1, quotaType: 0, badgeLabel: 'default $1/$2' }],
+    contextWindow: 128000, maxOutputTokens: 8192, inputModalities: ['text'], toolCall: true,
+    reasoning: id.includes('reason'), reasoningEfforts: [], metadataSource: 'default', ...patch,
+  }
+}
+
+function site(patch: Partial<SiteStateSnapshot> = {}): SiteStateSnapshot {
+  return {
+    siteId: 'lab', siteName: '实验室', providerId: 'newapi-lab', baseUrl: 'http://127.0.0.1:13300',
+    relayBaseUrl: 'https://relay.example.com', patMasked: 'nap_****abcd', userId: '7', enabled: true,
+    groups: [{
+      name: 'vip', description: '半价分组', ratio: 0.5, enabled: true,
+      providerId: 'newapi-lab-vip', tokenStatus: 'invalid', lastError: 'key rejected',
+    }],
+    catalog: { siteId: 'lab', providerId: 'newapi-lab', usableGroups: [], models: [model('mock-gpt'), model('mock-reasoner')] },
+    modelsDevCoverage: { totalChatModels: 2, matched: 0 },
+    syncStatus: 'idle', noticeText: '维护窗口 02:00', usingOfflineSnapshot: true,
+    lastSyncAt: Date.parse('2026-11-30T00:00:00Z'), lastError: 'upstream timeout',
+    balance: { siteId: 'lab', username: 'ada', defaultGroup: 'vip', quota: 1, usedQuota: 0, quotaPerUnit: 1, displayInCurrency: true, balanceUsd: 1.5, usedUsd: 0, updatedAt: 0 },
+    disabledModels: [], modelMeta: {}, ...patch,
+  }
+}
+
+function snapshot(sites: SiteStateSnapshot[], patch: Partial<NewapiStateSnapshot> = {}): NewapiStateSnapshot {
+  return { sites, activeAlerts: [], piAiAvailable: true, ...patch }
+}
+
+function visibleText(document: Document): string {
+  const clone = document.body.cloneNode(true) as HTMLElement
+  clone.querySelectorAll('style, script').forEach(node => node.remove())
+  return clone.textContent ?? ''
+}
+
+function domFixture() {
+  const dom = new JSDOM('<div id="root"></div>')
+  ;(dom.window.HTMLElement.prototype as unknown as Record<string, unknown>).attachEvent = () => {}
+  ;(dom.window.HTMLElement.prototype as unknown as Record<string, unknown>).detachEvent = () => {}
+  const previous = new Map<string, unknown>()
+  for (const [key, value] of Object.entries({
+    window: dom.window, document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement, Node: dom.window.Node,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    previous.set(key, (globalThis as Record<string, unknown>)[key])
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+  }
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  return {
+    dom, root,
+    async render(node: ReactNode) { await act(async () => root.render(node)) },
+    button(label: string) {
+      const found = [...dom.window.document.querySelectorAll('button')].find(item => item.textContent === label)
+      if (!found) throw new Error(`missing button ${label}`)
+      return found
+    },
+    async cleanup() {
+      await act(async () => root.unmount())
+      dom.window.close()
+      for (const [key, value] of previous) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+    },
+  }
+}
+
+function clientFor(locale: string, value: NewapiStateSnapshot) {
+  const calls: Array<{ channel: string; endpoint: string; payload: unknown }> = []
+  const client = {
+    locale: { getSnapshot: () => ({ active: locale }) },
+    connection: { rpc: { call: async (channel: string, endpoint: string, payload: unknown) => {
+      calls.push({ channel, endpoint, payload })
+      if (endpoint === 'newapi.state.get') return { ok: true, value }
+      if (endpoint === 'newapi.changelog.list') return { ok: true, value: [{ id: 'c1', siteId: 'lab', siteName: '实验室', timestamp: Date.parse('2026-11-30T01:00:00Z'), kind: 'model_catalog_changed', severity: 'silent', summary: '新增 mock-gpt', details: {} }] }
+      return { ok: true, value: {} }
+    } } },
+  }
+  return { client, calls }
+}
+
+async function settle() {
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+}
+
+describe('settings copy', () => {
+  it('localizes sync and token status instead of showing the raw enum', () => {
+    expect(syncStatusLabel(true, 'idle', 1)).toBe('已同步')
+    expect(syncStatusLabel(true, 'idle')).toBe('尚未同步')
+    expect(syncStatusLabel(true, 'syncing', 1)).toBe('同步中')
+    expect(syncStatusLabel(true, 'error', 1)).toBe('同步失败')
+    expect(syncStatusLabel(false, 'error', 1)).toBe('Sync failed')
+    const statuses: GroupTokenStatus[] = ['ready', 'missing', 'invalid', 'unknown']
+    expect(statuses.map(status => tokenStatusLabel(true, status))).toEqual(['可用', '未创建', '已失效', '未测试'])
+    expect(statuses.map(status => tokenStatusLabel(false, status))).toEqual(['Ready', 'Not created', 'Failed', 'Untested'])
+    for (const label of [...statuses.map(status => tokenStatusLabel(false, status)), syncStatusLabel(false, 'idle', 1)]) {
+      expect(label).not.toMatch(/^(idle|syncing|error|ready|missing|invalid|unknown)$/)
+    }
+  })
+
+  it('filters models by bare id or display name', () => {
+    const models = [model('mock-gpt', { displayName: 'GPT' }), model('mock-reasoner')]
+    expect(filterModels(models, '  REASON ')).toEqual([models[1]])
+    expect(filterModels(models, 'gpt')).toEqual([models[0]])
+    expect(filterModels(models, '')).toEqual(models)
+  })
+
+  it('colors the settings sheet only with official host tokens', () => {
+    const tokens = [...newapiScopedCss.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)].map(match => match[1])
+    expect(tokens.length).toBeGreaterThan(0)
+    for (const token of tokens) expect(OFFICIAL_THEME_TOKEN_NAMES).toContain(token)
+    expect(newapiScopedCss).not.toMatch(/var\(\s*--[a-z0-9-]+\s*,\s*(#|rgb|hsl|\d)/i)
+    expect(newapiScopedCss).not.toContain('width: 88px')
+  })
+})
+
+describe('New API settings page', () => {
+  it('groups a site into labeled sections and asks before remove', async () => {
+    const { client, calls } = clientFor('zh-CN', snapshot([site()]))
+    const { dom, render, button, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      await settle()
+      const body = visibleText(dom.window.document)
+      expect(body).toContain('已同步')
+      expect(body).toContain('使用缓存')
+      expect(body).toContain('$1.50')
+      expect(body).toContain('维护窗口 02:00')
+      expect(body).toContain('已失效')
+      expect(body).toContain('倍率 ×0.5')
+      expect(body).not.toMatch(/\b(idle|syncing|invalid|cached)\b/)
+      for (const label of ['状态', '余额', '最近同步', '站点地址', '模型 API 地址', '站点别名', '更换访问令牌', '搜索模型', '上下文窗口', '最大输出', '图像输入', '推理']) {
+        expect(body).toContain(label)
+      }
+      for (const section of ['overview', 'groups', 'models', 'account', 'remove']) {
+        expect(dom.window.document.querySelector(`[data-section="${section}"]`)).not.toBeNull()
+      }
+      const account = dom.window.document.querySelector('[data-section="account"]')!
+      const remove = dom.window.document.querySelector('[data-section="remove"]')!
+      expect(account.textContent).toContain('同步')
+      expect(account.textContent).not.toContain('移除站点')
+      expect(remove.textContent).toContain('移除站点')
+      expect(remove.textContent).not.toContain('更换令牌')
+
+      const removesBefore = () => calls.filter(call => call.endpoint === 'newapi.site.remove')
+      await act(async () => button('移除站点').click())
+      expect(removesBefore()).toEqual([])
+      expect(remove.textContent).toContain('确认移除「实验室」')
+      await act(async () => button('确认移除').click())
+      await settle()
+      expect(removesBefore()).toEqual([{ channel: '/dsh-newapi', endpoint: 'newapi.site.remove', payload: { siteId: 'lab' } }])
+    } finally { await cleanup() }
+  })
+
+  it('searches a long catalog without dropping capability controls, and can collapse it', async () => {
+    const models = Array.from({ length: MODEL_CATALOG_COLLAPSE_AFTER + 1 }, (_, index) => model(`model-${index + 1}`))
+    const { client } = clientFor('zh-CN', snapshot([site({ catalog: { siteId: 'lab', providerId: 'newapi-lab', usableGroups: [], models }, noticeText: undefined, usingOfflineSnapshot: false })]))
+    const { dom, render, button, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      expect(dom.window.document.querySelector('[data-model="model-1"]')).toBeNull()
+      expect(dom.window.document.body.textContent).toContain(`展开目录（${models.length}）`)
+      const filter = dom.window.document.querySelector<HTMLInputElement>('[data-testid="newapi-model-filter-lab"] input')!
+      await act(async () => Simulate.change(filter, { target: { value: 'model-9' } } as never))
+      const match = dom.window.document.querySelector('[data-model="model-9"]')
+      expect(match).not.toBeNull()
+      expect(match?.textContent).toContain('上下文窗口')
+      expect(match?.textContent).toContain('保存能力')
+      expect(dom.window.document.querySelector('[data-model="model-1"]')).toBeNull()
+      await act(async () => Simulate.change(filter, { target: { value: '' } } as never))
+      await act(async () => button(`展开目录（${models.length}）`).click())
+      expect(dom.window.document.querySelector('[data-model="model-1"]')).not.toBeNull()
+      await act(async () => button('收起目录').click())
+      expect(dom.window.document.querySelector('[data-model="model-1"]')).toBeNull()
+    } finally { await cleanup() }
+  })
+
+  it('keeps the add form short and explains the token', async () => {
+    const { client } = clientFor('en-US', snapshot([]))
+    const { dom, render, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      const form = dom.window.document.querySelector('[data-testid="newapi-add-form"]')
+      expect(form?.textContent).toContain('Starts with nap_')
+      expect(form?.textContent).toContain('api_key:read')
+      expect(form?.textContent).toContain('api_key:reveal')
+      expect(form?.textContent).toContain('api_key:write')
+      expect(form?.textContent).toContain('profile:read')
+      expect(form?.querySelector('input[placeholder="http://127.0.0.1:13300"]')).not.toBeNull()
+      expect(form?.querySelector('input[placeholder="nap_…"]')).not.toBeNull()
+      expect(dom.window.document.querySelector('[data-section="remove"]')).toBeNull()
+    } finally { await cleanup() }
+  })
+
+  it('renders English section labels for an error status', async () => {
+    const { client } = clientFor('en', snapshot([site({ syncStatus: 'error', usingOfflineSnapshot: false, siteName: 'Lab' })]))
+    const { dom, render, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      await settle()
+      const body = visibleText(dom.window.document)
+      expect(body).toContain('Sync failed')
+      expect(body).toContain('Groups and providers')
+      expect(body).toContain('Model catalog')
+      expect(body).toContain('Account')
+      expect(body).toContain('Context window')
+      expect(body).toContain('Remove site')
+      expect(body).not.toMatch(/\b(idle|syncing|error|invalid)\b/)
+    } finally { await cleanup() }
+  })
+})
