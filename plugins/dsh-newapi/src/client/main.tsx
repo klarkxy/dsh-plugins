@@ -12,6 +12,8 @@ export const SECTION_ID = 'newapi'
 export const SECTION_ORDER = 170
 /** Long catalogs start collapsed so the rest of the site card stays reachable. */
 export const MODEL_CATALOG_COLLAPSE_AFTER = 8
+/** Show only the first few group price badges per model row; expand on demand. */
+export const MODEL_TAG_PREVIEW = 3
 
 interface RpcValue<T> { ok: boolean; value?: T; error?: { message?: string } }
 interface Client {
@@ -35,9 +37,20 @@ export const newapiScopedCss = `
 .dsh-newapi-root .newapi-grow { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
 .dsh-newapi-root .newapi-block { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding-top: 16px; }
 .dsh-newapi-root .newapi-block + .newapi-block { margin-top: 4px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
-.dsh-newapi-root .newapi-tags { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .dsh-newapi-root .newapi-check { display: flex; align-items: flex-start; max-width: 100%; min-width: 0; }
 .dsh-newapi-root .newapi-check span { min-width: 0; overflow-wrap: anywhere; }
+.dsh-newapi-root .newapi-model-row { gap: 6px; padding-top: 10px; }
+.dsh-newapi-root .newapi-model-row + .newapi-model-row { margin-top: 2px; }
+.dsh-newapi-root .newapi-model-head, .dsh-newapi-root .newapi-group-head { display: flex; align-items: center; gap: 6px 8px; min-width: 0; }
+.dsh-newapi-root .newapi-model-name, .dsh-newapi-root .newapi-group-name { flex: 1; min-width: 0; overflow: hidden; }
+.dsh-newapi-root .newapi-model-head > :not(.newapi-model-name), .dsh-newapi-root .newapi-group-head > :not(.newapi-group-name) { flex: none; }
+.dsh-newapi-root .newapi-check.newapi-model-check, .dsh-newapi-root .newapi-check.newapi-group-check { align-items: center; width: 100%; }
+.dsh-newapi-root .newapi-check.newapi-model-check span, .dsh-newapi-root .newapi-check.newapi-group-check span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.dsh-newapi-root .newapi-check.newapi-model-check span { font-family: var(--ds-font-family-code); font-size: 12px; }
+.dsh-newapi-root .newapi-check.newapi-model-check:focus-within span, .dsh-newapi-root .newapi-check.newapi-group-check:focus-within span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.dsh-newapi-root .newapi-model-row[data-disabled='true'] .dsh-ui-meta, .dsh-newapi-root .newapi-model-row[data-disabled='true'] .newapi-tags { opacity: .55; }
+.dsh-newapi-root .newapi-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.dsh-newapi-root .newapi-tags-more { height: 20px; padding: 0 6px; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
 .dsh-newapi-root .newapi-caps { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
 .dsh-newapi-root .newapi-cap-options { display: flex; flex-wrap: wrap; gap: 12px 16px; min-width: 0; }
 .dsh-newapi-root .newapi-notice { overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -100,6 +113,13 @@ async function callRpc<T>(client: Client, endpoint: string, payload: unknown): P
 }
 function fmtTime(timestamp?: number): string {
   return timestamp ? new Date(timestamp).toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'
+}
+export function compactTokens(n?: number): string {
+  if (!n || !Number.isFinite(n) || n <= 0) return '—'
+  const format = (unit: number, suffix: string) => `${String(Math.round((n / unit) * 10) / 10).replace(/\.0$/, '')}${suffix}`
+  if (n >= 999_950) return format(1_000_000, 'M')
+  if (n >= 1_000) return format(1_000, 'K')
+  return String(Math.round(n))
 }
 function tokenTone(status: GroupTokenStatus): 'success' | 'danger' | 'neutral' {
   if (status === 'ready') return 'success'
@@ -317,17 +337,24 @@ function SiteCard({ zh, site, state, busy, run, client }: {
         <h4 id={heading('groups')} className="dsh-ui-heading">{text(zh, '分组与提供商', 'Groups and providers')}</h4>
         <span className="dsh-ui-meta">{site.groups?.length ?? 0}</span>
       </div>
-      {site.groups?.length ? site.groups.map(group => <div className="newapi-block" key={group.name}>
-        <Checkbox className="newapi-check" checked={group.enabled} disabled={busy} label={text(zh, `启用分组 ${group.name}`, `Enable group ${group.name}`)} onChange={enabled => void run(() => callRpc(client, 'newapi.groups.setEnabled', { siteId: site.siteId, group: group.name, enabled }), enabled ? text(zh, '分组已启用', 'Group enabled') : text(zh, '分组已停用', 'Group disabled'))} />
-        {group.description && group.description !== group.name ? <p className="dsh-ui-meta">{group.description}</p> : null}
-        <div className="newapi-tags">
-          <Tag tone={group.ratio < 1 ? 'info' : group.ratio > 1 ? 'warning' : 'neutral'}>{text(zh, '倍率', 'Ratio')} ×{group.ratio}</Tag>
-          <Tag tone={tokenTone(group.tokenStatus)}>{tokenStatusLabel(zh, group.tokenStatus)}</Tag>
+      {site.groups?.length ? site.groups.map(group => {
+        const groupMeta = [
+          group.description && group.description !== group.name ? group.description : '',
+          group.providerId ? `${text(zh, '提供商', 'Provider')} ${group.providerId}` : '',
+        ].filter(Boolean).join(' · ')
+        return <div className="newapi-block newapi-model-row" key={group.name}>
+          <div className="newapi-group-head">
+            <div className="newapi-group-name" title={group.name}>
+              <Checkbox className="newapi-check newapi-group-check" checked={group.enabled} disabled={busy} label={group.name} onChange={enabled => void run(() => callRpc(client, 'newapi.groups.setEnabled', { siteId: site.siteId, group: group.name, enabled }), enabled ? text(zh, '分组已启用', 'Group enabled') : text(zh, '分组已停用', 'Group disabled'))} />
+            </div>
+            <Tag tone={group.ratio < 1 ? 'info' : group.ratio > 1 ? 'warning' : 'neutral'}>{text(zh, '倍率', 'Ratio')} ×{group.ratio}</Tag>
+            <Tag tone={tokenTone(group.tokenStatus)}>{tokenStatusLabel(zh, group.tokenStatus)}</Tag>
+            <Button size="sm" variant="outline" disabled={busy || !group.enabled} onClick={() => void run(() => callRpc(client, 'newapi.groups.test', { siteId: site.siteId, group: group.name }), text(zh, '分组测试完成', 'Group test finished'))}>{text(zh, '测试', 'Test')}</Button>
+          </div>
+          {groupMeta ? <p className="dsh-ui-meta dsh-ui-wrap">{groupMeta}</p> : null}
+          {group.lastError ? <p className="dsh-ui-error">{group.lastError}</p> : null}
         </div>
-        {group.providerId ? <p className="dsh-ui-meta dsh-ui-wrap">{text(zh, '提供商', 'Provider')} {group.providerId}</p> : null}
-        <div className="dsh-ui-actions"><Button size="sm" variant="outline" disabled={busy || !group.enabled} onClick={() => void run(() => callRpc(client, 'newapi.groups.test', { siteId: site.siteId, group: group.name }), text(zh, '分组测试完成', 'Group test finished'))}>{text(zh, '测试', 'Test')}</Button></div>
-        {group.lastError ? <p className="dsh-ui-error">{group.lastError}</p> : null}
-      </div>) : <p className="dsh-ui-muted">{text(zh, '同步后显示分组。', 'Groups appear after synchronization.')}</p>}
+      }) : <p className="dsh-ui-muted">{text(zh, '同步后显示分组。', 'Groups appear after synchronization.')}</p>}
     </section>
 
     <section className="dsh-ui-section" data-section="models" aria-labelledby={heading('models')}>
@@ -384,8 +411,8 @@ function SiteCard({ zh, site, state, busy, run, client }: {
 }
 
 function modelSummary(zh: boolean, model: MergedModelCatalogItem): string {
-  const parts = [`${text(zh, '上下文', 'Context')} ${model.contextWindow}`]
-  if (model.maxOutputTokens) parts.push(`${text(zh, '最大输出', 'Max output')} ${model.maxOutputTokens}`)
+  const parts = [`${text(zh, '上下文', 'Context')} ${compactTokens(model.contextWindow)}`]
+  if (model.maxOutputTokens) parts.push(`${text(zh, '输出', 'Output')} ${compactTokens(model.maxOutputTokens)}`)
   if (model.reasoning) parts.push(text(zh, '推理', 'Reasoning'))
   if (model.inputModalities.includes('image')) parts.push(text(zh, '图像', 'Image'))
   return parts.join(' · ')
@@ -402,13 +429,22 @@ function ModelRow({ zh, busy, client, run, siteId, model, disabled, override }: 
   override?: ManualModelMeta
 }) {
   const [capsOpen, setCapsOpen] = useState(false)
-  return <article className="newapi-block" data-model={model.bareModel}>
-    <Checkbox className="newapi-check" checked={!disabled} disabled={busy} label={text(zh, `启用 ${model.bareModel}`, `Enable ${model.bareModel}`)} onChange={enabled => void run(() => callRpc(client, 'newapi.models.setEnabled', { siteId, id: model.bareModel, enabled }))} />
-    <p className="dsh-ui-meta">{modelSummary(zh, model)}</p>
-    {model.groups.length ? <div className="newapi-tags">{model.groups.map(group => <Tag key={group.group} tone={group.groupRatio < 1 ? 'info' : 'neutral'}>{group.badgeLabel}</Tag>)}</div> : null}
-    <div className="dsh-ui-actions">
-      <Button size="sm" variant="outline" aria-expanded={capsOpen} onClick={() => setCapsOpen(open => !open)}>{capsOpen ? text(zh, '收起能力', 'Hide capabilities') : text(zh, '能力覆盖', 'Capabilities')}</Button>
+  const [tagsOpen, setTagsOpen] = useState(false)
+  const hiddenCount = model.groups.length - MODEL_TAG_PREVIEW
+  const visibleGroups = tagsOpen || hiddenCount <= 0 ? model.groups : model.groups.slice(0, MODEL_TAG_PREVIEW)
+  return <article className="newapi-block newapi-model-row" data-model={model.bareModel} data-disabled={disabled ? 'true' : undefined}>
+    <div className="newapi-model-head">
+      <div className="newapi-model-name" title={model.bareModel}>
+        <Checkbox className="newapi-check newapi-model-check" checked={!disabled} disabled={busy} label={model.bareModel} onChange={enabled => void run(() => callRpc(client, 'newapi.models.setEnabled', { siteId, id: model.bareModel, enabled }))} />
+      </div>
+      {override ? <Tag tone="neutral">{text(zh, '已覆盖', 'Overridden')}</Tag> : null}
+      <Button size="sm" variant="ghost" aria-expanded={capsOpen} onClick={() => setCapsOpen(open => !open)}>{capsOpen ? text(zh, '收起能力', 'Hide capabilities') : text(zh, '能力覆盖', 'Capabilities')}</Button>
     </div>
+    <p className="dsh-ui-meta">{modelSummary(zh, model)}</p>
+    {model.groups.length ? <div className="newapi-tags">
+      {visibleGroups.map(group => <Tag key={group.group} tone={group.groupRatio < 1 ? 'info' : 'neutral'}>{group.badgeLabel}</Tag>)}
+      {hiddenCount > 0 ? <Button className="newapi-tags-more" size="sm" variant="ghost" aria-expanded={tagsOpen} onClick={() => setTagsOpen(open => !open)}>{tagsOpen ? text(zh, '收起', 'Less') : `+${hiddenCount}`}</Button> : null}
+    </div> : null}
     {capsOpen ? <CapabilityEditor zh={zh} busy={busy} client={client} run={run} siteId={siteId} model={model} override={override} /> : null}
   </article>
 }
