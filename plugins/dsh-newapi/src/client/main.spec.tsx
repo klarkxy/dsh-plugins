@@ -309,9 +309,30 @@ describe('New API settings page', () => {
       expect(form?.textContent).toContain('api_key:reveal')
       expect(form?.textContent).toContain('api_key:write')
       expect(form?.textContent).toContain('profile:read')
+      expect(form?.textContent).toContain('View full key')
+      expect(form?.querySelector('[data-testid="newapi-scope-guide"]')?.textContent).toContain('Leave every other permission unticked')
+      expect(form?.textContent).not.toContain('usage:read')
       expect(form?.querySelector('input[placeholder="http://127.0.0.1:13300"]')).not.toBeNull()
       expect(form?.querySelector('input[placeholder="nap_…"]')).not.toBeNull()
       expect(dom.window.document.querySelector('[data-section="remove"]')).toBeNull()
+    } finally { await cleanup() }
+  })
+
+  it('names the missing permission and points at token replacement', async () => {
+    const access = { scopes: { 'profile:read': { grant: 'granted' as const, at: 1 }, 'api_key:write': { grant: 'denied' as const, at: 2 } } }
+    const { client } = clientFor('zh-CN', snapshot([site({ access, lastError: '访问令牌缺少 API 密钥「编辑」权限' })]))
+    const { dom, render, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      const banner = dom.window.document.querySelector('[data-testid="newapi-access-banner"]')
+      expect(banner?.textContent).toContain('访问令牌权限不足')
+      expect(banner?.textContent).toContain('API 密钥「编辑」')
+      expect(banner?.textContent).toContain('账号维护')
+      expect(visibleText(dom.window.document)).toContain('缺少 1 项权限')
+      // The raw sync error repeats the banner, so only the banner is shown.
+      expect(visibleText(dom.window.document).match(/缺少 API 密钥/g)).toBeNull()
+      expect(dom.window.document.querySelector('[data-section="account"] [data-testid="newapi-scope-guide"]')).not.toBeNull()
     } finally { await cleanup() }
   })
 

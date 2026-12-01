@@ -10,7 +10,7 @@ import {
   type NewapiSite, type NewapiStateSnapshot, type SiteStateSnapshot, type StoredGroupProvider,
 } from './protocol.js'
 import {
-  NewApiClient, normalizeBaseUrl, normalizeRelayBaseUrl, normalizeUserId,
+  NewApiClient, NewApiError, normalizeBaseUrl, normalizeRelayBaseUrl, normalizeUserId,
   type NewApiGroupDescriptor, type NewApiPricingResponse,
 } from './host/pat-client.js'
 import { NewApiSecretStore } from './host/secrets.js'
@@ -18,6 +18,7 @@ import { GroupTokenManager } from './host/token-manager.js'
 import { ModelsDevCatalog } from './host/models-dev.js'
 import { buildMergedCatalog } from './host/sync-engine.js'
 import { DebouncedBalanceTracker } from './host/billing.js'
+import { applyAccessEvent, sameAccessState, scopeLabel, type AccessEvent } from './access.js'
 import { SiteCatalogWatcher, siteDataDir, type NormalizedSitePayload } from './host/watcher.js'
 import { ReferenceGroupKeyStore } from './host/group-keys.js'
 import { buildPiAiProviderProfile, ensureGroupProviderRecord, type PiAiProviderProfileValue } from './host/pi-ai-profiles.js'
@@ -171,7 +172,43 @@ export class NewApiRuntime {
   async clientFor(site: NewapiSite): Promise<NewApiClient> {
     const pat = await this.secrets.readPat(site.id)
     if (!pat) throw new Error(`missing PAT credential for site ${site.id}`)
-    return new NewApiClient({ baseUrl: site.baseUrl, relayBaseUrl: site.relayBaseUrl, pat, userId: site.userId, userAgent: 'dsh-newapi/0.1' })
+    return new NewApiClient({
+      baseUrl: site.baseUrl, relayBaseUrl: site.relayBaseUrl, pat, userId: site.userId, userAgent: 'dsh-newapi/0.1',
+      onAccess: event => this.recordAccess(site, event),
+    })
+  }
+
+  /** Persist a PAT grant observation; only real changes touch disk. */
+  recordAccess(site: NewapiSite, event: AccessEvent): void {
+    if (!this.state.sites.includes(site) || this.removing.has(site.id)) return
+    const next = applyAccessEvent(site.access, event)
+    const changed = !sameAccessState(site.access, next)
+    site.access = next
+    this.patchSnapshot(site.id, { access: clone(next) })
+    if (changed) void this.save().catch(error => this.log('failed to save access state', error))
+  }
+
+  /**
+   * Check a replacement PAT before it overwrites a working one, using the read-only routes
+   * (profile:read, api_key:read); write and reveal have no side-effect-free probe and are
+   * reported by the next sync. Only auth and permission failures reject; an unreachable site
+   * still accepts the token so the user is not stuck.
+   */
+  async verifyReplacementPat(input: { baseUrl: string; relayBaseUrl?: string; userId: string; pat: string }): Promise<void> {
+    const client = new NewApiClient({ ...input, userAgent: 'dsh-newapi/0.1' })
+    const kept = '新令牌未保存，原令牌仍在使用。'
+    try {
+      const self = await client.getUserSelf(AbortSignal.timeout(10_000))
+      if (typeof self.id === 'number' && String(self.id) !== input.userId) {
+        throw new Error(`新访问令牌属于用户 ${self.id}，与站点的用户 ID ${input.userId} 不一致。${kept}`)
+      }
+      await client.listTokensPage(1, 1, AbortSignal.timeout(10_000))
+    } catch (error) {
+      if (!(error instanceof NewApiError)) throw error
+      if (error.code === 'PAT_SCOPE_DENIED' && error.scope) throw new Error(`新访问令牌缺少${scopeLabel(error.scope, true)}权限（${error.scope}）。${kept}`)
+      if (error.code === 'PAT_EXPIRED') throw new Error(`新访问令牌已过期。${kept}`)
+      if (error.status === 401 || error.status === 403) throw new Error(`新访问令牌未通过验证（HTTP ${error.status}），请确认它属于用户 ${input.userId}。${kept}`)
+    }
   }
 
   async maskedPat(siteId: string): Promise<string | undefined> {
@@ -214,6 +251,7 @@ export class NewApiRuntime {
       catalog: { siteId: site.id, providerId: site.providerId, usableGroups: [], models: [] },
       modelsDevCoverage: { totalChatModels: 0, matched: 0 },
       syncStatus: 'idle', lastSyncAt: site.lastSyncAt, lastError: site.lastError,
+      access: site.access ? clone(site.access) : undefined,
       disabledModels: [...site.disabledModels], modelMeta: clone(site.modelMeta),
       ...patch,
     }
@@ -309,6 +347,7 @@ export class NewApiRuntime {
       modelsDevCoverage: { totalChatModels: catalog.models.length, matched: catalog.models.filter(model => model.metadataSource === 'models.dev').length },
       syncStatus, lastSyncAt: site.lastSyncAt, lastError: site.lastError,
       balance: this.billing.getBalance(site.id),
+      access: site.access ? clone(site.access) : undefined,
       disabledModels: [...site.disabledModels], modelMeta: clone(site.modelMeta), ...patch,
     }
   }
@@ -496,6 +535,8 @@ export class NewApiRuntime {
     if (this.state.sites.some(row => row.id !== site.id && row.baseUrl === nextBaseUrl && row.userId === nextUserId)) throw new Error('site already exists')
     await this.syncing.get(site.id)?.catch(() => {})
     const storedPat = nextPat ? await this.secrets.readPat(site.id) : undefined
+    const patChanged = Boolean(nextPat && nextPat !== storedPat)
+    if (patChanged) await this.verifyReplacementPat({ baseUrl: nextBaseUrl, relayBaseUrl: nextRelayBaseUrl, userId: nextUserId, pat: nextPat! })
     const endpointChanged = nextBaseUrl !== site.baseUrl || nextRelayBaseUrl !== site.relayBaseUrl || nextUserId !== site.userId
     let keysEvicted = false
     const evictGroupKeys = async () => {
@@ -508,7 +549,8 @@ export class NewApiRuntime {
         record.updatedAt = Date.now()
       }
     }
-    if (endpointChanged || (nextPat && nextPat !== storedPat)) await evictGroupKeys()
+    if (endpointChanged || patChanged) await evictGroupKeys()
+    if (endpointChanged || patChanged) site.access = undefined
     site.baseUrl = nextBaseUrl
     site.userId = nextUserId
     site.relayBaseUrl = nextRelayBaseUrl

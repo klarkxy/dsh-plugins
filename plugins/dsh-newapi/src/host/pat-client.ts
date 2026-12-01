@@ -10,7 +10,11 @@
  *    preferring `/api/token/search?keyword=` first so >100 tokens never hide `dsh-auto-<group>`.
  * 4. Handles upstream `POST /api/token/` returning `{ success: true }` without `data.key`
  *    by re-querying `/api/token/search` immediately after creation to capture the plaintext key.
+ * 5. Reports PAT scope grants (see ../access.ts): each scoped request emits granted / denied,
+ *    and a 401 emits expired / invalid, so the UI can name the exact missing permission.
  */
+
+import { scopeFromDeniedMessage, scopeLabel, type AccessEvent, type AccessScope } from '../access.js'
 
 export function parseRetryAfterMs(raw: string | null | undefined, now = Date.now()): number | undefined {
   if (!raw) return undefined
@@ -106,14 +110,31 @@ export class NewApiError extends Error {
   readonly status?: number
   readonly code: string
   readonly retryAfterMs?: number
+  /** Set when code is PAT_SCOPE_DENIED. */
+  readonly scope?: AccessScope
 
-  constructor(message: string, code = 'NEWAPI_PAT_ERROR', status?: number, retryAfterMs?: number) {
+  constructor(message: string, code = 'NEWAPI_PAT_ERROR', status?: number, retryAfterMs?: number, scope?: AccessScope) {
     super(message)
     this.name = 'NewApiError'
     this.code = code
     this.status = status
     this.retryAfterMs = retryAfterMs
+    this.scope = scope
   }
+}
+
+const TOKEN_REPLACE_HINT = '然后在「账号维护」中更换访问令牌。'
+
+export function scopeDeniedMessage(scope: AccessScope): string {
+  return `访问令牌缺少${scopeLabel(scope, true)}权限（${scope}）。请在 New API 新建勾选该权限的访问令牌，${TOKEN_REPLACE_HINT}`
+}
+
+/** Read the machine code New API attaches to auth failures, wherever the envelope puts it. */
+function upstreamErrorCode(parsed: any): string | undefined {
+  for (const value of [parsed?.code, parsed?.data?.code, parsed?.error?.code]) {
+    if (typeof value === 'string' && value) return value
+  }
+  return undefined
 }
 
 export function normalizeBaseUrl(rawUrl: string): string {
@@ -183,6 +204,8 @@ export interface PatClientOptions {
   fetchImpl?: typeof fetch
   timeoutMs?: number
   userAgent?: string
+  /** Receives PAT grant observations; must not throw. */
+  onAccess?: (event: AccessEvent) => void
 }
 
 export class NewApiClient {
@@ -193,6 +216,7 @@ export class NewApiClient {
   private readonly fetchImpl: typeof fetch
   private readonly timeoutMs: number
   private readonly userAgent?: string
+  private readonly onAccess?: (event: AccessEvent) => void
 
   constructor(options: PatClientOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl)
@@ -206,6 +230,11 @@ export class NewApiClient {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
     this.timeoutMs = options.timeoutMs ?? 20_000
     this.userAgent = options.userAgent
+    this.onAccess = options.onAccess
+  }
+
+  private report(event: AccessEvent): void {
+    try { this.onAccess?.(event) } catch {}
   }
 
   buildManagementHeaders(extra?: Record<string, string>): Record<string, string> {
@@ -221,10 +250,12 @@ export class NewApiClient {
     return headers
   }
 
+  /** `scope` is the PAT permission New API checks on this route, if any. */
   private async requestJson<T>(
     path: string,
     init: RequestInit = {},
     signal?: AbortSignal,
+    scope?: AccessScope,
   ): Promise<T> {
     const url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`
     const controller = new AbortController()
@@ -266,6 +297,26 @@ export class NewApiClient {
 
       if (!res.ok) {
         const msg = parsed?.message || parsed?.error?.message || `HTTP ${res.status}`
+        const upstreamCode = upstreamErrorCode(parsed)
+        if (res.status === 401) {
+          const expired = upstreamCode === 'ACCESS_TOKEN_EXPIRED' || /expired|过期/i.test(String(msg))
+          this.report({ kind: expired ? 'expired' : 'invalid' })
+          throw new NewApiError(
+            expired
+              ? `访问令牌已过期。请在 New API 新建访问令牌，${TOKEN_REPLACE_HINT}`
+              : `${path} 请求失败 (401): ${msg}。请确认访问令牌与用户 ID 属于同一账号，必要时${TOKEN_REPLACE_HINT.replace(/^然后/, '')}`,
+            expired ? 'PAT_EXPIRED' : 'PAT_AUTH_FAILED',
+            401,
+          )
+        }
+        if (res.status === 403) {
+          // Prefer the scope New API names; fall back to the route's own scope.
+          const denied = scopeFromDeniedMessage(msg) ?? scope
+          if (denied) {
+            this.report({ kind: 'denied', scope: denied })
+            throw new NewApiError(scopeDeniedMessage(denied), 'PAT_SCOPE_DENIED', 403, undefined, denied)
+          }
+        }
         const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'))
         const code =
           res.status === 429
@@ -288,6 +339,9 @@ export class NewApiClient {
         )
       }
 
+      // Anonymous routes (/api/status, /api/notice) never check the token, so only scoped
+      // successes count as evidence about it.
+      if (scope) this.report({ kind: 'granted', scope })
       return parsed as T
     } catch (err) {
       if (err instanceof NewApiError) throw err
@@ -318,7 +372,7 @@ export class NewApiClient {
   }
 
   async getUserSelf(signal?: AbortSignal): Promise<NewApiUserSelfData> {
-    const res = await this.requestJson<{ data?: NewApiUserSelfData }>('/api/user/self', {}, signal)
+    const res = await this.requestJson<{ data?: NewApiUserSelfData }>('/api/user/self', {}, signal, 'profile:read')
     if (!res.data || typeof res.data.quota !== 'number') {
       throw new NewApiError('/api/user/self 未返回有效账户额度字段', 'INVALID_SELF_DATA')
     }
@@ -331,6 +385,7 @@ export class NewApiClient {
         '/api/user/self/groups',
         {},
         signal,
+        'profile:read',
       )
       if (!res.data || typeof res.data !== 'object') return null
       const out: Record<string, NewApiGroupDescriptor> = {}
@@ -383,7 +438,7 @@ export class NewApiClient {
 
   /** List the first token page. rc.51 orders it by id desc and does not apply SearchRateLimit here. */
   async listTokensPage(page = 1, size = 100, signal?: AbortSignal): Promise<NewApiTokenRecord[]> {
-    const res = await this.requestJson<unknown>(`/api/token/?p=${page}&size=${size}`, {}, signal)
+    const res = await this.requestJson<unknown>(`/api/token/?p=${page}&size=${size}`, {}, signal, 'api_key:read')
     return NewApiClient.extractTokenList(res)
   }
 
@@ -409,6 +464,7 @@ export class NewApiClient {
         `/api/token/search?keyword=${encodeURIComponent(exactName)}&token=`,
         {},
         signal,
+        'api_key:read',
       )
       collect(NewApiClient.extractTokenList(searchRes))
       return [...matched.values()]
@@ -426,7 +482,7 @@ export class NewApiClient {
   }
 
   async getTokenKey(id: number, signal?: AbortSignal): Promise<string | undefined> {
-    const res = await this.requestJson<{ data?: { key?: string }; key?: string }>(`/api/token/${id}/key`, { method: 'POST' }, signal)
+    const res = await this.requestJson<{ data?: { key?: string }; key?: string }>(`/api/token/${id}/key`, { method: 'POST' }, signal, 'api_key:reveal')
     const key = typeof res?.data?.key === 'string' ? res.data.key : typeof res?.key === 'string' ? res.key : undefined
     return key && !isMaskedOrInvalidKey(key) ? ensureSkPrefix(key) : undefined
   }
@@ -451,6 +507,7 @@ export class NewApiClient {
         body: JSON.stringify(payload),
       },
       signal,
+      'api_key:write',
     )
 
     const directKey =

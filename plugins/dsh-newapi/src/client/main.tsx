@@ -4,6 +4,7 @@ import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { IconModelNetworkSettings, registerSettingsSectionIcon } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react'
 import type { ChangelogEvent, GroupTokenStatus, ManualModelMeta, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.js'
+import { guideFeatures, missingRequiredScopes, requiredAccessConfirmed, scopeLabel, scopesByArea, type SiteAccessState } from '../access.js'
 
 export const name = 'dsh-newapi-client'
 export const inject = ['slots', 'connection', 'locale'] as const
@@ -41,6 +42,11 @@ export const newapiScopedCss = `
 .dsh-newapi-root .newapi-caps { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
 .dsh-newapi-root .newapi-cap-options { display: flex; flex-wrap: wrap; gap: 12px 16px; min-width: 0; }
 .dsh-newapi-root .newapi-notice { overflow-wrap: anywhere; white-space: pre-wrap; }
+.dsh-newapi-root .newapi-scope-guide { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
+.dsh-newapi-root .newapi-scope-guide ul { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.dsh-newapi-root .newapi-scope-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.dsh-newapi-root .newapi-scope-row strong { font-weight: 600; }
+.dsh-newapi-root .newapi-scope-row code { font-size: 12px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
 .dsh-newapi-root .newapi-log { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .dsh-newapi-root .newapi-log-row { display: flex; justify-content: space-between; gap: 12px; min-width: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 .dsh-newapi-root .newapi-log-row span { min-width: 0; overflow-wrap: anywhere; }
@@ -125,6 +131,55 @@ function GrowInput(props: ComponentProps<typeof Input>) {
   return <Input {...props} className={props.className ? `newapi-grow ${props.className}` : 'newapi-grow'} />
 }
 
+/**
+ * What to tick in New API's "create access token" dialog. Rows come from access.ts, so a newly
+ * released optional feature shows up here with its purpose and no copy changes elsewhere.
+ */
+export function TokenScopeGuide({ zh }: { zh: boolean }) {
+  const features = guideFeatures()
+  const row = (feature: (typeof features)[number]) => scopesByArea(feature.scopes, zh).map(area => <li className="newapi-scope-row" key={`${feature.id}-${area.area}`}>
+    <strong>{area.area}</strong>
+    <span>{area.actions.join(zh ? '、' : ', ')}</span>
+    <span className="dsh-ui-meta">{zh ? feature.purpose.zh : feature.purpose.en}</span>
+    <code>{area.scopes.join(' ')}</code>
+  </li>)
+  const optional = features.filter(feature => !feature.required)
+  return <div className="newapi-scope-guide" data-testid="newapi-scope-guide">
+    <span className="dsh-ui-label">{text(zh, '创建访问令牌时勾选', 'Permissions to tick when creating the token')}</span>
+    <ul>{features.filter(feature => feature.required).flatMap(row)}</ul>
+    {optional.length ? <>
+      <span className="dsh-ui-label">{text(zh, '可选', 'Optional')}</span>
+      <ul>{optional.flatMap(row)}</ul>
+    </> : null}
+    <p className="dsh-ui-hint">{text(zh, '其余权限保持不勾选。过期时间可任选，到期后在「账号维护」中更换令牌即可。', 'Leave every other permission unticked. Any expiry works; when it lapses, replace the token under Account.')}</p>
+  </div>
+}
+
+export function accessStatusLabel(zh: boolean, access: SiteAccessState | undefined): string {
+  if (access?.tokenProblem === 'expired') return text(zh, '令牌已过期', 'Token expired')
+  if (access?.tokenProblem === 'invalid') return text(zh, '令牌无效', 'Token rejected')
+  const missing = missingRequiredScopes(access)
+  if (missing.length) return text(zh, `缺少 ${missing.length} 项权限`, missing.length === 1 ? '1 permission missing' : `${missing.length} permissions missing`)
+  return requiredAccessConfirmed(access) ? text(zh, '权限齐全', 'All permissions granted') : text(zh, '待确认', 'Not checked yet')
+}
+
+/** Names the exact problem with the site's token and where to fix it. */
+export function AccessBanner({ zh, access }: { zh: boolean; access: SiteAccessState | undefined }) {
+  const missing = missingRequiredScopes(access)
+  if (!access?.tokenProblem && missing.length === 0) return null
+  const title = access?.tokenProblem === 'expired'
+    ? text(zh, '访问令牌已过期', 'Access token expired')
+    : access?.tokenProblem === 'invalid'
+      ? text(zh, '访问令牌无效', 'Access token rejected')
+      : text(zh, '访问令牌权限不足', 'Access token lacks permissions')
+  return <div className="dsh-ui-banner dsh-ui-banner--danger" role="alert" data-testid="newapi-access-banner">
+    <strong className="dsh-ui-banner-title">{title}</strong>
+    {access?.tokenProblem === 'invalid' ? <p>{text(zh, '站点拒绝了这个令牌。请确认它未被删除，且与用户 ID 属于同一账号。', 'The site rejected this token. Check that it still exists and belongs to the same user id.')}</p> : null}
+    {missing.length ? <p>{text(zh, `缺少：${missing.map(scope => scopeLabel(scope, true)).join('、')}。`, `Missing: ${missing.map(scope => scopeLabel(scope, false)).join(', ')}.`)}</p> : null}
+    <p>{text(zh, '请按「账号维护」里的指引在 New API 新建访问令牌，然后在那里更换。', 'Create a new access token in New API with the permissions listed under Account, then replace it there.')}</p>
+  </div>
+}
+
 export function NewApiSettingsPage({ client }: { client: Client }) {
   const zh = useZh(client)
   const [state, setState] = useState<NewapiStateSnapshot>({ sites: [], activeAlerts: [], piAiAvailable: true })
@@ -187,9 +242,10 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
         <Field label={text(zh, '别名（可选）', 'Alias (optional)')} hint={text(zh, '显示名称。留空则使用站点地址。', 'Display name. Leave blank to use the site URL.')}>
           <GrowInput value={alias} onChange={event => setAlias(event.target.value)} placeholder={text(zh, '例如：公司网关', 'e.g. Company gateway')} />
         </Field>
-        <Field className="newapi-span" label={text(zh, '个人访问令牌', 'Personal access token')} hint={text(zh, '以 nap_ 开头。需要 api_key:read、api_key:reveal、api_key:write、profile:read。', 'Starts with nap_. Requires api_key:read, api_key:reveal, api_key:write and profile:read.')}>
+        <Field className="newapi-span" label={text(zh, '个人访问令牌', 'Personal access token')} hint={text(zh, '以 nap_ 开头，在 New API 个人设置里创建。', 'Starts with nap_. Create it in your New API personal settings.')}>
           <GrowInput value={pat} onChange={event => setPat(event.target.value)} type="password" placeholder="nap_…" autoComplete="off" />
         </Field>
+        <div className="newapi-span"><TokenScopeGuide zh={zh} /></div>
         <Field className="newapi-span" label={text(zh, '模型 API 地址（可选）', 'Model API origin (optional)')} hint={text(zh, '只填 http 或 https 的 origin。推理走这里，账号接口仍用站点地址。', 'An http(s) origin only. Inference uses it; account APIs stay on the site URL.')}>
           <GrowInput value={relayBaseUrl} onChange={event => setRelayBaseUrl(event.target.value)} placeholder="https://relay.example.com" />
         </Field>
@@ -291,7 +347,8 @@ function SiteCard({ zh, site, state, busy, run, client }: {
       </div>
 
       {alerts.length ? <div className="dsh-ui-banner dsh-ui-banner--info"><strong className="dsh-ui-banner-title">{text(zh, '站点变化提醒', 'Site change alerts')}</strong>{alerts.map(alert => <p key={alert.id}>{alert.summary}</p>)}<div className="dsh-ui-actions"><Button size="sm" variant="outline" onClick={() => void run(() => callRpc(client, 'newapi.changelog.dismissAlerts', { ids: alerts.map(alert => alert.id) }), text(zh, '提醒已忽略', 'Alerts dismissed'))}>{text(zh, '忽略提醒', 'Dismiss')}</Button></div></div> : null}
-      {site.lastError ? <div className="dsh-ui-banner dsh-ui-banner--danger"><p>{site.lastError}</p></div> : null}
+      {site.lastError && !(site.access?.tokenProblem || missingRequiredScopes(site.access).length) ? <div className="dsh-ui-banner dsh-ui-banner--danger"><p>{site.lastError}</p></div> : null}
+      <AccessBanner zh={zh} access={site.access} />
 
       <dl className="dsh-ui-fields-grid" data-section="glance">
         <Readout label={text(zh, '余额', 'Balance')} value={site.balance ? `$${site.balance.balanceUsd.toFixed(2)}` : text(zh, '未知', 'Unknown')} />
@@ -302,6 +359,7 @@ function SiteCard({ zh, site, state, busy, run, client }: {
           <Readout label={text(zh, '用户 ID', 'User ID')} value={site.userId} />
           {site.balance?.username ? <Readout label={text(zh, '账户', 'Account')} value={site.balance.username} /> : null}
           {site.patMasked ? <Readout label={text(zh, '访问令牌', 'Access token')} value={site.patMasked} /> : null}
+          <Readout label={text(zh, '令牌权限', 'Token permissions')} value={accessStatusLabel(zh, site.access)} />
           <Readout wide label={text(zh, '站点地址', 'Site URL')} value={site.baseUrl} />
           {site.relayBaseUrl ? <Readout wide label={text(zh, '模型 API 地址', 'Model API origin')} value={site.relayBaseUrl} /> : null}
           <Readout wide label={text(zh, '站点标识', 'Site id')} value={site.providerId} />
@@ -361,9 +419,10 @@ function SiteCard({ zh, site, state, busy, run, client }: {
       <div className="dsh-ui-actions">
         <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => callRpc(client, 'newapi.site.update', { siteId: site.siteId, alias: aliasEdit, relayBaseUrl: relayEdit }), text(zh, '站点信息已保存', 'Site details saved'))}>{text(zh, '保存信息', 'Save details')}</Button>
       </div>
-      <Field label={text(zh, '更换访问令牌', 'Replace access token')} hint={text(zh, '以 nap_ 开头。替换后会重新同步。', 'Starts with nap_. Replacing it syncs again.')}>
+      <Field label={text(zh, '更换访问令牌', 'Replace access token')} hint={text(zh, '以 nap_ 开头。保存前会先验证新令牌，通过后替换并重新同步。', 'Starts with nap_. The new token is checked first, then replaced and synced again.')}>
         <GrowInput className="newapi-token-input" type="password" value={replacement} placeholder="nap_…" autoComplete="off" onChange={event => setReplacement(event.target.value)} />
       </Field>
+      <TokenScopeGuide zh={zh} />
       <div className="dsh-ui-actions">
         <Button size="sm" variant="outline" disabled={busy || !replacement.trim()} onClick={() => void saveReplacement()}>{text(zh, '更换令牌', 'Replace token')}</Button>
         <Button size="sm" disabled={busy || site.enabled === false} onClick={() => void run(() => callRpc(client, 'newapi.site.sync', { siteId: site.siteId }), text(zh, '同步完成', 'Sync finished'))}>{text(zh, '同步', 'Sync')}</Button>
