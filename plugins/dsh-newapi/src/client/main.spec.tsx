@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
 import { OFFICIAL_THEME_TOKEN_NAMES } from '@klarkxy/dsh-plugin-kit/official-ui'
 import type { GroupTokenStatus, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.ts'
-import { MODEL_CATALOG_COLLAPSE_AFTER, NewApiSettingsPage, draftInt, filterModels, newapiScopedCss, syncStatusLabel, tokenStatusLabel } from './main.tsx'
+import { MODEL_CATALOG_COLLAPSE_AFTER, MODEL_TAG_PREVIEW, NewApiSettingsPage, compactTokens, draftInt, filterModels, newapiScopedCss, syncStatusLabel, tokenStatusLabel } from './main.tsx'
 
 function model(id: string, patch: Partial<MergedModelCatalogItem> = {}): MergedModelCatalogItem {
   return {
@@ -117,6 +117,16 @@ describe('settings copy', () => {
     expect(draftInt('Infinity').ok).toBe(false)
   })
 
+  it('formats token counts compactly', () => {
+    expect(compactTokens(undefined)).toBe('—')
+    expect(compactTokens(0)).toBe('—')
+    expect(compactTokens(999)).toBe('999')
+    expect(compactTokens(64_000)).toBe('64K')
+    expect(compactTokens(200_000)).toBe('200K')
+    expect(compactTokens(1_048_576)).toBe('1M')
+    expect(compactTokens(1_050_000)).toBe('1.1M')
+  })
+
   it('filters models by bare id or display name', () => {
     const models = [model('mock-gpt', { displayName: 'GPT' }), model('mock-reasoner')]
     expect(filterModels(models, '  REASON ')).toEqual([models[1]])
@@ -163,7 +173,10 @@ describe('New API settings page', () => {
         expect(fold.querySelector('.newapi-disclosure-body')?.getAttribute('hidden')).toBe('until-found')
       }
       expect(account.textContent).not.toContain('移除站点')
-      expect(dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')).toBeNull()
+      const gptRow = dom.window.document.querySelector('[data-model="mock-gpt"]')!
+      expect(gptRow.querySelector('.newapi-caps')).toBeNull()
+      expect(gptRow.querySelector('.newapi-model-name')?.getAttribute('title')).toBe('mock-gpt')
+      expect(gptRow.textContent).toContain('上下文 128K · 输出 8.2K')
       for (const section of ['overview', 'groups', 'models', 'account', 'remove']) {
         expect(dom.window.document.querySelector(`[data-section="${section}"]`)).not.toBeNull()
       }
@@ -340,6 +353,41 @@ describe('New API settings page', () => {
       expect(account.querySelector('input[placeholder="e.g. Company gateway"]')).not.toBeNull()
       expect(body).toContain('Remove site')
       expect(body).not.toMatch(/\b(idle|syncing|error|invalid)\b/)
+    } finally { await cleanup() }
+  })
+
+  it('previews up to three group tags per model and expands the rest on demand', async () => {
+    const groups = Array.from({ length: MODEL_TAG_PREVIEW + 2 }, (_, index) => ({
+      group: `g${index + 1}`,
+      description: `Group ${index + 1}`,
+      groupRatio: 1,
+      quotaType: 0 as const,
+      badgeLabel: `group-${index + 1} $1/$2`,
+    }))
+    const { client } = clientFor('zh-CN', snapshot([site({
+      catalog: { siteId: 'lab', providerId: 'newapi-lab', usableGroups: [], models: [model('very-long-model-name-with-many-groups', { groups })] },
+      disabledModels: ['very-long-model-name-with-many-groups'],
+      modelMeta: { 'very-long-model-name-with-many-groups': { reasoning: true } },
+    })]))
+    const { dom, render, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      await settle()
+      const row = dom.window.document.querySelector('[data-model="very-long-model-name-with-many-groups"]')!
+      expect(row.getAttribute('data-disabled')).toBe('true')
+      expect(row.querySelector('.newapi-model-name')?.getAttribute('title')).toBe('very-long-model-name-with-many-groups')
+      expect(row.textContent).toContain('已覆盖')
+      expect(row.querySelectorAll('.newapi-tags .dsh-stub-tag').length).toBe(MODEL_TAG_PREVIEW)
+      const toggle = row.querySelector<HTMLButtonElement>('.newapi-tags-more')!
+      expect(toggle.textContent).toBe('+2')
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+      await act(async () => toggle.click())
+      expect(row.querySelectorAll('.newapi-tags .dsh-stub-tag').length).toBe(groups.length)
+      expect(toggle.textContent).toBe('收起')
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      await act(async () => toggle.click())
+      expect(row.querySelectorAll('.newapi-tags .dsh-stub-tag').length).toBe(MODEL_TAG_PREVIEW)
     } finally { await cleanup() }
   })
 })
