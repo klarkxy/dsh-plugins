@@ -37,20 +37,20 @@ export const newapiScopedCss = `
 .dsh-newapi-root .newapi-grow { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
 .dsh-newapi-root .newapi-block { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding-top: 16px; }
 .dsh-newapi-root .newapi-block + .newapi-block { margin-top: 4px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
-.dsh-newapi-root .newapi-model-row { gap: 6px; padding-top: 10px; }
-.dsh-newapi-root .newapi-model-row + .newapi-model-row { margin-top: 2px; }
-.dsh-newapi-root .newapi-model-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.dsh-newapi-root .newapi-model-name { flex: 1; min-width: 0; overflow: hidden; }
-.dsh-newapi-root .newapi-model-check { align-items: center; width: 100%; }
-.dsh-newapi-root .newapi-model-check span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; font-family: var(--ds-font-family-code); font-size: 12px; }
-.dsh-newapi-root .newapi-model-head > :not(.newapi-model-name) { flex: none; }
-.dsh-newapi-root .newapi-model-row[data-disabled='true'] .dsh-ui-meta, .dsh-newapi-root .newapi-model-row[data-disabled='true'] .newapi-tags { opacity: .55; }
-.dsh-newapi-root .newapi-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
-.dsh-newapi-root .newapi-group-test { margin-left: auto; }
-.dsh-newapi-root .newapi-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.dsh-newapi-root .newapi-tags-more { height: 20px; padding: 0 6px; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
 .dsh-newapi-root .newapi-check { display: flex; align-items: flex-start; max-width: 100%; min-width: 0; }
 .dsh-newapi-root .newapi-check span { min-width: 0; overflow-wrap: anywhere; }
+.dsh-newapi-root .newapi-model-row { gap: 6px; padding-top: 10px; }
+.dsh-newapi-root .newapi-model-row + .newapi-model-row { margin-top: 2px; }
+.dsh-newapi-root .newapi-model-head, .dsh-newapi-root .newapi-group-head { display: flex; align-items: center; gap: 6px 8px; min-width: 0; }
+.dsh-newapi-root .newapi-model-name, .dsh-newapi-root .newapi-group-name { flex: 1; min-width: 0; overflow: hidden; }
+.dsh-newapi-root .newapi-model-head > :not(.newapi-model-name), .dsh-newapi-root .newapi-group-head > :not(.newapi-group-name) { flex: none; }
+.dsh-newapi-root .newapi-check.newapi-model-check, .dsh-newapi-root .newapi-check.newapi-group-check { align-items: center; width: 100%; }
+.dsh-newapi-root .newapi-check.newapi-model-check span, .dsh-newapi-root .newapi-check.newapi-group-check span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.dsh-newapi-root .newapi-check.newapi-model-check span { font-family: var(--ds-font-family-code); font-size: 12px; }
+.dsh-newapi-root .newapi-check.newapi-model-check:focus-within span, .dsh-newapi-root .newapi-check.newapi-group-check:focus-within span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.dsh-newapi-root .newapi-model-row[data-disabled='true'] .dsh-ui-meta, .dsh-newapi-root .newapi-model-row[data-disabled='true'] .newapi-tags { opacity: .55; }
+.dsh-newapi-root .newapi-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.dsh-newapi-root .newapi-tags-more { height: 20px; padding: 0 6px; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
 .dsh-newapi-root .newapi-caps { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
 .dsh-newapi-root .newapi-cap-options { display: flex; flex-wrap: wrap; gap: 12px 16px; min-width: 0; }
 .dsh-newapi-root .newapi-notice { overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -117,7 +117,7 @@ function fmtTime(timestamp?: number): string {
 export function compactTokens(n?: number): string {
   if (!n || !Number.isFinite(n) || n <= 0) return '—'
   const format = (unit: number, suffix: string) => `${String(Math.round((n / unit) * 10) / 10).replace(/\.0$/, '')}${suffix}`
-  if (n >= 1_000_000) return format(1_000_000, 'M')
+  if (n >= 999_950) return format(1_000_000, 'M')
   if (n >= 1_000) return format(1_000, 'K')
   return String(Math.round(n))
 }
@@ -344,10 +344,12 @@ function SiteCard({ zh, site, state, busy, run, client }: {
         ].filter(Boolean).join(' · ')
         return <div className="newapi-block newapi-model-row" key={group.name}>
           <div className="newapi-group-head">
-            <Checkbox className="newapi-check" checked={group.enabled} disabled={busy} label={group.name} onChange={enabled => void run(() => callRpc(client, 'newapi.groups.setEnabled', { siteId: site.siteId, group: group.name, enabled }), enabled ? text(zh, '分组已启用', 'Group enabled') : text(zh, '分组已停用', 'Group disabled'))} />
+            <div className="newapi-group-name" title={group.name}>
+              <Checkbox className="newapi-check newapi-group-check" checked={group.enabled} disabled={busy} label={group.name} onChange={enabled => void run(() => callRpc(client, 'newapi.groups.setEnabled', { siteId: site.siteId, group: group.name, enabled }), enabled ? text(zh, '分组已启用', 'Group enabled') : text(zh, '分组已停用', 'Group disabled'))} />
+            </div>
             <Tag tone={group.ratio < 1 ? 'info' : group.ratio > 1 ? 'warning' : 'neutral'}>{text(zh, '倍率', 'Ratio')} ×{group.ratio}</Tag>
             <Tag tone={tokenTone(group.tokenStatus)}>{tokenStatusLabel(zh, group.tokenStatus)}</Tag>
-            <Button className="newapi-group-test" size="sm" variant="outline" disabled={busy || !group.enabled} onClick={() => void run(() => callRpc(client, 'newapi.groups.test', { siteId: site.siteId, group: group.name }), text(zh, '分组测试完成', 'Group test finished'))}>{text(zh, '测试', 'Test')}</Button>
+            <Button size="sm" variant="outline" disabled={busy || !group.enabled} onClick={() => void run(() => callRpc(client, 'newapi.groups.test', { siteId: site.siteId, group: group.name }), text(zh, '分组测试完成', 'Group test finished'))}>{text(zh, '测试', 'Test')}</Button>
           </div>
           {groupMeta ? <p className="dsh-ui-meta dsh-ui-wrap">{groupMeta}</p> : null}
           {group.lastError ? <p className="dsh-ui-error">{group.lastError}</p> : null}

@@ -123,6 +123,9 @@ describe('settings copy', () => {
     expect(compactTokens(999)).toBe('999')
     expect(compactTokens(64_000)).toBe('64K')
     expect(compactTokens(200_000)).toBe('200K')
+    expect(compactTokens(999_949)).toBe('999.9K')
+    expect(compactTokens(999_950)).toBe('1M')
+    expect(compactTokens(999_999)).toBe('1M')
     expect(compactTokens(1_048_576)).toBe('1M')
     expect(compactTokens(1_050_000)).toBe('1.1M')
   })
@@ -139,8 +142,11 @@ describe('settings copy', () => {
     expect(tokens.length).toBeGreaterThan(0)
     for (const token of tokens) expect(OFFICIAL_THEME_TOKEN_NAMES).toContain(token)
     expect(newapiScopedCss).not.toMatch(/var\(\s*--[a-z0-9-]+\s*,\s*(#|rgb|hsl|\d)/i)
-      expect(newapiScopedCss).not.toContain('width: 88px')
-      expect(newapiScopedCss).toContain("@supports (content-visibility: hidden)")
+    expect(newapiScopedCss).not.toContain('width: 88px')
+    expect(newapiScopedCss).toContain("@supports (content-visibility: hidden)")
+    expect(newapiScopedCss.indexOf('.newapi-check {')).toBeLessThan(newapiScopedCss.indexOf('.newapi-check.newapi-model-check'))
+    expect(newapiScopedCss).toContain('.newapi-check.newapi-model-check:focus-within span')
+    expect(newapiScopedCss).toContain('.newapi-check.newapi-group-check:focus-within span')
   })
 })
 
@@ -173,6 +179,7 @@ describe('New API settings page', () => {
         expect(fold.querySelector('.newapi-disclosure-body')?.getAttribute('hidden')).toBe('until-found')
       }
       expect(account.textContent).not.toContain('移除站点')
+      expect(dom.window.document.querySelector('.newapi-group-name')?.getAttribute('title')).toBe('vip')
       const gptRow = dom.window.document.querySelector('[data-model="mock-gpt"]')!
       expect(gptRow.querySelector('.newapi-caps')).toBeNull()
       expect(gptRow.querySelector('.newapi-model-name')?.getAttribute('title')).toBe('mock-gpt')
