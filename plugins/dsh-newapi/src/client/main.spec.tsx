@@ -336,6 +336,40 @@ describe('New API settings page', () => {
     } finally { await cleanup() }
   })
 
+  it('refreshes the site card to show the access banner when an action fails', async () => {
+    let denied = false
+    const client = {
+      locale: { getSnapshot: () => ({ active: 'zh-CN' }) },
+      connection: { rpc: { call: async (_channel: string, endpoint: string) => {
+        if (endpoint === 'newapi.groups.setEnabled') {
+          denied = true
+          return { ok: false, error: { message: '访问令牌缺少 API 密钥「编辑」权限（api_key:write）' } }
+        }
+        if (endpoint === 'newapi.state.get') {
+          return { ok: true, value: snapshot([site({
+            access: denied ? { scopes: { 'api_key:write': { grant: 'denied', at: 1 } } } : undefined,
+            lastError: undefined,
+          })]) }
+        }
+        return { ok: true, value: [] }
+      } } },
+    }
+    const { dom, render, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      await settle()
+      expect(dom.window.document.querySelector('[data-testid="newapi-access-banner"]')).toBeNull()
+      const checkbox = dom.window.document.querySelector('[data-section="groups"] input[type="checkbox"], [data-section="groups"] [role="checkbox"]') as HTMLElement | null
+      await act(async () => { checkbox?.click() })
+      await settle()
+      await settle()
+      const alerts = [...dom.window.document.querySelectorAll('[role="alert"]')]
+      expect(alerts.some(node => node.textContent?.includes('操作失败'))).toBe(true)
+      expect(dom.window.document.querySelector('[data-testid="newapi-access-banner"]')?.textContent).toContain('API 密钥「编辑」')
+    } finally { await cleanup() }
+  })
+
   it('renders English section labels for an error status', async () => {
     const { client } = clientFor('en', snapshot([site({ syncStatus: 'error', usingOfflineSnapshot: false, siteName: 'Lab' })]))
     const { dom, render, cleanup } = domFixture()

@@ -118,7 +118,10 @@ function scopedNewApi(grants: Record<string, AccessScope[]>) {
         ? json(200, { success: true, data: { default: { desc: 'Default', ratio: 1 } } })
         : json(200, { success: true, data: { id: 1, quota: 1, used_quota: 0, group: 'default' } })
     }
-    if (url.pathname === '/api/token/') return has('api_key:read') ? json(200, { success: true, data: { items: [] } }) : denied('api_key:read')
+    if (url.pathname === '/api/token/') {
+      if (init?.method === 'POST') return has('api_key:write') ? json(200, { success: true, data: { key: 'sk-created-key-00000000' } }) : denied('api_key:write')
+      return has('api_key:read') ? json(200, { success: true, data: { items: [] } }) : denied('api_key:read')
+    }
     return json(404, { message: 'not found' })
   }
 }
@@ -151,6 +154,19 @@ describe('runtime access state', () => {
     await runtime.updateSite({ siteId: 'lab', pat: 'nap_complete_value_x' })
     expect(await runtime.secrets.readPat('lab')).toBe('nap_complete_value_x')
     expect(site.access?.scopes['api_key:write']).toBeUndefined()
+    runtime.dispose()
+  })
+
+  it('updates access and group error snapshot when enabling a group fails for missing scope', async () => {
+    const { runtime } = await runtimeWithSite()
+    vi.stubGlobal('fetch', scopedNewApi({ nap_old_token_value: ['profile:read', 'api_key:read'] }))
+    expect((await runtime.syncSite('lab')).ok).toBe(true)
+
+    await expect(runtime.setGroupEnabled('lab', 'default', true)).rejects.toThrow('api_key:write')
+    const view = runtime.getStateSnapshot().sites[0]
+    expect(missingRequiredScopes(view.access)).toEqual(['api_key:write'])
+    expect(view.groups.find(group => group.name === 'default')).toMatchObject({ tokenStatus: 'missing' })
+    expect(view.groups.find(group => group.name === 'default')?.lastError).toContain('api_key:write')
     runtime.dispose()
   })
 })

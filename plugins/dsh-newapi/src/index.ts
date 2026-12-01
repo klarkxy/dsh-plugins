@@ -592,6 +592,15 @@ export class NewApiRuntime {
     }
   }
 
+  private async recordGroupFailure(site: NewapiSite, record: StoredGroupProvider, error: unknown): Promise<never> {
+    record.tokenStatus = 'missing'
+    record.lastError = error instanceof Error ? error.message : String(error)
+    record.updatedAt = Date.now()
+    await this.save()
+    this.patchSnapshot(site.id, { groups: this.groupViews(site, this.catalogs.get(site.id)?.usableGroups ?? []) })
+    throw error
+  }
+
   async setGroupEnabled(siteId: string, group: string, enabled: boolean): Promise<StoredGroupProvider> {
     const site = this.state.sites.find(row => row.id === siteId)
     if (!site) throw new Error('site not found')
@@ -619,10 +628,7 @@ export class NewApiRuntime {
         record.tokenStatus = verification.ok ? 'ready' : verification.unauthorized ? 'invalid' : 'unknown'
         record.lastError = verification.ok ? undefined : verification.error
       } catch (error) {
-        record.tokenStatus = 'missing'
-        record.lastError = error instanceof Error ? error.message : String(error)
-        await this.save()
-        throw error
+        return this.recordGroupFailure(site, record, error)
       }
     } else {
       await this.groupKeys.deleteGroupToken(siteId, name)
@@ -642,14 +648,19 @@ export class NewApiRuntime {
     if (site.enabled === false) throw new Error('site disabled')
     const record = site.groupProviders[group]
     if (!record) throw new Error('group provider not found')
-    const client = await this.clientFor(site)
-    let key = await this.groupKeys.readGroupToken(siteId, group)
-    if (!key) key = await this.tokens.getOrCreateGroupKey(siteId, group, client)
-    let verification = await verifyInferenceKey(site, key)
-    if (verification.unauthorized) {
-      await this.tokens.invalidateGroupKey(siteId, group)
-      key = await this.tokens.createFreshGroupKey(siteId, group, client)
+    let verification: InferenceKeyVerification
+    try {
+      const client = await this.clientFor(site)
+      let key = await this.groupKeys.readGroupToken(siteId, group)
+      if (!key) key = await this.tokens.getOrCreateGroupKey(siteId, group, client)
       verification = await verifyInferenceKey(site, key)
+      if (verification.unauthorized) {
+        await this.tokens.invalidateGroupKey(siteId, group)
+        key = await this.tokens.createFreshGroupKey(siteId, group, client)
+        verification = await verifyInferenceKey(site, key)
+      }
+    } catch (error) {
+      return this.recordGroupFailure(site, record, error)
     }
     record.tokenStatus = verification.ok ? 'ready' : verification.unauthorized ? 'invalid' : 'unknown'
     record.lastError = verification.ok ? undefined : verification.error

@@ -193,12 +193,13 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  const reload = useCallback(async () => {
-    try {
-      setState(await callRpc<NewapiStateSnapshot>(client, 'newapi.state.get', {}))
-      setError('')
-    } catch (err) { setError(err instanceof Error ? err.message : String(err)) }
+  const refresh = useCallback(async () => {
+    setState(await callRpc<NewapiStateSnapshot>(client, 'newapi.state.get', {}))
   }, [client])
+  const reload = useCallback(async () => {
+    try { await refresh(); setError('') }
+    catch (err) { setError(err instanceof Error ? err.message : String(err)) }
+  }, [refresh])
   useEffect(() => { void reload() }, [reload])
   useEffect(() => { setShowAdd(state.sites.length === 0) }, [state.sites.length])
   useEffect(() => {
@@ -210,7 +211,11 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
   const run = async (fn: () => Promise<unknown>, okMessage?: string) => {
     setBusy(true); setError(''); setNotice('')
     try { await fn(); await reload(); if (okMessage) setNotice(okMessage) }
-    catch (err) { setError(err instanceof Error ? err.message : String(err)) }
+    catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      // A failed action can still change host state (e.g. a newly denied scope); show it without clearing the error.
+      await refresh().catch(() => {})
+    }
     finally { setBusy(false) }
   }
 
