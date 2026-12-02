@@ -124,9 +124,29 @@ describe('directory adapters & stylesheet guards', () => {
 
   it('keeps modelPickerCss free of literal hex/rgb colors', () => {
     expect(modelPickerCss).toContain('.dsh-model-picker-grid')
+    expect(modelPickerCss).toContain('.dsh-model-picker-price')
+    expect(modelPickerCss).toContain('-webkit-line-clamp: 2')
     expect(modelPickerCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     expect(modelPickerCss).not.toMatch(/\brgba?\(/)
     expect(modelPickerCss).not.toMatch(/\bhsla?\(/)
+  })
+
+  it('parses New API actual prices out of catalog names and leaves Magpie titles intact', () => {
+    const choices = directoryChoices([
+      { id: 'magpie', name: 'Magpie', models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol · KLARKXY' }] },
+      {
+        id: 'newapi-zoo-welfare', name: 'Zoo · GPT 福利(不降智)',
+        models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol · $1.35/$2.70' }],
+      },
+      {
+        id: 'newapi-zoo-free', name: 'Zoo · 免费 ultrafast',
+        models: [{ id: 'gpt-6-sol', name: 'GPT-6 Sol · $0' }],
+      },
+    ])
+    expect(choices[0]).toMatchObject({ label: 'Magpie / GPT-6.2 Sol · KLARKXY' })
+    expect(choices[0]).not.toHaveProperty('priceLabel')
+    expect(choices[1]).toMatchObject({ priceLabel: '$1.35/$2.70' })
+    expect(choices[2]).toMatchObject({ priceLabel: '$0' })
   })
 })
 
@@ -199,6 +219,44 @@ describe('ModelPicker periodic card grid (default view)', () => {
       expect(short.hasAttribute('data-long')).toBe(true)
       expect(card.querySelector('.dsh-model-picker-ver')!.textContent).toBe('4.1')
       expect(card.querySelector('.dsh-model-picker-suffix')!.textContent).toBe('Flash')
+    } finally { await env.done(root) }
+  })
+
+  it('shows New API actual prices beside friendly names on cards and in the list', async () => {
+    const newapiChoices = directoryChoices([
+      {
+        id: 'magpie', name: 'Magpie',
+        models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol · KLARKXY' }],
+      },
+      {
+        id: 'newapi-zoo-welfare', name: 'Zoo · GPT 福利(不降智)',
+        models: [{ id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol · $1.35/$2.70' }],
+      },
+      {
+        id: 'newapi-zoo-free', name: 'Zoo · 免费 ultrafast',
+        models: [{ id: 'gpt-6-sol', name: 'GPT-6 Sol · $0' }],
+      },
+    ])
+    const env = jsdomEnv()
+    const root = mount(env.dom)
+    try {
+      await act(async () => root.render(
+        <ModelPicker {...kit} choices={newapiChoices} onPick={() => {}} efforts={[]} />,
+      ))
+      await env.click(env.dom.window.document.querySelector('button')!)
+      const magpie = env.dom.window.document.querySelector('[data-card-key="gpt-6.2-sol"]')!
+      expect(magpie.querySelector('.dsh-model-picker-full')!.textContent).toBe('GPT-6.2 Sol · KLARKXY')
+      expect(magpie.querySelector('.dsh-model-picker-price')).toBeNull()
+      const billed = env.dom.window.document.querySelector('[data-card-key="gpt-6.1-sol"]')!
+      expect(billed.querySelector('.dsh-model-picker-short')!.textContent).toBe('Sol')
+      expect(billed.querySelector('.dsh-model-picker-full')!.textContent).toBe('GPT-6.1 Sol')
+      expect(billed.querySelector('.dsh-model-picker-priceActual')!.textContent).toBe('$1.35/$2.70')
+      expect(billed.querySelector('.dsh-model-picker-provText')!.textContent).toContain('Zoo · GPT 福利(不降智)')
+      expect(billed.querySelector('.dsh-model-picker-provBtn')!.getAttribute('title')).toContain('Zoo · GPT 福利(不降智)')
+      const free = env.dom.window.document.querySelector('[data-card-key="gpt-6-sol"]')!
+      expect(free.querySelector('.dsh-model-picker-full')!.textContent).toBe('GPT-6 Sol')
+      expect(free.querySelector('.dsh-model-picker-priceActual')!.textContent).toBe('Free $0')
+      expect(free.textContent).not.toContain('$15.0/$30.0')
     } finally { await env.done(root) }
   })
 
@@ -832,6 +890,96 @@ describe('ModelPicker factory component (list view)', () => {
       expect(seen.at(-1)).toMatchObject({ open: true })
       expect(errors).toHaveLength(0)
     } finally { console.error = consoleError; await env.done(root) }
+  })
+
+  it('shows dedicated New API prices in list rows without stuffing them into Magpie titles', async () => {
+    const newapiChoices = directoryChoices([
+      {
+        id: 'magpie', name: 'Magpie',
+        models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol · KLARKXY' }],
+      },
+      {
+        id: 'newapi-zoo-welfare', name: 'Zoo · GPT 福利(不降智)',
+        models: [{ id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol · $1.35/$2.70' }],
+      },
+      {
+        id: 'newapi-zoo-free', name: 'Zoo · 免费 ultrafast',
+        models: [{ id: 'gpt-6-sol', name: 'GPT-6 Sol · $0' }],
+      },
+    ])
+    const env = jsdomEnv({ viewMode: 'list' })
+    const root = mount(env.dom)
+    try {
+      await act(async () => root.render(<ModelPicker {...kit} choices={newapiChoices} onPick={() => {}} />))
+      await env.click(env.dom.window.document.querySelector('button')!)
+      const rows = [...env.dom.window.document.querySelectorAll('[role="menuitemradio"]')]
+      const magpie = rows.find(row => row.textContent?.includes('GPT-6.2 Sol'))!
+      expect(magpie.querySelector('.dsh-model-menu-modelName')!.textContent).toBe('GPT-6.2 Sol · KLARKXY')
+      expect(magpie.querySelector('.dsh-model-menu-modelPrice')).toBeNull()
+      const billed = rows.find(row => row.textContent?.includes('GPT-6.1 Sol'))!
+      expect(billed.querySelector('.dsh-model-menu-modelName')!.textContent).toBe('GPT-6.1 Sol')
+      expect(billed.querySelector('.dsh-model-menu-modelPriceActual')!.textContent).toBe('$1.35/$2.70')
+      const free = rows.find(row => row.textContent?.includes('GPT-6 Sol'))!
+      expect(free.querySelector('.dsh-model-menu-modelName')!.textContent).toBe('GPT-6 Sol')
+      expect(free.querySelector('.dsh-model-menu-modelPriceActual')!.textContent).toBe('Free $0')
+      expect(free.textContent).not.toContain('$15.0/$30.0')
+    } finally { await env.done(root) }
+  })
+
+  it('keeps a tiny positive per-call price from being labelled free in the list', async () => {
+    const tinyChoices = directoryChoices([
+      {
+        id: 'newapi-zoo-micro', name: 'Zoo · micro',
+        models: [
+          { id: 'tiny-call', name: 'tiny-call · $0.00002/call' },
+          { id: 'zero-call', name: 'zero-call · $0/call' },
+        ],
+      },
+    ])
+    const env = jsdomEnv({ viewMode: 'list' })
+    const root = mount(env.dom)
+    try {
+      await act(async () => root.render(<ModelPicker {...kit} choices={tinyChoices} onPick={() => {}} />))
+      await env.click(env.dom.window.document.querySelector('button')!)
+      const rows = [...env.dom.window.document.querySelectorAll('[role="menuitemradio"]')]
+      const tiny = rows.find(row => row.textContent?.includes('tiny-call'))!
+      expect(tiny.querySelector('.dsh-model-menu-modelPriceActual')!.textContent).toBe('$0.00002/call')
+      expect(tiny.textContent).not.toContain('Free')
+      const zero = rows.find(row => row.textContent?.includes('zero-call'))!
+      expect(zero.querySelector('.dsh-model-menu-modelPriceActual')!.textContent).toBe('Free $0/call')
+    } finally { await env.done(root) }
+  })
+
+  it('disambiguates same-price gateway ids in the list and picks the matching model id', async () => {
+    const collisionChoices = directoryChoices([
+      {
+        id: 'newapi-zoo-welfare', name: 'Zoo · GPT 福利(不降智)',
+        models: [
+          { id: 'gpt-5', name: 'GPT-5 · $1.50/$3.0' },
+          { id: 'openai/gpt-5', name: 'GPT-5 · $1.50/$3.0' },
+        ],
+      },
+    ])
+    const env = jsdomEnv({ viewMode: 'list' })
+    const root = mount(env.dom)
+    const onPick = vi.fn()
+    try {
+      await act(async () => root.render(<ModelPicker {...kit} choices={collisionChoices} onPick={onPick} />))
+      await env.click(env.dom.window.document.querySelector('button')!)
+      const rows = [...env.dom.window.document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+      const bare = rows.find(row => row.querySelector('.dsh-model-menu-modelName')?.textContent === 'GPT-5 (gpt-5)')!
+      const prefixed = rows.find(row => row.querySelector('.dsh-model-menu-modelName')?.textContent === 'GPT-5 (openai/gpt-5)')!
+      expect(bare).toBeTruthy()
+      expect(prefixed).toBeTruthy()
+      expect(bare.getAttribute('title')).toContain('gpt-5')
+      expect(prefixed.getAttribute('title')).toContain('openai/gpt-5')
+      await env.click(bare)
+      await env.click(prefixed)
+      expect(onPick.mock.calls).toEqual([
+        [{ provider: 'newapi-zoo-welfare', model: 'gpt-5' }],
+        [{ provider: 'newapi-zoo-welfare', model: 'openai/gpt-5' }],
+      ])
+    } finally { await env.done(root) }
   })
 })
 

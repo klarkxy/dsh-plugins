@@ -1,0 +1,89 @@
+import type { MergedModelCatalogItem, NormalizedGroupPricing } from './protocol.js'
+
+export function formatCompactUsd(value: number): string {
+  if (value === 0) return '$0'
+  if (value >= 1) return `$${value.toFixed(2).replace(/\.00$/, '.0')}`
+  if (value >= 0.01) return `$${value.toFixed(2).replace(/0$/, '')}`
+  // roundUsd keeps six decimals; keep enough digits that a positive amount never formats as $0.
+  let digits = 4
+  let body = value.toFixed(digits)
+  while (Number(body) === 0 && digits < 12) {
+    digits += 1
+    body = value.toFixed(digits)
+  }
+  return `$${body.replace(/0+$/, '').replace(/\.$/, '')}`
+}
+
+export function isFreeGroupPricing(pricing: NormalizedGroupPricing): boolean {
+  if (pricing.groupRatio === 0) return true
+  if (pricing.quotaType === 1) return pricing.perCallUsd === 0
+  return pricing.inputUsdPer1M === 0 && pricing.outputUsdPer1M === 0
+}
+
+/** Compact billed-price suffix written into the pi-ai catalog name. */
+export function pickerPriceBadge(pricing: NormalizedGroupPricing): string {
+  if (pricing.groupRatio === 0) {
+    return pricing.quotaType === 1 ? '$0/call' : '$0'
+  }
+  if (pricing.quotaType === 1) {
+    if (pricing.perCallUsd === undefined) return 'No fixed price'
+    return `${formatCompactUsd(pricing.perCallUsd)}/call`
+  }
+  const input = pricing.inputUsdPer1M
+  const output = pricing.outputUsdPer1M
+  if (input === undefined && output === undefined) return 'No fixed price'
+  if (input !== undefined && output !== undefined) {
+    if (input === 0 && output === 0) return '$0'
+    return `${formatCompactUsd(input)}/${formatCompactUsd(output)}`
+  }
+  if (input !== undefined) return `${formatCompactUsd(input)}/—`
+  return `—/${formatCompactUsd(output!)}`
+}
+
+export function catalogModelDisplayName(model: Pick<MergedModelCatalogItem, 'bareModel' | 'displayName'>): string {
+  const display = model.displayName.trim()
+  return display || model.bareModel
+}
+
+export function modelsForGroup(models: readonly MergedModelCatalogItem[], groupName: string): MergedModelCatalogItem[] {
+  return models.filter(model => model.groups.some(row => row.group === groupName))
+}
+
+export function groupPricingOf(model: MergedModelCatalogItem, groupName: string): NormalizedGroupPricing | undefined {
+  return model.groups.find(row => row.group === groupName)
+}
+
+/** Multiline hover copy for one model's stable group price. */
+export function formatModelPriceTooltip(zh: boolean, model: MergedModelCatalogItem, pricing: NormalizedGroupPricing): string {
+  const title = catalogModelDisplayName(model) === model.bareModel
+    ? model.bareModel
+    : `${catalogModelDisplayName(model)} (${model.bareModel})`
+  const lines = [title]
+  if (pricing.quotaType === 1) {
+    if (pricing.groupRatio === 0 || pricing.perCallUsd === 0) {
+      lines.push(zh ? '免费 · $0 / 次' : 'Free · $0 / call')
+    } else if (pricing.perCallUsd === undefined) {
+      lines.push(zh ? '暂无稳定按次标价' : 'No stable per-call list price')
+    } else {
+      lines.push(zh ? `每次 ${formatCompactUsd(pricing.perCallUsd)}` : `${formatCompactUsd(pricing.perCallUsd)} / call`)
+    }
+    return lines.join('\n')
+  }
+
+  const input = pricing.inputUsdPer1M
+  const output = pricing.outputUsdPer1M
+  if (pricing.groupRatio === 0 || (input === 0 && output === 0)) {
+    lines.push(zh ? '免费 · $0 / 1M' : 'Free · $0 / 1M')
+  } else if (input === undefined && output === undefined) {
+    lines.push(zh ? '暂无稳定标价' : 'No stable list price')
+    return lines.join('\n')
+  }
+  if (input !== undefined) lines.push(zh ? `输入 ${formatCompactUsd(input)} / 1M` : `Input ${formatCompactUsd(input)} / 1M`)
+  else lines.push(zh ? '输入价格未披露固定值' : 'Input price is not a disclosed fixed rate')
+  if (output !== undefined) lines.push(zh ? `输出 ${formatCompactUsd(output)} / 1M` : `Output ${formatCompactUsd(output)} / 1M`)
+  else lines.push(zh ? '输出价格未披露固定值' : 'Output price is not a disclosed fixed rate')
+  if (pricing.cacheReadUsdPer1M !== undefined) {
+    lines.push(zh ? `缓存读取 ${formatCompactUsd(pricing.cacheReadUsdPer1M)} / 1M` : `Cache read ${formatCompactUsd(pricing.cacheReadUsdPer1M)} / 1M`)
+  }
+  return lines.join('\n')
+}

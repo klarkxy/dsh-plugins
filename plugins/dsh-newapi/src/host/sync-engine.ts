@@ -5,6 +5,7 @@ import type {
   ReasoningEffortLevel,
   SupportedModality,
 } from '../protocol.js'
+import { formatCompactUsd } from '../pricing-format.js'
 import type {
   NewApiGroupDescriptor,
   NewApiPricingResponse,
@@ -37,11 +38,14 @@ function roundUsd(value: number): number {
   return Math.round(value * 1_000_000) / 1_000_000
 }
 
-export function formatCompactUsd(value: number): string {
-  if (value === 0) return '$0'
-  if (value >= 1) return `$${value.toFixed(2).replace(/\.00$/, '.0')}`
-  if (value >= 0.01) return `$${value.toFixed(2).replace(/0$/, '')}`
-  return `$${value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}`
+export { formatCompactUsd } from '../pricing-format.js'
+
+function usableRate(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+function formatUsdOrDash(value: number | undefined): string {
+  return value === undefined ? '—' : formatCompactUsd(value)
 }
 
 export function formatGroupBadgeLabel(pricing: {
@@ -54,17 +58,19 @@ export function formatGroupBadgeLabel(pricing: {
 }): string {
   const ratioStr = `${Number(pricing.groupRatio.toFixed(3))}x`
   if (pricing.quotaType === 1) {
-    const callPrice = pricing.perCallUsd ?? 0
-    return callPrice === 0
-      ? `${pricing.group} · 免费/次`
-      : `${pricing.group} · ${formatCompactUsd(callPrice)}/次`
+    if (pricing.groupRatio === 0 || pricing.perCallUsd === 0) {
+      return `${pricing.group} · 免费/次`
+    }
+    if (pricing.perCallUsd === undefined) return pricing.group
+    return `${pricing.group} · ${formatCompactUsd(pricing.perCallUsd)}/次`
   }
-  const inPrice = pricing.inputUsdPer1M ?? 0
-  const outPrice = pricing.outputUsdPer1M ?? 0
-  if (inPrice === 0 && outPrice === 0) {
+  if (pricing.groupRatio === 0 || (pricing.inputUsdPer1M === 0 && pricing.outputUsdPer1M === 0)) {
     return `${pricing.group} · ${ratioStr} · 免费`
   }
-  return `${pricing.group} · ${ratioStr} · ${formatCompactUsd(inPrice)}/${formatCompactUsd(outPrice)}`
+  if (pricing.inputUsdPer1M === undefined && pricing.outputUsdPer1M === undefined) {
+    return `${pricing.group} · ${ratioStr}`
+  }
+  return `${pricing.group} · ${ratioStr} · ${formatUsdOrDash(pricing.inputUsdPer1M)}/${formatUsdOrDash(pricing.outputUsdPer1M)}`
 }
 
 export function isChatCapablePricingItem(item: NewApiRawPricingItem): boolean {
@@ -101,16 +107,14 @@ export function computeGroupPricing(params: {
   const rg = Number.isFinite(groupRatio) ? groupRatio : 1
 
   if (quotaType === 1) {
-    const modelPrice = typeof item.model_price === 'number' && item.model_price >= 0
-      ? item.model_price
-      : 0
-    const perCallUsd = roundUsd(modelPrice * rg)
+    const modelPrice = usableRate(item.model_price)
+    const perCallUsd = modelPrice === undefined ? undefined : roundUsd(modelPrice * rg)
     return {
       group,
       description,
       groupRatio: rg,
       quotaType: 1,
-      perCallUsd,
+      ...(perCallUsd !== undefined ? { perCallUsd } : {}),
       badgeLabel: formatGroupBadgeLabel({
         group,
         groupRatio: rg,
@@ -120,16 +124,12 @@ export function computeGroupPricing(params: {
     }
   }
 
-  const modelRatio = typeof item.model_ratio === 'number' && item.model_ratio >= 0
-    ? item.model_ratio
-    : 0
-  const completionRatio =
-    typeof item.completion_ratio === 'number' && Number.isFinite(item.completion_ratio) && item.completion_ratio >= 0
-      ? item.completion_ratio
-      : 1
-
-  const inputUsdPer1M = roundUsd(modelRatio * NEW_API_BASE_USD_PER_1M * rg)
-  const outputUsdPer1M = roundUsd(modelRatio * completionRatio * NEW_API_BASE_USD_PER_1M * rg)
+  const modelRatio = usableRate(item.model_ratio)
+  const completionRatio = usableRate(item.completion_ratio) ?? 1
+  const inputUsdPer1M = modelRatio === undefined ? undefined : roundUsd(modelRatio * NEW_API_BASE_USD_PER_1M * rg)
+  const outputUsdPer1M = modelRatio === undefined
+    ? undefined
+    : roundUsd(modelRatio * completionRatio * NEW_API_BASE_USD_PER_1M * rg)
 
   const rawCacheRatio =
     typeof item.cache_ratio === 'number'
@@ -141,15 +141,15 @@ export function computeGroupPricing(params: {
   const cacheRatio =
     typeof rawCacheRatio === 'number' && rawCacheRatio >= 0 ? rawCacheRatio : undefined
   const cacheReadUsdPer1M =
-    cacheRatio !== undefined ? roundUsd(inputUsdPer1M * cacheRatio) : undefined
+    cacheRatio !== undefined && inputUsdPer1M !== undefined ? roundUsd(inputUsdPer1M * cacheRatio) : undefined
 
   return {
     group,
     description,
     groupRatio: rg,
     quotaType: 0,
-    inputUsdPer1M,
-    outputUsdPer1M,
+    ...(inputUsdPer1M !== undefined ? { inputUsdPer1M } : {}),
+    ...(outputUsdPer1M !== undefined ? { outputUsdPer1M } : {}),
     cacheRatio,
     cacheReadUsdPer1M,
     badgeLabel: formatGroupBadgeLabel({
@@ -393,7 +393,7 @@ export function buildMergedCatalog(input: SyncCatalogInput): SyncCatalogResult {
       siteId,
       providerId,
       bareModel,
-      displayName: mdEntry?.displayName ? `${bareModel}` : bareModel,
+      displayName: mdEntry?.displayName?.trim() || bareModel,
       supportedEndpointTypes: item.supported_endpoint_types ?? ['openai'],
       groups: groupPricings,
       contextWindow,

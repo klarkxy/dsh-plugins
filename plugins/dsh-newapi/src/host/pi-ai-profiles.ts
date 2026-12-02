@@ -1,13 +1,9 @@
 import { createHash } from 'node:crypto'
 import type { MergedModelCatalogItem, NewapiSite, NormalizedGroupPricing, StoredGroupProvider } from '../protocol.js'
 import { slugifySiteId } from '../protocol.js'
+import { catalogModelDisplayName, pickerPriceBadge } from '../pricing-format.js'
 
-function formatCompactUsd(value: number): string {
-  if (value === 0) return '$0'
-  if (value >= 1) return `$${value.toFixed(2).replace(/\.00$/, '.0')}`
-  if (value >= 0.01) return `$${value.toFixed(2).replace(/0$/, '')}`
-  return `$${value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}`
-}
+export { pickerPriceBadge } from '../pricing-format.js'
 
 export interface PiAiModelProfileValue {
   id: string
@@ -75,12 +71,6 @@ export function ensureGroupProviderRecord(site: NewapiSite, group: string, allSi
   return record
 }
 
-/** Compact price suffix shown inside the native picker row; the provider name already carries the group. */
-export function pickerPriceBadge(pricing: NormalizedGroupPricing): string {
-  if (pricing.quotaType === 1) return `${formatCompactUsd(pricing.perCallUsd ?? 0)}/call`
-  return `${formatCompactUsd(pricing.inputUsdPer1M ?? 0)}/${formatCompactUsd(pricing.outputUsdPer1M ?? 0)}`
-}
-
 function reasoningEfforts(model: MergedModelCatalogItem): false | Record<string, string> {
   if (!model.reasoning) return false
   // models.dev/New API sometimes marks a model as reasoning-capable without enumerating efforts;
@@ -89,10 +79,17 @@ function reasoningEfforts(model: MergedModelCatalogItem): false | Record<string,
   return Object.fromEntries(efforts.map(level => [level, level]))
 }
 
-export function buildPiAiModelProfile(model: MergedModelCatalogItem, pricing: NormalizedGroupPricing): PiAiModelProfileValue {
+/**
+ * Catalog name is the friendly display name plus the *actual* group-adjusted
+ * fixed price. The host profile schema has no cost/badge field, so this suffix
+ * is the only channel the picker can read. Id stays the bare gateway model.
+ */
+export function buildPiAiModelProfile(model: MergedModelCatalogItem, pricing: NormalizedGroupPricing, disambiguate = false): PiAiModelProfileValue {
+  const display = catalogModelDisplayName(model)
+  const title = disambiguate && display !== model.bareModel ? `${display} (${model.bareModel})` : display
   return {
     id: model.bareModel,
-    name: `${model.bareModel} · ${pickerPriceBadge(pricing)}`,
+    name: `${title} · ${pickerPriceBadge(pricing)}`,
     contextWindow: model.contextWindow,
     ...(model.maxOutputTokens !== undefined ? { maxTokens: model.maxOutputTokens } : {}),
     input: [...new Set(model.inputModalities)],
@@ -120,13 +117,21 @@ export function buildPiAiProviderProfile(params: {
     return pricing ? [{ model, pricing }] : []
   })
   if (rows.length === 0) return undefined
+  const displayCounts = new Map<string, number>()
+  for (const { model } of rows) {
+    const display = catalogModelDisplayName(model)
+    displayCounts.set(display, (displayCounts.get(display) ?? 0) + 1)
+  }
   const base = site.relayBaseUrl || site.baseUrl
   return {
     displayName: `${site.alias || new URL(site.baseUrl).hostname} · ${group.group}`,
     api: 'openai-completions',
     baseURL: `${base.replace(/\/+$/, '')}/v1`,
     apiKeyEnv: group.credentialRef,
-    models: rows.map(({ model, pricing }) => buildPiAiModelProfile(model, pricing)),
+    models: rows.map(({ model, pricing }) => {
+      const colliding = (displayCounts.get(catalogModelDisplayName(model)) ?? 0) > 1
+      return buildPiAiModelProfile(model, pricing, colliding)
+    }),
   }
 }
 

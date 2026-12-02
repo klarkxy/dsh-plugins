@@ -26,7 +26,7 @@ import {
 export { useModelCatalog, ModelCatalogStatus } from './catalog-ui.tsx'
 export type { UseModelCatalogOptions, ModelCatalogState, ModelCatalogStatusProps } from './catalog-ui.tsx'
 import type { ModelMenuChoice } from './catalog.ts'
-import { groupModelMenuChoices, modelMenuEffortLabel, modelMenuShortName } from './menu.ts'
+import { groupModelMenuChoices, modelMenuDisplayName, modelMenuEffortLabel, modelMenuOfficialPriceLabel, modelMenuPriceLabel, modelMenuRowTitle, modelMenuShortName } from './menu.ts'
 
 /** Extra rows rendered above the model groups (e.g. a plugin's "follow"/"off" modes). */
 export interface ModelMenuLeadingItem {
@@ -104,6 +104,23 @@ export interface ModelMenuProps {
 }
 
 type Pane = 'root' | 'model' | 'effort'
+
+function localizePriceLabel(label: string, language: string): string {
+  if (label === 'No fixed price') return language === 'zh' ? '无固定标价' : label
+  if (label === '$0') return language === 'zh' ? '免费 $0' : 'Free $0'
+  if (label === '$0/call') return language === 'zh' ? '免费 $0/次' : 'Free $0/call'
+  return label
+}
+
+function modelMenuPriceRow(choice: ModelMenuChoice, language: string): ReactNode {
+  const actual = modelMenuPriceLabel(choice)
+  const official = modelMenuOfficialPriceLabel(choice)
+  if (!actual && !official) return null
+  return <span className="dsh-model-menu-modelPrice">
+    {official ? <span className="dsh-model-menu-modelPriceOfficial">{official}</span> : null}
+    {actual ? <span className="dsh-model-menu-modelPriceActual">{localizePriceLabel(actual, language)}</span> : null}
+  </span>
+}
 
 /** Unplaced portal card: hidden but laid out at a fixed origin so measurements are real. */
 const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
@@ -494,6 +511,7 @@ export function ModelMenu(props: ModelMenuProps) {
                 {group.items.map(item => {
                   const index = modelIndex++
                   const choice = item.choice
+                  const peers = choices.filter(row => row.provider === choice.provider)
                   const checked = selected?.provider === choice.provider && selected.model === choice.model
                   return <button
                     key={`${choice.provider}/${choice.model}`}
@@ -511,10 +529,13 @@ export function ModelMenu(props: ModelMenuProps) {
                       if (showSearch) setHighlightedIndex(index)
                       else itemRefs.current[leading.length + index]?.focus()
                     }}
-                    title={choice.label}
+                    title={modelMenuRowTitle(choice, peers)}
                     onClick={() => { if (disabled || busy) return; onPick({ provider: choice.provider, model: choice.model }); if (closeOnPick) close(true) }}
                   >
-                    <span className="dsh-model-menu-optionCopy"><span className="dsh-model-menu-modelName">{modelMenuShortName(choice)}</span></span>
+                    <span className="dsh-model-menu-optionCopy">
+                      <span className="dsh-model-menu-modelName">{modelMenuDisplayName(choice, peers)}</span>
+                      {modelMenuPriceRow(choice, language)}
+                    </span>
                     <span className="dsh-model-menu-check">{checked ? <IconCheckOutlineRegular /> : null}</span>
                   </button>
                 })}
@@ -754,8 +775,11 @@ export const modelMenuCss = `
 .dsh-model-menu-modelOption:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-model-menu-selected { background: none; }
 .dsh-model-menu-option:disabled { color: var(--dsw-alias-label-dimmed); cursor: default; }
-.dsh-model-menu-optionCopy { flex-direction: column; flex: 1; min-width: 0; display: flex; }
-.dsh-model-menu-modelName { color: inherit; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 400; line-height: 18px; overflow: hidden; }
+.dsh-model-menu-optionCopy { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 8px; flex: 1; min-width: 0; display: flex; }
+.dsh-model-menu-modelName { color: inherit; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 400; line-height: 18px; overflow: hidden; min-width: 0; }
+.dsh-model-menu-modelPrice { flex: none; display: inline-flex; align-items: baseline; gap: 6px; font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
+.dsh-model-menu-modelPriceOfficial { text-decoration: line-through; color: var(--dsw-alias-label-tertiary); }
+.dsh-model-menu-modelPriceActual { color: var(--dsw-alias-label-secondary); }
 .dsh-model-menu-check { color: var(--dsw-alias-label-primary); flex: 0 0 14px; place-items: center; display: grid; }
 .dsh-model-menu-check svg { width: 14px; height: 14px; }
 .dsh-model-menu-cell {

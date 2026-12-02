@@ -6,9 +6,9 @@ import type { AlertSeverity, ChangelogEvent, ChangeEventKind } from '../protocol
 export interface CanonicalModelSnapshot {
   model_name: string
   quota_type: 0 | 1
-  model_ratio: number
+  model_ratio?: number
   completion_ratio: number
-  model_price: number
+  model_price?: number
   cache_ratio?: number
   enable_groups: string[]
   supported_endpoint_types: string[]
@@ -54,9 +54,9 @@ export function canonicalizeForHash(input: NormalizedSitePayload): string {
       .map((m) => ({
         model_name: m.model_name,
         quota_type: m.quota_type === 1 ? (1 as const) : (0 as const),
-        model_ratio: Number((m.model_ratio ?? 0).toFixed(6)),
+        ...(typeof m.model_ratio === 'number' ? { model_ratio: Number(m.model_ratio.toFixed(6)) } : {}),
         completion_ratio: Number((m.completion_ratio ?? 1).toFixed(6)),
-        model_price: Number((m.model_price ?? 0).toFixed(6)),
+        ...(typeof m.model_price === 'number' ? { model_price: Number(m.model_price.toFixed(6)) } : {}),
         ...(m.cache_ratio !== undefined ? { cache_ratio: Number(m.cache_ratio.toFixed(6)) } : {}),
         enable_groups: [...m.enable_groups].sort(),
         supported_endpoint_types: [...(m.supported_endpoint_types ?? [])].sort(),
@@ -71,9 +71,9 @@ export function computeSnapshotSha256(input: NormalizedSitePayload): string {
 }
 
 function effectiveModelBaseCost(m: CanonicalModelSnapshot): number {
-  if (m.quota_type === 1) return m.model_price
+  if (m.quota_type === 1) return m.model_price ?? 0
   // Weighted benchmark: 1x input + 1x completion unit
-  return m.model_ratio * (1 + (m.completion_ratio ?? 1))
+  return (m.model_ratio ?? 0) * (1 + (m.completion_ratio ?? 1))
 }
 
 function pctDelta(oldVal: number, newVal: number): number | null {
@@ -243,9 +243,9 @@ export function diffSnapshots(
 
     // Check pricing field changes (`quota_type`, `model_ratio`, `completion_ratio`, `model_price`)
     const quotaChanged = prevM.quota_type !== nextM.quota_type
-    const ratioChanged = Math.abs(prevM.model_ratio - nextM.model_ratio) > 1e-6
+    const ratioChanged = Math.abs((prevM.model_ratio ?? 0) - (nextM.model_ratio ?? 0)) > 1e-6
     const compChanged = Math.abs(prevM.completion_ratio - nextM.completion_ratio) > 1e-6
-    const priceChanged = Math.abs(prevM.model_price - nextM.model_price) > 1e-6
+    const priceChanged = Math.abs((prevM.model_price ?? 0) - (nextM.model_price ?? 0)) > 1e-6
 
     if (quotaChanged || ratioChanged || compChanged || priceChanged) {
       const oldScore = effectiveModelBaseCost(prevM)
@@ -258,12 +258,12 @@ export function diffSnapshots(
 
       const oldDesc =
         prevM.quota_type === 1
-          ? `按次 $${prevM.model_price}`
-          : `倍率 ${prevM.model_ratio}x / 补全 ${prevM.completion_ratio}x`
+          ? `按次 $${prevM.model_price ?? 0}`
+          : `倍率 ${prevM.model_ratio ?? 0}x / 补全 ${prevM.completion_ratio}x`
       const newDesc =
         nextM.quota_type === 1
-          ? `按次 $${nextM.model_price}`
-          : `倍率 ${nextM.model_ratio}x / 补全 ${nextM.completion_ratio}x`
+          ? `按次 $${nextM.model_price ?? 0}`
+          : `倍率 ${nextM.model_ratio ?? 0}x / 补全 ${nextM.completion_ratio}x`
       const pctLabel =
         deltaPercent !== null
           ? ` (${deltaPercent > 0 ? `+${deltaPercent}%` : `${deltaPercent}%`})`

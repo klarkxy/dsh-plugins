@@ -5,13 +5,16 @@ import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
 import { OFFICIAL_THEME_TOKEN_NAMES } from '@klarkxy/dsh-plugin-kit/official-ui'
 import type { GroupTokenStatus, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.ts'
-import { MODEL_CATALOG_COLLAPSE_AFTER, NewApiSettingsPage, draftInt, filterModels, newapiScopedCss, syncStatusLabel, tokenStatusLabel } from './main.tsx'
+import { GROUP_MODEL_PREVIEW, MODEL_CATALOG_COLLAPSE_AFTER, MODEL_TAG_PREVIEW, NewApiSettingsPage, compactTokens, draftInt, filterModels, newapiScopedCss, syncStatusLabel, tokenStatusLabel } from './main.tsx'
 
 function model(id: string, patch: Partial<MergedModelCatalogItem> = {}): MergedModelCatalogItem {
   return {
     siteId: 'lab', providerId: 'newapi-lab', bareModel: id, displayName: id,
     supportedEndpointTypes: ['openai'],
-    groups: [{ group: 'default', description: 'Default', groupRatio: 1, quotaType: 0, badgeLabel: 'default $1/$2' }],
+    groups: [
+      { group: 'default', description: 'Default', groupRatio: 1, quotaType: 0, inputUsdPer1M: 1, outputUsdPer1M: 2, badgeLabel: 'default $1/$2' },
+      { group: 'vip', description: '半价分组', groupRatio: 0.5, quotaType: 0, inputUsdPer1M: 0.5, outputUsdPer1M: 1, cacheReadUsdPer1M: 0.1, badgeLabel: 'vip · 0.5x · $0.50/$1.0' },
+    ],
     contextWindow: 128000, maxOutputTokens: 8192, inputModalities: ['text'], toolCall: true,
     reasoning: id.includes('reason'), reasoningEfforts: [], metadataSource: 'default', ...patch,
   }
@@ -117,6 +120,19 @@ describe('settings copy', () => {
     expect(draftInt('Infinity').ok).toBe(false)
   })
 
+  it('formats token counts compactly', () => {
+    expect(compactTokens(undefined)).toBe('—')
+    expect(compactTokens(0)).toBe('—')
+    expect(compactTokens(999)).toBe('999')
+    expect(compactTokens(64_000)).toBe('64K')
+    expect(compactTokens(200_000)).toBe('200K')
+    expect(compactTokens(999_949)).toBe('999.9K')
+    expect(compactTokens(999_950)).toBe('1M')
+    expect(compactTokens(999_999)).toBe('1M')
+    expect(compactTokens(1_048_576)).toBe('1M')
+    expect(compactTokens(1_050_000)).toBe('1.1M')
+  })
+
   it('filters models by bare id or display name', () => {
     const models = [model('mock-gpt', { displayName: 'GPT' }), model('mock-reasoner')]
     expect(filterModels(models, '  REASON ')).toEqual([models[1]])
@@ -129,8 +145,13 @@ describe('settings copy', () => {
     expect(tokens.length).toBeGreaterThan(0)
     for (const token of tokens) expect(OFFICIAL_THEME_TOKEN_NAMES).toContain(token)
     expect(newapiScopedCss).not.toMatch(/var\(\s*--[a-z0-9-]+\s*,\s*(#|rgb|hsl|\d)/i)
-      expect(newapiScopedCss).not.toContain('width: 88px')
-      expect(newapiScopedCss).toContain("@supports (content-visibility: hidden)")
+    expect(newapiScopedCss).not.toContain('width: 88px')
+    expect(newapiScopedCss).toContain("@supports (content-visibility: hidden)")
+    expect(newapiScopedCss.indexOf('.newapi-check {')).toBeLessThan(newapiScopedCss.indexOf('.newapi-check.newapi-model-check'))
+    expect(newapiScopedCss).toContain('.newapi-check.newapi-model-check:focus-within span')
+    expect(newapiScopedCss).toContain('.newapi-group-card')
+    expect(newapiScopedCss).toContain('.newapi-group-models')
+    expect(newapiScopedCss).toContain('.newapi-check.newapi-group-check span')
   })
 })
 
@@ -163,7 +184,19 @@ describe('New API settings page', () => {
         expect(fold.querySelector('.newapi-disclosure-body')?.getAttribute('hidden')).toBe('until-found')
       }
       expect(account.textContent).not.toContain('移除站点')
-      expect(dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')).toBeNull()
+      expect(dom.window.document.querySelector('.newapi-group-name')?.getAttribute('title')).toBe('vip')
+      const vipGroup = dom.window.document.querySelector('[data-group="vip"]')!
+      expect(vipGroup.querySelector('.newapi-group-head')).toBeNull()
+      expect(vipGroup.querySelector('.newapi-group-toolbar')).not.toBeNull()
+      expect(vipGroup.textContent).toContain('mock-gpt')
+      expect(vipGroup.textContent).toContain('mock-reasoner')
+      expect(vipGroup.textContent).toContain('输入 $0.5 / 1M')
+      expect(vipGroup.textContent).toContain('输出 $1.0 / 1M')
+      expect(vipGroup.textContent).toContain('缓存读取 $0.1 / 1M')
+      const gptRow = dom.window.document.querySelector('[data-model="mock-gpt"]')!
+      expect(gptRow.querySelector('.newapi-caps')).toBeNull()
+      expect(gptRow.querySelector('.newapi-model-name')?.getAttribute('title')).toBe('mock-gpt')
+      expect(gptRow.textContent).toContain('上下文 128K · 输出 8.2K')
       for (const section of ['overview', 'groups', 'models', 'account', 'remove']) {
         expect(dom.window.document.querySelector(`[data-section="${section}"]`)).not.toBeNull()
       }
@@ -395,6 +428,85 @@ describe('New API settings page', () => {
       expect(account.querySelector('input[placeholder="e.g. Company gateway"]')).not.toBeNull()
       expect(body).toContain('Remove site')
       expect(body).not.toMatch(/\b(idle|syncing|error|invalid)\b/)
+    } finally { await cleanup() }
+  })
+
+  it('previews up to three group tags per model and expands the rest on demand', async () => {
+    const groups = Array.from({ length: MODEL_TAG_PREVIEW + 2 }, (_, index) => ({
+      group: `g${index + 1}`,
+      description: `Group ${index + 1}`,
+      groupRatio: 1,
+      quotaType: 0 as const,
+      badgeLabel: `group-${index + 1} $1/$2`,
+    }))
+    const { client } = clientFor('zh-CN', snapshot([site({
+      catalog: { siteId: 'lab', providerId: 'newapi-lab', usableGroups: [], models: [model('very-long-model-name-with-many-groups', { groups })] },
+      disabledModels: ['very-long-model-name-with-many-groups'],
+      modelMeta: { 'very-long-model-name-with-many-groups': { reasoning: true } },
+    })]))
+    const { dom, render, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      await settle()
+      const row = dom.window.document.querySelector('[data-model="very-long-model-name-with-many-groups"]')!
+      expect(row.getAttribute('data-disabled')).toBe('true')
+      expect(row.querySelector('.newapi-model-name')?.getAttribute('title')).toBe('very-long-model-name-with-many-groups')
+      expect(row.textContent).toContain('已覆盖')
+      expect(row.querySelectorAll('.newapi-tags .dsh-stub-tag').length).toBe(MODEL_TAG_PREVIEW)
+      const toggle = row.querySelector<HTMLButtonElement>('.newapi-tags-more')!
+      expect(toggle.textContent).toBe('+2')
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+      await act(async () => toggle.click())
+      expect(row.querySelectorAll('.newapi-tags .dsh-stub-tag').length).toBe(groups.length)
+      expect(toggle.textContent).toBe('收起')
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      await act(async () => toggle.click())
+      expect(row.querySelectorAll('.newapi-tags .dsh-stub-tag').length).toBe(MODEL_TAG_PREVIEW)
+    } finally { await cleanup() }
+  })
+
+  it('lists each group\'s models in the open page and folds a huge chip row', async () => {
+    const extra = Array.from({ length: GROUP_MODEL_PREVIEW + 3 }, (_, index) => model(`gpt-extra-${index + 1}`, {
+      displayName: `GPT Extra ${index + 1}`,
+      groups: [{ group: 'vip', description: '半价分组', groupRatio: 0.5, quotaType: 0, inputUsdPer1M: 0.5, outputUsdPer1M: 1, badgeLabel: 'vip · 0.5x · $0.50/$1.0' }],
+    }))
+    const freeModel = model('gpt-6-sol', {
+      displayName: 'GPT-6 Sol',
+      groups: [{ group: 'free', description: '免费 ultrafast', groupRatio: 0, quotaType: 0, inputUsdPer1M: 0, outputUsdPer1M: 0, badgeLabel: 'free · 0x · 免费' }],
+    })
+    const unknownModel = model('dynamic-only', {
+      groups: [{ group: 'free', description: '免费 ultrafast', groupRatio: 1, quotaType: 0, badgeLabel: 'free' }],
+    })
+    const { client } = clientFor('zh-CN', snapshot([site({
+      groups: [
+        { name: 'vip', description: '半价分组', ratio: 0.5, enabled: true, providerId: 'newapi-lab-vip', tokenStatus: 'ready' },
+        { name: 'free', description: '免费 ultrafast', ratio: 0, enabled: true, providerId: 'newapi-lab-free', tokenStatus: 'missing' },
+      ],
+      catalog: {
+        siteId: 'lab', providerId: 'newapi-lab', usableGroups: [],
+        models: [model('mock-gpt'), model('mock-reasoner'), ...extra, freeModel, unknownModel],
+      },
+    })]))
+    const { dom, render, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      await settle()
+      const vip = dom.window.document.querySelector('[data-group="vip"]')!
+      expect(vip.querySelector('[data-testid="newapi-group-models-lab-vip"]')).not.toBeNull()
+      expect(vip.textContent).toContain('GPT Extra 1')
+      expect(vip.textContent).toContain(`还有 ${extra.length + 2 - GROUP_MODEL_PREVIEW} 个`)
+      expect(vip.textContent).not.toContain(`GPT Extra ${GROUP_MODEL_PREVIEW + 1}`)
+      const expand = [...vip.querySelectorAll('button')].find(item => item.textContent?.startsWith('还有'))!
+      await act(async () => expand.click())
+      expect(vip.textContent).toContain(`GPT Extra ${GROUP_MODEL_PREVIEW + 1}`)
+      expect(expand.textContent).toBe('收起')
+      const free = dom.window.document.querySelector('[data-group="free"]')!
+      expect(free.textContent).toContain('GPT-6 Sol')
+      expect(free.textContent).toContain('免费 · $0 / 1M')
+      expect(free.textContent).toContain('dynamic-only')
+      expect(free.textContent).toContain('暂无稳定标价')
     } finally { await cleanup() }
   })
 })
