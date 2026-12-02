@@ -191,23 +191,25 @@ export class NewApiRuntime {
   /**
    * Check a replacement PAT before it overwrites a working one, using the read-only routes
    * (profile:read, api_key:read); write and reveal have no side-effect-free probe and are
-   * reported by the next sync. Only auth and permission failures reject; an unreachable site
-   * still accepts the token so the user is not stuck.
+   * reported by the next sync. Auth, permission, business and data errors reject; an unreachable
+   * site (network / timeout / 5xx) still accepts the token so the user is not stuck.
    */
   async verifyReplacementPat(input: { baseUrl: string; relayBaseUrl?: string; userId: string; pat: string }): Promise<void> {
     const client = new NewApiClient({ ...input, userAgent: 'dsh-newapi/0.1' })
     const kept = '新令牌未保存，原令牌仍在使用。'
     try {
       const self = await client.getUserSelf(AbortSignal.timeout(10_000))
-      if (typeof self.id === 'number' && String(self.id) !== input.userId) {
+      if (typeof self.id === 'number' && String(self.id) !== input.userId.replace(/^0+(?=\d)/, '')) {
         throw new Error(`新访问令牌属于用户 ${self.id}，与站点的用户 ID ${input.userId} 不一致。${kept}`)
       }
       await client.listTokensPage(1, 1, AbortSignal.timeout(10_000))
     } catch (error) {
       if (!(error instanceof NewApiError)) throw error
+      if (error.code === 'NETWORK_ERROR' || error.code === 'TIMEOUT' || error.code === 'UPSTREAM_5XX') return
       if (error.code === 'PAT_SCOPE_DENIED' && error.scope) throw new Error(`新访问令牌缺少${scopeLabel(error.scope, true)}权限（${error.scope}）。${kept}`)
       if (error.code === 'PAT_EXPIRED') throw new Error(`新访问令牌已过期。${kept}`)
       if (error.status === 401 || error.status === 403) throw new Error(`新访问令牌未通过验证（HTTP ${error.status}），请确认它属于用户 ${input.userId}。${kept}`)
+      throw new Error(`${error.message.replace(/。$/, '')}。${kept}`)
     }
   }
 
@@ -551,6 +553,7 @@ export class NewApiRuntime {
     }
     if (endpointChanged || patChanged) await evictGroupKeys()
     if (endpointChanged || patChanged) site.access = undefined
+    if (patChanged) site.lastError = undefined
     site.baseUrl = nextBaseUrl
     site.userId = nextUserId
     site.relayBaseUrl = nextRelayBaseUrl
@@ -563,7 +566,13 @@ export class NewApiRuntime {
     if (site.enabled === false) {
       await this.reconcileSiteProfiles(site).catch(error => this.log('failed to remove generated providers', error))
       this.catalogs.delete(site.id)
-      this.patchSnapshot(site.id, { enabled: false, syncStatus: 'idle' })
+      this.patchSnapshot(site.id, {
+        enabled: false,
+        syncStatus: 'idle',
+        access: site.access ? clone(site.access) : undefined,
+        patMasked: await this.maskedPat(site.id),
+        ...(patChanged ? { lastError: undefined } : {}),
+      })
     } else {
       this.patchSnapshot(site.id, this.emptySnapshot(site, { enabled: true, patMasked: await this.maskedPat(site.id) }))
       void this.syncSite(site.id)

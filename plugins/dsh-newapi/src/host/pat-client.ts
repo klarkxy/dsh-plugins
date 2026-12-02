@@ -137,6 +137,19 @@ function upstreamErrorCode(parsed: any): string | undefined {
   return undefined
 }
 
+function isExpiredAuth(msg: string, upstreamCode?: string): boolean {
+  return upstreamCode === 'ACCESS_TOKEN_EXPIRED' || /expired|过期/i.test(msg)
+}
+
+/**
+ * Old New API auth middleware answers HTTP 200 + `{ success: false }` for a bad PAT.
+ * Match invalid/expired tokens and auth-related upstream codes; leave unrelated business errors alone.
+ */
+function isAuthRejectionEnvelope(msg: string, upstreamCode?: string): boolean {
+  if (upstreamCode && /^(ACCESS_TOKEN_|AUTH_)/.test(upstreamCode)) return true
+  return /unauthorized|invalid access token|access token has expired|(访问)?令牌(已)?过期|无效(的)?访问令牌|访问令牌无效|未授权/i.test(msg)
+}
+
 export function normalizeBaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim()
   if (!trimmed) {
@@ -237,6 +250,19 @@ export class NewApiClient {
     try { this.onAccess?.(event) } catch {}
   }
 
+  /** Same expired/invalid classification used for HTTP 401 and for HTTP 200 auth envelopes. */
+  private rejectPatAuth(path: string, status: number, msg: string, upstreamCode?: string): never {
+    const expired = isExpiredAuth(String(msg), upstreamCode)
+    this.report({ kind: expired ? 'expired' : 'invalid' })
+    throw new NewApiError(
+      expired
+        ? `访问令牌已过期。请在 New API 新建访问令牌，${TOKEN_REPLACE_HINT}`
+        : `${path} 请求失败 (${status}): ${msg}。请确认访问令牌与用户 ID 属于同一账号，必要时${TOKEN_REPLACE_HINT.replace(/^然后/, '')}`,
+      expired ? 'PAT_EXPIRED' : 'PAT_AUTH_FAILED',
+      status,
+    )
+  }
+
   buildManagementHeaders(extra?: Record<string, string>): Record<string, string> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.pat}`,
@@ -299,19 +325,13 @@ export class NewApiClient {
         const msg = parsed?.message || parsed?.error?.message || `HTTP ${res.status}`
         const upstreamCode = upstreamErrorCode(parsed)
         if (res.status === 401) {
-          const expired = upstreamCode === 'ACCESS_TOKEN_EXPIRED' || /expired|过期/i.test(String(msg))
-          this.report({ kind: expired ? 'expired' : 'invalid' })
-          throw new NewApiError(
-            expired
-              ? `访问令牌已过期。请在 New API 新建访问令牌，${TOKEN_REPLACE_HINT}`
-              : `${path} 请求失败 (401): ${msg}。请确认访问令牌与用户 ID 属于同一账号，必要时${TOKEN_REPLACE_HINT.replace(/^然后/, '')}`,
-            expired ? 'PAT_EXPIRED' : 'PAT_AUTH_FAILED',
-            401,
-          )
+          this.rejectPatAuth(path, 401, msg, upstreamCode)
         }
         if (res.status === 403) {
-          // Prefer the scope New API names; fall back to the route's own scope.
-          const denied = scopeFromDeniedMessage(msg) ?? scope
+          // Named-scope wording, or ACCESS_TOKEN_SCOPE_DENIED with the route scope as fallback.
+          // Proxy/WAF and other business 403s must not be reported as a missing required scope.
+          const denied = scopeFromDeniedMessage(msg)
+            ?? (upstreamCode === 'ACCESS_TOKEN_SCOPE_DENIED' ? scope : undefined)
           if (denied) {
             this.report({ kind: 'denied', scope: denied })
             throw new NewApiError(scopeDeniedMessage(denied), 'PAT_SCOPE_DENIED', 403, undefined, denied)
@@ -332,6 +352,11 @@ export class NewApiClient {
       }
 
       if (parsed && parsed.success === false) {
+        const msg = parsed.message || parsed.error?.message || '未知原因'
+        const upstreamCode = upstreamErrorCode(parsed)
+        if (isAuthRejectionEnvelope(String(msg), upstreamCode)) {
+          this.rejectPatAuth(path, res.status, String(msg), upstreamCode)
+        }
         throw new NewApiError(
           `${path} 业务错误: ${parsed.message || '未知原因'}`,
           'API_BUSINESS_ERROR',

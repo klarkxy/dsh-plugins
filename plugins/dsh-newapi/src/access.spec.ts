@@ -45,13 +45,20 @@ describe('access registry', () => {
 describe('PAT client access reporting', () => {
   it('reports grants, names a denied scope, and tells expired from invalid tokens', async () => {
     const events: AccessEvent[] = []
-    let mode: 'ok' | 'denied' | 'expired' | 'invalid' = 'ok'
+    let mode: 'ok' | 'denied' | 'expired' | 'invalid' | 'legacy' | 'business' | 'waf' = 'ok'
     const fetchImpl = async (input: RequestInfo | URL) => {
       const url = new URL(String(input))
       if (url.pathname === '/api/status') return json(200, { success: true, data: {} })
       if (mode === 'expired') return json(401, { success: false, message: 'Unauthorized, the access token has expired', code: 'ACCESS_TOKEN_EXPIRED' })
       if (mode === 'invalid') return json(401, { success: false, message: 'Unauthorized, invalid access token' })
-      if (mode === 'denied') return url.pathname === '/api/token/' ? json(403, { success: false, message: '无权进行此操作' }) : denied('profile:read')
+      if (mode === 'legacy') return json(200, { success: false, message: 'Unauthorized, invalid access token' })
+      if (mode === 'business') return json(200, { success: false, message: 'token name already exists' })
+      if (mode === 'waf') return json(403, { message: 'error code: 1015' })
+      if (mode === 'denied') {
+        return url.pathname === '/api/token/'
+          ? json(403, { success: false, message: '无权进行此操作', code: 'ACCESS_TOKEN_SCOPE_DENIED' })
+          : denied('profile:read')
+      }
       return json(200, { success: true, data: { id: 1, quota: 1, used_quota: 0 } })
     }
     const client = new NewApiClient({ baseUrl: 'http://newapi.test', pat: 'nap_x', userId: 1, fetchImpl: fetchImpl as never, onAccess: event => events.push(event) })
@@ -64,15 +71,24 @@ describe('PAT client access reporting', () => {
     const scopeError = await client.getUserSelf().catch(error => error) as NewApiError
     expect(scopeError).toMatchObject({ code: 'PAT_SCOPE_DENIED', scope: 'profile:read', status: 403 })
     expect(scopeError.message).toContain('个人资料「查看」')
-    // A localized 403 without the upstream wording still maps to the route's scope.
+    // Localized 403 with ACCESS_TOKEN_SCOPE_DENIED still maps to the route's scope.
     expect(await client.listTokensPage().catch(error => error)).toMatchObject({ code: 'PAT_SCOPE_DENIED', scope: 'api_key:read' })
 
     mode = 'expired'
     expect(await client.getUserSelf().catch(error => error)).toMatchObject({ code: 'PAT_EXPIRED', status: 401 })
     mode = 'invalid'
     expect(await client.getUserSelf().catch(error => error)).toMatchObject({ code: 'PAT_AUTH_FAILED', status: 401 })
+    mode = 'legacy'
+    expect(await client.getUserSelf().catch(error => error)).toMatchObject({ code: 'PAT_AUTH_FAILED', status: 200 })
+    mode = 'business'
+    expect(await client.getUserSelf().catch(error => error)).toMatchObject({ code: 'API_BUSINESS_ERROR', status: 200 })
+    mode = 'waf'
+    const wafError = await client.getUserSelf().catch(error => error) as NewApiError
+    expect(wafError).toMatchObject({ code: 'PAT_AUTH_FAILED', status: 403 })
+    expect(wafError.message).toContain('error code: 1015')
+    expect(wafError.scope).toBeUndefined()
     expect(events.slice(1)).toEqual([
-      { kind: 'denied', scope: 'profile:read' }, { kind: 'denied', scope: 'api_key:read' }, { kind: 'expired' }, { kind: 'invalid' },
+      { kind: 'denied', scope: 'profile:read' }, { kind: 'denied', scope: 'api_key:read' }, { kind: 'expired' }, { kind: 'invalid' }, { kind: 'invalid' },
     ])
   })
 })
@@ -138,6 +154,21 @@ describe('runtime access state', () => {
     runtime.dispose()
   })
 
+  it('does not treat a proxy or WAF 403 as a missing required scope', async () => {
+    const { runtime } = await runtimeWithSite()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = new URL(String(input))
+      if (url.origin === 'https://models.dev' || url.pathname === '/api/status') return json(200, { success: true, data: {} })
+      return json(403, { message: 'error code: 1015' })
+    })
+    const result = await runtime.syncSite('lab')
+    expect(result.ok).toBe(false)
+    const view = runtime.getStateSnapshot().sites[0]
+    expect(missingRequiredScopes(view.access)).toEqual([])
+    expect(view.lastError).toContain('error code: 1015')
+    runtime.dispose()
+  })
+
   it('keeps the current token when a replacement lacks permissions, and resets grants when one is accepted', async () => {
     const { runtime, site } = await runtimeWithSite()
     vi.stubGlobal('fetch', scopedNewApi({
@@ -154,6 +185,64 @@ describe('runtime access state', () => {
     await runtime.updateSite({ siteId: 'lab', pat: 'nap_complete_value_x' })
     expect(await runtime.secrets.readPat('lab')).toBe('nap_complete_value_x')
     expect(site.access?.scopes['api_key:write']).toBeUndefined()
+    runtime.dispose()
+  })
+
+  it('keeps the current token when a replacement is rejected with HTTP 200 success:false', async () => {
+    const { runtime, site } = await runtimeWithSite()
+    site.groupProviders.default = {
+      group: 'default', providerId: 'newapi-lab-default', credentialRef: 'NEWAPI_LAB_DEFAULT',
+      enabled: true, tokenStatus: 'ready', createdAt: 1, updatedAt: 1,
+    }
+    await runtime.groupKeys.writeGroupToken('lab', 'default', 'sk-keep-this-group-key')
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const pat = String((init?.headers as Record<string, string>)?.Authorization ?? '').replace(/^Bearer /, '')
+      if (pat === 'nap_typo_token_value') return json(200, { success: false, message: 'Unauthorized, invalid access token' })
+      return scopedNewApi({ nap_old_token_value: ['profile:read', 'api_key:read', 'api_key:write', 'api_key:reveal'] })(input, init)
+    })
+
+    await expect(runtime.updateSite({ siteId: 'lab', pat: 'nap_typo_token_value' })).rejects.toThrow('原令牌仍在使用')
+    expect(await runtime.secrets.readPat('lab')).toBe('nap_old_token_value')
+    expect(await runtime.groupKeys.readGroupToken('lab', 'default')).toBe('sk-keep-this-group-key')
+    runtime.dispose()
+  })
+
+  it('accepts a replacement when the site is unreachable', async () => {
+    const { runtime } = await runtimeWithSite()
+    vi.stubGlobal('fetch', async () => { throw new TypeError('fetch failed') })
+    await runtime.updateSite({ siteId: 'lab', pat: 'nap_offline_token_xx' })
+    expect(await runtime.secrets.readPat('lab')).toBe('nap_offline_token_xx')
+    runtime.dispose()
+  })
+
+  it('accepts a same-account replacement when the stored userId has leading zeros', async () => {
+    const { runtime, site } = await runtimeWithSite()
+    site.userId = '001'
+    vi.stubGlobal('fetch', scopedNewApi({
+      nap_complete_value_x: ['profile:read', 'api_key:read', 'api_key:write', 'api_key:reveal'],
+    }))
+    await runtime.updateSite({ siteId: 'lab', pat: 'nap_complete_value_x' })
+    expect(await runtime.secrets.readPat('lab')).toBe('nap_complete_value_x')
+    expect(site.userId).toBe('001')
+    runtime.dispose()
+  })
+
+  it('clears stale token alerts when replacing the PAT on a disabled site', async () => {
+    const { runtime, site } = await runtimeWithSite()
+    site.enabled = false
+    site.access = applyAccessEvent(undefined, { kind: 'expired' })
+    site.lastError = '访问令牌已过期。请在 New API 新建访问令牌，然后在「账号维护」中更换访问令牌。'
+    runtime.snapshots.set(site.id, runtime.emptySnapshot(site, { enabled: false, patMasked: 'nap_****alue' }))
+    vi.stubGlobal('fetch', scopedNewApi({
+      nap_fresh_token_okxx: ['profile:read', 'api_key:read', 'api_key:write', 'api_key:reveal'],
+    }))
+
+    await runtime.updateSite({ siteId: 'lab', pat: 'nap_fresh_token_okxx' })
+    const view = runtime.getStateSnapshot().sites[0]
+    expect(await runtime.secrets.readPat('lab')).toBe('nap_fresh_token_okxx')
+    expect(view.patMasked).toBe('nap_****okxx')
+    expect(view.access).toBeUndefined()
+    expect(view.lastError).toBeUndefined()
     runtime.dispose()
   })
 
