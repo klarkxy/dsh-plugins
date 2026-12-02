@@ -1,5 +1,7 @@
 /** Shared host/client contracts for the New API account manager. */
 
+import type { SiteAccessState } from './access.js'
+
 export const PLUGIN_ID = 'dsh-newapi'
 export const PLUGIN_ROOT_CLASS = 'dsh-newapi-root'
 export const DEFAULT_PROVIDER_PREFIX = 'newapi'
@@ -47,6 +49,8 @@ export interface StoredSiteRecord {
   updatedAt: number
   lastSyncAt?: number
   lastError?: string
+  /** PAT grants observed with the current token; reset when the token is replaced. */
+  access?: SiteAccessState
 }
 
 export interface PluginConfig {
@@ -146,6 +150,7 @@ export interface SiteStateSnapshot {
   lastSyncAt?: number
   lastError?: string
   balance?: AccountBalanceSnapshot
+  access?: SiteAccessState
   disabledModels: string[]
   modelMeta: Record<string, ManualModelMeta>
 }

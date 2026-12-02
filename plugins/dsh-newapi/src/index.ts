@@ -10,7 +10,7 @@ import {
   type NewapiSite, type NewapiStateSnapshot, type SiteStateSnapshot, type StoredGroupProvider,
 } from './protocol.js'
 import {
-  NewApiClient, normalizeBaseUrl, normalizeRelayBaseUrl, normalizeUserId,
+  NewApiClient, NewApiError, normalizeBaseUrl, normalizeRelayBaseUrl, normalizeUserId,
   type NewApiGroupDescriptor, type NewApiPricingResponse,
 } from './host/pat-client.js'
 import { NewApiSecretStore } from './host/secrets.js'
@@ -18,6 +18,7 @@ import { GroupTokenManager } from './host/token-manager.js'
 import { ModelsDevCatalog } from './host/models-dev.js'
 import { buildMergedCatalog } from './host/sync-engine.js'
 import { DebouncedBalanceTracker } from './host/billing.js'
+import { applyAccessEvent, sameAccessState, scopeLabel, type AccessEvent } from './access.js'
 import { SiteCatalogWatcher, siteDataDir, type NormalizedSitePayload } from './host/watcher.js'
 import { ReferenceGroupKeyStore } from './host/group-keys.js'
 import { buildPiAiProviderProfile, ensureGroupProviderRecord, type PiAiProviderProfileValue } from './host/pi-ai-profiles.js'
@@ -171,7 +172,45 @@ export class NewApiRuntime {
   async clientFor(site: NewapiSite): Promise<NewApiClient> {
     const pat = await this.secrets.readPat(site.id)
     if (!pat) throw new Error(`missing PAT credential for site ${site.id}`)
-    return new NewApiClient({ baseUrl: site.baseUrl, relayBaseUrl: site.relayBaseUrl, pat, userId: site.userId, userAgent: 'dsh-newapi/0.1' })
+    return new NewApiClient({
+      baseUrl: site.baseUrl, relayBaseUrl: site.relayBaseUrl, pat, userId: site.userId, userAgent: 'dsh-newapi/0.1',
+      onAccess: event => this.recordAccess(site, event),
+    })
+  }
+
+  /** Persist a PAT grant observation; only real changes touch disk. */
+  recordAccess(site: NewapiSite, event: AccessEvent): void {
+    if (!this.state.sites.includes(site) || this.removing.has(site.id)) return
+    const next = applyAccessEvent(site.access, event)
+    const changed = !sameAccessState(site.access, next)
+    site.access = next
+    this.patchSnapshot(site.id, { access: clone(next) })
+    if (changed) void this.save().catch(error => this.log('failed to save access state', error))
+  }
+
+  /**
+   * Check a replacement PAT before it overwrites a working one, using the read-only routes
+   * (profile:read, api_key:read); write and reveal have no side-effect-free probe and are
+   * reported by the next sync. Auth, permission, business and data errors reject; an unreachable
+   * site (network / timeout / 5xx) still accepts the token so the user is not stuck.
+   */
+  async verifyReplacementPat(input: { baseUrl: string; relayBaseUrl?: string; userId: string; pat: string }): Promise<void> {
+    const client = new NewApiClient({ ...input, userAgent: 'dsh-newapi/0.1' })
+    const kept = '新令牌未保存，原令牌仍在使用。'
+    try {
+      const self = await client.getUserSelf(AbortSignal.timeout(10_000))
+      if (typeof self.id === 'number' && String(self.id) !== input.userId.replace(/^0+(?=\d)/, '')) {
+        throw new Error(`新访问令牌属于用户 ${self.id}，与站点的用户 ID ${input.userId} 不一致。${kept}`)
+      }
+      await client.listTokensPage(1, 1, AbortSignal.timeout(10_000))
+    } catch (error) {
+      if (!(error instanceof NewApiError)) throw error
+      if (error.code === 'NETWORK_ERROR' || error.code === 'TIMEOUT' || error.code === 'UPSTREAM_5XX') return
+      if (error.code === 'PAT_SCOPE_DENIED' && error.scope) throw new Error(`新访问令牌缺少${scopeLabel(error.scope, true)}权限（${error.scope}）。${kept}`)
+      if (error.code === 'PAT_EXPIRED') throw new Error(`新访问令牌已过期。${kept}`)
+      if (error.status === 401 || error.status === 403) throw new Error(`新访问令牌未通过验证（HTTP ${error.status}），请确认它属于用户 ${input.userId}。${kept}`)
+      throw new Error(`${error.message.replace(/。$/, '')}。${kept}`)
+    }
   }
 
   async maskedPat(siteId: string): Promise<string | undefined> {
@@ -214,6 +253,7 @@ export class NewApiRuntime {
       catalog: { siteId: site.id, providerId: site.providerId, usableGroups: [], models: [] },
       modelsDevCoverage: { totalChatModels: 0, matched: 0 },
       syncStatus: 'idle', lastSyncAt: site.lastSyncAt, lastError: site.lastError,
+      access: site.access ? clone(site.access) : undefined,
       disabledModels: [...site.disabledModels], modelMeta: clone(site.modelMeta),
       ...patch,
     }
@@ -309,6 +349,7 @@ export class NewApiRuntime {
       modelsDevCoverage: { totalChatModels: catalog.models.length, matched: catalog.models.filter(model => model.metadataSource === 'models.dev').length },
       syncStatus, lastSyncAt: site.lastSyncAt, lastError: site.lastError,
       balance: this.billing.getBalance(site.id),
+      access: site.access ? clone(site.access) : undefined,
       disabledModels: [...site.disabledModels], modelMeta: clone(site.modelMeta), ...patch,
     }
   }
@@ -496,6 +537,8 @@ export class NewApiRuntime {
     if (this.state.sites.some(row => row.id !== site.id && row.baseUrl === nextBaseUrl && row.userId === nextUserId)) throw new Error('site already exists')
     await this.syncing.get(site.id)?.catch(() => {})
     const storedPat = nextPat ? await this.secrets.readPat(site.id) : undefined
+    const patChanged = Boolean(nextPat && nextPat !== storedPat)
+    if (patChanged) await this.verifyReplacementPat({ baseUrl: nextBaseUrl, relayBaseUrl: nextRelayBaseUrl, userId: nextUserId, pat: nextPat! })
     const endpointChanged = nextBaseUrl !== site.baseUrl || nextRelayBaseUrl !== site.relayBaseUrl || nextUserId !== site.userId
     let keysEvicted = false
     const evictGroupKeys = async () => {
@@ -508,7 +551,9 @@ export class NewApiRuntime {
         record.updatedAt = Date.now()
       }
     }
-    if (endpointChanged || (nextPat && nextPat !== storedPat)) await evictGroupKeys()
+    if (endpointChanged || patChanged) await evictGroupKeys()
+    if (endpointChanged || patChanged) site.access = undefined
+    if (patChanged) site.lastError = undefined
     site.baseUrl = nextBaseUrl
     site.userId = nextUserId
     site.relayBaseUrl = nextRelayBaseUrl
@@ -521,7 +566,13 @@ export class NewApiRuntime {
     if (site.enabled === false) {
       await this.reconcileSiteProfiles(site).catch(error => this.log('failed to remove generated providers', error))
       this.catalogs.delete(site.id)
-      this.patchSnapshot(site.id, { enabled: false, syncStatus: 'idle' })
+      this.patchSnapshot(site.id, {
+        enabled: false,
+        syncStatus: 'idle',
+        access: site.access ? clone(site.access) : undefined,
+        patMasked: await this.maskedPat(site.id),
+        ...(patChanged ? { lastError: undefined } : {}),
+      })
     } else {
       this.patchSnapshot(site.id, this.emptySnapshot(site, { enabled: true, patMasked: await this.maskedPat(site.id) }))
       void this.syncSite(site.id)
@@ -548,6 +599,15 @@ export class NewApiRuntime {
     } finally {
       this.removing.delete(siteId)
     }
+  }
+
+  private async recordGroupFailure(site: NewapiSite, record: StoredGroupProvider, error: unknown): Promise<never> {
+    record.tokenStatus = 'missing'
+    record.lastError = error instanceof Error ? error.message : String(error)
+    record.updatedAt = Date.now()
+    await this.save()
+    this.patchSnapshot(site.id, { groups: this.groupViews(site, this.catalogs.get(site.id)?.usableGroups ?? []) })
+    throw error
   }
 
   async setGroupEnabled(siteId: string, group: string, enabled: boolean): Promise<StoredGroupProvider> {
@@ -577,10 +637,7 @@ export class NewApiRuntime {
         record.tokenStatus = verification.ok ? 'ready' : verification.unauthorized ? 'invalid' : 'unknown'
         record.lastError = verification.ok ? undefined : verification.error
       } catch (error) {
-        record.tokenStatus = 'missing'
-        record.lastError = error instanceof Error ? error.message : String(error)
-        await this.save()
-        throw error
+        return this.recordGroupFailure(site, record, error)
       }
     } else {
       await this.groupKeys.deleteGroupToken(siteId, name)
@@ -600,14 +657,19 @@ export class NewApiRuntime {
     if (site.enabled === false) throw new Error('site disabled')
     const record = site.groupProviders[group]
     if (!record) throw new Error('group provider not found')
-    const client = await this.clientFor(site)
-    let key = await this.groupKeys.readGroupToken(siteId, group)
-    if (!key) key = await this.tokens.getOrCreateGroupKey(siteId, group, client)
-    let verification = await verifyInferenceKey(site, key)
-    if (verification.unauthorized) {
-      await this.tokens.invalidateGroupKey(siteId, group)
-      key = await this.tokens.createFreshGroupKey(siteId, group, client)
+    let verification: InferenceKeyVerification
+    try {
+      const client = await this.clientFor(site)
+      let key = await this.groupKeys.readGroupToken(siteId, group)
+      if (!key) key = await this.tokens.getOrCreateGroupKey(siteId, group, client)
       verification = await verifyInferenceKey(site, key)
+      if (verification.unauthorized) {
+        await this.tokens.invalidateGroupKey(siteId, group)
+        key = await this.tokens.createFreshGroupKey(siteId, group, client)
+        verification = await verifyInferenceKey(site, key)
+      }
+    } catch (error) {
+      return this.recordGroupFailure(site, record, error)
     }
     record.tokenStatus = verification.ok ? 'ready' : verification.unauthorized ? 'invalid' : 'unknown'
     record.lastError = verification.ok ? undefined : verification.error
