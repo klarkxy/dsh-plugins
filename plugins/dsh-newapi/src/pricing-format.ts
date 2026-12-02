@@ -4,13 +4,20 @@ export function formatCompactUsd(value: number): string {
   if (value === 0) return '$0'
   if (value >= 1) return `$${value.toFixed(2).replace(/\.00$/, '.0')}`
   if (value >= 0.01) return `$${value.toFixed(2).replace(/0$/, '')}`
-  return `$${value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}`
+  // roundUsd keeps six decimals; keep enough digits that a positive amount never formats as $0.
+  let digits = 4
+  let body = value.toFixed(digits)
+  while (Number(body) === 0 && digits < 12) {
+    digits += 1
+    body = value.toFixed(digits)
+  }
+  return `$${body.replace(/0+$/, '').replace(/\.$/, '')}`
 }
 
 export function isFreeGroupPricing(pricing: NormalizedGroupPricing): boolean {
   if (pricing.groupRatio === 0) return true
-  if (pricing.quotaType === 1) return (pricing.perCallUsd ?? 0) === 0
-  return (pricing.inputUsdPer1M ?? 0) === 0 && (pricing.outputUsdPer1M ?? 0) === 0
+  if (pricing.quotaType === 1) return pricing.perCallUsd === 0
+  return pricing.inputUsdPer1M === 0 && pricing.outputUsdPer1M === 0
 }
 
 /** Compact billed-price suffix written into the pi-ai catalog name. */
@@ -53,10 +60,10 @@ export function formatModelPriceTooltip(zh: boolean, model: MergedModelCatalogIt
     : `${catalogModelDisplayName(model)} (${model.bareModel})`
   const lines = [title]
   if (pricing.quotaType === 1) {
-    if (pricing.perCallUsd === undefined) {
-      lines.push(zh ? '暂无稳定按次标价' : 'No stable per-call list price')
-    } else if (pricing.perCallUsd === 0 || pricing.groupRatio === 0) {
+    if (pricing.groupRatio === 0 || pricing.perCallUsd === 0) {
       lines.push(zh ? '免费 · $0 / 次' : 'Free · $0 / call')
+    } else if (pricing.perCallUsd === undefined) {
+      lines.push(zh ? '暂无稳定按次标价' : 'No stable per-call list price')
     } else {
       lines.push(zh ? `每次 ${formatCompactUsd(pricing.perCallUsd)}` : `${formatCompactUsd(pricing.perCallUsd)} / call`)
     }
@@ -65,12 +72,11 @@ export function formatModelPriceTooltip(zh: boolean, model: MergedModelCatalogIt
 
   const input = pricing.inputUsdPer1M
   const output = pricing.outputUsdPer1M
-  if (input === undefined && output === undefined) {
-    lines.push(zh ? '暂无稳定标价' : 'No stable list price')
-    return lines.join('\n')
-  }
   if (pricing.groupRatio === 0 || (input === 0 && output === 0)) {
     lines.push(zh ? '免费 · $0 / 1M' : 'Free · $0 / 1M')
+  } else if (input === undefined && output === undefined) {
+    lines.push(zh ? '暂无稳定标价' : 'No stable list price')
+    return lines.join('\n')
   }
   if (input !== undefined) lines.push(zh ? `输入 ${formatCompactUsd(input)} / 1M` : `Input ${formatCompactUsd(input)} / 1M`)
   else lines.push(zh ? '输入价格未披露固定值' : 'Input price is not a disclosed fixed rate')

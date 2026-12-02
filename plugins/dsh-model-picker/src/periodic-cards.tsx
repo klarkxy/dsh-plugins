@@ -863,7 +863,7 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                           {card.suffix ? <span className="dsh-model-picker-suffix">{card.suffix}</span> : null}
                         </div>
                       )}
-                      <div className="dsh-model-picker-full" title={route.label}>{card.fullName}</div>
+                      <div className="dsh-model-picker-full" title={card.fullNameTitle}>{card.fullName}</div>
                       {card.priceLabel || card.officialPriceLabel ? (
                         <div className="dsh-model-picker-price">
                           {card.officialPriceLabel

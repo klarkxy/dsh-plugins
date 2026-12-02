@@ -26,7 +26,7 @@ import {
 export { useModelCatalog, ModelCatalogStatus } from './catalog-ui.tsx'
 export type { UseModelCatalogOptions, ModelCatalogState, ModelCatalogStatusProps } from './catalog-ui.tsx'
 import type { ModelMenuChoice } from './catalog.ts'
-import { groupModelMenuChoices, modelMenuDisplayName, modelMenuEffortLabel, modelMenuOfficialPriceLabel, modelMenuPriceLabel, modelMenuShortName } from './menu.ts'
+import { groupModelMenuChoices, modelMenuDisplayName, modelMenuEffortLabel, modelMenuOfficialPriceLabel, modelMenuPriceLabel, modelMenuRowTitle, modelMenuShortName } from './menu.ts'
 
 /** Extra rows rendered above the model groups (e.g. a plugin's "follow"/"off" modes). */
 export interface ModelMenuLeadingItem {
@@ -511,6 +511,7 @@ export function ModelMenu(props: ModelMenuProps) {
                 {group.items.map(item => {
                   const index = modelIndex++
                   const choice = item.choice
+                  const peers = choices.filter(row => row.provider === choice.provider)
                   const checked = selected?.provider === choice.provider && selected.model === choice.model
                   return <button
                     key={`${choice.provider}/${choice.model}`}
@@ -528,11 +529,11 @@ export function ModelMenu(props: ModelMenuProps) {
                       if (showSearch) setHighlightedIndex(index)
                       else itemRefs.current[leading.length + index]?.focus()
                     }}
-                    title={choice.label}
+                    title={modelMenuRowTitle(choice, peers)}
                     onClick={() => { if (disabled || busy) return; onPick({ provider: choice.provider, model: choice.model }); if (closeOnPick) close(true) }}
                   >
                     <span className="dsh-model-menu-optionCopy">
-                      <span className="dsh-model-menu-modelName">{modelMenuDisplayName(choice)}</span>
+                      <span className="dsh-model-menu-modelName">{modelMenuDisplayName(choice, peers)}</span>
                       {modelMenuPriceRow(choice, language)}
                     </span>
                     <span className="dsh-model-menu-check">{checked ? <IconCheckOutlineRegular /> : null}</span>

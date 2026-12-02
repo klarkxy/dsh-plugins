@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupModelMenuChoices, modelMenuDisplayName, modelMenuEffortLabel, modelMenuOfficialPriceLabel, modelMenuPriceLabel, modelMenuShortName } from './menu.ts'
+import { groupModelMenuChoices, modelMenuDisplayName, modelMenuEffortLabel, modelMenuOfficialPriceLabel, modelMenuPriceLabel, modelMenuRowTitle, modelMenuShortName } from './menu.ts'
 import { splitCatalogModelLabel } from './label.ts'
 import { parseModelMenuChoices } from './catalog.ts'
 
@@ -96,5 +96,24 @@ describe('catalog model name prices', () => {
     expect(modelMenuDisplayName(choices[0]!)).toBe('GPT-6.2 Sol')
     expect(modelMenuPriceLabel(choices[0]!)).toBe('$1.35/$2.70')
     expect(modelMenuOfficialPriceLabel(choices[0]!)).toBeUndefined()
+  })
+
+  it('disambiguates same-provider friendly names with the gateway id', () => {
+    const choices = parseModelMenuChoices({
+      groups: [{
+        id: 'newapi-zoo-welfare', name: 'Zoo · GPT 福利(不降智)',
+        models: [
+          { id: 'gpt-5', name: 'GPT-5 · $1.50/$3.0' },
+          { id: 'openai/gpt-5', name: 'GPT-5 · $1.50/$3.0' },
+        ],
+      }],
+    })
+    expect(modelMenuDisplayName(choices[0]!, choices)).toBe('GPT-5 (gpt-5)')
+    expect(modelMenuDisplayName(choices[1]!, choices)).toBe('GPT-5 (openai/gpt-5)')
+    expect(modelMenuDisplayName(choices[0]!, choices)).not.toBe(modelMenuDisplayName(choices[1]!, choices))
+    expect(modelMenuPriceLabel(choices[0]!)).toBe('$1.50/$3.0')
+    expect(modelMenuPriceLabel(choices[1]!)).toBe('$1.50/$3.0')
+    expect(modelMenuRowTitle(choices[0]!, choices)).toContain('gpt-5')
+    expect(modelMenuRowTitle(choices[1]!, choices)).toContain('openai/gpt-5')
   })
 })

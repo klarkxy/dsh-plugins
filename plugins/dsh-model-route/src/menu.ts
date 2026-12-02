@@ -31,9 +31,37 @@ export function modelMenuShortName(choice: ModelMenuChoice): string {
   return sep > 0 ? choice.label.slice(sep + 3) : choice.model
 }
 
-/** Friendly title with any encoded price suffix removed. */
-export function modelMenuDisplayName(choice: ModelMenuChoice): string {
+function friendlyDisplayName(choice: ModelMenuChoice): string {
   return splitCatalogModelLabel(modelMenuShortName(choice)).displayName
+}
+
+function withRouteId(name: string, model: string): string {
+  if (name === model || name.endsWith(` (${model})`)) return name
+  return `${name} (${model})`
+}
+
+function displayNameCollides(choice: ModelMenuChoice, peers: readonly ModelMenuChoice[]): boolean {
+  const name = friendlyDisplayName(choice)
+  return peers.some(other =>
+    other.provider === choice.provider
+    && other.model !== choice.model
+    && friendlyDisplayName(other) === name)
+}
+
+/** Friendly title with any encoded price suffix removed. Same-provider collisions append the route id. */
+export function modelMenuDisplayName(choice: ModelMenuChoice, peers: readonly ModelMenuChoice[] = []): string {
+  const name = friendlyDisplayName(choice)
+  return displayNameCollides(choice, peers) ? withRouteId(name, choice.model) : name
+}
+
+/** Hover copy that always includes the gateway/route id. */
+export function modelMenuRowTitle(choice: ModelMenuChoice, peers: readonly ModelMenuChoice[] = []): string {
+  const visible = modelMenuDisplayName(choice, peers)
+  const price = modelMenuPriceLabel(choice)
+  const head = choice.providerLabel ?? choice.provider
+  const main = price ? `${head} / ${visible} · ${price}` : `${head} / ${visible}`
+  if (visible === choice.model || visible.endsWith(` (${choice.model})`)) return main
+  return `${main} · ${choice.model}`
 }
 
 /** Actual billed price for the row, including a parsed name suffix. */

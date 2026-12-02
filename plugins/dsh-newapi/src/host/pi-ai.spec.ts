@@ -87,6 +87,49 @@ describe('pi-ai profile generation', () => {
     expect(pickerPriceBadge({ group: 'free', description: '', groupRatio: 0, quotaType: 0, badgeLabel: '' })).toBe('$0')
     expect(pickerPriceBadge({ group: 'free', description: '', groupRatio: 0, quotaType: 1, badgeLabel: '' })).toBe('$0/call')
   })
+
+  it('does not badge missing raw rates as free, and keeps a tiny per-call rate visible', () => {
+    const merged = buildMergedCatalog({
+      siteId: 'site-a', providerId: 'newapi-site-a', userDefaultGroup: 'default',
+      userGroups: { vip: { desc: 'VIP', ratio: 1 }, micro: { desc: 'Micro', ratio: 0.001 } },
+      pricing: {
+        data: [
+          { model_name: 'call-undisclosed', quota_type: 1, enable_groups: ['vip'], supported_endpoint_types: ['openai'] },
+          { model_name: 'token-undisclosed', quota_type: 0, enable_groups: ['vip'], supported_endpoint_types: ['openai'] },
+          { model_name: 'tiny-call', quota_type: 1, model_price: 0.02, enable_groups: ['micro'], supported_endpoint_types: ['openai'] },
+          { model_name: 'zero-call', quota_type: 1, model_price: 0, enable_groups: ['vip'], supported_endpoint_types: ['openai'] },
+        ],
+        group_ratio: { vip: 1, micro: 0.001 }, usable_group: { vip: 'VIP', micro: 'Micro' },
+      } as never,
+    })
+    const profile = buildPiAiProviderProfile({ site: site(), group: group(), models: merged.models })
+    const byId = Object.fromEntries((profile?.models ?? []).map(row => [row.id, row.name]))
+    expect(byId['call-undisclosed']).toBe('call-undisclosed · No fixed price')
+    expect(byId['token-undisclosed']).toBe('token-undisclosed · No fixed price')
+    expect(byId['zero-call']).toBe('zero-call · $0/call')
+    const tiny = buildPiAiProviderProfile({
+      site: site(),
+      group: group('micro'),
+      models: merged.models,
+    })
+    expect(tiny?.models.find(row => row.id === 'tiny-call')?.name).toBe('tiny-call · $0.00002/call')
+  })
+
+  it('disambiguates same-price gateway ids that share a display name', () => {
+    const pricing = { group: 'vip', description: 'VIP', groupRatio: 1, quotaType: 0 as const, inputUsdPer1M: 1.5, outputUsdPer1M: 3, badgeLabel: '' }
+    const profile = buildPiAiProviderProfile({
+      site: site(), group: group(),
+      models: [
+        model({ bareModel: 'gpt-5', displayName: 'GPT-5', groups: [pricing] }),
+        model({ bareModel: 'openai/gpt-5', displayName: 'GPT-5', groups: [pricing] }),
+      ],
+    })
+    expect(profile?.models.map(row => row.id)).toEqual(['gpt-5', 'openai/gpt-5'])
+    expect(profile?.models.map(row => row.name)).toEqual([
+      'GPT-5 (gpt-5) · $1.50/$3.0',
+      'GPT-5 (openai/gpt-5) · $1.50/$3.0',
+    ])
+  })
 })
 
 describe('pi-ai settings mutation planning', () => {

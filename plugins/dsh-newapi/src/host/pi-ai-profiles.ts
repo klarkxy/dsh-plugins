@@ -84,10 +84,12 @@ function reasoningEfforts(model: MergedModelCatalogItem): false | Record<string,
  * fixed price. The host profile schema has no cost/badge field, so this suffix
  * is the only channel the picker can read. Id stays the bare gateway model.
  */
-export function buildPiAiModelProfile(model: MergedModelCatalogItem, pricing: NormalizedGroupPricing): PiAiModelProfileValue {
+export function buildPiAiModelProfile(model: MergedModelCatalogItem, pricing: NormalizedGroupPricing, disambiguate = false): PiAiModelProfileValue {
+  const display = catalogModelDisplayName(model)
+  const title = disambiguate && display !== model.bareModel ? `${display} (${model.bareModel})` : display
   return {
     id: model.bareModel,
-    name: `${catalogModelDisplayName(model)} · ${pickerPriceBadge(pricing)}`,
+    name: `${title} · ${pickerPriceBadge(pricing)}`,
     contextWindow: model.contextWindow,
     ...(model.maxOutputTokens !== undefined ? { maxTokens: model.maxOutputTokens } : {}),
     input: [...new Set(model.inputModalities)],
@@ -115,13 +117,21 @@ export function buildPiAiProviderProfile(params: {
     return pricing ? [{ model, pricing }] : []
   })
   if (rows.length === 0) return undefined
+  const displayCounts = new Map<string, number>()
+  for (const { model } of rows) {
+    const display = catalogModelDisplayName(model)
+    displayCounts.set(display, (displayCounts.get(display) ?? 0) + 1)
+  }
   const base = site.relayBaseUrl || site.baseUrl
   return {
     displayName: `${site.alias || new URL(site.baseUrl).hostname} · ${group.group}`,
     api: 'openai-completions',
     baseURL: `${base.replace(/\/+$/, '')}/v1`,
     apiKeyEnv: group.credentialRef,
-    models: rows.map(({ model, pricing }) => buildPiAiModelProfile(model, pricing)),
+    models: rows.map(({ model, pricing }) => {
+      const colliding = (displayCounts.get(catalogModelDisplayName(model)) ?? 0) > 1
+      return buildPiAiModelProfile(model, pricing, colliding)
+    }),
   }
 }
 
