@@ -412,7 +412,7 @@ export class NewApiRuntime {
         groups: merged.usableGroups.map(group => ({ name: group.name, ratio: group.ratio, description: group.description })),
         models: (pricing.data ?? []).filter(row => row?.model_name).map(row => ({
           model_name: row.model_name, quota_type: row.quota_type === 1 ? 1 as const : 0 as const,
-          model_ratio: row.model_ratio ?? 0, completion_ratio: row.completion_ratio ?? 1, model_price: row.model_price ?? 0,
+          model_ratio: row.model_ratio, completion_ratio: row.completion_ratio ?? 1, model_price: row.model_price,
           cache_ratio: row.cache_ratio, enable_groups: row.enable_groups ?? [], supported_endpoint_types: row.supported_endpoint_types ?? [],
         })),
       }

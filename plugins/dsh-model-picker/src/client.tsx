@@ -32,7 +32,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { IconChevronDownOutlineRegular, IconDataOutlineRegular, IconWarningOutlineRegular, StateDot, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
-import { modelMenuEffortLabel, type ModelMenuChoice } from '@klarkxy/dsh-model-route'
+import { modelMenuEffortLabel, splitCatalogModelLabel, type ModelMenuChoice } from '@klarkxy/dsh-model-route'
 import { ModelMenu, modelMenuCss } from '@klarkxy/dsh-model-route/ui'
 import {
   MODEL_PICKER_ANCHOR_SLOT, MODEL_PICKER_FACTORY,
@@ -442,9 +442,11 @@ export const modelPickerCss = `${modelMenuCss}
 .dsh-model-picker-dot[data-tone='warn'] { background: var(--dsw-alias-state-warn-primary); }
 .dsh-model-picker-provBtn {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 3px;
-  max-width: 100px;
+  max-width: min(72%, 148px);
+  min-width: 0;
+  height: auto;
   padding: 1px 5px;
   border: 0.5px solid transparent;
   border-radius: var(--dsw-radius-sm);
@@ -463,9 +465,15 @@ export const modelPickerCss = `${modelMenuCss}
 }
 .dsh-model-picker-provBtn:disabled { opacity: 0.55; cursor: default; }
 .dsh-model-picker-provText {
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 14px;
+  max-height: 28px;
 }
 .dsh-model-picker-provCaret { font-size: 9px; flex: none; opacity: 0.75; }
 @keyframes dshModelPickerPopIn {
@@ -621,6 +629,25 @@ export const modelPickerCss = `${modelMenuCss}
   line-height: 15px;
   color: var(--dsw-alias-label-secondary);
 }
+.dsh-model-picker-price {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  max-width: 100%;
+  font-size: 10px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-model-picker-priceOfficial {
+  text-decoration: line-through;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dsh-model-picker-priceActual {
+  color: var(--dsw-alias-label-secondary);
+}
 .dsh-model-picker-effortBar {
   display: grid;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
@@ -687,12 +714,16 @@ export function directoryChoices(groups: ModelDirectoryState['groups'], bound?: 
   for (const group of groups) {
     const providerName = group.name || group.id
     for (const model of group.models) {
+      const catalogName = model.name || model.id
+      const prices = splitCatalogModelLabel(catalogName)
       choices.push({
         provider: group.id,
         model: model.id,
-        label: `${providerName} / ${model.name || model.id}`,
+        label: `${providerName} / ${catalogName}`,
         providerLabel: providerName,
         efforts: (model.reasoning?.efforts ?? []).map(effort => ({ id: effort.id, name: effort.name || effort.id })),
+        ...prices.priceLabel ? { priceLabel: prices.priceLabel } : {},
+        ...prices.officialPriceLabel ? { officialPriceLabel: prices.officialPriceLabel } : {},
       })
     }
   }

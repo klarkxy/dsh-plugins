@@ -69,6 +69,53 @@ describe('buildPeriodicCards', () => {
     expect(selected[0]!.activeRoute).toEqual(ALIASED_CHOICES[0])
   })
 
+  it('keeps Magpie subtitles clean and shows New API actual prices off the title', () => {
+    const magpie: ModelMenuChoice = {
+      provider: 'magpie', model: 'gpt-6.2-sol', label: 'Magpie / GPT-6.2 Sol · KLARKXY', providerLabel: 'Magpie', efforts: [],
+    }
+    const billed: ModelMenuChoice = {
+      provider: 'newapi-zoo-welfare', model: 'gpt-6.2-sol',
+      label: 'Zoo · GPT 福利(不降智) / GPT-6.2 Sol · $1.35/$2.70',
+      providerLabel: 'Zoo · GPT 福利(不降智)', priceLabel: '$1.35/$2.70', efforts: [],
+    }
+    const free: ModelMenuChoice = {
+      provider: 'newapi-zoo-free', model: 'gpt-6-sol',
+      label: 'Zoo · 免费 ultrafast / GPT-6 Sol · $0',
+      providerLabel: 'Zoo · 免费 ultrafast', priceLabel: '$0', efforts: [],
+    }
+    const magpieCard = buildPeriodicCards([magpie], DEFAULT_PERIODIC_PREFS)[0]!
+    expect(magpieCard).toMatchObject({ fullName: 'GPT-6.2 Sol · KLARKXY', priceLabel: '', short: 'Sol', version: '6.2' })
+    const billedCard = buildPeriodicCards([billed], DEFAULT_PERIODIC_PREFS)[0]!
+    expect(billedCard).toMatchObject({ fullName: 'GPT-6.2 Sol', priceLabel: '$1.35/$2.70', short: 'Sol', version: '6.2' })
+    const freeCard = buildPeriodicCards([free], DEFAULT_PERIODIC_PREFS)[0]!
+    expect(freeCard).toMatchObject({ fullName: 'GPT-6 Sol', priceLabel: '$0' })
+    expect(freeCard.priceLabel).not.toBe('$15.0/$30.0')
+  })
+
+  it('disambiguates same-provider same-price gateway ids in the card subtitle', () => {
+    const choices: ModelMenuChoice[] = [
+      {
+        provider: 'newapi-zoo-welfare', model: 'gpt-5',
+        label: 'Zoo · GPT 福利(不降智) / GPT-5 · $1.50/$3.0',
+        providerLabel: 'Zoo · GPT 福利(不降智)', priceLabel: '$1.50/$3.0', efforts: [],
+      },
+      {
+        provider: 'newapi-zoo-welfare', model: 'openai/gpt-5',
+        label: 'Zoo · GPT 福利(不降智) / GPT-5 · $1.50/$3.0',
+        providerLabel: 'Zoo · GPT 福利(不降智)', priceLabel: '$1.50/$3.0', efforts: [],
+      },
+    ]
+    const cards = buildPeriodicCards(choices, DEFAULT_PERIODIC_PREFS)
+    expect(cards).toHaveLength(1)
+    expect(cards[0]!.fullName).toBe('GPT-5 (gpt-5)')
+    expect(cards[0]!.fullNameTitle).toContain('gpt-5')
+    expect(cards[0]!.priceLabel).toBe('$1.50/$3.0')
+    const prefixed = buildPeriodicCards(choices, DEFAULT_PERIODIC_PREFS, { provider: 'newapi-zoo-welfare', model: 'openai/gpt-5' })
+    expect(prefixed[0]!.fullName).toBe('GPT-5 (openai/gpt-5)')
+    expect(prefixed[0]!.fullNameTitle).toContain('openai/gpt-5')
+    expect(prefixed[0]!.activeRoute.model).toBe('openai/gpt-5')
+  })
+
   it('builds an ordinary card for inherited object-property model ids', () => {
     const choices: ModelMenuChoice[] = [{
       provider: 'gateway', model: 'constructor', label: 'Gateway / Constructor', providerLabel: 'Gateway', efforts: [],

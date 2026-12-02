@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { NewApiRuntime, enabledBareModels } from './index.js'
 import { SiteCatalogWatcher, diffSnapshots } from './host/watcher.js'
 import { buildMergedCatalog, computeGroupPricing } from './host/sync-engine.js'
+import { formatCompactUsd, formatModelPriceTooltip, isFreeGroupPricing, pickerPriceBadge } from './pricing-format.js'
 import { normalizeSecretSegment } from './host/secrets.js'
 
 function memoryCredentials() {
@@ -97,6 +98,140 @@ describe('runtime persisted state', () => {
     expect(second.length).toBeLessThanOrEqual(80)
   })
 
+  it('leaves missing model_ratio and model_price undefined instead of inventing $0', () => {
+    const perCallMissing = computeGroupPricing({
+      group: 'vip', description: 'VIP', groupRatio: 1,
+      item: { model_name: 'call-undisclosed', quota_type: 1, enable_groups: ['vip'] } as never,
+    })
+    expect(perCallMissing.perCallUsd).toBeUndefined()
+    expect(perCallMissing.badgeLabel).toBe('vip')
+    expect(perCallMissing.badgeLabel).not.toContain('免费')
+    expect(isFreeGroupPricing(perCallMissing)).toBe(false)
+    expect(pickerPriceBadge(perCallMissing)).toBe('No fixed price')
+    expect(formatModelPriceTooltip(true, { bareModel: 'call-undisclosed', displayName: 'call-undisclosed' } as never, perCallMissing)).toContain('暂无稳定按次标价')
+
+    const perTokenMissing = computeGroupPricing({
+      group: 'vip', description: 'VIP', groupRatio: 1,
+      item: { model_name: 'token-undisclosed', quota_type: 0, enable_groups: ['vip'] } as never,
+    })
+    expect(perTokenMissing.inputUsdPer1M).toBeUndefined()
+    expect(perTokenMissing.outputUsdPer1M).toBeUndefined()
+    expect(perTokenMissing.badgeLabel).toBe('vip · 1x')
+    expect(perTokenMissing.badgeLabel).not.toContain('免费')
+    expect(isFreeGroupPricing(perTokenMissing)).toBe(false)
+    expect(pickerPriceBadge(perTokenMissing)).toBe('No fixed price')
+    expect(formatModelPriceTooltip(false, { bareModel: 'token-undisclosed', displayName: 'token-undisclosed' } as never, perTokenMissing)).toContain('No stable list price')
+
+    const explicitZeroCall = computeGroupPricing({
+      group: 'vip', description: 'VIP', groupRatio: 1,
+      item: { model_name: 'call-zero', quota_type: 1, model_price: 0, enable_groups: ['vip'] } as never,
+    })
+    expect(explicitZeroCall.perCallUsd).toBe(0)
+    expect(isFreeGroupPricing(explicitZeroCall)).toBe(true)
+    expect(explicitZeroCall.badgeLabel).toContain('免费')
+    expect(pickerPriceBadge(explicitZeroCall)).toBe('$0/call')
+
+    const explicitZeroToken = computeGroupPricing({
+      group: 'vip', description: 'VIP', groupRatio: 1,
+      item: { model_name: 'token-zero', quota_type: 0, model_ratio: 0, enable_groups: ['vip'] } as never,
+    })
+    expect(explicitZeroToken.inputUsdPer1M).toBe(0)
+    expect(explicitZeroToken.outputUsdPer1M).toBe(0)
+    expect(isFreeGroupPricing(explicitZeroToken)).toBe(true)
+    expect(explicitZeroToken.badgeLabel).toContain('免费')
+
+    const groupRatioZero = computeGroupPricing({
+      group: 'free', description: 'Free', groupRatio: 0,
+      item: { model_name: 'ratio-free', quota_type: 0, model_ratio: 7.5, enable_groups: ['free'] } as never,
+    })
+    expect(groupRatioZero.inputUsdPer1M).toBe(0)
+    expect(isFreeGroupPricing(groupRatioZero)).toBe(true)
+    expect(groupRatioZero.badgeLabel).toContain('免费')
+
+    const groupRatioZeroMissing = computeGroupPricing({
+      group: 'free', description: 'Free', groupRatio: 0,
+      item: { model_name: 'ratio-free-undisclosed', quota_type: 1, enable_groups: ['free'] } as never,
+    })
+    expect(groupRatioZeroMissing.perCallUsd).toBeUndefined()
+    expect(isFreeGroupPricing(groupRatioZeroMissing)).toBe(true)
+    expect(groupRatioZeroMissing.badgeLabel).toContain('免费')
+  })
+
+  it('keeps missing raw rates unknown through catalog merge', () => {
+    const merged = buildMergedCatalog({
+      siteId: 'site', providerId: 'newapi-site', userDefaultGroup: 'default', userGroups: null,
+      pricing: {
+        data: [
+          { model_name: 'call-undisclosed', quota_type: 1, enable_groups: ['default'], supported_endpoint_types: ['openai'] },
+          { model_name: 'token-undisclosed', quota_type: 0, enable_groups: ['default'], supported_endpoint_types: ['openai'] },
+          { model_name: 'call-zero', quota_type: 1, model_price: 0, enable_groups: ['default'], supported_endpoint_types: ['openai'] },
+          { model_name: 'token-zero', quota_type: 0, model_ratio: 0, enable_groups: ['default'], supported_endpoint_types: ['openai'] },
+        ],
+        group_ratio: { default: 1 }, usable_group: { default: 'Default' },
+      } as never,
+    })
+    const byId = Object.fromEntries(merged.models.map(model => [model.bareModel, model.groups[0]]))
+    expect(byId['call-undisclosed']).toMatchObject({ quotaType: 1 })
+    expect(byId['call-undisclosed']?.perCallUsd).toBeUndefined()
+    expect(isFreeGroupPricing(byId['call-undisclosed']!)).toBe(false)
+    expect(pickerPriceBadge(byId['call-undisclosed']!)).toBe('No fixed price')
+    expect(byId['token-undisclosed']?.inputUsdPer1M).toBeUndefined()
+    expect(byId['token-undisclosed']?.outputUsdPer1M).toBeUndefined()
+    expect(isFreeGroupPricing(byId['token-undisclosed']!)).toBe(false)
+    expect(byId['call-zero']?.perCallUsd).toBe(0)
+    expect(isFreeGroupPricing(byId['call-zero']!)).toBe(true)
+    expect(byId['token-zero']?.inputUsdPer1M).toBe(0)
+    expect(isFreeGroupPricing(byId['token-zero']!)).toBe(true)
+  })
+
+  it('formats a tiny positive per-call rate without collapsing it to $0', () => {
+    expect(formatCompactUsd(0)).toBe('$0')
+    expect(formatCompactUsd(0.00002)).toBe('$0.00002')
+    const tiny = computeGroupPricing({
+      group: 'micro', description: 'Micro', groupRatio: 0.001,
+      item: { model_name: 'tiny-call', quota_type: 1, model_price: 0.02, enable_groups: ['micro'] } as never,
+    })
+    expect(tiny.perCallUsd).toBe(0.00002)
+    expect(formatCompactUsd(tiny.perCallUsd!)).toBe('$0.00002')
+    expect(pickerPriceBadge(tiny)).toBe('$0.00002/call')
+    expect(pickerPriceBadge(tiny)).not.toBe('$0/call')
+    expect(isFreeGroupPricing(tiny)).toBe(false)
+    const zero = computeGroupPricing({
+      group: 'micro', description: 'Micro', groupRatio: 1,
+      item: { model_name: 'zero-call', quota_type: 1, model_price: 0, enable_groups: ['micro'] } as never,
+    })
+    expect(formatCompactUsd(zero.perCallUsd!)).toBe('$0')
+    expect(pickerPriceBadge(zero)).toBe('$0/call')
+  })
+
+  it('does not re-zero missing snapshot rates when restoring a cached catalog', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'newapi-runtime-'))
+    await writeFile(join(dir, 'sites.json'), JSON.stringify({ version: 1, sites: [row] }))
+    await new SiteCatalogWatcher(dir, 'default').commitAndDiff({
+      siteId: 'default', siteName: 'offline', quotaPerUnit: 500000,
+      payload: {
+        noticeContent: 'cached notice',
+        groups: [{ name: 'default', ratio: 1, description: 'Default' }],
+        models: [
+          { model_name: 'undisclosed-call', quota_type: 1, completion_ratio: 1, enable_groups: ['default'], supported_endpoint_types: ['openai'] },
+          { model_name: 'undisclosed-token', quota_type: 0, completion_ratio: 1, enable_groups: ['default'], supported_endpoint_types: ['openai'] },
+        ],
+      },
+      enabledModels: ['undisclosed-call', 'undisclosed-token'],
+    })
+    const credentials = memoryCredentials()
+    const first = new NewApiRuntime(fakeCtx(credentials) as never, options, dir)
+    await first.secrets.writePat('default', 'nap_test_secret')
+    const runtime = new NewApiRuntime(fakeCtx(credentials) as never, options, dir)
+    await runtime.load()
+    const byId = Object.fromEntries((runtime.catalogs.get('default')?.models ?? []).map(model => [model.bareModel, model.groups[0]]))
+    expect(byId['undisclosed-call']?.perCallUsd).toBeUndefined()
+    expect(isFreeGroupPricing(byId['undisclosed-call']!)).toBe(false)
+    expect(byId['undisclosed-token']?.inputUsdPer1M).toBeUndefined()
+    expect(isFreeGroupPricing(byId['undisclosed-token']!)).toBe(false)
+    runtime.dispose()
+  })
+
   it('preserves explicit zero completion ratios and defaults only missing values', () => {
     const pricing = (completionRatio: number | undefined) => computeGroupPricing({
       group: 'default', description: 'Default', groupRatio: 1,
@@ -132,6 +267,30 @@ describe('runtime persisted state', () => {
     expect(merged.models).toHaveLength(1)
     expect(merged.models[0].bareModel).toBe('mock-gpt')
     expect(merged.models[0].groups[0].inputUsdPer1M).toBe(2)
+  })
+
+  it('uses the models.dev display name and keeps the gateway id as bareModel', () => {
+    const merged = buildMergedCatalog({
+      siteId: 'site', providerId: 'newapi-site', userDefaultGroup: 'default', userGroups: null,
+      pricing: {
+        data: [{ model_name: 'gpt-6.2-sol', quota_type: 0, model_ratio: 7.5, completion_ratio: 2, model_price: 0, enable_groups: ['default'], supported_endpoint_types: ['openai'] }],
+        group_ratio: { default: 0.3 }, usable_group: { default: 'Default' },
+      } as never,
+      modelsDev: {
+        lookup: (name: string) => name === 'gpt-6.2-sol'
+          ? { candidates: [name], inferredReasoningFromSuffix: false, entry: { matchedId: name, providerId: 'openai', displayName: 'GPT-6.2 Sol' } }
+          : { candidates: [name], inferredReasoningFromSuffix: false },
+      } as never,
+    })
+    expect(merged.models[0]).toMatchObject({
+      bareModel: 'gpt-6.2-sol',
+      displayName: 'GPT-6.2 Sol',
+    })
+    expect(merged.models[0]!.groups[0]).toMatchObject({
+      groupRatio: 0.3,
+      inputUsdPer1M: 4.5,
+      outputUsdPer1M: 9,
+    })
   })
 
 })

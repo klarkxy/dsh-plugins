@@ -4,6 +4,7 @@
  * entry — no React, no host imports. The popover component lives in `./ui.tsx`.
  */
 import type { ModelMenuChoice } from './catalog.ts'
+import { splitCatalogModelLabel } from './label.ts'
 
 /** Localize standard effort ids only when the provider has not supplied a display name. */
 export function modelMenuEffortLabel(effort: { id: string; name: string }, locale?: string): string {
@@ -28,6 +29,49 @@ export interface ModelMenuGroup {
 export function modelMenuShortName(choice: ModelMenuChoice): string {
   const sep = choice.label.indexOf(' / ')
   return sep > 0 ? choice.label.slice(sep + 3) : choice.model
+}
+
+function friendlyDisplayName(choice: ModelMenuChoice): string {
+  return splitCatalogModelLabel(modelMenuShortName(choice)).displayName
+}
+
+function withRouteId(name: string, model: string): string {
+  if (name === model || name.endsWith(` (${model})`)) return name
+  return `${name} (${model})`
+}
+
+function displayNameCollides(choice: ModelMenuChoice, peers: readonly ModelMenuChoice[]): boolean {
+  const name = friendlyDisplayName(choice)
+  return peers.some(other =>
+    other.provider === choice.provider
+    && other.model !== choice.model
+    && friendlyDisplayName(other) === name)
+}
+
+/** Friendly title with any encoded price suffix removed. Same-provider collisions append the route id. */
+export function modelMenuDisplayName(choice: ModelMenuChoice, peers: readonly ModelMenuChoice[] = []): string {
+  const name = friendlyDisplayName(choice)
+  return displayNameCollides(choice, peers) ? withRouteId(name, choice.model) : name
+}
+
+/** Hover copy that always includes the gateway/route id. */
+export function modelMenuRowTitle(choice: ModelMenuChoice, peers: readonly ModelMenuChoice[] = []): string {
+  const visible = modelMenuDisplayName(choice, peers)
+  const price = modelMenuPriceLabel(choice)
+  const head = choice.providerLabel ?? choice.provider
+  const main = price ? `${head} / ${visible} · ${price}` : `${head} / ${visible}`
+  if (visible === choice.model || visible.endsWith(` (${choice.model})`)) return main
+  return `${main} · ${choice.model}`
+}
+
+/** Actual billed price for the row, including a parsed name suffix. */
+export function modelMenuPriceLabel(choice: ModelMenuChoice): string | undefined {
+  return choice.priceLabel ?? splitCatalogModelLabel(modelMenuShortName(choice)).priceLabel
+}
+
+/** Struck official/list price, only when an actual price is also known or a comparison was encoded. */
+export function modelMenuOfficialPriceLabel(choice: ModelMenuChoice): string | undefined {
+  return choice.officialPriceLabel ?? splitCatalogModelLabel(modelMenuShortName(choice)).officialPriceLabel
 }
 
 /** Group catalog choices by provider and filter them by a case-insensitive query. */

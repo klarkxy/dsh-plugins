@@ -6,7 +6,7 @@
  * swap / insert after), width clamping, alias overrides and storage round-trips
  * are straightforward to test without a browser.
  */
-import { modelMenuShortName, type ModelMenuChoice } from '@klarkxy/dsh-model-route'
+import { modelMenuDisplayName, modelMenuOfficialPriceLabel, modelMenuPriceLabel, modelMenuRowTitle, type ModelMenuChoice } from '@klarkxy/dsh-model-route'
 import { canonicalModelKey, resolveModelPreset, type ModelFamily } from './model-presets.ts'
 
 export type PickerViewMode = 'cards' | 'list'
@@ -54,6 +54,12 @@ export interface PeriodicCardEntry {
   readonly suffix: string
   /** Full readable model name shown in small text beneath the short name. */
   readonly fullName: string
+  /** Hover copy for the subtitle; includes the active gateway/route id. */
+  readonly fullNameTitle: string
+  /** Actual billed price shown in a dedicated line; empty when the catalog has none. */
+  readonly priceLabel: string
+  /** Official/list price shown struck only as a comparison next to `priceLabel`. */
+  readonly officialPriceLabel: string
   readonly family: ModelFamily
   /** All provider routes offering this canonical model. */
   readonly routes: readonly ModelMenuChoice[]
@@ -258,8 +264,11 @@ export function buildPeriodicCards(
       ? routes.find(route => route.provider === preferredProvider)
       : undefined
     const activeRoute = selectedMatch ?? preferredMatch ?? routes[0]!
-    const fullName = modelMenuShortName(activeRoute)
+    const peers = choices.filter(choice => choice.provider === activeRoute.provider)
+    const fullName = modelMenuDisplayName(activeRoute, peers)
     const preset = resolveModelPreset(activeRoute.model, fullName)
+    const priceLabel = modelMenuPriceLabel(activeRoute) ?? ''
+    const officialPriceLabel = modelMenuOfficialPriceLabel(activeRoute) ?? ''
     // Model ids are untrusted catalog keys: do not read inherited Object
     // properties such as `constructor` as saved preferences.
     const alias = Object.hasOwn(prefs.aliases, canonicalKey) ? prefs.aliases[canonicalKey] : undefined
@@ -270,6 +279,9 @@ export function buildPeriodicCards(
       version: alias ? '' : preset.version,
       suffix: alias ? '' : (preset.suffix ?? ''),
       fullName,
+      fullNameTitle: modelMenuRowTitle(activeRoute, peers),
+      priceLabel,
+      officialPriceLabel,
       family: preset.family,
       routes,
       activeRoute,
@@ -372,7 +384,7 @@ export function filterPeriodicCards(cards: readonly PeriodicCardEntry[], query: 
     .map(token => ({ plain: token, compact: token.replace(FILTER_SEPARATOR, '') }))
   return cards.filter(card => {
     const raw = [
-      card.short, card.version, card.suffix, card.fullName, card.canonicalKey,
+      card.short, card.version, card.suffix, card.fullName, card.priceLabel, card.officialPriceLabel, card.canonicalKey,
       ...card.routes.flatMap(route => [route.model, route.label, route.providerLabel ?? '', route.provider]),
     ].join(' ')
     const plain = normalizeFilterText(raw)
