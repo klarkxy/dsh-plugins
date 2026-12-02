@@ -27,7 +27,7 @@
 
 固定三步（参照 `plugins/dsh-zhihu`）：`package.json` 的 `dsh.bundle.client.inject` 列出该包（运行时由宿主注入）；作为官方包约定的特例，它只在 `devDependencies` 写精确版本（运行时兼容由 inject 保证）；`tsdown.config.ts` 的 `deps.neverBundle` 含 `react`、`react/jsx-runtime`、该包（用 `react-dom` 时一并加入），plugin-kit 浏览器安全入口（`client-utils`、`official-ui`、`model-menu`、`contracts`）放 `alwaysBundle`。
 
-样式：排版、卡片、表单、横幅、空态、浮层用 plugin-kit `official-ui` 的 `officialUiCss(roots)`，限定在插件根类名下；颜色、圆角、层级、焦点环直接使用宿主 `--dsw-*` token（白名单 `OFFICIAL_THEME_TOKEN_NAMES`），由 token 守卫测试校验；`Modal`/`Menu` portal 到 `document.body`，浮层在 portal 内部元素上单独挂根类名。
+样式：排版、卡片、表单、横幅、空态、浮层用 plugin-kit `official-ui` 的 `officialUiCss(roots)`，限定在插件根类名下；颜色、圆角、层级、焦点环直接使用宿主 `--dsw-*` token（白名单 `OFFICIAL_THEME_TOKEN_NAMES`），由 token 守卫测试校验；`Modal`/`Menu` portal 到 `document.body`，浮层在 portal 内部元素上单独挂根类名。例外：dsh-deep-view 的卡片组件可使用自有调色板与动效变量（--dvui-*），基础底色与文字仍沿用宿主 token，并须同时提供亮/暗两套取值且尊重 prefers-reduced-motion。
 
 测试：vitest 经 `vitest.editor-plugins.config.ts` 别名指向 `scripts/editor-plugins/ui-primitives-stub.tsx`；Node SSR 测试在 `require` 层打桩，保持在 jsdom 与打桩环境内运行。
 

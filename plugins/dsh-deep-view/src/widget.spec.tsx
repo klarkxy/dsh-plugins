@@ -114,6 +114,17 @@ describe('widget interactions without a browser', () => {
     expect(onSubmit).toHaveBeenCalledWith('go', { confirmed: true })
     await act(async () => root.unmount())
   })
+  it('right-aligns numeric table headers but not text headers', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard view={{ type: 'table', columns: [
+      { key: 'team', label: 'Team' }, { key: 'count', label: 'Count' }, { key: 'growth', label: 'Growth' },
+    ], rows: [['Core', 68, '+23.6%'], ['Edge', 47, '+20.5%']] }} t={t} labels={labels} />))
+    const headers = [...document.querySelectorAll('.dvui-table thead th')]
+    expect(headers[0]?.classList.contains('dvui-num')).toBe(false)
+    expect(headers[1]?.classList.contains('dvui-num')).toBe(true)
+    expect(headers[2]?.classList.contains('dvui-num')).toBe(true)
+    await act(async () => root.unmount())
+  })
   it('switches a chart to a table and back through its chart options', async () => {
     const root = createRoot(document.getElementById('root')!)
     await act(async () => root.render(<WidgetCard view={chartNode} t={t} labels={labels} />))

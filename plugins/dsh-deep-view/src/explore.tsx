@@ -66,7 +66,7 @@ export function exploreSelectionValue(meta: ExploreMeta, value: unknown, xKey: s
   const ranges = intervalSelection(value, xKey, yKey)
   return Object.keys(ranges).length === 0 ? undefined : ranges
 }
-export function exploreSpec(node: ViewNode, editable = true, selection?: unknown): TopLevelSpec | null {
+export function exploreSpec(node: ViewNode, editable = true, selection?: unknown, palette: readonly string[] = PALETTE): TopLevelSpec | null {
   const xKey = keyOf(node.xKey)
   const yKey = keyOf(node.yKey)
   const colorKey = keyOf(node.colorKey)
@@ -85,10 +85,11 @@ export function exploreSpec(node: ViewNode, editable = true, selection?: unknown
     encoding: {
       x: { field: xKey, type: 'quantitative' },
       y: { field: yKey, type: 'quantitative' },
-      color: colorKey === null ? { value: 'var(--dsw-alias-state-business-primary)' } : { field: colorKey, type: 'nominal', scale: { range: [...PALETTE] } },
+      color: colorKey === null ? { value: palette[0] } : { field: colorKey, type: 'nominal', scale: { range: [...palette] } },
       opacity: { condition: { param: meta.signal, value: 1 }, value: 0.28 },
     },
     config: {
+      range: { category: [...palette] },
       background: 'transparent',
       view: { stroke: 'transparent' },
       axis: { domain: false, tickSize: 0, gridDash: [3, 3], gridColor: 'var(--dsw-alias-border-l2)', labelColor: 'var(--dsw-alias-label-tertiary)', titleColor: 'var(--dsw-alias-label-secondary)', labelFontSize: 12 },
@@ -170,7 +171,15 @@ export function ExploreView({ node, lookup, setInput, t = english, editable = tr
     latest.current = restored
     setSeeded(count => count + 1)
   }, [restored, meta.mode])
-  const spec = useMemo(() => exploreSpec(node, editable, latest.current), [node, editable, seeded])
+  const [palette, setPalette] = useState<readonly string[]>(PALETTE)
+  useEffect(() => {
+    const element = host.current
+    if (!element || typeof getComputedStyle !== 'function') return
+    const computed = getComputedStyle(element)
+    const colors = Array.from({ length: 8 }, (_, index) => computed.getPropertyValue(`--dvui-chart-${index + 1}`).trim())
+    if (colors.every(color => color !== '')) setPalette(colors)
+  }, [])
+  const spec = useMemo(() => exploreSpec(node, editable, latest.current, palette), [node, editable, seeded, palette])
   useEffect(() => {
     const element = host.current
     if (spec === null || element === null) return undefined

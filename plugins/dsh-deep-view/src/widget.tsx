@@ -299,14 +299,39 @@ function WidgetProgress({ node, lookup, t }: { node: ViewNode; lookup: (name: st
   percent = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0))
   const tone = resolve(node.tone, lookup)
   const right = node.valueLabel !== undefined ? asText(resolve(node.valueLabel, lookup, '')) : `${Math.round(percent)}%`
-  return <div className="dvui-progress" data-tone={TONES.includes(String(tone)) ? String(tone) : undefined}><span className="dvui-progress-label"><span>{node.label}</span><span>{right}</span></span><div className="dvui-progress-track" role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={node.label ?? t('Progress')} aria-valuetext={right}><div className="dvui-progress-fill" style={{ width: `${percent}%` }} /></div></div>
+  return <div className="dvui-progress" data-tone={TONES.includes(String(tone)) ? String(tone) : undefined}><span className="dvui-progress-label"><span>{node.label}</span><span>{right}</span></span><div className="dvui-progress-track" role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={node.label ?? t('Progress')} aria-valuetext={right}><div className="dvui-progress-fill" data-incomplete={percent < 100 ? '' : undefined} style={{ width: `${percent}%` }} /></div></div>
+}
+
+function useMetricCountUp(value: number, enabled: boolean) {
+  const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const canAnimate = enabled && !reduce && typeof requestAnimationFrame === 'function'
+  const [shown, setShown] = useState(canAnimate ? 0 : value)
+  const previous = useRef(canAnimate ? 0 : value)
+  useEffect(() => {
+    if (!canAnimate) { previous.current = value; setShown(value); return undefined }
+    const from = previous.current
+    const started = performance.now()
+    let frame = 0
+    const tick = (now: number) => {
+      const ratio = Math.min(1, (now - started) / 600)
+      const eased = 1 - (1 - ratio) ** 3
+      if (ratio >= 1) { previous.current = value; setShown(value); return }
+      setShown(from + (value - from) * eased)
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [value, canAnimate])
+  return shown
 }
 function WidgetMetric({ node, lookup }: { node: ViewNode; lookup: (name: string) => unknown }) {
   const tone = resolve(node.tone, lookup)
   const caption = node.caption === undefined ? '' : asText(resolve(node.caption, lookup, ''))
   const resolved = resolve(node.value, lookup, '—')
   const unit = node.unit === undefined ? '' : asText(resolve(node.unit, lookup, ''))
-  const display = `${typeof resolved === 'number' && Number.isFinite(resolved) ? grouped(resolved) : asText(resolved)}${unit ? ` ${unit}` : ''}`
+  const numeric = typeof resolved === 'number' && Number.isFinite(resolved)
+  const counted = useMetricCountUp(numeric ? resolved : 0, numeric)
+  const display = `${numeric ? grouped(counted) : asText(resolved)}${unit ? ` ${unit}` : ''}`
   return <div className="dvui-metric" data-tone={TONES.includes(String(tone)) ? String(tone) : undefined}><span className="dvui-metric-label">{node.label}</span><span className="dvui-metric-value">{display}</span>{caption !== '' ? <span className="dvui-caption">{caption}</span> : null}</div>
 }
 function WidgetCallout({ node, lookup, Markdown, labels }: { node: ViewNode; lookup: (name: string) => unknown; Markdown: ComponentType<MarkdownProps>; labels: ViewLabels }) {
@@ -340,8 +365,8 @@ function WidgetSteps({ node, lookup, t }: { node: ViewNode; lookup: (name: strin
     return <li key={`${item.label}-${index}`} className="dvui-step" data-status={state} aria-current={state === 'active' ? 'step' : undefined}
       style={{ display: 'flex', gap: 10, minWidth: 0 }}>
       <span aria-hidden="true" style={{ flex: 'none', width: 12, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-        <span style={{ flex: 'none', width: 9, height: 9, marginTop: 6, borderRadius: '50%', ...STEP_DOT[state] }} />
-        {last ? null : <span style={{ flex: '1 1 auto', width: 1.5, minHeight: 8, margin: '2px 0 -2px', background: 'var(--dsw-alias-border-l2)' }} />}
+        <span className="dvui-step-dot" style={{ flex: 'none', width: 9, height: 9, marginTop: 6, borderRadius: '50%', ...STEP_DOT[state] }} />
+        {last ? null : <span className="dvui-step-line" style={{ flex: '1 1 auto', width: 1.5, minHeight: 8, margin: '2px 0 -2px', background: 'var(--dsw-alias-border-l2)' }} />}
       </span>
       <span style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1, paddingBottom: last ? 0 : 10 }}>
         <span style={{ fontSize: 13, lineHeight: '20px', fontWeight: 500, overflowWrap: 'anywhere', ...STEP_LABEL[state] }}>{item.label}</span>

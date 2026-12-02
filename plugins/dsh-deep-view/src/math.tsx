@@ -15,13 +15,13 @@ import { english } from './ui.tsx'
 export const DEFAULT_DOMAIN: [number, number] = [-10, 10]
 export const DEFAULT_RANGE: [number, number] = [-10, 10]
 export const CURVE_COLORS = [
-  'var(--dsw-alias-state-business-primary)',
-  'var(--dsw-alias-brand-primary)',
-  'var(--dsw-alias-label-secondary)',
-  'var(--dsw-alias-label-tertiary)',
+  'var(--dvui-chart-1)',
+  'var(--dvui-chart-2)',
+  'var(--dvui-chart-3)',
+  'var(--dvui-chart-4)',
 ]
 export const curveColor = (index: number) => CURVE_COLORS[index % CURVE_COLORS.length]
-const POINT_COLOR = 'var(--dsw-alias-state-business-primary)'
+const POINT_COLOR = 'var(--dvui-chart-1)'
 // Adaptive sampling goes 2^depth deep; the cap keeps one pathological curve
 // from doing tens of thousands of evaluations per render.
 export const MIN_SAMPLING_DEPTH = 5

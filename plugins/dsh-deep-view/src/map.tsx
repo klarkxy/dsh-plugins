@@ -86,11 +86,11 @@ export function routesToGeoJSON(routes: MapRoute[]): RouteGeoJSON {
 }
 
 // Canvas paint cannot read CSS custom properties, so the route colour is
-// resolved once from the host token, falling back to the plugin accent blue.
-function lineColor(): string {
+// resolved once from the card element where the scoped palette is defined.
+function lineColor(element?: HTMLElement | null): string {
   try {
-    const color = typeof getComputedStyle === 'function'
-      ? getComputedStyle(document.documentElement).getPropertyValue('--dsw-alias-state-business-primary').trim()
+    const color = typeof getComputedStyle === 'function' && element
+      ? getComputedStyle(element).getPropertyValue('--dvui-accent-fg').trim()
       : ''
     return color !== '' ? color : 'currentColor'
   } catch {
@@ -150,7 +150,7 @@ export function MapView({ node, lookup, setInput, t = english, editable = true }
         map.addLayer({
           id: MAP_ROUTE_LAYER, type: 'line', source: MAP_ROUTE_SOURCE,
           layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': lineColor(), 'line-width': 3, 'line-opacity': 0.85 },
+          paint: { 'line-color': lineColor(hostRef.current), 'line-width': 3, 'line-opacity': 0.85 },
         })
       }
     } catch { /* a source race must never break the card; the list below still works */ }
@@ -243,7 +243,6 @@ export function MapView({ node, lookup, setInput, t = english, editable = true }
   useEffect(() => {
     for (const { button, location } of markersRef.current) {
       button.setAttribute('aria-pressed', location.id === selectedId ? 'true' : 'false')
-      button.style.background = location.id === selectedId ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-business-primary)'
     }
   }, [selectedId])
 

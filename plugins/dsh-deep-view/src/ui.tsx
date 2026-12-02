@@ -1,5 +1,6 @@
 // Migrated from deep-view/src/react/ui.js (Apache-2.0).
 // Small, host-neutral labels and SVG controls; no private color tokens.
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 export type ViewT = (key: string, params?: Record<string, unknown>) => string
 export const english: ViewT = (key, params) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
@@ -15,5 +16,26 @@ export const InfoIcon = () => <LineIcon paths={['M10 3.5a6.5 6.5 0 1 1 0 13 6.5 
 export const LinkIcon = () => <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8.5 11.5l3-3" /><path d="M7 9.5L5.5 11a2.5 2.5 0 0 0 3.5 3.5L10.5 13" /><path d="M13 10.5l1.5-1.5A2.5 2.5 0 0 0 11 5.5L9.5 7" /></svg>
 export const keyLetter = (index: number) => String.fromCharCode(65 + index)
 export function Segmented({ label, value, className, children }: { label: string; value: number; className?: string; children: ReactNode }) {
-  return <div className={className ? `dvui-seg ${className}` : 'dvui-seg'} role="group" aria-label={label} data-active={value}>{children}</div>
+  const root = useRef<HTMLDivElement>(null)
+  const [indicator, setIndicator] = useState({ x: 0, width: 0 })
+  useLayoutEffect(() => {
+    const element = root.current
+    if (!element) return undefined
+    const measure = () => {
+      const buttons = [...element.querySelectorAll<HTMLButtonElement>(':scope > button')]
+      const active = buttons.find(button => button.getAttribute('aria-pressed') === 'true') ?? buttons[value]
+      if (!active) { setIndicator({ x: 0, width: 0 }); return }
+      setIndicator({ x: active.offsetLeft, width: active.offsetWidth })
+    }
+    measure()
+    if (typeof ResizeObserver !== 'function') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    for (const button of element.querySelectorAll<HTMLButtonElement>(':scope > button')) observer.observe(button)
+    return () => observer.disconnect()
+  }, [value, children])
+  return <div ref={root} className={className ? `dvui-seg ${className}` : 'dvui-seg'} role="group" aria-label={label} data-active={value}>
+    <span className="dvui-seg-indicator" aria-hidden="true" style={{ width: indicator.width, transform: `translateX(${indicator.x}px)` }} />
+    {children}
+  </div>
 }

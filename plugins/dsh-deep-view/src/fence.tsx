@@ -41,7 +41,7 @@ const VIEW_KEYS: Record<string, string> = {
   Options: 'options', Submit: 'submit', Cancel: 'cancel', Confirm: 'confirm', Send: 'send', Selected: 'selected',
   'Other…': 'otherPlaceholder', 'Type your own…': 'customOptionPlaceholder', Expand: 'expand', Collapse: 'collapse',
   'Fill composer': 'fillDraft', Steps: 'steps', 'Composing interface…': 'composing', 'Point values': 'pointValues',
-  'Node graph': 'nodeGraph', 'Select a node': 'selectNode', 'Nothing to explore': 'nothingToExplore',
+  'Node graph': 'nodeGraph', 'Select a node': 'selectNode', 'tone.neutral': 'toneNeutral', 'tone.accent': 'toneAccent', 'tone.success': 'toneSuccess', 'tone.warn': 'toneWarn', 'tone.bad': 'toneBad', 'Nothing to explore': 'nothingToExplore',
   '{n} selected: {values}': 'selectedValues', 'Drag to select a range; double-click to clear': 'exploreIntervalHint',
   'Click points to select; double-click to clear': 'explorePointHint', 'The chart could not be drawn.': 'exploreFailed',
   'Data: {n} rows': 'dataRows', 'Showing {shown} of {n} rows': 'dataTruncated', Map: 'map', 'Map marker': 'mapMarker',

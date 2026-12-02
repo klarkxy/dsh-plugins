@@ -53,7 +53,7 @@ Every node is an object with \`"type"\` (trailing \`?\` below marks optional fie
   - \`{"type":"sources","items":[{"label":string,"url":"https://..."},...]}\`
 - **Table**: \`{"type":"table","columns":[{"key":string,"label":string},...],"rows":[[cell,...],...],"caption"?:string}\` (up to 8 columns, 50 rows; cells accept strings with inline Markdown, numbers, booleans, or formulas).
 - **Chart**: \`{"type":"chart","kind":"bar"|"hbar"|"line"|"area"|"donut","categories":[string,...],"series":[{"name"?:string,"values":[number|formula,...]},...],"unit"?:string,"caption"?:string}\` (\`donut\` takes 1 series; \`values.length\` must match \`categories.length\`).
-- **Flow graph**: \`{"type":"flow","id"?:string,"nodes":[{"id":string,"label":string,"detail"?:string,"tone"?:"neutral"|"accent"|"success"|"warn"|"bad","x"?:number,"y"?:number},...],"edges":[{"source":string,"target":string,"label"?:string,"id"?:string},...],"caption"?:string}\` (omit \`x\`/\`y\` to use automatic topological layout).
+- **Flow graph**: \`{"type":"flow","id"?:string,"nodes":[{"id":string,"label":string,"detail"?:string,"tone"?:"neutral"|"accent"|"success"|"warn"|"bad","emphasis"?:boolean,"x"?:number,"y"?:number},...],"edges":[{"source":string,"target":string,"label"?:string,"id"?:string,"tone"?:"neutral"|"accent"|"success"|"warn"|"bad","style"?:"solid"|"dashed"|"dotted","flow"?:"forward"|"reverse"|"none"},...],"caption"?:string}\` (omit \`x\`/\`y\` to use automatic topological layout).
 - **Local inputs** (recompute formulas live on the card and submit together with \`form\` or \`submit\`; give every input a stable \`id\` matching \`[A-Za-z_][A-Za-z0-9_]*\`):
   - \`{"type":"slider","id":string,"label":string,"min":number,"max":number,"step"?:number,"value":number,"unit"?:string}\`
   - \`{"type":"number","id":string,"label":string,"min"?:number,"max"?:number,"step"?:number,"value":number,"unit"?:string}\`
@@ -73,7 +73,7 @@ Comparison example:
 
 Architecture flow example (auto-laid-out):
 \`\`\`deepui
-{"title":"请求调用链","view":{"type":"flow","nodes":[{"id":"client","label":"客户端","detail":"发起请求","tone":"accent"},{"id":"gateway","label":"API 网关","detail":"鉴权与限流"},{"id":"worker","label":"执行节点","detail":"异步任务","tone":"success"}],"edges":[{"source":"client","target":"gateway","label":"HTTPS"},{"source":"gateway","target":"worker","label":"RPC 调度"}]}}
+{"title":"请求调用链","view":{"type":"flow","nodes":[{"id":"client","label":"客户端","detail":"发起请求","tone":"accent"},{"id":"gateway","label":"API 网关","detail":"鉴权与限流"},{"id":"worker","label":"执行节点","detail":"异步任务","tone":"success","emphasis":true}],"edges":[{"source":"client","target":"gateway","label":"HTTPS"},{"source":"gateway","target":"worker","label":"RPC 调度","tone":"accent","flow":"forward"}]}}
 \`\`\`
 
 Interactive estimate example:

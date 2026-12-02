@@ -5,10 +5,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow, Background, Controls, MiniMap, Handle, Position, MarkerType,
+  BaseEdge, EdgeLabelRenderer, getConnectedEdges, getSmoothStepPath,
   applyEdgeChanges, applyNodeChanges,
 } from '@xyflow/react'
 import type {
-  Edge, EdgeChange, Node, NodeChange, NodeProps, OnSelectionChangeFunc,
+  Edge, EdgeChange, EdgeProps, Node, NodeChange, NodeProps, OnSelectionChangeFunc,
 } from '@xyflow/react'
 import { asText } from './core/index.js'
 import type { ViewNode } from './contracts.ts'
@@ -16,9 +17,10 @@ import type { RichNodeProps } from './rich-types.ts'
 import { english } from './ui.tsx'
 
 export type FlowTone = 'neutral' | 'accent' | 'success' | 'warn' | 'bad'
-export type FlowNodeData = { label: string; detail: string; tone: FlowTone }
+export type FlowNodeData = { label: string; detail: string; tone: FlowTone; emphasis: boolean; entrance: number }
+export type FlowEdgeData = { tone: FlowTone; style: 'solid' | 'dashed' | 'dotted'; flow: 'forward' | 'reverse' | 'none'; focus?: 'related' | 'dim' }
 export type FlowGraphNode = Node<FlowNodeData>
-export type FlowGraphEdge = Edge
+export type FlowGraphEdge = Edge<FlowEdgeData>
 
 const FLOW_NODE_TYPE = 'dvui-flow-node'
 const TONES: readonly FlowTone[] = ['neutral', 'accent', 'success', 'warn', 'bad']
@@ -47,15 +49,15 @@ export function flowGraph(node: ViewNode, selectedId?: unknown): { nodes: FlowGr
   const seen = new Set<string>()
   const items = (Array.isArray(node.nodes) ? node.nodes : [])
     .filter(item => item !== null && typeof item === 'object')
-  const nodes = items.map(item => {
+  const nodes = items.map((item, index) => {
     const id = asText(item.id)
     seen.add(id)
     return {
       id,
       type: FLOW_NODE_TYPE,
       position: { x: finite(item.x), y: finite(item.y) },
-      data: { label: asText(item.label), detail: item.detail === undefined ? '' : asText(item.detail), tone: flowToneOf(item.tone) },
-      className: `dvui-flow-tone-${flowToneOf(item.tone)}`,
+      data: { label: asText(item.label), detail: item.detail === undefined ? '' : asText(item.detail), tone: flowToneOf(item.tone), emphasis: item.emphasis === true, entrance: index },
+      className: `dvui-flow-tone-${flowToneOf(item.tone)}${item.emphasis === true ? ' dvui-flow-emphasis' : ''}`,
       connectable: false,
       deletable: false,
       selected: typeof selectedId === 'string' && selectedId !== '' && id === selectedId,
@@ -70,18 +72,23 @@ export function flowGraph(node: ViewNode, selectedId?: unknown): { nodes: FlowGr
       const handles = edgeHandles(positionById.get(source), positionById.get(target))
       return {
         id: asText(item.id) || `${source}→${target}`,
-        type: 'smoothstep' as const,
+        type: 'dvui-flow-edge' as const,
         source,
         target,
         sourceHandle: handles.sourceHandle,
         targetHandle: handles.targetHandle,
         label: item.label === undefined ? undefined : asText(item.label),
-        className: 'dvui-flow-edge',
+        data: {
+          tone: flowToneOf(item.tone),
+          style: item.style === 'dashed' || item.style === 'dotted' ? item.style : 'solid',
+          flow: item.flow === 'forward' || item.flow === 'reverse' ? item.flow : 'none',
+        },
+        className: `dvui-flow-edge dvui-flow-edge-${flowToneOf(item.tone)}`,
         selectable: false,
         deletable: false,
         reconnectable: false,
         focusable: false,
-        markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+        markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: `var(--dvui-${flowToneOf(item.tone) === 'success' ? 'good' : flowToneOf(item.tone)}-fg)` },
       } satisfies FlowGraphEdge
     })
     .filter(item => item.source !== '' && item.target !== '' && seen.has(item.source) && seen.has(item.target))
@@ -99,7 +106,7 @@ export function applyFlowEdgeChanges(edges: readonly FlowGraphEdge[], changes: r
 // FlowView re-renders. Four directional handle pairs let horizontal and vertical
 // layouts route along facing edges without S-loop detours.
 function DvuiFlowNode({ data }: NodeProps<FlowGraphNode>) {
-  return <div className="dvui-flow-node-body">
+  return <div className="dvui-flow-node-body" style={{ animationDelay: `${Math.min(data.entrance, 8) * 45}ms` }}>
     <span className="dvui-flow-node-label">{data.label}</span>
     {data.detail !== '' ? <span className="dvui-flow-node-detail">{data.detail}</span> : null}
     <Handle id="t-left" type="target" position={Position.Left} isConnectable={false} />
@@ -113,6 +120,25 @@ function DvuiFlowNode({ data }: NodeProps<FlowGraphNode>) {
   </div>
 }
 const NODE_TYPES = { [FLOW_NODE_TYPE]: DvuiFlowNode }
+
+function DvuiFlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, label, markerEnd, data }: EdgeProps<FlowGraphEdge>) {
+  const [path, labelX, labelY] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 10 })
+  const tone = data?.tone ?? 'neutral'
+  const cssTone = tone === 'success' ? 'good' : tone
+  const color = `var(--dvui-${cssTone}-fg)`
+  const glow = `var(--dvui-${cssTone}-glow)`
+  const moving = data?.flow === 'forward' || data?.flow === 'reverse'
+  const dash = moving || data?.style === 'dashed' ? '7 7' : data?.style === 'dotted' ? '2 6' : undefined
+  return <>
+    {tone !== 'neutral' ? <path d={path} fill="none" stroke={color} strokeWidth={7} strokeLinecap="round" opacity={0.28} style={{ filter: 'blur(3px)' }} /> : null}
+    <BaseEdge id={id} path={path} markerEnd={markerEnd} style={{ stroke: color, strokeWidth: 2, strokeDasharray: dash }} />
+    {moving ? <path className={`dvui-flow-beam${data?.flow === 'reverse' ? ' dvui-flow-reverse' : ''}`} d={path} fill="none" stroke={color} strokeWidth={3.2} strokeLinecap="round" strokeDasharray="18 170" style={{ filter: `drop-shadow(0 0 5px ${glow})` }} /> : null}
+    {moving ? <circle r={2} fill={color} style={{ filter: `drop-shadow(0 0 4px ${glow})` }}><animateMotion dur="2.4s" repeatCount="indefinite" path={path} keyPoints={data?.flow === 'reverse' ? '1;0' : '0;1'} keyTimes="0;1" calcMode="linear" /></circle> : null}
+    {label ? <EdgeLabelRenderer><div className={`dvui-flow-edge-label${data?.focus === 'related' ? ' dvui-flow-related' : data?.focus === 'dim' ? ' dvui-flow-dim' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)` }}>{label}</div></EdgeLabelRenderer> : null}
+  </>
+}
+const EDGE_TYPES = { 'dvui-flow-edge': DvuiFlowEdge }
+
 
 function flowCanvasHeight(nodes: readonly FlowGraphNode[]): number {
   if (nodes.length === 0) return 240
@@ -149,21 +175,48 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true 
       emit.current('')
     }
   }, [graph])
+  const [hovered, setHovered] = useState('')
+  const selectedIdNow = selectedFlowNodeId(rfNodes)
+  const focusId = hovered !== '' ? hovered : selectedIdNow
+  const focused = focusId === '' ? undefined : rfNodes.find(item => item.id === focusId)
+  const connected = focused === undefined ? [] : getConnectedEdges([focused], rfEdges)
+  const connectedEdgeIds = new Set(connected.map(item => item.id))
+  const relatedNodeIds = new Set<string>(focused === undefined ? [] : [focusId, ...connected.flatMap(item => [item.source, item.target])])
+  const shownNodes = useMemo(() => focusId === ''
+    ? rfNodes
+    : rfNodes.map(item => ({
+      ...item,
+      className: `${item.className ?? ''} ${relatedNodeIds.has(item.id) ? 'dvui-flow-related' : 'dvui-flow-dim'}`,
+    })), [rfNodes, focusId, connectedEdgeIds.size, relatedNodeIds.size])
+  const shownEdges = useMemo(() => focusId === ''
+    ? rfEdges
+    : rfEdges.map(item => {
+      const related = connectedEdgeIds.has(item.id)
+      return {
+        ...item,
+        data: { tone: item.data?.tone ?? 'neutral', style: item.data?.style ?? 'solid', flow: item.data?.flow ?? 'none', focus: related ? 'related' as const : 'dim' as const },
+        className: `${item.className ?? ''} ${related ? 'dvui-flow-related' : 'dvui-flow-dim'}`,
+      }
+    }), [rfEdges, focusId, connectedEdgeIds.size])
   const selected = useMemo(() => {
     const id = selectedFlowNodeId(rfNodes)
     return id === '' ? undefined : rfNodes.find(item => item.id === id)
   }, [rfNodes])
   const height = useMemo(() => flowCanvasHeight(graph.nodes), [graph.nodes])
   const caption = typeof node.caption === 'string' && node.caption !== '' ? node.caption : ''
-  return <div className="dvui-flow">
+  const legendTones = [...new Set([...graph.nodes.map(item => item.data.tone), ...graph.edges.map(item => item.data?.tone ?? 'neutral')])]
+  return <div className="dvui-flow" data-focus={focusId === '' ? undefined : focusId}>
     <div className="dvui-flow-canvas" style={{ height }}>
       <ReactFlow
-        nodes={rfNodes}
-        edges={rfEdges}
+        nodes={shownNodes}
+        edges={shownEdges}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onSelectionChange={onSelectionChange}
+        onNodeMouseEnter={(_event, flowNode) => setHovered(flowNode.id)}
+        onNodeMouseLeave={() => setHovered('')}
         nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
         fitView
         fitViewOptions={{ padding: 0.22 }}
         minZoom={0.25}
@@ -180,7 +233,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true 
         aria-label={typeof node.label === 'string' && node.label !== '' ? node.label : t('Node graph')}
       >
         <Background gap={20} className="dvui-flow-background" />
-        <Controls showInteractive={false} position="top-left" />
+        {rfNodes.length >= 6 ? <Controls showInteractive={false} position="top-left" /> : null}
         {rfNodes.length >= 8 ? <MiniMap pannable zoomable position="bottom-left" /> : null}
       </ReactFlow>
     </div>
@@ -189,6 +242,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true 
         ? <span className="dvui-flow-hint">{t('Select a node')}</span>
         : <span className="dvui-flow-detail" data-tone={selected.data.tone}><strong className="dvui-flow-detail-label">{selected.data.label}</strong>{selected.data.detail !== '' ? <span className="dvui-flow-detail-text">{selected.data.detail}</span> : null}</span>}
     </div>
+    {legendTones.length >= 2 ? <div className="dvui-flow-legend">{legendTones.map(tone => <span key={tone} className={`dvui-flow-legend-item dvui-flow-edge-${tone}`}><i />{t(`tone.${tone}`)}</span>)}</div> : null}
     {caption !== '' ? <div className="dvui-caption">{caption}</div> : null}
   </div>
 }

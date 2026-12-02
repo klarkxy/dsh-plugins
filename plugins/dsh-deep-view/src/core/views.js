@@ -436,6 +436,7 @@ function normalizeComponent(out, depth, state) {
           for (const k of Object.keys(edge)) {
             if (k === 'from' && edge.source === undefined) setOwn(nextEdge, 'source', edge.from)
             else if (k === 'to' && edge.target === undefined) setOwn(nextEdge, 'target', edge.to)
+            else if (k === 'tone' && typeof edge.tone === 'string' && Object.hasOwn(FLOW_TONE_ALIASES, edge.tone)) setOwn(nextEdge, 'tone', FLOW_TONE_ALIASES[edge.tone])
             else setOwn(nextEdge, k, edge[k])
           }
           if (typeof nextEdge.source === 'string' && remap.has(nextEdge.source)) setOwn(nextEdge, 'source', remap.get(nextEdge.source))
@@ -940,18 +941,22 @@ function checkRichNode(node, path, ctx) {
     for (let index = 0; index < node.nodes.length; index++) {
       const item = node.nodes[index], at = `${path}.nodes[${index}]`
       if (!isRecord(item) || !isName(item.id) || ids.has(item.id)) return `${at}.id: expected a unique safe node id`
-      if (Object.keys(item).some(key => !['id', 'label', 'detail', 'x', 'y', 'tone'].includes(key))) return `${at}: unknown node property`
+      if (Object.keys(item).some(key => !['id', 'label', 'detail', 'x', 'y', 'tone', 'emphasis'].includes(key))) return `${at}: unknown node property`
       const error = richLabel(item.label, `${at}.label`) ?? (item.detail !== undefined && typeof item.detail !== 'string' ? `${at}.detail: expected a string` : undefined) ?? (!isNumber(item.x) || !isNumber(item.y) ? `${at}: expected finite x/y` : undefined)
       if (error) return error
       if (item.tone !== undefined && !['neutral', 'accent', 'success', 'warn', 'bad'].includes(item.tone)) return `${at}.tone: unsupported tone`
+      if (item.emphasis !== undefined && typeof item.emphasis !== 'boolean') return `${at}.emphasis: expected a boolean`
       ids.add(item.id)
     }
     if (node.edges !== undefined && (!Array.isArray(node.edges) || node.edges.length > 80)) return `${path}.edges: expected at most 80 edges`
     for (let index = 0; index < (node.edges ?? []).length; index++) {
       const edge = node.edges[index], at = `${path}.edges[${index}]`
-      if (!isRecord(edge) || !isName(edge.id) || Object.keys(edge).some(key => !['id', 'source', 'target', 'label'].includes(key))) return `${at}: expected a safe edge object`
+      if (!isRecord(edge) || !isName(edge.id) || Object.keys(edge).some(key => !['id', 'source', 'target', 'label', 'tone', 'style', 'flow'].includes(key))) return `${at}: expected a safe edge object`
       if (!ids.has(edge.source) || !ids.has(edge.target) || edge.source === edge.target) return `${at}: source and target must be distinct declared nodes`
       if (edge.label !== undefined && typeof edge.label !== 'string') return `${at}.label: expected a string`
+      if (edge.tone !== undefined && !['neutral', 'accent', 'success', 'warn', 'bad'].includes(edge.tone)) return `${at}.tone: unsupported tone`
+      if (edge.style !== undefined && !['solid', 'dashed', 'dotted'].includes(edge.style)) return `${at}.style: expected solid, dashed or dotted`
+      if (edge.flow !== undefined && !['forward', 'reverse', 'none'].includes(edge.flow)) return `${at}.flow: expected forward, reverse or none`
     }
     ctx.inputs.set(node.id, '')
     return undefined

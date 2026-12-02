@@ -186,7 +186,7 @@ describe('streamTitle', () => {
     const zh: Record<string, string> = {
       nothingToExplore: '没有可探索的数据', nodeGraph: '节点关系图', selectNode: '请选择一个节点',
       map: '地图', zoomIn: '放大', selectedValues: '已选择 {n} 项：{values}',
-      mapFailed: '地图加载失败。', explorePointHint: '点击数据点进行选择；双击清除',
+      mapFailed: '地图加载失败。', explorePointHint: '点击数据点进行选择；双击清除', toneNeutral: '中性', toneAccent: '强调', toneSuccess: '成功', toneWarn: '警告', toneBad: '风险',
     }
     const viewT = fenceViewT((key, params) => (zh[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`)))
     expect(viewT('Nothing to explore')).toBe('没有可探索的数据')
@@ -197,5 +197,10 @@ describe('streamTitle', () => {
     expect(viewT('Map failed to load.')).toBe('地图加载失败。')
     expect(viewT('Click points to select; double-click to clear')).toBe('点击数据点进行选择；双击清除')
     expect(viewT('{n} selected: {values}', { n: 2, values: 'A, B' })).toBe('已选择 2 项：A, B')
+    expect(viewT('tone.accent')).toBe('强调')
+    expect(viewT('tone.neutral')).toBe('中性')
+    expect(viewT('tone.success')).toBe('成功')
+    expect(viewT('tone.warn')).toBe('警告')
+    expect(viewT('tone.bad')).toBe('风险')
   })
 })
