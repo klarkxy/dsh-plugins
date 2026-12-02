@@ -8,6 +8,8 @@
 
 ## 演示
 
+![节点图卡片：连线流动动画与语气色发光，悬停节点时其余部分变暗](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-flow-3d8d582.gif)
+
 ![模型写出 HTML 并打开 Deep View 画布，预览报错后填入输入框并修复](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-canvas-live.gif)
 
 ## 下载量

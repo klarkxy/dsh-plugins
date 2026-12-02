@@ -8,6 +8,8 @@ Compose native charts, comparisons, workflow steps, metrics, adjustable estimate
 
 ## Demo
 
+![Flow card: animated tone-coloured edges and glowing nodes; hovering a node dims everything unrelated](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-flow-3d8d582.gif)
+
 ![The model writes HTML and opens a Deep View canvas, then fills the composer with a preview error and fixes it](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-canvas-live.gif)
 
 ## Downloads
