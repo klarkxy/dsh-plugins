@@ -34,6 +34,10 @@ describe('pi-ai profile generation', () => {
       expect.objectContaining({ id: 'mock-gpt', name: 'mock-gpt · $1.0/$2.0', input: ['text'], reasoningEfforts: false, maxTokens: 8192 }),
       expect.objectContaining({ id: 'mock-reasoner', reasoningEfforts: { low: 'low', high: 'high' } }),
     ])
+    const named = model({ bareModel: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol' })
+    expect(buildPiAiProviderProfile({ site: site(), group: group(), models: [named] })?.models[0]).toMatchObject({
+      id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol · $1.0/$2.0',
+    })
     expect(profile).not.toHaveProperty('compat')
     const aliasless = { ...site(), alias: undefined, baseUrl: 'http://gateway.example.com' }
     expect(buildPiAiProviderProfile({ site: aliasless, group: group(), models: rows })?.displayName).toBe('gateway.example.com · vip')
@@ -76,6 +80,12 @@ describe('pi-ai profile generation', () => {
   it('shortens pricing badges for picker rows', () => {
     expect(pickerPriceBadge({ group: 'vip', description: '', groupRatio: 1, quotaType: 0, inputUsdPer1M: 1.5, outputUsdPer1M: 3, badgeLabel: '' })).toBe('$1.50/$3.0')
     expect(pickerPriceBadge({ group: 'vip', description: '', groupRatio: 1, quotaType: 1, perCallUsd: 0.02, badgeLabel: '' })).toBe('$0.02/call')
+    expect(pickerPriceBadge({ group: 'free', description: '', groupRatio: 0, quotaType: 0, inputUsdPer1M: 0, outputUsdPer1M: 0, badgeLabel: '' })).toBe('$0')
+    expect(pickerPriceBadge({ group: 'free', description: '', groupRatio: 1, quotaType: 1, perCallUsd: 0, badgeLabel: '' })).toBe('$0/call')
+    expect(pickerPriceBadge({ group: 'flex', description: '', groupRatio: 1, quotaType: 0, badgeLabel: '' })).toBe('No fixed price')
+    expect(pickerPriceBadge({ group: 'partial', description: '', groupRatio: 0.5, quotaType: 0, inputUsdPer1M: 0.45, badgeLabel: '' })).toBe('$0.45/—')
+    expect(pickerPriceBadge({ group: 'free', description: '', groupRatio: 0, quotaType: 0, badgeLabel: '' })).toBe('$0')
+    expect(pickerPriceBadge({ group: 'free', description: '', groupRatio: 0, quotaType: 1, badgeLabel: '' })).toBe('$0/call')
   })
 })
 

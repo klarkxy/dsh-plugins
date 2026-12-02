@@ -5,6 +5,7 @@ import type {
   ReasoningEffortLevel,
   SupportedModality,
 } from '../protocol.js'
+import { formatCompactUsd } from '../pricing-format.js'
 import type {
   NewApiGroupDescriptor,
   NewApiPricingResponse,
@@ -37,12 +38,7 @@ function roundUsd(value: number): number {
   return Math.round(value * 1_000_000) / 1_000_000
 }
 
-export function formatCompactUsd(value: number): string {
-  if (value === 0) return '$0'
-  if (value >= 1) return `$${value.toFixed(2).replace(/\.00$/, '.0')}`
-  if (value >= 0.01) return `$${value.toFixed(2).replace(/0$/, '')}`
-  return `$${value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}`
-}
+export { formatCompactUsd } from '../pricing-format.js'
 
 export function formatGroupBadgeLabel(pricing: {
   group: string
@@ -393,7 +389,7 @@ export function buildMergedCatalog(input: SyncCatalogInput): SyncCatalogResult {
       siteId,
       providerId,
       bareModel,
-      displayName: mdEntry?.displayName ? `${bareModel}` : bareModel,
+      displayName: mdEntry?.displayName?.trim() || bareModel,
       supportedEndpointTypes: item.supported_endpoint_types ?? ['openai'],
       groups: groupPricings,
       contextWindow,

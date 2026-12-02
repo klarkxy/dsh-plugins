@@ -134,4 +134,28 @@ describe('runtime persisted state', () => {
     expect(merged.models[0].groups[0].inputUsdPer1M).toBe(2)
   })
 
+  it('uses the models.dev display name and keeps the gateway id as bareModel', () => {
+    const merged = buildMergedCatalog({
+      siteId: 'site', providerId: 'newapi-site', userDefaultGroup: 'default', userGroups: null,
+      pricing: {
+        data: [{ model_name: 'gpt-6.2-sol', quota_type: 0, model_ratio: 7.5, completion_ratio: 2, model_price: 0, enable_groups: ['default'], supported_endpoint_types: ['openai'] }],
+        group_ratio: { default: 0.3 }, usable_group: { default: 'Default' },
+      } as never,
+      modelsDev: {
+        lookup: (name: string) => name === 'gpt-6.2-sol'
+          ? { candidates: [name], inferredReasoningFromSuffix: false, entry: { matchedId: name, providerId: 'openai', displayName: 'GPT-6.2 Sol' } }
+          : { candidates: [name], inferredReasoningFromSuffix: false },
+      } as never,
+    })
+    expect(merged.models[0]).toMatchObject({
+      bareModel: 'gpt-6.2-sol',
+      displayName: 'GPT-6.2 Sol',
+    })
+    expect(merged.models[0]!.groups[0]).toMatchObject({
+      groupRatio: 0.3,
+      inputUsdPer1M: 4.5,
+      outputUsdPer1M: 9,
+    })
+  })
+
 })

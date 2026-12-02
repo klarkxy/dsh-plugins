@@ -158,6 +158,14 @@ function providerCaption(route: ModelMenuChoice, allRoutes: readonly ModelMenuCh
   return duplicates.length > 1 ? `${base} (${route.model})` : base
 }
 
+function localizeCardPrice(label: string, locale: string | undefined): string {
+  const zh = locale?.toLowerCase().startsWith('zh') === true
+  if (label === 'No fixed price') return zh ? '无固定标价' : label
+  if (label === '$0') return zh ? '免费 $0' : 'Free $0'
+  if (label === '$0/call') return zh ? '免费 $0/次' : 'Free $0/call'
+  return label
+}
+
 export interface PeriodicCardMenuProps {
   readonly locale?: string
   readonly open: boolean
@@ -744,7 +752,7 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                         className="dsh-model-picker-provBtn"
                         data-open={isMenuOpen ? '' : undefined}
                         disabled={gated}
-                        title={copy.providerTriggerTitle}
+                        title={`${providerCaption(route, card.routes)} · ${copy.providerTriggerTitle}`}
                         aria-haspopup="listbox"
                         aria-expanded={isMenuOpen}
                         onClick={event => {
@@ -856,6 +864,16 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                         </div>
                       )}
                       <div className="dsh-model-picker-full" title={route.label}>{card.fullName}</div>
+                      {card.priceLabel || card.officialPriceLabel ? (
+                        <div className="dsh-model-picker-price">
+                          {card.officialPriceLabel
+                            ? <span className="dsh-model-picker-priceOfficial">{card.officialPriceLabel}</span>
+                            : null}
+                          {card.priceLabel
+                            ? <span className="dsh-model-picker-priceActual">{localizeCardPrice(card.priceLabel, locale)}</span>
+                            : null}
+                        </div>
+                      ) : null}
                     </div>
 
                     {route.efforts.length > 0 ? (

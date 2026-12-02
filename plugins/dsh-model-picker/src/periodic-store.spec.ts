@@ -69,6 +69,29 @@ describe('buildPeriodicCards', () => {
     expect(selected[0]!.activeRoute).toEqual(ALIASED_CHOICES[0])
   })
 
+  it('keeps Magpie subtitles clean and shows New API actual prices off the title', () => {
+    const magpie: ModelMenuChoice = {
+      provider: 'magpie', model: 'gpt-6.2-sol', label: 'Magpie / GPT-6.2 Sol · KLARKXY', providerLabel: 'Magpie', efforts: [],
+    }
+    const billed: ModelMenuChoice = {
+      provider: 'newapi-zoo-welfare', model: 'gpt-6.2-sol',
+      label: 'Zoo · GPT 福利(不降智) / GPT-6.2 Sol · $1.35/$2.70',
+      providerLabel: 'Zoo · GPT 福利(不降智)', priceLabel: '$1.35/$2.70', efforts: [],
+    }
+    const free: ModelMenuChoice = {
+      provider: 'newapi-zoo-free', model: 'gpt-6-sol',
+      label: 'Zoo · 免费 ultrafast / GPT-6 Sol · $0',
+      providerLabel: 'Zoo · 免费 ultrafast', priceLabel: '$0', efforts: [],
+    }
+    const magpieCard = buildPeriodicCards([magpie], DEFAULT_PERIODIC_PREFS)[0]!
+    expect(magpieCard).toMatchObject({ fullName: 'GPT-6.2 Sol · KLARKXY', priceLabel: '', short: 'Sol', version: '6.2' })
+    const billedCard = buildPeriodicCards([billed], DEFAULT_PERIODIC_PREFS)[0]!
+    expect(billedCard).toMatchObject({ fullName: 'GPT-6.2 Sol', priceLabel: '$1.35/$2.70', short: 'Sol', version: '6.2' })
+    const freeCard = buildPeriodicCards([free], DEFAULT_PERIODIC_PREFS)[0]!
+    expect(freeCard).toMatchObject({ fullName: 'GPT-6 Sol', priceLabel: '$0' })
+    expect(freeCard.priceLabel).not.toBe('$15.0/$30.0')
+  })
+
   it('builds an ordinary card for inherited object-property model ids', () => {
     const choices: ModelMenuChoice[] = [{
       provider: 'gateway', model: 'constructor', label: 'Gateway / Constructor', providerLabel: 'Gateway', efforts: [],

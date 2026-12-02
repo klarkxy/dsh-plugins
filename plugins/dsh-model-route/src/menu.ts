@@ -4,6 +4,7 @@
  * entry — no React, no host imports. The popover component lives in `./ui.tsx`.
  */
 import type { ModelMenuChoice } from './catalog.ts'
+import { splitCatalogModelLabel } from './label.ts'
 
 /** Localize standard effort ids only when the provider has not supplied a display name. */
 export function modelMenuEffortLabel(effort: { id: string; name: string }, locale?: string): string {
@@ -28,6 +29,21 @@ export interface ModelMenuGroup {
 export function modelMenuShortName(choice: ModelMenuChoice): string {
   const sep = choice.label.indexOf(' / ')
   return sep > 0 ? choice.label.slice(sep + 3) : choice.model
+}
+
+/** Friendly title with any encoded price suffix removed. */
+export function modelMenuDisplayName(choice: ModelMenuChoice): string {
+  return splitCatalogModelLabel(modelMenuShortName(choice)).displayName
+}
+
+/** Actual billed price for the row, including a parsed name suffix. */
+export function modelMenuPriceLabel(choice: ModelMenuChoice): string | undefined {
+  return choice.priceLabel ?? splitCatalogModelLabel(modelMenuShortName(choice)).priceLabel
+}
+
+/** Struck official/list price, only when an actual price is also known or a comparison was encoded. */
+export function modelMenuOfficialPriceLabel(choice: ModelMenuChoice): string | undefined {
+  return choice.officialPriceLabel ?? splitCatalogModelLabel(modelMenuShortName(choice)).officialPriceLabel
 }
 
 /** Group catalog choices by provider and filter them by a case-insensitive query. */

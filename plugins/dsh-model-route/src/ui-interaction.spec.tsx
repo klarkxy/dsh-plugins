@@ -652,4 +652,28 @@ describe('mounted ModelMenu interaction', () => {
     expect(dom.window.document.querySelector('.dsh-model-menu-menu')).toBe(menu)
     expect(changes.mock.calls).toEqual([[true]])
   }))
+
+  it('renders billed prices beside friendly names and pairs a struck official rate with an actual figure', async () => mounted(async (dom, root) => {
+    const catalog = parseModelMenuChoices({
+      groups: [{
+        id: 'newapi-zoo-welfare', name: 'Zoo · GPT 福利(不降智)',
+        models: [
+          { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol · $1.35/$2.70' },
+          { id: 'gpt-6-sol', name: 'GPT-6 Sol · $0' },
+          { id: 'gpt-6.2-asud', name: `gpt-6.2-asud · ${[...'$4.50/$9.0'].map(ch => `${ch}\u0336`).join('')}` },
+        ],
+      }],
+    })
+    await act(async () => root.render(<ModelMenu open onOpenChange={() => {}} choices={catalog} initialPane="model"
+      onPick={() => {}} anchor={<button type="button">Pick</button>} />))
+    const billed = [...dom.window.document.querySelectorAll('[role="menuitemradio"]')].find(row => row.textContent?.includes('GPT-6.2 Sol'))!
+    expect(billed.querySelector('.dsh-model-menu-modelName')!.textContent).toBe('GPT-6.2 Sol')
+    expect(billed.querySelector('.dsh-model-menu-modelPriceActual')!.textContent).toBe('$1.35/$2.70')
+    const free = [...dom.window.document.querySelectorAll('[role="menuitemradio"]')].find(row => row.textContent?.includes('GPT-6 Sol'))!
+    expect(free.querySelector('.dsh-model-menu-modelName')!.textContent).toBe('GPT-6 Sol')
+    expect(free.querySelector('.dsh-model-menu-modelPriceActual')!.textContent).toBe('Free $0')
+    const struck = [...dom.window.document.querySelectorAll('[role="menuitemradio"]')].find(row => row.textContent?.includes('gpt-6.2-asud'))!
+    expect(struck.querySelector('.dsh-model-menu-modelPriceOfficial')!.textContent).toBe('$4.50/$9.0')
+    expect(struck.querySelector('.dsh-model-menu-modelPriceActual')!.textContent).toBe('No fixed price')
+  }))
 })

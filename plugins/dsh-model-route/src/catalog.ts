@@ -4,6 +4,7 @@
  * structural so hosts may add fields without breaking consumers.
  */
 import { modelRouteKey, type ModelRoute } from './route.ts'
+import { splitCatalogModelLabel } from './label.ts'
 
 /** One selectable model. `efforts` are the advertised reasoning efforts. */
 export interface ModelMenuChoice {
@@ -17,6 +18,17 @@ export interface ModelMenuChoice {
    */
   readonly providerLabel?: string
   readonly efforts: ReadonlyArray<{ id: string; name: string }>
+  /**
+   * Stable billed price parsed from the catalog name (e.g. New API's
+   * group-adjusted `$1.50/$3.0`). Display-only; Magpie-style ` · KLARKXY`
+   * suffixes are not prices.
+   */
+  readonly priceLabel?: string
+  /**
+   * Official/list price that was encoded with strikethrough for comparison.
+   * Rendered struck only when `priceLabel` is also present.
+   */
+  readonly officialPriceLabel?: string
 }
 
 /** Both services are required: Cordis checks the nested namespace separately. */
@@ -135,7 +147,12 @@ export function parseModelMenuChoices(value: unknown, bound?: ModelRoute): Model
       const efforts = reasoning && Array.isArray(reasoning.efforts)
         ? reasoning.efforts.flatMap(effort => { const parsed = parseEffort(effort); return parsed ? [parsed] : [] })
         : []
-      choices.push({ provider, model, label: `${providerName} / ${name}`, providerLabel: providerName, efforts })
+      const prices = splitCatalogModelLabel(name)
+      choices.push({
+        provider, model, label: `${providerName} / ${name}`, providerLabel: providerName, efforts,
+        ...prices.priceLabel ? { priceLabel: prices.priceLabel } : {},
+        ...prices.officialPriceLabel ? { officialPriceLabel: prices.officialPriceLabel } : {},
+      })
     }
   }
   if (bound?.provider && bound.model && !choices.some(item => item.provider === bound.provider && item.model === bound.model)) {

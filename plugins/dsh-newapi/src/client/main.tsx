@@ -1,9 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { Button, Checkbox, DisclosureRow, IconDataOutlineRegular, IconSettingsOutlineRegular, IconWarningOutlineRegular, Input, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, DisclosureRow, IconDataOutlineRegular, IconSettingsOutlineRegular, IconWarningOutlineRegular, Input, Switch, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { IconModelNetworkSettings, registerSettingsSectionIcon } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react'
-import type { ChangelogEvent, GroupTokenStatus, ManualModelMeta, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.js'
+import type { ChangelogEvent, GroupRuntimeView, GroupTokenStatus, ManualModelMeta, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.js'
+import { formatModelPriceTooltip, groupPricingOf, modelsForGroup } from '../pricing-format.js'
 
 export const name = 'dsh-newapi-client'
 export const inject = ['slots', 'connection', 'locale'] as const
@@ -14,6 +15,8 @@ export const SECTION_ORDER = 170
 export const MODEL_CATALOG_COLLAPSE_AFTER = 8
 /** Show only the first few group price badges per model row; expand on demand. */
 export const MODEL_TAG_PREVIEW = 3
+/** Default chips per group; the rest fold behind “还有 N 个”. */
+export const GROUP_MODEL_PREVIEW = 12
 
 interface RpcValue<T> { ok: boolean; value?: T; error?: { message?: string } }
 interface Client {
@@ -41,16 +44,25 @@ export const newapiScopedCss = `
 .dsh-newapi-root .newapi-check span { min-width: 0; overflow-wrap: anywhere; }
 .dsh-newapi-root .newapi-model-row { gap: 6px; padding-top: 10px; }
 .dsh-newapi-root .newapi-model-row + .newapi-model-row { margin-top: 2px; }
-.dsh-newapi-root .newapi-model-head, .dsh-newapi-root .newapi-group-head { display: flex; align-items: center; gap: 6px 8px; min-width: 0; }
-.dsh-newapi-root .newapi-model-name, .dsh-newapi-root .newapi-group-name { flex: 1; min-width: 0; overflow: hidden; }
-.dsh-newapi-root .newapi-model-head > :not(.newapi-model-name), .dsh-newapi-root .newapi-group-head > :not(.newapi-group-name) { flex: none; }
-.dsh-newapi-root .newapi-check.newapi-model-check, .dsh-newapi-root .newapi-check.newapi-group-check { align-items: center; width: 100%; }
-.dsh-newapi-root .newapi-check.newapi-model-check span, .dsh-newapi-root .newapi-check.newapi-group-check span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
-.dsh-newapi-root .newapi-check.newapi-model-check span { font-family: var(--ds-font-family-code); font-size: 12px; }
-.dsh-newapi-root .newapi-check.newapi-model-check:focus-within span, .dsh-newapi-root .newapi-check.newapi-group-check:focus-within span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.dsh-newapi-root .newapi-model-head { display: flex; align-items: center; gap: 6px 8px; min-width: 0; }
+.dsh-newapi-root .newapi-model-name { flex: 1; min-width: 0; overflow: hidden; }
+.dsh-newapi-root .newapi-model-head > :not(.newapi-model-name) { flex: none; }
+.dsh-newapi-root .newapi-check.newapi-model-check { align-items: center; width: 100%; }
+.dsh-newapi-root .newapi-check.newapi-model-check span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; font-family: var(--ds-font-family-code); font-size: 12px; }
+.dsh-newapi-root .newapi-check.newapi-model-check:focus-within span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 .dsh-newapi-root .newapi-model-row[data-disabled='true'] .dsh-ui-meta, .dsh-newapi-root .newapi-model-row[data-disabled='true'] .newapi-tags { opacity: .55; }
 .dsh-newapi-root .newapi-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .dsh-newapi-root .newapi-tags-more { height: 20px; padding: 0 6px; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
+.dsh-newapi-root .newapi-group-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 0 4px; }
+.dsh-newapi-root .newapi-group-card + .newapi-group-card { margin-top: 4px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.dsh-newapi-root .newapi-group-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.dsh-newapi-root .newapi-group-name { flex: 1; min-width: 0; }
+.dsh-newapi-root .newapi-check.newapi-group-check { align-items: flex-start; width: 100%; }
+.dsh-newapi-root .newapi-check.newapi-group-check span { flex: 1; min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; font-weight: 500; }
+.dsh-newapi-root .newapi-group-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.dsh-newapi-root .newapi-group-toolbar .newapi-group-test { margin-left: auto; }
+.dsh-newapi-root .newapi-group-models { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.dsh-newapi-root .newapi-group-model { max-width: 100%; overflow-wrap: anywhere; }
 .dsh-newapi-root .newapi-caps { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
 .dsh-newapi-root .newapi-cap-options { display: flex; flex-wrap: wrap; gap: 12px 16px; min-width: 0; }
 .dsh-newapi-root .newapi-notice { overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -337,24 +349,16 @@ function SiteCard({ zh, site, state, busy, run, client }: {
         <h4 id={heading('groups')} className="dsh-ui-heading">{text(zh, '分组与提供商', 'Groups and providers')}</h4>
         <span className="dsh-ui-meta">{site.groups?.length ?? 0}</span>
       </div>
-      {site.groups?.length ? site.groups.map(group => {
-        const groupMeta = [
-          group.description && group.description !== group.name ? group.description : '',
-          group.providerId ? `${text(zh, '提供商', 'Provider')} ${group.providerId}` : '',
-        ].filter(Boolean).join(' · ')
-        return <div className="newapi-block newapi-model-row" key={group.name}>
-          <div className="newapi-group-head">
-            <div className="newapi-group-name" title={group.name}>
-              <Checkbox className="newapi-check newapi-group-check" checked={group.enabled} disabled={busy} label={group.name} onChange={enabled => void run(() => callRpc(client, 'newapi.groups.setEnabled', { siteId: site.siteId, group: group.name, enabled }), enabled ? text(zh, '分组已启用', 'Group enabled') : text(zh, '分组已停用', 'Group disabled'))} />
-            </div>
-            <Tag tone={group.ratio < 1 ? 'info' : group.ratio > 1 ? 'warning' : 'neutral'}>{text(zh, '倍率', 'Ratio')} ×{group.ratio}</Tag>
-            <Tag tone={tokenTone(group.tokenStatus)}>{tokenStatusLabel(zh, group.tokenStatus)}</Tag>
-            <Button size="sm" variant="outline" disabled={busy || !group.enabled} onClick={() => void run(() => callRpc(client, 'newapi.groups.test', { siteId: site.siteId, group: group.name }), text(zh, '分组测试完成', 'Group test finished'))}>{text(zh, '测试', 'Test')}</Button>
-          </div>
-          {groupMeta ? <p className="dsh-ui-meta dsh-ui-wrap">{groupMeta}</p> : null}
-          {group.lastError ? <p className="dsh-ui-error">{group.lastError}</p> : null}
-        </div>
-      }) : <p className="dsh-ui-muted">{text(zh, '同步后显示分组。', 'Groups appear after synchronization.')}</p>}
+      {site.groups?.length ? site.groups.map(group => <GroupCard
+        key={group.name}
+        zh={zh}
+        busy={busy}
+        run={run}
+        client={client}
+        siteId={site.siteId}
+        group={group}
+        models={modelsForGroup(models, group.name)}
+      />) : <p className="dsh-ui-muted">{text(zh, '同步后显示分组。', 'Groups appear after synchronization.')}</p>}
     </section>
 
     <section className="dsh-ui-section" data-section="models" aria-labelledby={heading('models')}>
@@ -408,6 +412,51 @@ function SiteCard({ zh, site, state, busy, run, client }: {
       <div className="newapi-log">{logs.slice(0, 10).map(log => <div className="newapi-log-row" key={log.id}><span>{log.summary}</span><time>{fmtTime(log.timestamp)}</time></div>)}</div>
     </Fold> : null}
   </section>
+}
+
+function GroupCard({ zh, busy, run, client, siteId, group, models }: {
+  zh: boolean
+  busy: boolean
+  run: (fn: () => Promise<unknown>, message?: string) => Promise<void>
+  client: Client
+  siteId: string
+  group: GroupRuntimeView
+  models: MergedModelCatalogItem[]
+}) {
+  const [modelsOpen, setModelsOpen] = useState(false)
+  const hiddenCount = models.length - GROUP_MODEL_PREVIEW
+  const visibleModels = modelsOpen || hiddenCount <= 0 ? models : models.slice(0, GROUP_MODEL_PREVIEW)
+  const groupMeta = [
+    group.description && group.description !== group.name ? group.description : '',
+    group.providerId ? `${text(zh, '提供商', 'Provider')} ${group.providerId}` : '',
+  ].filter(Boolean).join(' · ')
+  return <article className="newapi-block newapi-group-card" data-group={group.name}>
+    <div className="newapi-group-title">
+      <div className="newapi-group-name" title={group.name}>
+        <Checkbox className="newapi-check newapi-group-check" checked={group.enabled} disabled={busy} label={group.name} onChange={enabled => void run(() => callRpc(client, 'newapi.groups.setEnabled', { siteId, group: group.name, enabled }), enabled ? text(zh, '分组已启用', 'Group enabled') : text(zh, '分组已停用', 'Group disabled'))} />
+      </div>
+    </div>
+    <div className="newapi-group-toolbar">
+      <Tag tone={group.ratio < 1 ? 'info' : group.ratio > 1 ? 'warning' : 'neutral'}>{text(zh, '倍率', 'Ratio')} ×{group.ratio}</Tag>
+      <Tag tone={tokenTone(group.tokenStatus)}>{tokenStatusLabel(zh, group.tokenStatus)}</Tag>
+      <Button className="newapi-group-test" size="sm" variant="outline" disabled={busy || !group.enabled} onClick={() => void run(() => callRpc(client, 'newapi.groups.test', { siteId, group: group.name }), text(zh, '分组测试完成', 'Group test finished'))}>{text(zh, '测试', 'Test')}</Button>
+    </div>
+    {groupMeta ? <p className="dsh-ui-meta dsh-ui-wrap">{groupMeta}</p> : null}
+    {group.lastError ? <p className="dsh-ui-error">{group.lastError}</p> : null}
+    {models.length ? <div className="newapi-group-models" data-testid={`newapi-group-models-${siteId}-${group.name}`}>
+      {visibleModels.map(model => {
+        const pricing = groupPricingOf(model, group.name)
+        const label = model.displayName && model.displayName !== model.bareModel ? model.displayName : model.bareModel
+        const chip = <Tag className="newapi-group-model" tone={pricing && pricing.groupRatio < 1 ? 'info' : 'neutral'}>{label}</Tag>
+        return pricing
+          ? <Tooltip key={model.bareModel} label={() => formatModelPriceTooltip(zh, model, pricing)} side="top">{chip}</Tooltip>
+          : <span key={model.bareModel}>{chip}</span>
+      })}
+      {hiddenCount > 0 ? <Button className="newapi-tags-more" size="sm" variant="ghost" aria-expanded={modelsOpen} onClick={() => setModelsOpen(open => !open)}>
+        {modelsOpen ? text(zh, '收起', 'Less') : text(zh, `还有 ${hiddenCount} 个`, `${hiddenCount} more`)}
+      </Button> : null}
+    </div> : <p className="dsh-ui-muted">{text(zh, '该分组暂无模型。', 'No models in this group.')}</p>}
+  </article>
 }
 
 function modelSummary(zh: boolean, model: MergedModelCatalogItem): string {
