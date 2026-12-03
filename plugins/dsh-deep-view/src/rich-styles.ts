@@ -73,7 +73,6 @@ export const richStyles = `
 
 /* Flow node/edge treatment adapted from React Flow UI base-node/animated-edge examples and Magic UI Animated Beam (MIT). */
 @keyframes dvui-flow-node-in { from { opacity:0; transform:scale(.96) } to { opacity:1; transform:scale(1) } }
-@keyframes dvui-flow-dash { to { stroke-dashoffset:-14 } }
 @keyframes dvui-flow-beam { from { stroke-dashoffset:188 } to { stroke-dashoffset:0 } }
 .dvui-root .dvui-flow-canvas { border-radius:var(--dvui-radius-card); border:.5px solid var(--dsw-alias-border-l2); box-shadow:var(--dvui-shadow-card); }
 .dvui-root .dvui-flow-canvas .react-flow__node { border-width:1px; border-radius:var(--dvui-radius-ctl); transition:box-shadow var(--dvui-dur-fast) ease-out,opacity var(--dvui-dur-fast) ease-out,border-color var(--dvui-dur-fast) ease-out; }

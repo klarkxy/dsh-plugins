@@ -12,6 +12,7 @@ import { asText } from './core/index.js'
 import { isRecord, type Scalar, type ViewNode } from './contracts.ts'
 import type { RichNodeProps } from './rich-types.ts'
 import { formatNumber, PALETTE } from './chart.tsx'
+import { resolveCssColor } from './css-color.ts'
 import { english, type ViewT } from './ui.tsx'
 
 export const PICK_SIGNAL = 'pick'
@@ -174,9 +175,9 @@ export function ExploreView({ node, lookup, setInput, t = english, editable = tr
   const [palette, setPalette] = useState<readonly string[]>(PALETTE)
   useEffect(() => {
     const element = host.current
-    if (!element || typeof getComputedStyle !== 'function') return
-    const computed = getComputedStyle(element)
-    const colors = Array.from({ length: 8 }, (_, index) => computed.getPropertyValue(`--dvui-chart-${index + 1}`).trim())
+    if (!element) return
+    // Vega cannot resolve var()/light-dark() strings: hand it real colours.
+    const colors = Array.from({ length: 8 }, (_, index) => resolveCssColor(element, `--dvui-chart-${index + 1}`, ''))
     if (colors.every(color => color !== '')) setPalette(colors)
   }, [])
   const spec = useMemo(() => exploreSpec(node, editable, latest.current, palette), [node, editable, seeded, palette])

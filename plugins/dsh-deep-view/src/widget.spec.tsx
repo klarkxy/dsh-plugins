@@ -265,4 +265,50 @@ describe('widget interactions without a browser', () => {
     expect(document.querySelector('.dvui-view.dvui-collapsed')).toBeNull()
     await act(async () => root.unmount())
   })
+  it('counts a metric up in whole units for an integer target and retargets from the shown value', async () => {
+    // A deterministic frame pump: rAF callbacks are queued and flushed by hand,
+    // and performance.now is frozen at the test's own clock.
+    const callbacks = new Map<number, FrameRequestCallback>()
+    let nextId = 0
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { nextId += 1; callbacks.set(nextId, callback); return nextId })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => { callbacks.delete(id) })
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    let now = 1000
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const restore = () => {
+      clock.mockRestore()
+      vi.unstubAllGlobals()
+      vi.stubGlobal('window', dom.window)
+      vi.stubGlobal('document', dom.window.document)
+      vi.stubGlobal('navigator', dom.window.navigator)
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    }
+    try {
+      const root = createRoot(document.getElementById('root')!)
+      const card = (value: number) => <WidgetCard view={{ type: 'metric' as const, label: 'Total', value }} t={t} labels={labels} />
+      const text = () => document.querySelector('.dvui-metric-value')!.textContent!
+      const pump = async (ms: number) => {
+        now += ms
+        const batch = [...callbacks.values()]
+        callbacks.clear()
+        await act(async () => { for (const callback of batch) callback(now) })
+      }
+      await act(async () => root.render(card(100)))
+      // 100ms into the 600ms count-up: eased ratio ≈ 0.42, and an integer
+      // target must not gain fractional digits on the way.
+      await pump(100)
+      expect(text()).toBe('42')
+      expect(text()).not.toContain('.')
+      // Retarget mid-animation: the new run continues from 42 on screen, not
+      // from the previous target or zero.
+      await act(async () => root.render(card(200)))
+      await pump(0)
+      expect(text()).toBe('42')
+      await pump(600)
+      expect(text()).toBe('200')
+      await act(async () => root.unmount())
+    } finally {
+      restore()
+    }
+  })
 })

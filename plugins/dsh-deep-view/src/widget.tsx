@@ -299,24 +299,29 @@ function WidgetProgress({ node, lookup, t }: { node: ViewNode; lookup: (name: st
   percent = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0))
   const tone = resolve(node.tone, lookup)
   const right = node.valueLabel !== undefined ? asText(resolve(node.valueLabel, lookup, '')) : `${Math.round(percent)}%`
-  return <div className="dvui-progress" data-tone={TONES.includes(String(tone)) ? String(tone) : undefined}><span className="dvui-progress-label"><span>{node.label}</span><span>{right}</span></span><div className="dvui-progress-track" role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={node.label ?? t('Progress')} aria-valuetext={right}><div className="dvui-progress-fill" data-incomplete={percent < 100 ? '' : undefined} style={{ width: `${percent}%` }} /></div></div>
+  return <div className="dvui-progress" data-tone={TONES.includes(String(tone)) ? String(tone) : undefined}><span className="dvui-progress-label"><span>{node.label}</span><span>{right}</span></span><div className="dvui-progress-track" role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={node.label ?? t('Progress')} aria-valuetext={right}><div className="dvui-progress-fill" data-incomplete={Math.round(percent) < 100 ? '' : undefined} style={{ width: `${percent}%` }} /></div></div>
 }
 
 function useMetricCountUp(value: number, enabled: boolean) {
   const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
   const canAnimate = enabled && !reduce && typeof requestAnimationFrame === 'function'
   const [shown, setShown] = useState(canAnimate ? 0 : value)
-  const previous = useRef(canAnimate ? 0 : value)
+  // The ref tracks the value on screen every frame, so a retarget mid-animation
+  // continues from what the user sees rather than the last completed target.
+  const displayed = useRef(canAnimate ? 0 : value)
   useEffect(() => {
-    if (!canAnimate) { previous.current = value; setShown(value); return undefined }
-    const from = previous.current
+    if (!canAnimate) { displayed.current = value; setShown(value); return undefined }
+    const decimals = Math.min(6, (String(value).split('.')[1] ?? '').length)
+    const from = displayed.current
     const started = performance.now()
     let frame = 0
     const tick = (now: number) => {
       const ratio = Math.min(1, (now - started) / 600)
       const eased = 1 - (1 - ratio) ** 3
-      if (ratio >= 1) { previous.current = value; setShown(value); return }
-      setShown(from + (value - from) * eased)
+      if (ratio >= 1) { displayed.current = value; setShown(value); return }
+      const next = Number((from + (value - from) * eased).toFixed(decimals))
+      displayed.current = next
+      setShown(next)
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
@@ -341,14 +346,10 @@ function WidgetCallout({ node, lookup, Markdown, labels }: { node: ViewNode; loo
 function WidgetSources({ node, t }: { node: ViewNode; t: ViewT }) {
   return <div className="dvui-sources" role="list" aria-label={t('Sources')}>{sourcesOf(node).map((item, index) => <a key={`${item.url}-${index}`} role="listitem" className="dvui-source" href={item.url} target="_blank" rel="noopener noreferrer" title={item.url}><LinkIcon />{item.label}</a>)}</div>
 }
-// A vertical rail of stage dots. Styles live inline because the view stylesheet
-// is a separate contract; only status colours come from host tokens.
-const STEP_DOT: Record<string, React.CSSProperties> = {
-  done: { background: 'var(--dsw-alias-state-success-primary)' },
-  active: { background: 'var(--dsw-alias-state-business-primary)', boxShadow: '0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary) 20%, transparent)' },
-  blocked: { background: 'var(--dsw-alias-state-error-primary)' },
-  pending: { boxShadow: 'inset 0 0 0 1.5px var(--dsw-alias-border-l3)' },
-}
+// A vertical rail of stage dots. Layout styles live inline because the view
+// stylesheet is a separate contract; status colours come from the stylesheet's
+// data-status rules alone so the palette owns them.
+const STEP_STATUSES = new Set(['done', 'active', 'blocked', 'pending'])
 const STEP_LABEL: Record<string, React.CSSProperties> = {
   active: { color: 'var(--dsw-alias-label-primary)', fontWeight: 600 },
   blocked: { color: 'var(--dsw-alias-state-error-primary)' },
@@ -359,13 +360,13 @@ function WidgetSteps({ node, lookup, t }: { node: ViewNode; lookup: (name: strin
   const items = stepsOf(node)
   return <ol className="dvui-steps" role="list" aria-label={t('Steps')} aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 2, margin: 0, padding: 0, listStyle: 'none' }}>{items.map((item, index) => {
     const status = resolve(item.status, lookup, 'pending')
-    const state = typeof status === 'string' && status in STEP_DOT ? status : 'pending'
+    const state = typeof status === 'string' && STEP_STATUSES.has(status) ? status : 'pending'
     const detail = item.detail === undefined ? '' : asText(resolve(item.detail, lookup, ''))
     const last = index === items.length - 1
     return <li key={`${item.label}-${index}`} className="dvui-step" data-status={state} aria-current={state === 'active' ? 'step' : undefined}
       style={{ display: 'flex', gap: 10, minWidth: 0 }}>
       <span aria-hidden="true" style={{ flex: 'none', width: 12, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-        <span className="dvui-step-dot" style={{ flex: 'none', width: 9, height: 9, marginTop: 6, borderRadius: '50%', ...STEP_DOT[state] }} />
+        <span className="dvui-step-dot" style={{ flex: 'none', width: 9, height: 9, marginTop: 6, borderRadius: '50%' }} />
         {last ? null : <span className="dvui-step-line" style={{ flex: '1 1 auto', width: 1.5, minHeight: 8, margin: '2px 0 -2px', background: 'var(--dsw-alias-border-l2)' }} />}
       </span>
       <span style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1, paddingBottom: last ? 0 : 10 }}>

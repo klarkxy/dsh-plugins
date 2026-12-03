@@ -68,7 +68,8 @@ const fake = vi.hoisted(() => {
       const entry = this.sources.get(id)
       return entry === undefined ? undefined : { setData: (data: unknown) => { entry.data.push(data) } }
     }
-    addLayer(layer: unknown) { this.layers.push(layer); return this }
+    addLayer(layer: { id?: string }) { this.layers.push(layer); return this }
+    getLayer(id: string) { return this.layers.find((layer: { id?: string }) => layer.id === id) }
     remove() { this.removed = true }
   }
   return { state, FakeMap, FakeMarker, FakeNavigationControl }
@@ -188,9 +189,28 @@ describe('MapView', () => {
     const spec = map.sources.get(MAP_ROUTE_SOURCE)!.spec as { type: string; data: ReturnType<typeof routesToGeoJSON> }
     expect(spec.type).toBe('geojson')
     expect(spec.data.features[0].geometry.type).toBe('LineString')
-    const layer = map.layers[0] as { id: string; type: string; source: string }
+    const layer = map.layers[0] as { id: string; type: string; source: string; paint: { 'line-color': string } }
     expect(layer).toMatchObject({ id: MAP_ROUTE_LAYER, type: 'line', source: MAP_ROUTE_SOURCE })
     expect(map.controls).toHaveLength(1)
+    // MapLibre rejects an unresolved CSS colour (a raw light-dark()/currentColor
+    // string) and the layer never appears; the paint must be a resolved colour.
+    expect(layer.paint['line-color']).toMatch(/^(#|rgb)/)
+    expect(layer.paint['line-color']).not.toContain('light-dark')
+    expect(layer.paint['line-color']).not.toBe('currentColor')
+    await act(async () => root.unmount())
+  })
+
+  it('re-adds the route layer when the source exists but the layer is missing', async () => {
+    const { root } = await render({ node: mapNode() })
+    const map = latestMap()
+    await act(async () => map.fire('load'))
+    expect(map.getLayer(MAP_ROUTE_LAYER)).toBeTruthy()
+    // The layer is gone (a rejected first add never retries on its own in
+    // MapLibre) while the source stays; the next sync must restore the layer.
+    map.layers.length = 0
+    await act(async () => map.fire('load'))
+    expect(map.getLayer(MAP_ROUTE_LAYER)).toBeTruthy()
+    expect(map.layers.filter((layer: { id?: string }) => layer.id === MAP_ROUTE_LAYER)).toHaveLength(1)
     await act(async () => root.unmount())
   })
 

@@ -79,6 +79,18 @@ describe('normalizeView', () => {
     expect(shownConfirm).not.toHaveProperty('error')
     if ('view' in shownConfirm) expect(shownConfirm.view.type).toBe('stack')
   })
+  it('coerces flow node emphasis from a string boolean', () => {
+    const shown = checkShownView('', {
+      type: 'flow',
+      nodes: [{ id: 'a', label: 'A', x: 0, y: 0, emphasis: 'true' }, { id: 'b', label: 'B', x: 100, y: 0, emphasis: 'false' }],
+      edges: [],
+    })
+    expect(shown).not.toHaveProperty('error')
+    if ('view' in shown) {
+      expect(shown.view.nodes?.[0].emphasis).toBe(true)
+      expect(shown.view.nodes?.[1].emphasis).toBe(false)
+    }
+  })
   it('coerces math coordinates from strings without changing explore category fields', () => {
     const math = checkShownView('', { type: 'math', mathPoints: [{ id: 'p', x: '1', y: '2' }], domain: ['-5', '5'] })
     expect(math).not.toHaveProperty('error')

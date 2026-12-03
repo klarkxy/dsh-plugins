@@ -23,7 +23,7 @@ vi.mock('@xyflow/react', async importOriginal => {
     default: ReactFlow,
     ReactFlow,
     Background: (props: AnyProps) => <div data-testid="background" />,
-    Controls: (props: AnyProps) => <div data-testid="controls" />,
+    Controls: (props: AnyProps) => <div data-testid="controls" data-show-zoom={String(props.showZoom)} data-show-interactive={String(props.showInteractive)} data-position={String(props.position)} />,
     MiniMap: (props: AnyProps) => <div data-testid="minimap" />,
     Handle: (props: AnyProps) => <div data-testid="handle" data-type={String(props.type)} />,
   }
@@ -161,21 +161,24 @@ describe('FlowView selection', () => {
     await act(async () => root.unmount())
   })
 
-  it('hides Controls under six nodes and shows the automatic legend only for multiple tones', async () => {
+  it('always renders Controls for fit-view but hides zoom buttons under six nodes, and shows the automatic legend only for multiple tones', async () => {
     const root = createRoot(document.getElementById('root')!)
     await act(async () => root.render(<FlowView node={view} lookup={lookup} setInput={vi.fn()} t={t} />))
-    expect(document.querySelector('[data-testid="controls"]')).toBeNull()
+    const controls = document.querySelector('[data-testid="controls"]')
+    expect(controls).not.toBeNull()
+    expect(controls?.getAttribute('data-show-zoom')).toBe('false')
+    expect(controls?.getAttribute('data-show-interactive')).toBe('false')
     expect(document.querySelector('.dvui-flow-legend')).not.toBeNull()
     const oneTone: ViewNode = { type: 'flow', nodes: [{ id: 'a', label: 'A', x: 0, y: 0 }, { id: 'b', label: 'B', x: 100, y: 0 }], edges: [] }
     await act(async () => root.render(<FlowView node={oneTone} lookup={lookup} setInput={vi.fn()} t={t} />))
     expect(document.querySelector('.dvui-flow-legend')).toBeNull()
     await act(async () => root.unmount())
   })
-  it('shows Controls at six nodes', async () => {
+  it('shows the zoom buttons at six nodes', async () => {
     const many: ViewNode = { type: 'flow', nodes: Array.from({ length: 6 }, (_, index) => ({ id: `n${index}`, label: `N${index}`, x: index * 80, y: 0 })), edges: [] }
     const root = createRoot(document.getElementById('root')!)
     await act(async () => root.render(<FlowView node={many} lookup={lookup} setInput={vi.fn()} t={t} />))
-    expect(document.querySelector('[data-testid="controls"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="controls"]')?.getAttribute('data-show-zoom')).toBe('true')
     await act(async () => root.unmount())
   })
 

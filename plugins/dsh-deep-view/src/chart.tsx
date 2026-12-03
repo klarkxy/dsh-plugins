@@ -129,10 +129,10 @@ function columns({ categories, series, unit, kind }: ChartData, width: number, a
       if (kind === 'area') {
         const base = y(Math.max(lo, Math.min(0, hi)))
         const id = `${gradientId}-area-${row}`
-        parts.push(<linearGradient key={`g${row}`} id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={item.color} stopOpacity={0.28} /><stop offset="100%" stopColor={item.color} stopOpacity={0} /></linearGradient>)
+        parts.push(<linearGradient key={`area-grad-${row}`} id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={item.color} stopOpacity={0.32} /><stop offset="100%" stopColor={item.color} stopOpacity={0} /></linearGradient>)
         parts.push(<path key={`a${row}`} className="dvui-chart-area" d={`${line}L${xs.at(-1)},${base}L${xs[0]},${base}z`} style={{ fill: `url(#${id})` }} />)
       }
-      parts.push(<path key={`l${row}`} className="dvui-chart-line" d={line} style={{ stroke: item.color }} />)
+      parts.push(<path key={`l${row}`} className="dvui-chart-line" d={line} pathLength={1} style={{ stroke: item.color }} />)
       item.values.forEach((value, at) => parts.push(<circle key={`p${row}-${at}`} className="dvui-chart-dot" cx={xs[at]} cy={y(value)} r={active === at ? 4.5 : 3} style={{ fill: item.color }} />))
     })
     if (active !== null) parts.unshift(<line key="guide" className="dvui-chart-guide" x1={xs[active]} x2={xs[active]} y1={plot.y} y2={plot.y + plot.h} />)

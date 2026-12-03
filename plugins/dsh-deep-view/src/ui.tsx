@@ -17,15 +17,15 @@ export const LinkIcon = () => <svg width="12" height="12" viewBox="0 0 20 20" fi
 export const keyLetter = (index: number) => String.fromCharCode(65 + index)
 export function Segmented({ label, value, className, children }: { label: string; value: number; className?: string; children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null)
-  const [indicator, setIndicator] = useState({ x: 0, width: 0 })
+  const [indicator, setIndicator] = useState({ x: 0, y: 0, width: 0, height: 0 })
   useLayoutEffect(() => {
     const element = root.current
     if (!element) return undefined
     const measure = () => {
       const buttons = [...element.querySelectorAll<HTMLButtonElement>(':scope > button')]
       const active = buttons.find(button => button.getAttribute('aria-pressed') === 'true') ?? buttons[value]
-      if (!active) { setIndicator({ x: 0, width: 0 }); return }
-      setIndicator({ x: active.offsetLeft, width: active.offsetWidth })
+      if (!active) { setIndicator({ x: 0, y: 0, width: 0, height: 0 }); return }
+      setIndicator({ x: active.offsetLeft, y: active.offsetTop, width: active.offsetWidth, height: active.offsetHeight })
     }
     measure()
     if (typeof ResizeObserver !== 'function') return undefined
@@ -35,7 +35,7 @@ export function Segmented({ label, value, className, children }: { label: string
     return () => observer.disconnect()
   }, [value, children])
   return <div ref={root} className={className ? `dvui-seg ${className}` : 'dvui-seg'} role="group" aria-label={label} data-active={value}>
-    <span className="dvui-seg-indicator" aria-hidden="true" style={{ width: indicator.width, transform: `translateX(${indicator.x}px)` }} />
+    <span className="dvui-seg-indicator" aria-hidden="true" style={{ width: indicator.width, height: indicator.height, transform: `translate(${indicator.x}px, ${indicator.y}px)` }} />
     {children}
   </div>
 }

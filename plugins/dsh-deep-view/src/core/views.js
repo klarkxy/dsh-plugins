@@ -426,6 +426,7 @@ function normalizeComponent(out, depth, state) {
         }
         if (typeof nextNode.x === 'string') setOwn(nextNode, 'x', numeric(nextNode.x))
         if (typeof nextNode.y === 'string') setOwn(nextNode, 'y', numeric(nextNode.y))
+        if (nextNode.emphasis !== undefined) setOwn(nextNode, 'emphasis', boolean(nextNode.emphasis))
         return nextNode
       })
       const edgeIds = new Set()

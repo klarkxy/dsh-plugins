@@ -121,14 +121,30 @@ function DvuiFlowNode({ data }: NodeProps<FlowGraphNode>) {
 }
 const NODE_TYPES = { [FLOW_NODE_TYPE]: DvuiFlowNode }
 
+// SMIL animateMotion ignores the CSS reduced-motion rules, so the beam and the
+// travelling dot are left out of the tree entirely when the user asks for less.
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return undefined
+    const query = matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => setReduced(query.matches)
+    update()
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+  return reduced
+}
+
 function DvuiFlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, label, markerEnd, data }: EdgeProps<FlowGraphEdge>) {
   const [path, labelX, labelY] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 10 })
   const tone = data?.tone ?? 'neutral'
   const cssTone = tone === 'success' ? 'good' : tone
   const color = `var(--dvui-${cssTone}-fg)`
   const glow = `var(--dvui-${cssTone}-glow)`
-  const moving = data?.flow === 'forward' || data?.flow === 'reverse'
-  const dash = moving || data?.style === 'dashed' ? '7 7' : data?.style === 'dotted' ? '2 6' : undefined
+  const reduced = usePrefersReducedMotion()
+  const moving = !reduced && (data?.flow === 'forward' || data?.flow === 'reverse')
+  const dash = data?.style === 'dashed' ? '7 7' : data?.style === 'dotted' ? '2 6' : undefined
   return <>
     {tone !== 'neutral' ? <path d={path} fill="none" stroke={color} strokeWidth={7} strokeLinecap="round" opacity={0.28} style={{ filter: 'blur(3px)' }} /> : null}
     <BaseEdge id={id} path={path} markerEnd={markerEnd} style={{ stroke: color, strokeWidth: 2, strokeDasharray: dash }} />
@@ -170,6 +186,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true 
   useEffect(() => {
     setRfNodes(graph.nodes)
     setRfEdges(graph.edges)
+    setHovered('')
     if (lastSelected.current !== '' && !graph.nodes.some(item => item.id === lastSelected.current)) {
       lastSelected.current = ''
       emit.current('')
@@ -177,7 +194,9 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true 
   }, [graph])
   const [hovered, setHovered] = useState('')
   const selectedIdNow = selectedFlowNodeId(rfNodes)
-  const focusId = hovered !== '' ? hovered : selectedIdNow
+  // A hover outlives its node when the payload changes under the pointer: fall
+  // back to the selection instead of focusing a node that no longer exists.
+  const focusId = hovered !== '' && rfNodes.some(item => item.id === hovered) ? hovered : selectedIdNow
   const focused = focusId === '' ? undefined : rfNodes.find(item => item.id === focusId)
   const connected = focused === undefined ? [] : getConnectedEdges([focused], rfEdges)
   const connectedEdgeIds = new Set(connected.map(item => item.id))
@@ -233,7 +252,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true 
         aria-label={typeof node.label === 'string' && node.label !== '' ? node.label : t('Node graph')}
       >
         <Background gap={20} className="dvui-flow-background" />
-        {rfNodes.length >= 6 ? <Controls showInteractive={false} position="top-left" /> : null}
+        <Controls showInteractive={false} showZoom={rfNodes.length >= 6} position="top-left" />
         {rfNodes.length >= 8 ? <MiniMap pannable zoomable position="bottom-left" /> : null}
       </ReactFlow>
     </div>
