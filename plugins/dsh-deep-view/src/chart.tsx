@@ -6,16 +6,8 @@ import { asText, resolve } from './core/index.js'
 import type { ViewNode } from './contracts.ts'
 import { english, type ViewT } from './ui.tsx'
 
-export const PALETTE = [
-  'var(--dvui-chart-1)',
-  'var(--dvui-chart-2)',
-  'var(--dvui-chart-3)',
-  'var(--dvui-chart-4)',
-  'var(--dvui-chart-5)',
-  'var(--dvui-chart-6)',
-  'var(--dvui-chart-7)',
-  'var(--dvui-chart-8)',
-]
+export const PALETTE_FALLBACKS = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#06b6d4', '#ec4899', '#84cc16', '#d946ef'] as const
+export const PALETTE = PALETTE_FALLBACKS.map((hex, index) => `var(--dvui-chart-${index + 1}, ${hex})`)
 const colorAt = (index: number) => PALETTE[index % PALETTE.length]
 const TICK = 11
 const LABEL = 12

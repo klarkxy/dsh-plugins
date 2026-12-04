@@ -144,10 +144,11 @@ function DvuiFlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, 
   const glow = `var(--dvui-${cssTone}-glow)`
   const reduced = usePrefersReducedMotion()
   const moving = !reduced && (data?.flow === 'forward' || data?.flow === 'reverse')
-  const dash = data?.style === 'dashed' ? '7 7' : data?.style === 'dotted' ? '2 6' : undefined
+  const dash = data?.style === 'dotted' ? '2 6' : (data?.style === 'dashed' || moving) ? '7 7' : undefined
+  const dashClass = moving ? `dvui-flow-dash${data?.flow === 'reverse' ? ' dvui-flow-reverse' : ''}` : undefined
   return <>
     {tone !== 'neutral' ? <path d={path} fill="none" stroke={color} strokeWidth={7} strokeLinecap="round" opacity={0.28} style={{ filter: 'blur(3px)' }} /> : null}
-    <BaseEdge id={id} path={path} markerEnd={markerEnd} style={{ stroke: color, strokeWidth: 2, strokeDasharray: dash }} />
+    <BaseEdge id={id} path={path} markerEnd={markerEnd} className={dashClass} style={{ stroke: color, strokeWidth: 2, strokeDasharray: dash, ...(moving ? { ['--dvui-dash' as string]: data?.style === 'dotted' ? 8 : 14 } : {}) }} />
     {moving ? <path className={`dvui-flow-beam${data?.flow === 'reverse' ? ' dvui-flow-reverse' : ''}`} d={path} fill="none" stroke={color} strokeWidth={3.2} strokeLinecap="round" strokeDasharray="18 170" style={{ filter: `drop-shadow(0 0 5px ${glow})` }} /> : null}
     {moving ? <circle r={2} fill={color} style={{ filter: `drop-shadow(0 0 4px ${glow})` }}><animateMotion dur="2.4s" repeatCount="indefinite" path={path} keyPoints={data?.flow === 'reverse' ? '1;0' : '0;1'} keyTimes="0;1" calcMode="linear" /></circle> : null}
     {label ? <EdgeLabelRenderer><div className={`dvui-flow-edge-label${data?.focus === 'related' ? ' dvui-flow-related' : data?.focus === 'dim' ? ' dvui-flow-dim' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)` }}>{label}</div></EdgeLabelRenderer> : null}

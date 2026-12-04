@@ -10,6 +10,7 @@ import { InlineCanvasPreview, notifyInlineCanvasResource, notifySessionInlineCan
 import type { ToolViewProps, ToolArgsView, ReplyViewProps, ReplySnapshot } from './runtime.ts'
 import { WidgetCard, type Answer } from './widget.tsx'
 import { themeStyles } from './theme-styles.ts'
+import { watchDvuiColorScheme } from './canvas/theme-bridge.ts'
 import { viewStyles } from './styles.ts'
 import { mathStyles } from './math-styles.ts'
 import { richStyles } from './rich-styles.ts'
@@ -935,7 +936,8 @@ export function apply(ctx: Context): void {
     style.setAttribute('data-plugin', PLUGIN_NAME)
     style.textContent = officialUiCss(['dvui-root']) + themeStyles + viewStyles + mathStyles + richStyles + vendorCss
     document.head.appendChild(style)
-    return () => style.remove()
+    const stopScheme = watchDvuiColorScheme(document)
+    return () => { stopScheme(); style.remove() }
   }, 'deep-view.styles')
   for (const toolName of ['show_view', 'ask_view']) ctx.effect(() => client.slots.inject('tool.call.toolview', () => client.slots.register({
     name: 'tool.call.toolview', key: toolName, locale: LOCALE,

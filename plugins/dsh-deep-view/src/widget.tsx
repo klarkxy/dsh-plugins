@@ -367,7 +367,7 @@ function WidgetSteps({ node, lookup, t }: { node: ViewNode; lookup: (name: strin
       style={{ display: 'flex', gap: 10, minWidth: 0 }}>
       <span aria-hidden="true" style={{ flex: 'none', width: 12, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
         <span className="dvui-step-dot" style={{ flex: 'none', width: 9, height: 9, marginTop: 6, borderRadius: '50%' }} />
-        {last ? null : <span className="dvui-step-line" style={{ flex: '1 1 auto', width: 1.5, minHeight: 8, margin: '2px 0 -2px', background: 'var(--dsw-alias-border-l2)' }} />}
+        {last ? null : <span className="dvui-step-line" style={{ flex: '1 1 auto', minHeight: 8, margin: '2px 0 -2px' }} />}
       </span>
       <span style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1, paddingBottom: last ? 0 : 10 }}>
         <span style={{ fontSize: 13, lineHeight: '20px', fontWeight: 500, overflowWrap: 'anywhere', ...STEP_LABEL[state] }}>{item.label}</span>

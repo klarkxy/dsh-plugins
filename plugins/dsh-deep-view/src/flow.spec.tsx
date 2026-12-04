@@ -211,4 +211,57 @@ describe('FlowView selection', () => {
     expect((latest.props!.nodes as { id: string; className?: string }[]).filter(item => item.className?.includes('dvui-flow-related')).map(item => item.id)).toEqual(['a', 'b', 'c'])
     await act(async () => root.unmount())
   })
+
+  it('clears hover dimming when the hovered node disappears from a new snapshot', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<FlowView node={view} lookup={lookup} setInput={vi.fn()} t={t} />))
+    await act(async () => { latest.props!.onNodeMouseEnter?.({}, { id: 'b' }) })
+    expect(document.querySelector('.dvui-flow')?.getAttribute('data-focus')).toBe('b')
+    const next: ViewNode = { type: 'flow', id: 'pick', nodes: [
+      { id: 'x', label: 'X', x: 0, y: 0 }, { id: 'y', label: 'Y', x: 100, y: 0 },
+    ], edges: [{ id: 'xy', source: 'x', target: 'y' }] }
+    await act(async () => root.render(<FlowView node={next} lookup={lookup} setInput={vi.fn()} t={t} />))
+    expect(document.querySelector('.dvui-flow')?.getAttribute('data-focus')).toBeNull()
+    const nodes = latest.props!.nodes as { id: string; className?: string }[]
+    expect(nodes.every(item => !item.className?.includes('dvui-flow-dim'))).toBe(true)
+    await act(async () => root.unmount())
+  })
+
+  it('draws marching dashes on flowing edges and omits SMIL motion under reduced motion', async () => {
+    const { Position } = await import('@xyflow/react')
+    const root = createRoot(document.getElementById('root')!)
+    const flowing: ViewNode = { type: 'flow', nodes: [
+      { id: 'a', label: 'A', x: 0, y: 0 }, { id: 'b', label: 'B', x: 100, y: 0 },
+    ], edges: [{ id: 'ab', source: 'a', target: 'b', flow: 'forward', style: 'dashed' }] }
+    await act(async () => root.render(<FlowView node={flowing} lookup={lookup} setInput={vi.fn()} t={t} />))
+    const Edge = latest.props!.edgeTypes['dvui-flow-edge'] as (props: Record<string, unknown>) => ReactNode
+    const mount = document.createElement('div')
+    document.body.appendChild(mount)
+    const edgeRoot = createRoot(mount)
+    const edgeProps = {
+      id: 'ab', sourceX: 0, sourceY: 0, targetX: 120, targetY: 0,
+      sourcePosition: Position.Right, targetPosition: Position.Left,
+      data: { tone: 'accent', style: 'dashed', flow: 'forward' },
+    }
+    await act(async () => edgeRoot.render(<svg><Edge {...edgeProps} /></svg>))
+    expect(mount.querySelector('animateMotion')).not.toBeNull()
+    expect(mount.querySelector('.dvui-flow-dash')).not.toBeNull()
+    expect(mount.querySelector('.dvui-flow-beam')).not.toBeNull()
+    await act(async () => edgeRoot.render(null))
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: String(query).includes('prefers-reduced-motion'),
+      addEventListener() {},
+      removeEventListener() {},
+    }))
+    await act(async () => edgeRoot.render(<svg><Edge {...edgeProps} /></svg>))
+    expect(mount.querySelector('animateMotion')).toBeNull()
+    expect(mount.querySelector('.dvui-flow-beam')).toBeNull()
+    expect(mount.querySelector('.dvui-flow-dash')).toBeNull()
+    vi.unstubAllGlobals()
+    vi.stubGlobal('window', dom.window)
+    vi.stubGlobal('document', dom.window.document)
+    vi.stubGlobal('navigator', dom.window.navigator)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    await act(async () => { edgeRoot.unmount(); root.unmount() })
+  })
 })

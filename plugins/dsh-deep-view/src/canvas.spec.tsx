@@ -17,6 +17,7 @@ let recordCanvasError: typeof import('./canvas/capture.ts').recordCanvasError
 let canvasReadyReportOf: typeof import('./canvas/capture.ts').canvasReadyReportOf
 let canvasResizeReportOf: typeof import('./canvas/capture.ts').canvasResizeReportOf
 let serializeHostThemeDeclarations: typeof import('./canvas/theme-bridge.ts').serializeHostThemeDeclarations
+let applyDvuiColorScheme: typeof import('./canvas/theme-bridge.ts').applyDvuiColorScheme
 let notifyInlineCanvasResource: typeof import('./canvas/index.ts').notifyInlineCanvasResource
 let canvasErrorReportOf: typeof import('./canvas/capture.ts').canvasErrorReportOf
 let createCaptureScript: typeof import('./canvas/capture.ts').createCaptureScript
@@ -35,7 +36,7 @@ beforeAll(async () => {
   createRoot = (await import('react-dom/client')).createRoot
   ;({ CanvasToolCall, readCanvasCall, apply, mountCanvasPreview, createCanvasRuntimeStore } = await import('./client.tsx'))
   ;({ recordCanvasError, canvasErrorReportOf, createCaptureScript, formatCanvasError, canvasReadyReportOf, canvasResizeReportOf } = await import('./canvas/capture.ts'))
-  ;({ serializeHostThemeDeclarations } = await import('./canvas/theme-bridge.ts'))
+  ;({ serializeHostThemeDeclarations, applyDvuiColorScheme } = await import('./canvas/theme-bridge.ts'))
   ;({ CanvasBody } = await import('./canvas/CanvasBody.tsx'))
   ;({ packCanvasHtml } = await import('./canvas/pack.ts'))
   ;({ createHtmlDocument, insertCaptureScript, prepareCanvasSource } = await import('./canvas/bootstrap.ts'))
@@ -658,6 +659,12 @@ describe('inline sandboxed HTML/SVG card, dual sizing and theme bridge', () => {
     document.documentElement.style.setProperty('--dsw-alias-label-primary', 'rgb(240 242 245)')
     const declarations = serializeHostThemeDeclarations(document)
     expect(declarations).toContain('color-scheme:dark')
+    const tagged = document.createElement('div')
+    tagged.className = 'dvui-root'
+    document.body.appendChild(tagged)
+    expect(applyDvuiColorScheme(tagged, document)).toBe('dark')
+    expect(tagged.getAttribute('data-dvui-scheme')).toBe('dark')
+    expect((tagged as HTMLElement).style.colorScheme).toBe('dark')
     expect(declarations).toContain('--dsw-alias-bg-base:#121418')
     expect(declarations).toMatch(/--dsw-alias-label-primary:rgb\(240[,\s]+242[,\s]+245\)/)
 

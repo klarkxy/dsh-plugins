@@ -198,6 +198,37 @@ describe('ExploreView', () => {
   })
 })
 
+describe('explore palette', () => {
+  it('hands Vega opaque hex colours, not CSS variables', () => {
+    const spec = explore.exploreSpec(node({ data: rows, colorKey: 'model' }))!
+    const encoding = (spec as unknown as { encoding: { color: { scale: { range: string[] } } }; config: { axis: { gridColor: string; labelColor: string }; range: { category: string[] } } })
+    expect(encoding.encoding.color.scale.range.every(color => color.startsWith('#'))).toBe(true)
+    expect(encoding.config.range.category.every(color => color.startsWith('#'))).toBe(true)
+    expect(encoding.config.axis.gridColor.startsWith('#')).toBe(true)
+    expect(JSON.stringify(spec)).not.toContain('var(--')
+  })
+  it('keeps per-token fallbacks when computed colours are unusable and leaves the host mounted after a failed embed', async () => {
+    vi.stubGlobal('getComputedStyle', () => ({ color: 'light-dark(#3b82f6, #60a5fa)' }))
+    embedMock.mockRejectedValue(new Error('vega failed'))
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => {
+      root.render(<explore.ExploreView node={node({ data: rows, colorKey: 'model' })} lookup={() => undefined} setInput={vi.fn()} t={t} />)
+    })
+    await act(async () => { await Promise.resolve() })
+    const spec = embedMock.mock.calls[0]?.[1] as { encoding: { color: { scale?: { range: string[] }; value?: string } }; config: { range: { category: string[] } } }
+    const range = spec.encoding.color.scale?.range ?? spec.config.range.category
+    expect(range.every(color => color.startsWith('#'))).toBe(true)
+    expect(document.querySelector('.dvui-explore-host')).not.toBeNull()
+    expect(document.querySelector('.dvui-tool-error')).not.toBeNull()
+    await act(async () => { root.unmount() })
+    vi.unstubAllGlobals()
+    vi.stubGlobal('window', dom.window)
+    vi.stubGlobal('document', dom.window.document)
+    vi.stubGlobal('navigator', dom.window.navigator)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  })
+})
+
 describe('vega selection runtime', () => {
   it('compiles a saved point and interval into the store, with no input events when locked', () => {
     const point = explore.exploreSpec(node({ data: rows, colorKey: 'model', select: 'point' }), false, ['B'])!

@@ -74,6 +74,7 @@ export const richStyles = `
 /* Flow node/edge treatment adapted from React Flow UI base-node/animated-edge examples and Magic UI Animated Beam (MIT). */
 @keyframes dvui-flow-node-in { from { opacity:0; transform:scale(.96) } to { opacity:1; transform:scale(1) } }
 @keyframes dvui-flow-beam { from { stroke-dashoffset:188 } to { stroke-dashoffset:0 } }
+@keyframes dvui-flow-dash { to { stroke-dashoffset: calc(var(--dvui-dash, 14) * -1px) } }
 .dvui-root .dvui-flow-canvas { border-radius:var(--dvui-radius-card); border:.5px solid var(--dsw-alias-border-l2); box-shadow:var(--dvui-shadow-card); }
 .dvui-root .dvui-flow-canvas .react-flow__node { border-width:1px; border-radius:var(--dvui-radius-ctl); transition:box-shadow var(--dvui-dur-fast) ease-out,opacity var(--dvui-dur-fast) ease-out,border-color var(--dvui-dur-fast) ease-out; }
 .dvui-root .dvui-flow-node-body { position:relative; z-index:1; animation:dvui-flow-node-in var(--dvui-dur-slow) var(--dvui-ease-out) backwards; }
@@ -88,13 +89,15 @@ export const richStyles = `
 .dvui-root .dvui-flow-canvas .react-flow__node[class*=dvui-flow-tone]:hover::after,.dvui-root .dvui-flow-canvas .react-flow__node.selected::after,.dvui-root .dvui-flow-canvas .react-flow__node.dvui-flow-related::after { box-shadow:0 0 28px var(--_glow),0 0 64px color-mix(in srgb,var(--_glow) 45%,transparent); }
 .dvui-root .dvui-flow-canvas .react-flow__node.dvui-flow-dim,.dvui-root .dvui-flow-canvas .react-flow__edge.dvui-flow-dim { opacity:.35; }
 .dvui-root .dvui-flow-canvas .react-flow__edge { transition:opacity var(--dvui-dur-fast) ease-out; }
-.dvui-root .dvui-flow-canvas .react-flow__node.dvui-flow-emphasis { background:var(--_bg) !important; }
+.dvui-root .dvui-flow-canvas .react-flow__node.dvui-flow-emphasis { background:var(--_bg, var(--dvui-accent-bg, #eff6ff)) !important; }
 .dvui-root .dvui-flow-canvas .react-flow__node.dvui-flow-emphasis .dvui-flow-node-label { color:var(--_fg); }
 .dvui-root .dvui-flow-edge-label { transition:opacity var(--dvui-dur-fast) ease-out; position:absolute; pointer-events:all; padding:3px 8px; border-radius:999px; border:.5px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); font-size:11px; line-height:15px; box-shadow:var(--dsw-elevation-soft); }
 .dvui-root .dvui-flow-edge-label.dvui-flow-dim { opacity:.35; }
 .dvui-root .dvui-flow-beam { animation:dvui-flow-beam 2.4s linear infinite; }
 .dvui-root .dvui-flow-reverse { animation-direction:reverse; }
 .dvui-root .dvui-flow-canvas .react-flow__edge[data-id] .react-flow__edge-path { animation:none; }
+.dvui-root .dvui-flow-canvas .react-flow__edge[data-id] .react-flow__edge-path.dvui-flow-dash { animation:dvui-flow-dash .8s linear infinite; }
+.dvui-root .dvui-flow-canvas .react-flow__edge[data-id] .react-flow__edge-path.dvui-flow-dash.dvui-flow-reverse { animation-direction:reverse; }
 .dvui-root .dvui-flow-legend { display:flex; flex-wrap:wrap; gap:6px 14px; padding:2px 2px 0; font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); }
 .dvui-root .dvui-flow-legend-item { display:inline-flex; align-items:center; gap:6px; }
 .dvui-root .dvui-flow-legend-item i { width:18px; height:2px; border-radius:2px; background:var(--dvui-neutral-fg); box-shadow:0 0 8px var(--dvui-neutral-glow); }

@@ -3,6 +3,8 @@ import { JSDOM } from 'jsdom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WidgetCard, WidgetView } from './widget.tsx'
 import { viewStyles } from './styles.ts'
+import { themeStyles } from './theme-styles.ts'
+import { richStyles } from './rich-styles.ts'
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
 vi.stubGlobal('window', dom.window)
@@ -310,5 +312,53 @@ describe('widget interactions without a browser', () => {
     } finally {
       restore()
     }
+  })
+  it('lets the stylesheet own step rail colours and keeps untitled callouts frameless', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard view={{ type: 'steps', items: [
+      { label: 'Done', status: 'done' }, { label: 'Now', status: 'active' }, { label: 'Next', status: 'pending' },
+    ] }} t={t} labels={labels} />))
+    const line = document.querySelector('.dvui-step-line') as HTMLElement
+    expect(line.style.background).toBe('')
+    expect(line.style.width).toBe('')
+    expect(document.querySelector('.dvui-step[data-status=active] .dvui-step-line')).not.toBeNull()
+    await act(async () => root.render(<WidgetCard view={{ type: 'callout', text: 'Note', tone: 'info' }} t={t} labels={labels} />))
+    expect(document.querySelector('.dvui-view.dvui-bare-inline')).not.toBeNull()
+    await act(async () => root.unmount())
+  })
+})
+
+describe('visual overhaul CSS contracts', () => {
+  it('keeps untitled self-framed cards unboxed after the new card chrome', () => {
+    const bare = viewStyles.lastIndexOf('.dvui-root .dvui-view.dvui-bare-inline')
+    const chrome = viewStyles.lastIndexOf('.dvui-root .dvui-view { position:relative')
+    expect(bare).toBeGreaterThan(chrome)
+    expect(viewStyles).toContain('.dvui-root .dvui-view > .dvui-head { z-index:2; }')
+  })
+  it('uses host fills first and gates tone gradients behind light-dark support', () => {
+    expect(viewStyles).toContain('.dvui-root .dvui-progress[data-tone=good] .dvui-progress-fill { background: var(--dsw-alias-state-success-primary); }')
+    expect(viewStyles).toContain('.dvui-root .dvui-step[data-status=done] .dvui-step-dot { background: var(--dsw-alias-state-success-primary); }')
+    expect(viewStyles).toContain('@supports (color: light-dark(black, white))')
+    expect(viewStyles).toMatch(/@supports \(color: light-dark\(black, white\)\)[\s\S]*dvui-progress\[data-tone=good\] \.dvui-progress-fill \{ background:linear-gradient/)
+    expect(viewStyles).toMatch(/@supports \(color: light-dark\(black, white\)\)[\s\S]*dvui-step\[data-status=active\] \.dvui-step-line \{ background:linear-gradient/)
+  })
+  it('leaves the segmented indicator as the only selected background', () => {
+    expect(viewStyles).toMatch(/\.dvui-seg button\[aria-pressed=true\] \{ background: transparent;/)
+    expect(viewStyles).toMatch(/\.dvui-seg button\[aria-pressed=true\] \{ background:transparent;/)
+  })
+  it('scrolls flowing edge dashes at a specificity that beats animation:none', () => {
+    expect(richStyles).toContain('@keyframes dvui-flow-dash')
+    expect(richStyles).toContain('.react-flow__edge-path.dvui-flow-dash { animation:dvui-flow-dash')
+    const noneAt = richStyles.indexOf('.react-flow__edge[data-id] .react-flow__edge-path { animation:none; }')
+    const dashAt = richStyles.indexOf('.react-flow__edge[data-id] .react-flow__edge-path.dvui-flow-dash { animation:dvui-flow-dash')
+    expect(noneAt).toBeGreaterThan(-1)
+    expect(dashAt).toBeGreaterThan(noneAt)
+  })
+  it('defines opaque light hex and a dark scheme that is not near-white', () => {
+    expect(themeStyles).toContain('color-scheme: light')
+    expect(themeStyles).toContain('[data-dvui-scheme=dark]')
+    expect(themeStyles).toContain('--dvui-info-bg:#f0f9ff')
+    expect(themeStyles).toContain('--dvui-info-bg:rgba(12,74,110,.6)')
+    expect(themeStyles).not.toMatch(/light-dark\(/)
   })
 })
