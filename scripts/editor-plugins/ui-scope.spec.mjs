@@ -115,7 +115,7 @@ function interpolation(expression, source) {
   const text = expression.getText(source)
   if (text === 'FREE_CHAT_ROOT') return 'dsh-free-chat'
   if (text === 'WARNING_ATTRIBUTE') return 'data-dsh-unrestricted-warning'
-  if (['modelMenuCss', 'currentTitleOwnCss'].includes(text)) return '' // checked at their definitions
+  if (['modelMenuCss', 'currentTitleOwnCss', 'lightPalette', 'darkPalette'].includes(text)) return '' // checked at their definitions
   if (ts.isCallExpression(expression) &&
       ['officialUiCss', 'officialFocus', 'officialElevation', 'officialStrokedElevation'].includes(expression.expression.getText(source))) return ''
   throw new Error(`Unreviewed CSS interpolation: ${source.fileName}: ${text}`)

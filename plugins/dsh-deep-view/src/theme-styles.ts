@@ -36,7 +36,6 @@ export const themeStyles = `
   --dvui-dur-fast:160ms; --dvui-dur:240ms; --dvui-dur-slow:600ms;
 }
 .dvui-root[data-dvui-scheme=dark],
-:is(.dark, [data-theme=dark], [data-color-scheme=dark]) .dvui-root:not([data-dvui-scheme=light]),
 .dvui-root:is(.dark, [data-theme=dark], [data-color-scheme=dark]) {
   color-scheme: dark;
   ${darkPalette}
