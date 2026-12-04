@@ -9,6 +9,8 @@ import { sessionFileAddress, sessionFileOf } from './file-address.ts'
 import { InlineCanvasPreview, notifyInlineCanvasResource, notifySessionInlineCanvases, readMountedCanvasSettlement, registerCanvasPreview, type CanvasFirstPaintReport, type CanvasScope, type ReadWorkspaceCanvasBytes, type SubscribeCanvasResource } from './canvas/index.ts'
 import type { ToolViewProps, ToolArgsView, ReplyViewProps, ReplySnapshot } from './runtime.ts'
 import { WidgetCard, type Answer } from './widget.tsx'
+import { themeStyles } from './theme-styles.ts'
+import { watchDvuiColorScheme } from './canvas/theme-bridge.ts'
 import { viewStyles } from './styles.ts'
 import { mathStyles } from './math-styles.ts'
 import { richStyles } from './rich-styles.ts'
@@ -39,7 +41,7 @@ const viewT = (t: UiT): ((key: string, params?: Record<string, unknown>) => stri
     sending: 'sending', filling: 'filling', filled: 'filled', fillFailed: 'fillFailed', fillDraft: 'fillDraft', waitingDock: 'waitingDock', expired: 'expired', dismissFailed: 'dismissFailed', 'Dismiss view': 'dismissView',
     draftConflict: 'draftConflict', replaceDraft: 'replaceDraft', appendDraft: 'appendDraft', 'Fill composer': 'fillDraft', Steps: 'steps',
     'Composing interface…': 'composing', 'Point values': 'pointValues',
-    'Node graph': 'nodeGraph', 'Select a node': 'selectNode', 'Nothing to explore': 'nothingToExplore',
+    'Node graph': 'nodeGraph', 'Select a node': 'selectNode', 'tone.neutral': 'toneNeutral', 'tone.accent': 'toneAccent', 'tone.success': 'toneSuccess', 'tone.warn': 'toneWarn', 'tone.bad': 'toneBad', 'Nothing to explore': 'nothingToExplore',
     '{n} selected: {values}': 'selectedValues', 'Drag to select a range; double-click to clear': 'exploreIntervalHint',
     'Click points to select; double-click to clear': 'explorePointHint', 'The chart could not be drawn.': 'exploreFailed',
     'Data: {n} rows': 'dataRows', 'Showing {shown} of {n} rows': 'dataTruncated', Map: 'map', 'Map marker': 'mapMarker',
@@ -932,9 +934,10 @@ export function apply(ctx: Context): void {
     if (typeof document === 'undefined') return () => {}
     const style = document.createElement('style')
     style.setAttribute('data-plugin', PLUGIN_NAME)
-    style.textContent = officialUiCss(['dvui-root']) + viewStyles + mathStyles + richStyles + vendorCss
+    style.textContent = officialUiCss(['dvui-root']) + themeStyles + viewStyles + mathStyles + richStyles + vendorCss
     document.head.appendChild(style)
-    return () => style.remove()
+    const stopScheme = watchDvuiColorScheme(document)
+    return () => { stopScheme(); style.remove() }
   }, 'deep-view.styles')
   for (const toolName of ['show_view', 'ask_view']) ctx.effect(() => client.slots.inject('tool.call.toolview', () => client.slots.register({
     name: 'tool.call.toolview', key: toolName, locale: LOCALE,

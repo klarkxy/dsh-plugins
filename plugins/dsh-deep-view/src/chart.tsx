@@ -1,19 +1,13 @@
 // Chart layout and interaction adapted from deep-view/src/react/chart.js (Apache-2.0).
-// SVG is responsive, keyboard navigable, and uses only official --dsw-* theme tokens.
+// SVG is responsive, keyboard navigable, and uses the plugin's scoped --dvui-chart-* palette.
 import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent } from 'react'
 import { asText, resolve } from './core/index.js'
 import type { ViewNode } from './contracts.ts'
 import { english, type ViewT } from './ui.tsx'
 
-export const PALETTE = [
-  'var(--dsw-alias-state-business-primary)',
-  'var(--dsw-alias-state-success-primary)',
-  'var(--dsw-alias-state-warn-primary)',
-  'var(--dsw-alias-brand-primary)',
-  'var(--dsw-alias-state-error-primary)',
-  'var(--dsw-alias-label-secondary)',
-]
+export const PALETTE_FALLBACKS = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#06b6d4', '#ec4899', '#84cc16', '#d946ef'] as const
+export const PALETTE = PALETTE_FALLBACKS.map((hex, index) => `var(--dvui-chart-${index + 1}, ${hex})`)
 const colorAt = (index: number) => PALETTE[index % PALETTE.length]
 const TICK = 11
 const LABEL = 12
@@ -81,7 +75,7 @@ function valueAxis(values: number[], zero: boolean) {
   const pad = (high - low) * 0.1 || Math.abs(high) * 0.1 || 1
   return niceTicks(low - pad, high + pad)
 }
-function columns({ categories, series, unit, kind }: ChartData, width: number, active: number | null, shown: boolean[]): Drawn {
+function columns({ categories, series, unit, kind }: ChartData, width: number, active: number | null, shown: boolean[], gradientId = 'dvui-area'): Drawn {
   const visible = series.filter((_, index) => shown[index])
   const ticks = valueAxis(visible.flatMap(item => item.values), kind !== 'line')
   const lo = ticks[0]
@@ -126,9 +120,11 @@ function columns({ categories, series, unit, kind }: ChartData, width: number, a
       const line = item.values.map((value, at) => `${at === 0 ? 'M' : 'L'}${xs[at]},${y(value)}`).join('')
       if (kind === 'area') {
         const base = y(Math.max(lo, Math.min(0, hi)))
-        parts.push(<path key={`a${row}`} className="dvui-chart-area" d={`${line}L${xs.at(-1)},${base}L${xs[0]},${base}z`} style={{ fill: item.color }} />)
+        const id = `${gradientId}-area-${row}`
+        parts.push(<linearGradient key={`area-grad-${row}`} id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={item.color} stopOpacity={0.32} /><stop offset="100%" stopColor={item.color} stopOpacity={0} /></linearGradient>)
+        parts.push(<path key={`a${row}`} className="dvui-chart-area" d={`${line}L${xs.at(-1)},${base}L${xs[0]},${base}z`} style={{ fill: `url(#${id})` }} />)
       }
-      parts.push(<path key={`l${row}`} className="dvui-chart-line" d={line} style={{ stroke: item.color }} />)
+      parts.push(<path key={`l${row}`} className="dvui-chart-line" d={line} pathLength={1} style={{ stroke: item.color }} />)
       item.values.forEach((value, at) => parts.push(<circle key={`p${row}-${at}`} className="dvui-chart-dot" cx={xs[at]} cy={y(value)} r={active === at ? 4.5 : 3} style={{ fill: item.color }} />))
     })
     if (active !== null) parts.unshift(<line key="guide" className="dvui-chart-guide" x1={xs[active]} x2={xs[active]} y1={plot.y} y2={plot.y + plot.h} />)
@@ -229,6 +225,7 @@ export function WidgetChart({ node, lookup, registerChart, refreshCharts, t = en
   const [asTable, setAsTable] = useState(false)
   const [copied, setCopied] = useState(false)
   const labelId = useId()
+  const gradientId = useId().replace(/:/g, '')
   const menuKey = useId()
   const table = useRef(asTable)
   table.current = asTable
@@ -236,7 +233,7 @@ export function WidgetChart({ node, lookup, registerChart, refreshCharts, t = en
   const label = typeof node.caption === 'string' && node.caption !== '' ? node.caption : t('Chart')
   const isDonut = kind === 'donut'
   const legendBeside = isDonut && width >= 360
-  const drawn = isDonut ? donut(data, legendBeside ? width - 200 : width, active, setActive) : kind === 'hbar' ? rows(data, width, active, shown) : columns(data, width, active, shown)
+  const drawn = isDonut ? donut(data, legendBeside ? width - 200 : width, active, setActive) : kind === 'hbar' ? rows(data, width, active, shown) : columns(data, width, active, shown, gradientId)
   const svgWidth = isDonut ? drawn.size! : width
   const move = (event: KeyboardEvent<SVGSVGElement>) => {
     const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }

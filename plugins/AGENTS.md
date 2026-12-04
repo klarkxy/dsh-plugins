@@ -27,7 +27,7 @@
 
 固定三步（参照 `plugins/dsh-zhihu`）：`package.json` 的 `dsh.bundle.client.inject` 列出该包（运行时由宿主注入）；作为官方包约定的特例，它只在 `devDependencies` 写精确版本（运行时兼容由 inject 保证）；`tsdown.config.ts` 的 `deps.neverBundle` 含 `react`、`react/jsx-runtime`、该包（用 `react-dom` 时一并加入），plugin-kit 浏览器安全入口（`client-utils`、`official-ui`、`model-menu`、`contracts`）放 `alwaysBundle`。
 
-样式：排版、卡片、表单、横幅、空态、浮层用 plugin-kit `official-ui` 的 `officialUiCss(roots)`，限定在插件根类名下；颜色、圆角、层级、焦点环直接使用宿主 `--dsw-*` token（白名单 `OFFICIAL_THEME_TOKEN_NAMES`），由 token 守卫测试校验；`Modal`/`Menu` portal 到 `document.body`，浮层在 portal 内部元素上单独挂根类名。
+样式：排版、卡片、表单、横幅、空态、浮层用 plugin-kit `official-ui` 的 `officialUiCss(roots)`，限定在插件根类名下；颜色、圆角、层级、焦点环直接使用宿主 `--dsw-*` token（白名单 `OFFICIAL_THEME_TOKEN_NAMES`），由 token 守卫测试校验；`Modal`/`Menu` portal 到 `document.body`，浮层在 portal 内部元素上单独挂根类名。例外：dsh-deep-view 的卡片可使用插件作用域的 `--dvui-*` 调色板与动效变量，用于强调色、语气色（含带语气的指标数值、强调节点与提示条的文字和底色）、图表系列、发光与动效；普通正文、标题和卡片底色仍用宿主 token。`--dvui-*` 用 `light-dark()` 同时给出亮/暗两套取值（依赖宿主在根元素设置的 `color-scheme`），并尊重 prefers-reduced-motion；交给 MapLibre、Vega 等第三方渲染器的颜色须先在元素上解析成实际 RGB 再传入，挂载时取值一次。token 守卫测试按此放行 `plugins/dsh-deep-view/src/` 下的 `--dvui-*`。
 
 测试：vitest 经 `vitest.editor-plugins.config.ts` 别名指向 `scripts/editor-plugins/ui-primitives-stub.tsx`；Node SSR 测试在 `require` 层打桩，保持在 jsdom 与打桩环境内运行。
 

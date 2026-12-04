@@ -23,7 +23,7 @@ vi.mock('@xyflow/react', async importOriginal => {
     default: ReactFlow,
     ReactFlow,
     Background: (props: AnyProps) => <div data-testid="background" />,
-    Controls: (props: AnyProps) => <div data-testid="controls" />,
+    Controls: (props: AnyProps) => <div data-testid="controls" data-show-zoom={String(props.showZoom)} data-show-interactive={String(props.showInteractive)} data-position={String(props.position)} />,
     MiniMap: (props: AnyProps) => <div data-testid="minimap" />,
     Handle: (props: AnyProps) => <div data-testid="handle" data-type={String(props.type)} />,
   }
@@ -57,15 +57,25 @@ describe('flowGraph mapping', () => {
     const { nodes } = flowGraph(view)
     expect(nodes).toHaveLength(3)
     expect(nodes[0]).toMatchObject({ id: 'a', type: 'dvui-flow-node', position: { x: 0, y: 0 }, connectable: false, deletable: false })
-    expect(nodes[0].data).toEqual({ label: 'Alpha', detail: 'starts the run', tone: 'accent' })
+    expect(nodes[0].data).toEqual({ label: 'Alpha', detail: 'starts the run', tone: 'accent', emphasis: false, entrance: 0 })
     expect(nodes[1].data.tone).toBe('warn')
     expect(nodes[2].data).toMatchObject({ label: 'Gamma', detail: '', tone: 'neutral' })
   })
   it('maps edges to smoothstep arrows that cannot be selected, deleted or reconnected', () => {
     const { edges } = flowGraph(view)
     expect(edges).toHaveLength(2)
-    expect(edges[0]).toMatchObject({ id: 'e1', type: 'smoothstep', source: 'a', target: 'b', label: 'next', selectable: false, deletable: false, reconnectable: false })
+    expect(edges[0]).toMatchObject({ id: 'e1', type: 'dvui-flow-edge', source: 'a', target: 'b', label: 'next', selectable: false, deletable: false, reconnectable: false })
     expect((edges[0].markerEnd as never as { type: string }).type).toBe('arrowclosed')
+    expect(edges[0].data).toEqual({ tone: 'neutral', style: 'solid', flow: 'none' })
+  })
+
+  it('passes edge tone/style/flow and node emphasis through with defaults', () => {
+    const graph = flowGraph({ type: 'flow', nodes: [
+      { id: 'a', label: 'A', x: 0, y: 0, emphasis: true },
+      { id: 'b', label: 'B', x: 100, y: 0 },
+    ], edges: [{ source: 'a', target: 'b', tone: 'warn', style: 'dashed', flow: 'forward' }] })
+    expect(graph.nodes[0].className).toContain('dvui-flow-emphasis')
+    expect(graph.edges[0].data).toEqual({ tone: 'warn', style: 'dashed', flow: 'forward' })
   })
   it('sanitizes malformed input: unknown tones, missing coords and dangling edges', () => {
     const graph = flowGraph({ type: 'flow', nodes: [
@@ -149,5 +159,109 @@ describe('FlowView selection', () => {
     expect(setInput).toHaveBeenLastCalledWith('pick', '')
     expect(document.body.textContent).toContain('Select a node')
     await act(async () => root.unmount())
+  })
+
+  it('always renders Controls for fit-view but hides zoom buttons under six nodes, and shows the automatic legend only for multiple tones', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<FlowView node={view} lookup={lookup} setInput={vi.fn()} t={t} />))
+    const controls = document.querySelector('[data-testid="controls"]')
+    expect(controls).not.toBeNull()
+    expect(controls?.getAttribute('data-show-zoom')).toBe('false')
+    expect(controls?.getAttribute('data-show-interactive')).toBe('false')
+    expect(document.querySelector('.dvui-flow-legend')).not.toBeNull()
+    const oneTone: ViewNode = { type: 'flow', nodes: [{ id: 'a', label: 'A', x: 0, y: 0 }, { id: 'b', label: 'B', x: 100, y: 0 }], edges: [] }
+    await act(async () => root.render(<FlowView node={oneTone} lookup={lookup} setInput={vi.fn()} t={t} />))
+    expect(document.querySelector('.dvui-flow-legend')).toBeNull()
+    await act(async () => root.unmount())
+  })
+  it('shows the zoom buttons at six nodes', async () => {
+    const many: ViewNode = { type: 'flow', nodes: Array.from({ length: 6 }, (_, index) => ({ id: `n${index}`, label: `N${index}`, x: index * 80, y: 0 })), edges: [] }
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<FlowView node={many} lookup={lookup} setInput={vi.fn()} t={t} />))
+    expect(document.querySelector('[data-testid="controls"]')?.getAttribute('data-show-zoom')).toBe('true')
+    await act(async () => root.unmount())
+  })
+
+  it('focuses exactly the hovered node, its connected edges and neighbour nodes', async () => {
+    const focusView: ViewNode = { type: 'flow', id: 'pick', nodes: [
+      { id: 'a', label: 'A', x: 0, y: 0 }, { id: 'b', label: 'B', x: 100, y: 0 },
+      { id: 'c', label: 'C', x: 200, y: 0 }, { id: 'd', label: 'D', x: 300, y: 0 },
+    ], edges: [
+      { id: 'ab', source: 'a', target: 'b' }, { id: 'bc', source: 'b', target: 'c' }, { id: 'cd', source: 'c', target: 'd' },
+    ] }
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<FlowView node={focusView} lookup={lookup} setInput={vi.fn()} t={t} />))
+    expect(document.querySelector('.dvui-flow')?.getAttribute('data-focus')).toBeNull()
+    await act(async () => { latest.props!.onNodeMouseEnter?.({}, { id: 'b' }) })
+    expect(document.querySelector('.dvui-flow')?.getAttribute('data-focus')).toBe('b')
+    const nodes = latest.props!.nodes as { id: string; className?: string }[]
+    expect(nodes.filter(item => item.className?.includes('dvui-flow-related')).map(item => item.id)).toEqual(['a', 'b', 'c'])
+    expect(nodes.find(item => item.id === 'd')?.className).toContain('dvui-flow-dim')
+    const edges = latest.props!.edges as { id: string; className?: string; data?: { focus?: string } }[]
+    expect(edges.filter(item => item.className?.includes('dvui-flow-related')).map(item => item.id)).toEqual(['ab', 'bc'])
+    expect(edges.find(item => item.id === 'cd')?.className).toContain('dvui-flow-dim')
+    expect(edges.find(item => item.id === 'ab')?.data?.focus).toBe('related')
+    expect(edges.find(item => item.id === 'bc')?.data?.focus).toBe('related')
+    expect(edges.find(item => item.id === 'cd')?.data?.focus).toBe('dim')
+    await act(async () => { latest.props!.onNodeMouseLeave?.() })
+    expect(document.querySelector('.dvui-flow')?.getAttribute('data-focus')).toBeNull()
+    await act(async () => { latest.props!.onNodesChange?.([{ id: 'b', type: 'select', selected: true }]) })
+    await act(async () => { latest.props!.onSelectionChange?.({ nodes: [{ ...nodes[1], selected: true }], edges: [] }) })
+    expect(document.querySelector('.dvui-flow')?.getAttribute('data-focus')).toBe('b')
+    expect((latest.props!.nodes as { id: string; className?: string }[]).filter(item => item.className?.includes('dvui-flow-related')).map(item => item.id)).toEqual(['a', 'b', 'c'])
+    await act(async () => root.unmount())
+  })
+
+  it('clears hover dimming when the hovered node disappears from a new snapshot', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<FlowView node={view} lookup={lookup} setInput={vi.fn()} t={t} />))
+    await act(async () => { latest.props!.onNodeMouseEnter?.({}, { id: 'b' }) })
+    expect(document.querySelector('.dvui-flow')?.getAttribute('data-focus')).toBe('b')
+    const next: ViewNode = { type: 'flow', id: 'pick', nodes: [
+      { id: 'x', label: 'X', x: 0, y: 0 }, { id: 'y', label: 'Y', x: 100, y: 0 },
+    ], edges: [{ id: 'xy', source: 'x', target: 'y' }] }
+    await act(async () => root.render(<FlowView node={next} lookup={lookup} setInput={vi.fn()} t={t} />))
+    expect(document.querySelector('.dvui-flow')?.getAttribute('data-focus')).toBeNull()
+    const nodes = latest.props!.nodes as { id: string; className?: string }[]
+    expect(nodes.every(item => !item.className?.includes('dvui-flow-dim'))).toBe(true)
+    await act(async () => root.unmount())
+  })
+
+  it('draws marching dashes on flowing edges and omits SMIL motion under reduced motion', async () => {
+    const { Position } = await import('@xyflow/react')
+    const root = createRoot(document.getElementById('root')!)
+    const flowing: ViewNode = { type: 'flow', nodes: [
+      { id: 'a', label: 'A', x: 0, y: 0 }, { id: 'b', label: 'B', x: 100, y: 0 },
+    ], edges: [{ id: 'ab', source: 'a', target: 'b', flow: 'forward', style: 'dashed' }] }
+    await act(async () => root.render(<FlowView node={flowing} lookup={lookup} setInput={vi.fn()} t={t} />))
+    const Edge = latest.props!.edgeTypes['dvui-flow-edge'] as (props: Record<string, unknown>) => ReactNode
+    const mount = document.createElement('div')
+    document.body.appendChild(mount)
+    const edgeRoot = createRoot(mount)
+    const edgeProps = {
+      id: 'ab', sourceX: 0, sourceY: 0, targetX: 120, targetY: 0,
+      sourcePosition: Position.Right, targetPosition: Position.Left,
+      data: { tone: 'accent', style: 'dashed', flow: 'forward' },
+    }
+    await act(async () => edgeRoot.render(<svg><Edge {...edgeProps} /></svg>))
+    expect(mount.querySelector('animateMotion')).not.toBeNull()
+    expect(mount.querySelector('.dvui-flow-dash')).not.toBeNull()
+    expect(mount.querySelector('.dvui-flow-beam')).not.toBeNull()
+    await act(async () => edgeRoot.render(null))
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: String(query).includes('prefers-reduced-motion'),
+      addEventListener() {},
+      removeEventListener() {},
+    }))
+    await act(async () => edgeRoot.render(<svg><Edge {...edgeProps} /></svg>))
+    expect(mount.querySelector('animateMotion')).toBeNull()
+    expect(mount.querySelector('.dvui-flow-beam')).toBeNull()
+    expect(mount.querySelector('.dvui-flow-dash')).toBeNull()
+    vi.unstubAllGlobals()
+    vi.stubGlobal('window', dom.window)
+    vi.stubGlobal('document', dom.window.document)
+    vi.stubGlobal('navigator', dom.window.navigator)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    await act(async () => { edgeRoot.unmount(); root.unmount() })
   })
 })

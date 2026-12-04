@@ -3,6 +3,8 @@ import { JSDOM } from 'jsdom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WidgetCard, WidgetView } from './widget.tsx'
 import { viewStyles } from './styles.ts'
+import { themeStyles } from './theme-styles.ts'
+import { richStyles } from './rich-styles.ts'
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
 vi.stubGlobal('window', dom.window)
@@ -112,6 +114,17 @@ describe('widget interactions without a browser', () => {
     const confirm = [...document.querySelectorAll('button')].find(button => button.textContent === 'Confirm')! as HTMLButtonElement
     await act(async () => confirm.click())
     expect(onSubmit).toHaveBeenCalledWith('go', { confirmed: true })
+    await act(async () => root.unmount())
+  })
+  it('right-aligns numeric table headers but not text headers', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard view={{ type: 'table', columns: [
+      { key: 'team', label: 'Team' }, { key: 'count', label: 'Count' }, { key: 'growth', label: 'Growth' },
+    ], rows: [['Core', 68, '+23.6%'], ['Edge', 47, '+20.5%']] }} t={t} labels={labels} />))
+    const headers = [...document.querySelectorAll('.dvui-table thead th')]
+    expect(headers[0]?.classList.contains('dvui-num')).toBe(false)
+    expect(headers[1]?.classList.contains('dvui-num')).toBe(true)
+    expect(headers[2]?.classList.contains('dvui-num')).toBe(true)
     await act(async () => root.unmount())
   })
   it('switches a chart to a table and back through its chart options', async () => {
@@ -253,5 +266,99 @@ describe('widget interactions without a browser', () => {
     expect(bar.getAttribute('aria-expanded')).toBe('true')
     expect(document.querySelector('.dvui-view.dvui-collapsed')).toBeNull()
     await act(async () => root.unmount())
+  })
+  it('counts a metric up in whole units for an integer target and retargets from the shown value', async () => {
+    // A deterministic frame pump: rAF callbacks are queued and flushed by hand,
+    // and performance.now is frozen at the test's own clock.
+    const callbacks = new Map<number, FrameRequestCallback>()
+    let nextId = 0
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { nextId += 1; callbacks.set(nextId, callback); return nextId })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => { callbacks.delete(id) })
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    let now = 1000
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const restore = () => {
+      clock.mockRestore()
+      vi.unstubAllGlobals()
+      vi.stubGlobal('window', dom.window)
+      vi.stubGlobal('document', dom.window.document)
+      vi.stubGlobal('navigator', dom.window.navigator)
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    }
+    try {
+      const root = createRoot(document.getElementById('root')!)
+      const card = (value: number) => <WidgetCard view={{ type: 'metric' as const, label: 'Total', value }} t={t} labels={labels} />
+      const text = () => document.querySelector('.dvui-metric-value')!.textContent!
+      const pump = async (ms: number) => {
+        now += ms
+        const batch = [...callbacks.values()]
+        callbacks.clear()
+        await act(async () => { for (const callback of batch) callback(now) })
+      }
+      await act(async () => root.render(card(100)))
+      // 100ms into the 600ms count-up: eased ratio ≈ 0.42, and an integer
+      // target must not gain fractional digits on the way.
+      await pump(100)
+      expect(text()).toBe('42')
+      expect(text()).not.toContain('.')
+      // Retarget mid-animation: the new run continues from 42 on screen, not
+      // from the previous target or zero.
+      await act(async () => root.render(card(200)))
+      await pump(0)
+      expect(text()).toBe('42')
+      await pump(600)
+      expect(text()).toBe('200')
+      await act(async () => root.unmount())
+    } finally {
+      restore()
+    }
+  })
+  it('lets the stylesheet own step rail colours and keeps untitled callouts frameless', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard view={{ type: 'steps', items: [
+      { label: 'Done', status: 'done' }, { label: 'Now', status: 'active' }, { label: 'Next', status: 'pending' },
+    ] }} t={t} labels={labels} />))
+    const line = document.querySelector('.dvui-step-line') as HTMLElement
+    expect(line.style.background).toBe('')
+    expect(line.style.width).toBe('')
+    expect(document.querySelector('.dvui-step[data-status=active] .dvui-step-line')).not.toBeNull()
+    await act(async () => root.render(<WidgetCard view={{ type: 'callout', text: 'Note', tone: 'info' }} t={t} labels={labels} />))
+    expect(document.querySelector('.dvui-view.dvui-bare-inline')).not.toBeNull()
+    await act(async () => root.unmount())
+  })
+})
+
+describe('visual overhaul CSS contracts', () => {
+  it('keeps untitled self-framed cards unboxed after the new card chrome', () => {
+    const bare = viewStyles.lastIndexOf('.dvui-root .dvui-view.dvui-bare-inline')
+    const chrome = viewStyles.lastIndexOf('.dvui-root .dvui-view { position:relative')
+    expect(bare).toBeGreaterThan(chrome)
+    expect(viewStyles).toContain('.dvui-root .dvui-view > .dvui-head { z-index:2; }')
+  })
+  it('uses host fills first and gates tone gradients behind light-dark support', () => {
+    expect(viewStyles).toContain('.dvui-root .dvui-progress[data-tone=good] .dvui-progress-fill { background: var(--dsw-alias-state-success-primary); }')
+    expect(viewStyles).toContain('.dvui-root .dvui-step[data-status=done] .dvui-step-dot { background: var(--dsw-alias-state-success-primary); }')
+    expect(viewStyles).toContain('@supports (color: light-dark(black, white))')
+    expect(viewStyles).toMatch(/@supports \(color: light-dark\(black, white\)\)[\s\S]*dvui-progress\[data-tone=good\] \.dvui-progress-fill \{ background:linear-gradient/)
+    expect(viewStyles).toMatch(/@supports \(color: light-dark\(black, white\)\)[\s\S]*dvui-step\[data-status=active\] \.dvui-step-line \{ background:linear-gradient/)
+  })
+  it('leaves the segmented indicator as the only selected background', () => {
+    expect(viewStyles).toMatch(/\.dvui-seg button\[aria-pressed=true\] \{ background: transparent;/)
+    expect(viewStyles).toMatch(/\.dvui-seg button\[aria-pressed=true\] \{ background:transparent;/)
+  })
+  it('scrolls flowing edge dashes at a specificity that beats animation:none', () => {
+    expect(richStyles).toContain('@keyframes dvui-flow-dash')
+    expect(richStyles).toContain('.react-flow__edge-path.dvui-flow-dash { animation:dvui-flow-dash')
+    const noneAt = richStyles.indexOf('.react-flow__edge[data-id] .react-flow__edge-path { animation:none; }')
+    const dashAt = richStyles.indexOf('.react-flow__edge[data-id] .react-flow__edge-path.dvui-flow-dash { animation:dvui-flow-dash')
+    expect(noneAt).toBeGreaterThan(-1)
+    expect(dashAt).toBeGreaterThan(noneAt)
+  })
+  it('defines opaque light hex and a dark scheme that is not near-white', () => {
+    expect(themeStyles).toContain('color-scheme: light')
+    expect(themeStyles).toContain('[data-dvui-scheme=dark]')
+    expect(themeStyles).toContain('--dvui-info-bg:#f0f9ff')
+    expect(themeStyles).toContain('--dvui-info-bg:rgba(12,74,110,.6)')
+    expect(themeStyles).not.toMatch(/light-dark\(/)
   })
 })

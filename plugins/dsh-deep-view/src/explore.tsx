@@ -11,7 +11,8 @@ import type { TopLevelSpec } from 'vega-lite'
 import { asText } from './core/index.js'
 import { isRecord, type Scalar, type ViewNode } from './contracts.ts'
 import type { RichNodeProps } from './rich-types.ts'
-import { formatNumber, PALETTE } from './chart.tsx'
+import { formatNumber, PALETTE_FALLBACKS } from './chart.tsx'
+import { resolveCssColor } from './css-color.ts'
 import { english, type ViewT } from './ui.tsx'
 
 export const PICK_SIGNAL = 'pick'
@@ -66,7 +67,9 @@ export function exploreSelectionValue(meta: ExploreMeta, value: unknown, xKey: s
   const ranges = intervalSelection(value, xKey, yKey)
   return Object.keys(ranges).length === 0 ? undefined : ranges
 }
-export function exploreSpec(node: ViewNode, editable = true, selection?: unknown): TopLevelSpec | null {
+export type ExploreAxisColors = { grid: string; label: string; title: string }
+const AXIS_FALLBACKS: ExploreAxisColors = { grid: '#e2e8f0', label: '#64748b', title: '#475569' }
+export function exploreSpec(node: ViewNode, editable = true, selection?: unknown, palette: readonly string[] = PALETTE_FALLBACKS, axis: ExploreAxisColors = AXIS_FALLBACKS): TopLevelSpec | null {
   const xKey = keyOf(node.xKey)
   const yKey = keyOf(node.yKey)
   const colorKey = keyOf(node.colorKey)
@@ -85,14 +88,15 @@ export function exploreSpec(node: ViewNode, editable = true, selection?: unknown
     encoding: {
       x: { field: xKey, type: 'quantitative' },
       y: { field: yKey, type: 'quantitative' },
-      color: colorKey === null ? { value: 'var(--dsw-alias-state-business-primary)' } : { field: colorKey, type: 'nominal', scale: { range: [...PALETTE] } },
+      color: colorKey === null ? { value: palette[0] } : { field: colorKey, type: 'nominal', scale: { range: [...palette] } },
       opacity: { condition: { param: meta.signal, value: 1 }, value: 0.28 },
     },
     config: {
+      range: { category: [...palette] },
       background: 'transparent',
       view: { stroke: 'transparent' },
-      axis: { domain: false, tickSize: 0, gridDash: [3, 3], gridColor: 'var(--dsw-alias-border-l2)', labelColor: 'var(--dsw-alias-label-tertiary)', titleColor: 'var(--dsw-alias-label-secondary)', labelFontSize: 12 },
-      legend: { labelColor: 'var(--dsw-alias-label-secondary)', titleColor: 'var(--dsw-alias-label-secondary)', labelFontSize: 12, titleFontSize: 12 },
+      axis: { domain: false, tickSize: 0, gridDash: [3, 3], gridColor: axis.grid, labelColor: axis.label, titleColor: axis.title, labelFontSize: 12 },
+      legend: { labelColor: axis.title, titleColor: axis.title, labelFontSize: 12, titleFontSize: 12 },
     },
   }
   return spec as unknown as TopLevelSpec
@@ -175,9 +179,19 @@ export function ExploreView({ node, lookup, setInput, t = english, editable = tr
     const element = host.current
     if (spec === null || element === null) return undefined
     setFailed(false)
+    // Vega cannot resolve var()/light-dark() strings: hand it real colours,
+    // falling back per-token so one failure cannot blank the whole series.
+    const palette = PALETTE_FALLBACKS.map((hex, index) => resolveCssColor(element, `--dvui-chart-${index + 1}`, hex))
+    const axis: ExploreAxisColors = {
+      grid: resolveCssColor(element, '--dsw-alias-border-l2', AXIS_FALLBACKS.grid),
+      label: resolveCssColor(element, '--dsw-alias-label-tertiary', AXIS_FALLBACKS.label),
+      title: resolveCssColor(element, '--dsw-alias-label-secondary', AXIS_FALLBACKS.title),
+    }
+    const colored = exploreSpec(node, editable, latest.current, palette, axis)
+    if (colored === null) return undefined
     let done = false
     let result: Result | null = null
-    void embed(element, spec, { actions: false, ast: true, renderer: 'svg' }).then(embedded => {
+    void embed(element, colored, { actions: false, ast: true, renderer: 'svg' }).then(embedded => {
       if (done) {
         embedded.finalize()
         return
@@ -192,7 +206,7 @@ export function ExploreView({ node, lookup, setInput, t = english, editable = tr
       done = true
       result?.finalize()
     }
-  }, [spec, meta, xKey, yKey])
+  }, [spec, meta, xKey, yKey, node, editable])
   if (spec === null || rows.length === 0) return <div className="dvui-explore"><span className="dvui-muted">{t('Nothing to explore')}</span></div>
   const summary = selectionText(meta, picked, t)
   const hint = meta.mode === 'interval' ? t('Drag to select a range; double-click to clear') : t('Click points to select; double-click to clear')
@@ -200,9 +214,8 @@ export function ExploreView({ node, lookup, setInput, t = english, editable = tr
   const caption = typeof node.caption === 'string' ? node.caption : ''
   return (
     <figure className="dvui-explore">
-      {failed
-        ? <div className="dvui-tool-error" role="alert">{t('The chart could not be drawn.')}</div>
-        : <div ref={host} className="dvui-explore-host" />}
+      {failed ? <div className="dvui-tool-error" role="alert">{t('The chart could not be drawn.')}</div> : null}
+      <div ref={host} className="dvui-explore-host" hidden={failed} />
       <div className="dvui-caption" role="status" aria-live="polite">{summary ?? hint}</div>
       <details>
         <summary>{t('Data: {n} rows', { n: rows.length })}</summary>

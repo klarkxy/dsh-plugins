@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MapLocation, MapRoute } from './contracts.ts'
 import type { RichNodeProps } from './rich-types.ts'
+import { resolveCssColor } from './css-color.ts'
 import { english } from './ui.tsx'
 
 // The only basemap this component will ever request. It is a constant so the
@@ -38,6 +39,7 @@ export type MapLike = {
   addSource(id: string, source: unknown): unknown
   addLayer(layer: unknown, beforeId?: string): unknown
   getSource(id: string): unknown
+  getLayer?(id: string): unknown
   remove(): void
 }
 export type MarkerLike = { setLngLat(lnglat: LngLat): MarkerLike; addTo(map: MapLike): MarkerLike; remove(): void }
@@ -86,16 +88,9 @@ export function routesToGeoJSON(routes: MapRoute[]): RouteGeoJSON {
 }
 
 // Canvas paint cannot read CSS custom properties, so the route colour is
-// resolved once from the host token, falling back to the plugin accent blue.
-function lineColor(): string {
-  try {
-    const color = typeof getComputedStyle === 'function'
-      ? getComputedStyle(document.documentElement).getPropertyValue('--dsw-alias-state-business-primary').trim()
-      : ''
-    return color !== '' ? color : 'currentColor'
-  } catch {
-    return 'currentColor'
-  }
+// resolved once from the card element where the scoped palette is defined.
+function lineColor(element?: HTMLElement | null): string {
+  return resolveCssColor(element, '--dvui-accent-fg', '#2563eb')
 }
 
 import { loadMapLibre } from './map-loader.ts'
@@ -145,12 +140,14 @@ export function MapView({ node, lookup, setInput, t = english, editable = true }
     try {
       const source = map.getSource(MAP_ROUTE_SOURCE) as { setData?(data: unknown): void } | undefined
       if (source?.setData !== undefined) source.setData(geoRef.current)
-      else {
-        map.addSource(MAP_ROUTE_SOURCE, { type: 'geojson', data: geoRef.current })
+      else map.addSource(MAP_ROUTE_SOURCE, { type: 'geojson', data: geoRef.current })
+      // A rejected layer (MapLibre refuses an unresolved colour) never retries
+      // on its own: re-add it whenever the source is there but the layer is not.
+      if (map.getLayer?.(MAP_ROUTE_LAYER) == null) {
         map.addLayer({
           id: MAP_ROUTE_LAYER, type: 'line', source: MAP_ROUTE_SOURCE,
           layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': lineColor(), 'line-width': 3, 'line-opacity': 0.85 },
+          paint: { 'line-color': lineColor(hostRef.current), 'line-width': 3, 'line-opacity': 0.85 },
         })
       }
     } catch { /* a source race must never break the card; the list below still works */ }
@@ -243,7 +240,6 @@ export function MapView({ node, lookup, setInput, t = english, editable = true }
   useEffect(() => {
     for (const { button, location } of markersRef.current) {
       button.setAttribute('aria-pressed', location.id === selectedId ? 'true' : 'false')
-      button.style.background = location.id === selectedId ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-business-primary)'
     }
   }, [selectedId])
 
