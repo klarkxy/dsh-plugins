@@ -328,6 +328,27 @@ describe('widget interactions without a browser', () => {
   })
 })
 
+describe('streaming skeleton slots', () => {
+  it('keys a node by its slot so a skeleton filling ahead of it does not move it', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const later = { type: 'metric' as const, label: '后到', value: 10 }
+    const earlier = { type: 'metric' as const, label: '先到', value: 80 }
+    await act(async () => root.render(<WidgetCard view={{ type: 'stack', children: [later] }} skeletons={[{ path: [], index: 0, shape: 'metric' }]} t={t} labels={labels} />))
+    // The slot ahead of it is still a skeleton, so this node is drawn second.
+    const before = document.querySelectorAll('.dvui-metric')[0]!
+    await act(async () => root.render(<WidgetCard view={{ type: 'stack', children: [earlier, later] }} t={t} labels={labels} />))
+    const after = document.querySelectorAll('.dvui-metric')
+    expect(after).toHaveLength(2)
+    // The node that was already on screen keeps its slot and its own element;
+    // the node that filled the skeleton is the new one.
+    expect(after[1]).toBe(before)
+    expect(after[1]!.querySelector('.dvui-metric-label')!.textContent).toBe('后到')
+    expect(after[0]).not.toBe(before)
+    expect(after[0]!.querySelector('.dvui-metric-label')!.textContent).toBe('先到')
+    await act(async () => root.unmount())
+  })
+})
+
 describe('visual overhaul CSS contracts', () => {
   it('keeps untitled self-framed cards unboxed after the new card chrome', () => {
     const bare = viewStyles.lastIndexOf('.dvui-root .dvui-view.dvui-bare-inline')

@@ -99,6 +99,8 @@ const SKIP: Maybe = { ok: false }
  * Properties whose missing value leaves the component unable to render, so a
  * skeleton stands in for the whole node while it streams. Mirrors what the
  * view validator requires; anything outside this list is dropped as before.
+ * A list counts as missing as soon as it loses one element to a name the body
+ * has not written yet, even when it still comes back with the rest.
  */
 const REQUIRED_PROPS: Record<string, readonly string[]> = {
   stack: ['children'], row: ['children'],
@@ -106,7 +108,7 @@ const REQUIRED_PROPS: Record<string, readonly string[]> = {
   metric: ['label', 'value'],
   table: ['columns', 'rows'],
   chart: ['categories', 'series'],
-  progress: ['percent'],
+  progress: ['percent', 'value', 'max'],
   sources: ['items'], steps: ['items'],
   slider: ['min', 'max', 'value'], number: ['value'],
   choice: ['options'], options: ['options'], form: ['fields'],
@@ -537,12 +539,18 @@ function lowerComponent(ctx: Ctx, call: CompNode, line: number, self: string | u
   const read = (key: string, arg: ASTNode) => {
     const before = ctx.unresolved.length
     const lowered = lowerProp(ctx, signature.type, key, arg, line, path)
-    if (lowered.ok) { setProp(ctx, node, key, lowered.value, line); return }
     // A property the body has not written yet leaves the component unable to
-    // render, so one skeleton of the component's own shape takes its slot.
-    if (ctx.placeholders && ctx.unresolved.length > before && REQUIRED_PROPS[signature.type]?.includes(key)) {
+    // render, so one skeleton of the component's own shape takes its slot. A
+    // list can also come back short: the element it lost was a name the body
+    // has not written yet, so the property counts as unwritten all the same
+    // and never reaches the validator half-filled. `children` is the one
+    // exception while it still comes back ok — a layout keeps a skeleton per
+    // slot it has not filled — and collapses only when every slot is one.
+    if (ctx.placeholders && ctx.unresolved.length > before && REQUIRED_PROPS[signature.type]?.includes(key) && (!lowered.ok || key !== 'children')) {
       pending ??= SKELETON_SHAPES[signature.type] ?? 'block'
+      return
     }
+    if (lowered.ok) setProp(ctx, node, key, lowered.value, line)
   }
   positional.forEach((arg, index) => read(signature.params[index]!, arg))
   for (const [key, arg] of named) read(key, arg)

@@ -285,6 +285,36 @@ describe('streaming skeletons', () => {
     expect(slots()[3]!.textContent).toBe('P')
     await act(async () => root.unmount())
   })
+  it('keeps the card growing while a required list still misses a name', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const code = 'root = Stack([intro, chart])\nintro = Text("概览")\nchart = Chart("bar", ["Q1"], [revenue])\n'
+    await act(async () => root.render(<DeepViewFence code={code} streaming t={t} />))
+    // The chart cannot be drawn yet, but its sibling must not fall back to the
+    // waiting placeholder or to an earlier card.
+    expect(document.querySelector('.dvui-fence-pending')).toBeNull()
+    expect(document.body.textContent).toContain('概览')
+    expect(document.querySelector('[data-dvui-skeleton=chart]')).toBeTruthy()
+    await act(async () => root.unmount())
+  })
+  it('keeps the stagger cancelled once the fence finishes streaming', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const code = 'root = Stack([a, b, c])\na = Text("A")\nb = Text("B")\nc = Text("C")\n'
+    await act(async () => root.render(<DeepViewFence code={code} streaming t={t} />))
+    expect(document.querySelector('.dvui-view')!.hasAttribute('data-dvui-streaming')).toBe(true)
+    await act(async () => root.render(<DeepViewFence code={code} streaming={false} t={t} />))
+    const finished = document.querySelector('.dvui-view')!
+    expect(finished.hasAttribute('data-dvui-streaming')).toBe(false)
+    // The marker outlives the stream, so no child's animation-delay goes from
+    // 0 back to a positive value and nothing fades in a second time.
+    expect(finished.hasAttribute('data-dvui-instant')).toBe(true)
+    await act(async () => root.unmount())
+    document.body.innerHTML = '<div id="root"></div>'
+    // A card that never streamed keeps the ordinary staggered entrance.
+    const next = createRoot(document.getElementById('root')!)
+    await act(async () => next.render(<DeepViewFence code={card} streaming={false} t={t} />))
+    expect(document.querySelector('.dvui-view')!.hasAttribute('data-dvui-instant')).toBe(false)
+    await act(async () => next.unmount())
+  })
   it('keeps a final body and a final invalid body free of skeletons', async () => {
     const root = createRoot(document.getElementById('root')!)
     await act(async () => root.render(<DeepViewFence code={'root = Stack([a, b])\na = Text("A")\nb = Text("B")\n'} streaming={false} t={t} />))

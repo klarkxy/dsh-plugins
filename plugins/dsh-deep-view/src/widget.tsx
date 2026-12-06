@@ -577,7 +577,11 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
         }
         const index = position - cursor
         const child = children[index]!
-        drawn.push(<WidgetNode key={child.id ?? `${child.type}-${index}`} node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, index]} skeletons={skeletons} />)
+        // The key follows the slot the node is drawn in, not its index among
+        // the validated children: a skeleton ahead of it that a later line
+        // fills would move that index, and a node already on screen would
+        // change key, keep the old fiber's state and replay its entrance.
+        drawn.push(<WidgetNode key={child.id ?? `${child.type}-${position}`} node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, index]} skeletons={skeletons} />)
       }
       return <div className={node.type === 'row' ? 'dvui-row' : 'dvui-stack'}>{drawn}</div>
     }
@@ -713,7 +717,12 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onDismiss,
   const selfFramed = !title && !onDismiss && (view.type === 'callout' || view.type === 'sources')
   const showHead = Boolean(title || onDismiss || charts.length > 0)
   const toolsOnlyHead = !title && !onDismiss && charts.length > 0
-  return <div className={`dvui-view ${framed ? 'dvui-framed' : 'dvui-bare'}${selfFramed ? ' dvui-bare-inline' : ''}${settled ? ' dvui-settled' : ''}${closed ? ' dvui-closed' : ''}${embedded ? ' dvui-embedded' : ''}${collapsible && !expanded ? ' dvui-collapsed' : ''}`} data-dvui-streaming={streaming ? '' : undefined} role="group" aria-labelledby={title ? titleId : undefined} aria-label={title ? undefined : t('View')} aria-busy={busy || undefined}>
+  // A latch, not a prop: the stagger stays cancelled after the fence finishes,
+  // so no child ever sees its animation-delay go from 0 back to a positive
+  // value. A card that never streamed keeps the ordinary staggered entrance.
+  const streamed = useRef(false)
+  if (streaming) streamed.current = true
+  return <div className={`dvui-view ${framed ? 'dvui-framed' : 'dvui-bare'}${selfFramed ? ' dvui-bare-inline' : ''}${settled ? ' dvui-settled' : ''}${closed ? ' dvui-closed' : ''}${embedded ? ' dvui-embedded' : ''}${collapsible && !expanded ? ' dvui-collapsed' : ''}`} data-dvui-streaming={streaming ? '' : undefined} data-dvui-instant={streamed.current ? '' : undefined} role="group" aria-labelledby={title ? titleId : undefined} aria-label={title ? undefined : t('View')} aria-busy={busy || undefined}>
     {collapsible && answer ? <button type="button" className="dvui-settled-bar" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
       <span className="dvui-settled-check" aria-hidden="true"><CheckIcon /></span>
       <span className="dvui-settled-text">{settledCardSummary(title, view, answer, t)}</span>
