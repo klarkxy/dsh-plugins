@@ -22,6 +22,8 @@ export function DeepViewHtmlFence(props: DeepViewFenceProps): ReactNode {
     html={props.code}
     streaming={props.streaming}
     t={props.t}
+    {...(props.sessionId !== undefined ? { sessionId: props.sessionId } : {})}
+    {...(props.call !== undefined ? { call: props.call } : {})}
     {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})}
     {...(props.useInput !== undefined ? { useInput: props.useInput } : {})}
   />

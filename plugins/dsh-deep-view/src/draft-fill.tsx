@@ -1,0 +1,66 @@
+// Reusable host-side helper for putting text into the composer without ever
+// sending it: an empty draft is filled directly, a draft that already exists
+// asks the user whether to replace or append. The sandbox runtime SDK
+// (`dv.ask`) and any later caller share this one state machine instead of
+// re-implementing the confirmation.
+import { useCallback, useState, type ReactNode } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { fillComposerDraft, type ComposerActions, type InputSnapshot } from './draft.ts'
+
+/** What one fill request did: filled an empty draft, asked first, or was refused. */
+export type DraftFillOutcome = 'filled' | 'conflict' | 'rejected'
+
+export type ComposerDraftFill = {
+  /** Fill an empty composer, or ask before touching an existing draft. Never sends. */
+  request(text: string): DraftFillOutcome
+  /** Apply the pending text once the user chose replace (true) or append (false). */
+  resolve(replace: boolean): boolean
+  /** Drop the pending text without touching the composer. */
+  cancel(): void
+  /** The text waiting for the user's replace/append choice. */
+  readonly pending: string | undefined
+}
+
+/**
+ * Composer fill state machine for one surface.
+ * @param input - current composer snapshot; a non-plain phase refuses every write.
+ * @param actions - composer actions, absent when the surface cannot reach the composer.
+ * @returns the request/resolve/cancel handles and the text awaiting a choice.
+ */
+export function useComposerDraftFill(input: InputSnapshot, actions: ComposerActions | undefined): ComposerDraftFill {
+  const [pending, setPending] = useState<string | undefined>()
+  const request = useCallback((text: string): DraftFillOutcome => {
+    if (!actions || input.phase !== 'plain') return 'rejected'
+    if (input.draft.trim() !== '') {
+      setPending(text)
+      return 'conflict'
+    }
+    return fillComposerDraft(input, actions, text, false) ? 'filled' : 'rejected'
+  }, [actions, input])
+  const resolve = useCallback((replace: boolean): boolean => {
+    if (pending === undefined) return false
+    setPending(undefined)
+    return fillComposerDraft(input, actions, pending, replace)
+  }, [actions, input, pending])
+  const cancel = useCallback(() => { setPending(undefined) }, [])
+  return { request, resolve, cancel, pending }
+}
+
+export type ComposerDraftChoiceProps = {
+  readonly t: (key: string, params?: Record<string, unknown>) => string
+  readonly onReplace: () => void
+  readonly onAppend: () => void
+  readonly onCancel: () => void
+}
+
+/** The replace / append / cancel confirmation shown while a fill waits for the user. */
+export function ComposerDraftChoice(props: ComposerDraftChoiceProps): ReactNode {
+  return <div className="dvui-draft-choice" role="group" aria-label={props.t('draftConflict')}>
+    <p>{props.t('draftConflict')}</p>
+    <div className="dvui-actions">
+      <Button variant="primary" onClick={props.onReplace}>{props.t('replaceDraft')}</Button>
+      <Button onClick={props.onAppend}>{props.t('appendDraft')}</Button>
+      <Button onClick={props.onCancel}>{props.t('cancel')}</Button>
+    </div>
+  </div>
+}

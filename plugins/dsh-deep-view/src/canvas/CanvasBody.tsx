@@ -9,7 +9,9 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { sessionFileAddress, sessionFileOf } from '../file-address.ts'
 import { fillComposerDraft, type ComposerActions, type InputSnapshot } from '../draft.ts'
+import { ComposerDraftChoice } from '../draft-fill.tsx'
 import { createHtmlDocument } from './bootstrap.ts'
+import { loadDvCardState, useDvBridge, type DvCall } from './dv-bridge.tsx'
 import { packCanvasHtml, type CanvasFileBytes } from './pack.ts'
 import { createReadCanvasRelative, type ReadCanvasRelated, type RemoteResult } from './read-relative.ts'
 import { serializeHostThemeDeclarations } from './theme-bridge.ts'
@@ -75,6 +77,12 @@ export type CanvasBodyProps = {
   readonly t: (key: string, params?: Record<string, unknown>) => string
   readonly inputActions?: ComposerActions
   readonly useInput?: <T>(selector: (snapshot: InputSnapshot) => T, equal?: (left: T, right: T) => boolean) => T
+  /** RPC bridge for the sandbox \`window.dv\` runtime; absent keeps it read-only. */
+  readonly call?: DvCall
+  /** Stable card identity for \`dv.state\`; defaults to the previewed resource. */
+  readonly cardKey?: string
+  /** Opens this preview in the right sidebar; absent refuses \`dv.openSidebar()\`. */
+  readonly openSidebar?: () => void
 }
 
 type CanvasFrame = {
@@ -232,6 +240,11 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
   const rootRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
+  const cardKey = props.cardKey ?? `canvas:${resourceAddress}`
+  // Read by the frame builder without joining its dependency list: a new
+  // callback identity must never rebuild the document.
+  const dvFactsRef = useRef({ call: props.call, sessionId: props.sessionId, cardKey })
+  useEffect(() => { dvFactsRef.current = { call: props.call, sessionId: props.sessionId, cardKey } })
 
   useEffect(() => {
     const getter = (expectedByteLength?: number): CanvasFirstPaintReport | undefined => {
@@ -275,9 +288,13 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
         const themeDeclarations = typeof document === 'undefined'
           ? ''
           : serializeHostThemeDeclarations(document, rootRef.current)
+        // The card's own scripts read \`dv.state\` while the document parses, so
+        // the stored state is baked into the bootstrap instead of pushed later.
+        const state = await loadDvCardState(dvFactsRef.current.call, dvFactsRef.current.sessionId, dvFactsRef.current.cardKey)
+        controller.signal.throwIfAborted()
         const html = createHtmlDocument(
           bundle,
-          createCaptureScript(nonce, { sizing, themeDeclarations }),
+          createCaptureScript(nonce, { sizing, themeDeclarations, state }),
           {
             rootPath: displayPath(resourceAddress),
             ensureDoctype: sizing === 'content',
@@ -306,6 +323,22 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
 
   const live = frame !== undefined && frame.data === data && frame.reloadNonce === reloadNonce
   const pushTheme = useCanvasThemeBridge(iframeRef, rootRef, frame?.nonce, live)
+  const dv = useDvBridge({
+    iframeRef,
+    nonce: frame?.nonce,
+    live,
+    sessionId: props.sessionId,
+    cardKey,
+    ...(props.call !== undefined ? { call: props.call } : {}),
+    input,
+    ...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {}),
+    ...(props.openSidebar !== undefined ? { openSidebar: props.openSidebar } : {}),
+    reportError: (report) => {
+      const next = recordCanvasError(errorsRef.current, report)
+      errorsRef.current = next
+      setErrors(next)
+    },
+  })
   useEffect(() => {
     if (!live || data === undefined) return
     const nonce = frame.nonce
@@ -368,6 +401,11 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
         />}
     <CanvasErrorBar errors={errors} path={path} t={t} input={input}
       {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})} />
+    {dv.status ? <p className={dv.status.tone === 'alert' ? 'dvui-tool-error' : 'dvui-status'} role={dv.status.tone === 'alert' ? 'alert' : 'status'}>{t(dv.status.copyKey)}</p> : null}
+    {dv.draft.pending !== undefined ? <ComposerDraftChoice t={t}
+      onReplace={() => { dv.resolveDraft(true) }}
+      onAppend={() => { dv.resolveDraft(false) }}
+      onCancel={dv.cancelDraft} /> : null}
   </div>
 }
 
@@ -393,6 +431,10 @@ export type InlineCanvasCardProps = {
   readonly t: (key: string, params?: Record<string, unknown>) => string
   readonly inputActions?: ComposerActions
   readonly useInput?: <T>(selector: (snapshot: InputSnapshot) => T, equal?: (left: T, right: T) => boolean) => T
+  /** RPC bridge for the sandbox \`window.dv\` runtime; absent keeps it read-only. */
+  readonly call?: DvCall
+  /** Opens this card in the right sidebar; absent refuses \`dv.openSidebar()\`. */
+  readonly openSidebar?: () => void
 }
 
 /** Chat-stream inline sandboxed HTML/SVG card (`data-card-sizing="content"`). */
@@ -524,6 +566,8 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
           {...(reportFirstPaint !== undefined ? { reportFirstPaint } : {})}
           sessionId={sessionId}
           t={t}
+          {...(props.call !== undefined ? { call: props.call } : {})}
+          {...(props.openSidebar !== undefined ? { openSidebar: props.openSidebar } : {})}
           {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})}
           {...(props.useInput !== undefined ? { useInput: props.useInput } : {})}
         />}

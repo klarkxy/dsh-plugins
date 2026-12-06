@@ -4,10 +4,12 @@
 // flash and scripts run only once, after the stream ends. The frame gets a
 // strict self-contained CSP (no network), reads no workspace file and never
 // gets `allow-same-origin`, so it does not depend on the host's
-// "Show coding view" switch.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+// "Show coding view" switch. The card also carries the `window.dv` runtime
+// SDK: its nonce-checked messages are routed by the host bridge below.
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { INLINE_HTML_MAX_CHARS } from '../contracts.ts'
 import type { ComposerActions, InputSnapshot } from '../draft.ts'
+import { ComposerDraftChoice } from '../draft-fill.tsx'
 import { CanvasErrorBar, useCanvasThemeBridge } from './CanvasBody.tsx'
 import {
   CANVAS_HTML_EVENT,
@@ -18,6 +20,8 @@ import {
   recordCanvasError,
   type CanvasError,
 } from './capture.ts'
+import { useDvBridge, type DvCall } from './dv-bridge.tsx'
+import { dvContentKey } from './dv-protocol.ts'
 import { createStreamingHtmlDocument } from './stream-bootstrap.ts'
 import { serializeHostThemeDeclarations } from './theme-bridge.ts'
 
@@ -42,6 +46,14 @@ export type InlineHtmlCardProps = {
   readonly inputActions?: ComposerActions
   readonly useInput?: <T>(selector: (snapshot: InputSnapshot) => T, equal?: (left: T, right: T) => boolean) => T
   readonly preferredWidth?: number
+  /** Session the card belongs to; state and answers are scoped to it. */
+  readonly sessionId?: string
+  /** Stable card identity; a fence body without one is keyed by its content. */
+  readonly cardKey?: string
+  /** RPC bridge for card state and answers; absent keeps the SDK read-only. */
+  readonly call?: DvCall
+  /** Opens this card in the right sidebar; absent refuses `dv.openSidebar()`. */
+  readonly openSidebar?: () => void
 }
 
 /** Chat-stream inline HTML card (`data-card-sizing="content"`) fed by messages, not by a file. */
@@ -63,6 +75,11 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
   const [restoreSeq, setRestoreSeq] = useState(0)
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
   const oversized = html.length > INLINE_HTML_MAX_CHARS
+  // Scripts only run for the final body, so the content key is only needed then.
+  const cardKey = useMemo(
+    () => props.cardKey ?? (props.streaming || oversized ? undefined : dvContentKey('fence', html)),
+    [props.cardKey, props.streaming, oversized, html],
+  )
 
   // One opaque browsing context and one nonce for the whole card: the frame is
   // never remounted while the body streams.
@@ -146,23 +163,53 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
     setErrors(next)
   }, [streaming])
 
+  const dv = useDvBridge({
+    iframeRef,
+    nonce: frame?.nonce,
+    live: frame !== undefined,
+    ...(props.sessionId !== undefined ? { sessionId: props.sessionId } : {}),
+    ...(cardKey !== undefined ? { cardKey } : {}),
+    ...(props.call !== undefined ? { call: props.call } : {}),
+    input,
+    ...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {}),
+    ...(props.openSidebar !== undefined ? { openSidebar: props.openSidebar } : {}),
+    reportError: (report) => {
+      const next = recordCanvasError(errorsRef.current, report)
+      errorsRef.current = next
+      setErrors(next)
+    },
+  })
+  const { loadState, pushState } = dv
+
   // Feed the prefix that has arrived; the sandbox coalesces patches per frame
   // and runs scripts only for the final body.
   useEffect(() => {
     if (frame === undefined || !ready) return
     const target = iframeRef.current?.contentWindow
     if (!target) return
-    try {
-      target.postMessage({
-        type: CANVAS_HTML_EVENT,
-        nonce: frame.nonce,
-        html: oversized ? html.slice(0, INLINE_HTML_MAX_CHARS) : html,
-        final: !streaming && !oversized,
-      }, '*')
-    } catch {
-      // Ignore transient detached frame states.
+    const body = oversized ? html.slice(0, INLINE_HTML_MAX_CHARS) : html
+    const final = !streaming && !oversized
+    const feed = (value: string, done: boolean) => {
+      try {
+        target.postMessage({ type: CANVAS_HTML_EVENT, nonce: frame.nonce, html: value, final: done }, '*')
+      } catch {
+        // Ignore transient detached frame states.
+      }
     }
-  }, [frame, ready, html, streaming, oversized])
+    if (!final) {
+      feed(body, false)
+      return
+    }
+    // The card's scripts read `dv.state` the moment the final body lands, so
+    // the stored state has to reach the frame first.
+    let cancelled = false
+    void loadState().then(state => {
+      if (cancelled) return
+      pushState(state)
+      feed(body, true)
+    })
+    return () => { cancelled = true }
+  }, [frame, ready, html, streaming, oversized, loadState, pushState])
 
   useEffect(() => {
     if (!oversized) return
@@ -203,6 +250,11 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
           />}
       <CanvasErrorBar errors={errors} path="" reportKey="canvasInlineReport" t={t} input={input}
         {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})} />
+      {dv.status ? <p className={dv.status.tone === 'alert' ? 'dvui-tool-error' : 'dvui-status'} role={dv.status.tone === 'alert' ? 'alert' : 'status'}>{t(dv.status.copyKey)}</p> : null}
+      {dv.draft.pending !== undefined ? <ComposerDraftChoice t={t}
+        onReplace={() => { dv.resolveDraft(true) }}
+        onAppend={() => { dv.resolveDraft(false) }}
+        onCancel={dv.cancelDraft} /> : null}
     </div>
   </div>
 }

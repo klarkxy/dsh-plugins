@@ -258,6 +258,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Sandbox runtime SDK and preset design system
+
+The sandbox runtime (`window.dv`, src/canvas/dv-runtime.ts and
+src/canvas/dv-protocol.ts), its host bridge (src/canvas/dv-bridge.tsx) and the
+preset design system injected into sandboxed pages
+(src/canvas/design-system.ts) are original code written for this package. The
+stylesheet uses only the host's official `--dsw-*` theme tokens and bundles no
+third-party styles or scripts; the vendored morphdom above remains the only
+third-party library inside a sandboxed card.
+
 ## Magic UI (MIT License)
 
 Travelling beam edge treatment in src/flow.tsx and src/rich-styles.ts is

@@ -6,6 +6,8 @@
 // shim are inspired by liliMozi/showcard (Agent Showcard 1.0 Specification §1.4,
 // §1.7, §7.1, §7.8, https://github.com/liliMozi/showcard).
 import { isRecord } from '../contracts.ts'
+import { SANDBOX_DESIGN_SYSTEM_CSS, SANDBOX_DESIGN_SYSTEM_STYLE_ID } from './design-system.ts'
+import { createDvRuntimeScript } from './dv-runtime.ts'
 
 /** Message type posted from the canvas document to the preview owner on error. */
 export const CANVAS_ERROR_EVENT = 'dvui-canvas-error'
@@ -33,6 +35,8 @@ export type CanvasSizingMode = 'content' | 'viewport'
 export type CaptureScriptOptions = {
   readonly sizing?: CanvasSizingMode
   readonly themeDeclarations?: string
+  /** Card state the sandbox \`window.dv\` runtime starts with. */
+  readonly state?: Record<string, unknown>
 }
 
 /** One runtime or subresource error reported by the canvas document. */
@@ -83,7 +87,7 @@ export function createCaptureScript(nonce: string, options?: CaptureScriptOption
   const sizingCss = 'html[data-card-sizing="viewport"],html[data-card-sizing="viewport"]>body{height:100%;margin:0}'
     + 'html[data-card-sizing="content"]{height:auto}html[data-card-sizing="content"]>body{height:auto;min-height:0;margin:0;overflow-y:hidden}'
   return [
-    '<script>(function(nonce,sizing,initTheme,sizingCss){',
+    '<script>(function(nonce,sizing,initTheme,sizingCss,designCss){',
     'var rootEl=document.documentElement;',
     'if(rootEl)rootEl.setAttribute(\'data-card-sizing\',sizing);',
     'function mountStyle(id,cssText){',
@@ -93,6 +97,7 @@ export function createCaptureScript(nonce: string, options?: CaptureScriptOption
     'el.textContent=cssText;',
     '}',
     'mountStyle(\'dvui-sizing-bridge\',sizingCss);',
+    'mountStyle(' + JSON.stringify(SANDBOX_DESIGN_SYSTEM_STYLE_ID) + ',designCss);',
     'if(initTheme)mountStyle(\'dvui-theme-bridge\',\'html{\' + initTheme + \'}\');',
     'addEventListener(\'message\',function(ev){',
     'var d=ev&&ev.data;',
@@ -212,8 +217,14 @@ export function createCaptureScript(nonce: string, options?: CaptureScriptOption
     JSON.stringify(nonce), ',',
     JSON.stringify(sizing), ',',
     JSON.stringify(themeDeclarations), ',',
-    JSON.stringify(sizingCss),
+    JSON.stringify(sizingCss), ',',
+    JSON.stringify(SANDBOX_DESIGN_SYSTEM_CSS),
     ');</script>',
+    createDvRuntimeScript(nonce, {
+      themeEvent: CANVAS_THEME_EVENT,
+      themeDeclarations,
+      ...(options?.state !== undefined ? { state: options.state } : {}),
+    }),
   ].join('')
 }
 

@@ -39,6 +39,8 @@ import {
 } from './contracts.ts'
 import { fileAddressFor, isAbsoluteWorkspacePath, sessionFileAddress, sessionFileOf } from './file-address.ts'
 import { precheckCanvasHtml, type CanvasPrecheckFinding } from './canvas/precheck.ts'
+import { DV_CARD_KEY_MAX_CHARS, DV_STATE_MAX_CHARS, dvCardKeyOf } from './canvas/dv-protocol.ts'
+import { createDvStateStore, type DvStateStore } from './dv-state.ts'
 
 export const name = 'deep-view'
 export const inject = ['tools', 'systemPrompt', 'skills', 'sessionController', 'sessions', 'agents', 'connection', 'webServer'] as const
@@ -921,6 +923,7 @@ export function createRpc(
   waiters: Map<string, PendingWaiter> = new Map(),
   latest: Map<string, ViewSnapshot> = new Map(),
   canvasProbes: Map<string, CanvasProbeWaiter> = new Map(),
+  cardStates: DvStateStore = createDvStateStore(),
 ) {
   const claims = new Set<string>()
   return async (endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult> => {
@@ -973,6 +976,24 @@ export function createRpc(
         errorCount: errors.length,
       })
       return ok({ accepted: true })
+    }
+    // Card state of the sandbox runtime SDK: session-scoped, bounded per card
+    // and evicted oldest-write-first, so a client reload restores what a card stored.
+    if (endpoint === 'dv.state.get') {
+      const cardKey = dvCardKeyOf(payload.cardKey)
+      if (cardKey === undefined) return fail('bad-request', `A cardKey of at most ${DV_CARD_KEY_MAX_CHARS} characters is required`)
+      return ok({ state: cardStates.get(sessionId, cardKey) })
+    }
+    if (endpoint === 'dv.state.set') {
+      const cardKey = dvCardKeyOf(payload.cardKey)
+      if (cardKey === undefined) return fail('bad-request', `A cardKey of at most ${DV_CARD_KEY_MAX_CHARS} characters is required`)
+      const merged = cardStates.set(sessionId, cardKey, payload.patch)
+      if ('error' in merged) {
+        return merged.error === 'too-large'
+          ? fail('too-large', `The card state exceeds its ${DV_STATE_MAX_CHARS}-character limit`)
+          : fail('invalid', 'A JSON object patch is required')
+      }
+      return ok({ state: merged.state })
     }
     const record = pending.get(sessionId)
     if (endpoint === 'pending') return ok(record?.callId === payload.callId || payload.callId === undefined ? record ?? null : null)
@@ -1125,6 +1146,7 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
   const latest = new Map<string, ViewSnapshot>()
   const waiters = new Map<string, PendingWaiter>()
   const canvasProbes = new Map<string, CanvasProbeWaiter>()
+  const cardStates = createDvStateStore()
   const canvasServices: { current: CanvasServices } = { current: {} }
   // Optional host services arrive through their own inject scopes so a missing
   // workspace file service or sandbox policy never blocks this bundle loading.
@@ -1276,5 +1298,5 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
     pending.delete(resolvedId)
     supersedeSessionWaiters(waiters, resolvedId, 'The question card was superseded by a new user message.')
   }), 'deep-view.close-pending')
-  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes), { maxBodyBytes: 24 * 1024, logger }), 'deep-view.rpc')
+  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes, cardStates), { maxBodyBytes: 24 * 1024, logger }), 'deep-view.rpc')
 }

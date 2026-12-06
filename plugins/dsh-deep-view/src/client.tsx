@@ -7,6 +7,7 @@ import { createClientPluginLogger, installClientPluginLogger } from '@klarkxy/ds
 import { CANVAS_OWNER, PLUGIN_NAME, RPC_CHANNEL, VIEW_OWNER, WIDGET_OWNER, clampCanvasPreferredWidth, isRecord, type CanvasProbeDescriptor, type CanvasSurface, type PendingView, type RpcResult, type ShownView, type ViewNode, type ViewPresentation } from './contracts.ts'
 import { sessionFileAddress, sessionFileOf } from './file-address.ts'
 import { InlineCanvasPreview, InlineHtmlCard, notifyInlineCanvasResource, notifySessionInlineCanvases, readMountedCanvasSettlement, registerCanvasPreview, type CanvasFirstPaintReport, type CanvasScope, type ReadWorkspaceCanvasBytes, type SubscribeCanvasResource } from './canvas/index.ts'
+import type { DvCall } from './canvas/dv-bridge.tsx'
 import type { ToolViewProps, ToolArgsView, ReplyViewProps, ReplySnapshot } from './runtime.ts'
 import { WidgetCard, type Answer } from './widget.tsx'
 import { themeStyles } from './theme-styles.ts'
@@ -522,7 +523,7 @@ export function readWidgetCall(props: Pick<ToolViewProps, 'phase' | 'block'>): {
 }
 
 /** `show_widget` card: a self-contained HTML fragment in the chat stream, no workspace file and no coding-view switch. */
-export function WidgetToolCall(props: ToolViewProps) {
+export function WidgetToolCall(props: ToolViewProps & { call?: DvCall }) {
   const t = props.t
   const read = useMemo(() => readWidgetCall(props), [props.block, props.phase])
   const failure = read.failure ?? (read.failed ? t('error') : undefined)
@@ -539,6 +540,9 @@ export function WidgetToolCall(props: ToolViewProps) {
         html={read.html}
         streaming={false}
         t={t}
+        sessionId={props.sessionId}
+        cardKey={`widget:${props.callId}`}
+        {...(props.call !== undefined ? { call: props.call } : {})}
         {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})}
         {...(props.useInput !== undefined ? { useInput: props.useInput } : {})}
       /> : null}
@@ -828,6 +832,8 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
         readBytes={readCanvasBytes}
         {...(subscribeResource !== undefined ? { subscribeResource } : {})}
         {...(props.reportFirstPaint !== undefined ? { reportFirstPaint: props.reportFirstPaint } : {})}
+        {...(props.call !== undefined ? { call: props.call } : {})}
+        {...(address !== undefined && openCanvas !== undefined ? { openSidebar: () => { openCanvas(address) } } : {})}
         t={t}
         {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})}
         {...(props.useInput !== undefined ? { useInput: props.useInput } : {})}
@@ -955,7 +961,7 @@ export function apply(ctx: Context): void {
       hasWorkspaceFiles: readCanvasBytes !== undefined,
     })
     scope.effect(() => {
-      const dispose = mountCanvasPreview({ ...scope, reportFirstPaint }, LOCALE, mounted => {
+      const dispose = mountCanvasPreview({ ...scope, reportFirstPaint, call }, LOCALE, mounted => {
         canvasRuntime.update({
           hasWorkspaceFiles: typeof scope.remote?.workspaceFiles?.readBytes === 'function',
           previewMounted: mounted,
@@ -1008,12 +1014,14 @@ export function apply(ctx: Context): void {
   }, CanvasToolCall)), 'deep-view.canvas-tool')
   ctx.effect(() => client.slots.inject('tool.call.toolview', () => client.slots.register({
     name: 'tool.call.toolview', key: 'show_widget', locale: LOCALE,
+    inject: () => ({ call }),
   }, WidgetToolCall)), 'deep-view.widget-tool')
   for (const language of DEEP_VIEW_FENCE_LANGUAGES) ctx.effect(() => client.slots.inject('conversation.chat.markdown.fence', () => client.slots.register({
     name: 'conversation.chat.markdown.fence', id: 'deep-view', key: language, locale: LOCALE,
   }, DeepViewFenceSlot)), `deep-view.fence.${language}`)
   for (const language of DEEP_VIEW_HTML_FENCE_LANGUAGES) ctx.effect(() => client.slots.inject('conversation.chat.markdown.fence', () => client.slots.register({
     name: 'conversation.chat.markdown.fence', id: 'deep-view', key: language, locale: LOCALE,
+    inject: () => ({ call }),
   }, DeepViewHtmlFenceSlot)), `deep-view.fence.${language}`)
   ctx.effect(() => client.slots.inject('conversation.input.dock', () => client.slots.register({
     name: 'conversation.input.dock', id: 'deep-view', order: 12, locale: LOCALE,
