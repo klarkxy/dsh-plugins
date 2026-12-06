@@ -3,7 +3,8 @@
 // patched into the live container with a DOM diff (vendored morphdom) instead
 // of replacing the document, so there is no white flash and scroll, focus and
 // input state survive. Author <script> elements are held inert as
-// <dvui-script> placeholders while the body streams and run once, in document
+// <script type="text/plain" data-dvui-held> placeholders while the body streams,
+// so their source never renders as text in the card, and run once, in document
 // order, after the final body arrives. Nothing here reads a workspace file.
 import { INLINE_SELF_CONTAINED_CSP } from './bootstrap.ts'
 import { CANVAS_HTML_EVENT, CANVAS_HTML_READY_EVENT, createCaptureScript } from './capture.ts'
@@ -57,8 +58,11 @@ function streamRuntime(nonce: string): string {
     'var scripts=node.querySelectorAll("script");',
     'for(var i=0;i<scripts.length;i++){',
     'var s=scripts[i];',
-    'var ph=document.createElement("dvui-script");',
-    'for(var a=0;a<s.attributes.length;a++){var at=s.attributes[a];ph.setAttribute(at.name,at.value);}',
+    'var ph=document.createElement("script");',
+    'ph.setAttribute("type","text/plain");',
+    'ph.setAttribute("data-dvui-held","");',
+    'ph.setAttribute("data-dvui-type",s.getAttribute("type")||"");',
+    'for(var a=0;a<s.attributes.length;a++){var at=s.attributes[a];if(at.name!=="type")ph.setAttribute(at.name,at.value);}',
     'ph.textContent=s.textContent;',
     'if(s.parentNode)s.parentNode.replaceChild(ph,s);',
     '}',
@@ -71,11 +75,13 @@ function streamRuntime(nonce: string): string {
     'return holder;',
     '}',
     'function runScripts(){',
-    'var list=root.querySelectorAll("dvui-script");',
+    'var list=root.querySelectorAll("script[data-dvui-held]");',
     'for(var i=0;i<list.length;i++){',
     'var ph=list[i];',
     'var s=document.createElement("script");',
-    'for(var a=0;a<ph.attributes.length;a++){var at=ph.attributes[a];s.setAttribute(at.name,at.value);}',
+    'for(var a=0;a<ph.attributes.length;a++){var at=ph.attributes[a];if(at.name!=="type"&&at.name.indexOf("data-dvui-")!==0)s.setAttribute(at.name,at.value);}',
+    'var t=ph.getAttribute("data-dvui-type");',
+    'if(t)s.setAttribute("type",t);',
     's.textContent=ph.textContent;',
     'if(ph.parentNode)ph.parentNode.replaceChild(s,ph);',
     '}',

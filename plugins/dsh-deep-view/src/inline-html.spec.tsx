@@ -67,6 +67,8 @@ describe('inline HTML card sandbox shell', () => {
     expect(html).toContain('dvui-canvas-html-ready')
     expect(html).toContain(`id="${INLINE_HTML_ROOT_ID}"`)
     expect(html).not.toContain('allow-same-origin')
+    // Held scripts are <script> data blocks, never an element whose text the browser renders.
+    expect(html).not.toContain('dvui-script')
     // The CSP meta precedes every script, so it governs the whole document.
     expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.indexOf('<script>'))
   })
@@ -93,19 +95,46 @@ describe('inline HTML card sandbox shell', () => {
     // Patched in place: the same element survives, so nothing flashes or scrolls back.
     expect(rootOf(page).querySelector('#card')).toBe(card)
     expect(counters(page).__ran).toBeUndefined()
-    expect(rootOf(page).querySelectorAll('script')).toHaveLength(0)
-    expect(rootOf(page).querySelectorAll('dvui-script')).toHaveLength(1)
+    // The author's script is held as an inert data block: a <script> element is never rendered,
+    // so its source cannot show up as text in the card while the body streams.
+    const held = rootOf(page).querySelector('script[data-dvui-held]')
+    expect(held).not.toBeNull()
+    expect(held?.getAttribute('type')).toBe('text/plain')
+    expect(page.window.getComputedStyle(held!).display).toBe('none')
+    expect(rootOf(page).querySelectorAll('script:not([data-dvui-held])')).toHaveLength(0)
 
     feed(page, streaming, true)
     await waitFor(page, () => counters(page).__ran === 1)
-    expect(rootOf(page).querySelectorAll('dvui-script')).toHaveLength(0)
+    expect(rootOf(page).querySelectorAll('script[data-dvui-held]')).toHaveLength(0)
     expect(rootOf(page).querySelectorAll('script')).toHaveLength(1)
+    expect(rootOf(page).querySelector('script')?.getAttribute('type')).toBeNull()
     expect(rootOf(page).querySelector('#card')).toBe(card)
 
     // A later host repaint of the same card must never run the scripts again.
     feed(page, streaming, true)
     await pause(page)
     expect(counters(page).__ran).toBe(1)
+    page.window.close()
+  })
+
+  it('restores an author script type and drops the placeholder attributes when the body ends', async () => {
+    const { page } = openSandbox()
+    const body = '<div id="card"><p>one</p><script type="application/json" data-x="1">{"a":1}</script></div>'
+    feed(page, body, false)
+    await waitFor(page, () => rootOf(page).querySelector('script[data-dvui-held]') !== null)
+    const held = rootOf(page).querySelector('script[data-dvui-held]')
+    expect(held?.getAttribute('type')).toBe('text/plain')
+    expect(held?.getAttribute('data-dvui-type')).toBe('application/json')
+    expect(held?.getAttribute('data-x')).toBe('1')
+
+    feed(page, body, true)
+    await waitFor(page, () => rootOf(page).querySelector('script[data-dvui-held]') === null)
+    const script = rootOf(page).querySelector('script')
+    expect(script?.getAttribute('type')).toBe('application/json')
+    expect(script?.getAttribute('data-x')).toBe('1')
+    expect(script?.hasAttribute('data-dvui-held')).toBe(false)
+    expect(script?.hasAttribute('data-dvui-type')).toBe(false)
+    expect(rootOf(page).querySelector('#card')).not.toBeNull()
     page.window.close()
   })
 
