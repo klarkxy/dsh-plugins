@@ -189,6 +189,40 @@ describe('durable card answers', () => {
     expect(answerText(card, 'survey', values)).toBe('Title\nName=Ada; Fast=on\nSend')
     expect(legacyAnswer(card, answerText(card, 'survey', values))).toEqual({ id: 'v', action: 'survey', values })
   })
+  it('reads a control nested in a wizard page and restores it from plain text', () => {
+    const view: ViewNode = { type: 'wizard', id: 'w', children: [
+      { type: 'stack', children: [{ type: 'actions', id: 'page1', actions: [{ label: 'Delete file', value: 'delete' }, { label: 'Keep', value: 'keep' }] }] },
+      { type: 'stack', children: [{ type: 'confirm', id: 'page2', confirmLabel: '删除文件', cancelLabel: '保留' }] },
+    ] }
+    const card = { id: 'v', title: 'Title', view }
+    const text = answerText(card, 'page1', { chosen: 'delete' })
+    expect(text).toBe('Title\nDelete file')
+    expect(legacyAnswer(card, text)).toEqual({ id: 'v', action: 'page1', values: { chosen: 'delete' } })
+    const confirmText = answerText(card, 'page2', { confirmed: true })
+    expect(confirmText).toBe('Title\n删除文件')
+    expect(legacyAnswer(card, confirmText)).toEqual({ id: 'v', action: 'page2', values: { confirmed: true } })
+    // A wizard's own last-page submit still restores as the wizard.
+    const plain: ViewNode = { type: 'wizard', id: 'w', children: [{ type: 'stack', children: [{ type: 'text', text: 'A' }] }, { type: 'stack', children: [{ type: 'text', text: 'B' }] }] }
+    const wizardCard = { id: 'v', title: 'Title', view: plain }
+    expect(legacyAnswer(wizardCard, answerText(wizardCard, 'w', {}))).toEqual({ id: 'v', action: 'w', values: {} })
+    // An option whose label equals the wizard's submit text stays ambiguous
+    // instead of being recorded as an empty wizard submission.
+    const ambiguous: ViewNode = { type: 'wizard', id: 'w', children: [{ type: 'stack', children: [{ type: 'options', id: 'pick', options: [{ label: 'Submit' }, { label: 'Cancel' }] }] }, { type: 'stack', children: [{ type: 'text', text: 'B' }] }] }
+    expect(legacyAnswer({ id: 'v', title: 'Title', view: ambiguous }, 'Title\nSubmit')).toBeNull()
+  })
+  it('restores a calendar selection from plain text', () => {
+    const view: ViewNode = { type: 'stack', children: [
+      { type: 'calendar', id: 'plan', label: '日程', events: [{ id: 'review', label: '评审', date: '2026-01-07' }] },
+      { type: 'input', id: 'note', label: '备注', value: '' },
+      { type: 'submit', id: 'send' },
+    ] }
+    const card = { id: 'v', title: 'Title', view }
+    const values = { inputs: { plan: 'review', note: 'ok' } }
+    expect(answerText(card, 'send', values)).toBe('Title\n日程=评审; 备注=ok\nSubmit')
+    expect(legacyAnswer(card, answerText(card, 'send', values))).toEqual({ id: 'v', action: 'send', values })
+    const empty = { inputs: { plan: '', note: '' } }
+    expect(legacyAnswer(card, answerText(card, 'send', empty))).toEqual({ id: 'v', action: 'send', values: empty })
+  })
   it('restores synchronous ask_view answers from tool-result meta and multi-select legacy text', () => {
     const multiView: ViewNode = { type: 'stack', children: [
       { type: 'choice', id: 'mods', label: '模块', multi: true, allowCustom: true, options: [{ label: '缓存', value: 'cache' }, { label: '日志', value: 'log' }] },

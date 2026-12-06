@@ -106,7 +106,7 @@ const TRUSTED_IMAGE = /^https:\/\/[^\s]+$/i
 const isTrustedImage = value => typeof value === 'string' && TRUSTED_IMAGE.test(value)
 // A workspace image is a relative path inside the session workspace; the Host
 // resolves it, so no scheme, absolute path or parent segment is accepted here.
-const WORKSPACE_IMAGE = /^(?![/\\])(?!.*(?:^|\/)\.\.(?:\/|$))[\w.-][\w.\-/]*\.(?:png|jpe?g|gif|webp|avif)$/i
+const WORKSPACE_IMAGE = /^(?![/\\])(?!.*(?:^|\/)\.\.(?:\/|$))[\p{L}\p{N}._-][\p{L}\p{N}._\/-]*\.(?:png|jpe?g|gif|webp|avif)$/iu
 const isWorkspaceImage = value => typeof value === 'string' && value.length <= 200 && !value.includes('\\') && !value.includes('\0') && WORKSPACE_IMAGE.test(value)
 // image and gallery take an https address or a workspace image path; the
 // beforeAfter slider keeps https only, because it draws its own pictures.
@@ -115,6 +115,9 @@ const MAX_STEPS = 8
 const SUMMARY_PART = 40
 const SUMMARY_COUNT = 8
 const RESERVED = new Set(['true', 'false'])
+// An id that names a prototype member would write through an answer object, so
+// it is refused wherever a list of ids is declared.
+const isSafeId = value => isName(value) && !RESERVED.has(value) && value !== '__proto__'
 // UTF-8 bytes of the blueprint JSON plus the title. Not a wrapped document:
 // the tool rejects a show_view whose viewBytes() is over this before it
 // normalizes or validates, so the number has to be the bytes the model sent.
@@ -192,7 +195,9 @@ const isIsoDate = value => {
 // Returns the cleaned items and the ids that were rewritten, so a declared
 // order or answer map can follow them.
 function sanitizeIdList(list, prefix, withDetail = false) {
-  const used = new Set()
+  // Every id that is already valid claims its name first, so a rewritten id
+  // never collides with a later item that already spells it that way.
+  const used = new Set(list.filter(item => isRecord(item) && typeof item.id === 'string' && isName(item.id) && !RESERVED.has(item.id)).map(item => item.id))
   const remap = new Map()
   const items = list.map((item, index) => {
     if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
@@ -204,11 +209,13 @@ function sanitizeIdList(list, prefix, withDetail = false) {
     }
     if (isScalar(next.label) && typeof next.label !== 'string') setOwn(next, 'label', String(next.label))
     const original = next.id
+    // A name the validator refuses, such as __proto__, is left in place so the
+    // card is rejected rather than silently rewritten.
     if (typeof original !== 'string' || original.trim() === '' || !isName(original) || RESERVED.has(original)) {
       const safe = safeIdentifier(typeof original === 'string' ? original : '', `${prefix}_${index + 1}`, used)
       if (typeof original === 'string') remap.set(original, safe)
       setOwn(next, 'id', safe)
-    } else used.add(original)
+    }
     return next
   })
   return { items, remap }
@@ -218,11 +225,11 @@ function safeIdentifier(raw, fallbackPrefix, used) {
   const cleaned = typeof raw === 'string'
     ? raw.trim().replace(/[^A-Za-z0-9_]+/g, '_').replace(/^(\d)/, '_$1').replace(/^_+$/, '')
     : ''
-  let candidate = cleaned !== '' && isName(cleaned) && !RESERVED.has(cleaned) ? cleaned : fallbackPrefix
+  let candidate = cleaned !== '' && isSafeId(cleaned) ? cleaned : fallbackPrefix
   if (used) {
     let suffix = 2
     const base = candidate
-    while (used.has(candidate) || RESERVED.has(candidate)) candidate = `${base}_${suffix++}`
+    while (used.has(candidate) || !isSafeId(candidate)) candidate = `${base}_${suffix++}`
     used.add(candidate)
   }
   return candidate
@@ -319,6 +326,24 @@ function autoLayoutFlowNodes(nodes, edges) {
   })
 }
 
+// A table cell may hold an inline badge. Cells are not components, so they miss
+// the type folding and scalar coercion a badge node gets; give them the same.
+function normalizeBadgeCell(cell) {
+  if (!isRecord(cell) || Object.hasOwn(cell, '__proto__')) return cell
+  const type = typeof cell.type === 'string' ? CANONICAL_TYPE.get(cell.type.trim().toLowerCase()) : undefined
+  if (type !== 'badge') return cell
+  const next = {}
+  for (const key of Object.keys(cell)) {
+    if (key === 'type') setOwn(next, 'type', 'badge')
+    else if (key === 'text' && isScalar(cell[key]) && typeof cell[key] !== 'string') setOwn(next, 'text', String(cell[key]))
+    else if (key === 'tone' && typeof cell[key] === 'string') {
+      const tone = cell[key].trim().toLowerCase()
+      setOwn(next, 'tone', Object.hasOwn(METRIC_TONE_ALIASES, tone) ? METRIC_TONE_ALIASES[tone] : tone)
+    } else setOwn(next, key, cell[key])
+  }
+  return next
+}
+
 function normalizeComponent(out, depth, state) {
   if (Object.hasOwn(out, '__proto__')) return out
   const raw = typeof out.type === 'string' ? out.type.trim() : out.type
@@ -366,6 +391,10 @@ function normalizeComponent(out, depth, state) {
     } else if (type === 'text') {
       if (out.tone === 'default' || out.tone === 'neutral') delete out.tone
       else if (out.tone === 'secondary' || out.tone === 'subtle') setOwn(out, 'tone', 'muted')
+    } else if (type === 'badge' || type === 'gauge') {
+      // The batch-two components take the same tone words a metric takes.
+      const tone = out.tone.trim().toLowerCase()
+      setOwn(out, 'tone', Object.hasOwn(METRIC_TONE_ALIASES, tone) ? METRIC_TONE_ALIASES[tone] : tone)
     }
   }
 
@@ -454,6 +483,8 @@ function normalizeComponent(out, depth, state) {
         }))
       }
     }
+    // A cell that holds a badge gets the same folding a badge node gets.
+    if (Array.isArray(out.rows)) setOwn(out, 'rows', out.rows.map(row => Array.isArray(row) ? row.map(normalizeBadgeCell) : row))
   } else if (type === 'chart') {
     if (typeof out.kind === 'string') setOwn(out, 'kind', out.kind.trim().toLowerCase())
     if (typeof out.kind === 'string' && Object.hasOwn(CHART_KIND_ALIASES, out.kind)) setOwn(out, 'kind', CHART_KIND_ALIASES[out.kind])
@@ -687,7 +718,15 @@ function normalizeComponent(out, depth, state) {
     }
   } else if (type === 'calendar') {
     if (typeof out.view === 'string') setOwn(out, 'view', out.view.trim().toLowerCase())
-    if (Array.isArray(out.events)) setOwn(out, 'events', sanitizeIdList(out.events, 'event', true).items)
+    if (Array.isArray(out.events)) {
+      setOwn(out, 'events', sanitizeIdList(out.events, 'event', true).items.map(event => {
+        if (!isRecord(event) || typeof event.tone !== 'string') return event
+        const tone = event.tone.trim().toLowerCase()
+        const next = {}
+        for (const key of Object.keys(event)) setOwn(next, key, key === 'tone' ? (Object.hasOwn(FLOW_TONE_ALIASES, tone) ? FLOW_TONE_ALIASES[tone] : tone) : event[key])
+        return next
+      }))
+    }
   } else if (type === 'decision') {
     const optionIds = Array.isArray(out.options) ? sanitizeIdList(out.options, 'option') : undefined
     const criterionIds = Array.isArray(out.criteria) ? sanitizeIdList(out.criteria, 'criterion') : undefined
@@ -888,6 +927,12 @@ function checkLayout(node, path, depth, ctx) {
       ctx.lets.set(name, { source, path: `${path}.let.${name}` })
     }
   }
+  // A wizard answers like any other control, so its id is checked and registered the same way.
+  if (node.type === 'wizard') {
+    const idError = checkId(node, path, ctx)
+    if (idError !== undefined) return idError
+  }
+  if ((node.type === 'wizard' || node.type === 'carousel') && node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
   if (!Array.isArray(node.children)) return `${path}.children: expected an array of 1 to ${MAX_CHILDREN} components`
   if (node.children.length < 1 || node.children.length > MAX_CHILDREN) return `${path}.children: expected 1 to ${MAX_CHILDREN} children; got ${node.children.length}`
   if (node.type === 'wizard' && (node.children.length < 2 || node.children.length > MAX_WIZARD_PAGES)) return `${path}.children: expected 2 to ${MAX_WIZARD_PAGES} pages; got ${node.children.length}`
@@ -992,7 +1037,7 @@ function checkChart(node, path, ctx) {
     if (series.values.length !== node.categories.length) return `${at}.values: ${series.values.length} values for ${node.categories.length} categories`
     for (let item = 0; item < series.values.length; item += 1) {
       const value = series.values[item]
-      if (isFormula(value)) ctx.formulas.push({ source: value['='], path: `${at}.values[${item}]`, kind: 'number' })
+      if (isFormula(value)) ctx.formulas.push({ source: value['='], path: `${at}.values[${item}]`, kind: 'number', ...(NON_NEGATIVE_KINDS.has(node.kind) ? { nonNegative: true } : {}) })
       else if (!isNumber(value)) return `${at}.values[${item}]: expected a number`
       else if (NON_NEGATIVE_KINDS.has(node.kind) && value < 0) return `${at}.values[${item}]: a ${node.kind} takes values from 0 up`
     }
@@ -1182,6 +1227,7 @@ function checkTextInput(node, path, ctx) {
   if (node.maxLength !== undefined && (!Number.isInteger(node.maxLength) || node.maxLength < 1 || node.maxLength > MAX_TEXT)) {
     return `${path}.maxLength: expected a whole number from 1 to ${MAX_TEXT}`
   }
+  if (node.maxLength !== undefined && typeof node.value === 'string' && node.value.length > node.maxLength) return `${path}.value: ${node.value.length} characters exceeds maxLength ${node.maxLength}`
   ctx.inputs.set(node.id, typeof node.value === 'string' ? node.value : '')
   return undefined
 }
@@ -1198,7 +1244,7 @@ function checkRank(node, path, ctx) {
     for (const key of Object.keys(item)) {
       if (key !== 'id' && key !== 'label' && key !== 'detail') return `${at}.${key}: unknown property ${quoted(key)}; allowed: id, label, detail`
     }
-    if (!isName(item.id) || RESERVED.has(item.id) || ids.has(item.id)) return `${at}.id: expected a unique safe item id`
+    if (!isSafeId(item.id) || ids.has(item.id)) return `${at}.id: expected a unique safe item id`
     const error = richLabel(item.label, `${at}.label`) ?? (item.detail !== undefined && typeof item.detail !== 'string' ? `${at}.detail: expected a string` : undefined)
     if (error !== undefined) return error
     ids.add(item.id)
@@ -1289,7 +1335,7 @@ function checkLikert(node, path, ctx) {
     for (const key of Object.keys(question)) {
       if (key !== 'id' && key !== 'label') return `${at}.${key}: unknown property ${quoted(key)}; allowed: id, label`
     }
-    if (!isName(question.id) || RESERVED.has(question.id) || ids.has(question.id)) return `${at}.id: expected a unique safe question id`
+    if (!isSafeId(question.id) || ids.has(question.id)) return `${at}.id: expected a unique safe question id`
     const error = richLabel(question.label, `${at}.label`)
     if (error !== undefined) return error
     ids.add(question.id)
@@ -1407,7 +1453,7 @@ function checkDecision(node, path, ctx) {
     for (const key of Object.keys(option)) {
       if (key !== 'id' && key !== 'label') return `${at}.${key}: unknown property ${quoted(key)}; allowed: id, label`
     }
-    if (!isName(option.id) || RESERVED.has(option.id) || optionIds.has(option.id)) return `${at}.id: expected a unique safe option id`
+    if (!isSafeId(option.id) || optionIds.has(option.id)) return `${at}.id: expected a unique safe option id`
     const error = richLabel(option.label, `${at}.label`)
     if (error !== undefined) return error
     optionIds.add(option.id)
@@ -1421,7 +1467,7 @@ function checkDecision(node, path, ctx) {
     for (const key of Object.keys(criterion)) {
       if (key !== 'id' && key !== 'label' && key !== 'weight') return `${at}.${key}: unknown property ${quoted(key)}; allowed: id, label, weight`
     }
-    if (!isName(criterion.id) || RESERVED.has(criterion.id) || criterionIds.has(criterion.id)) return `${at}.id: expected a unique safe criterion id`
+    if (!isSafeId(criterion.id) || criterionIds.has(criterion.id)) return `${at}.id: expected a unique safe criterion id`
     const error = richLabel(criterion.label, `${at}.label`)
       ?? (!isNumber(criterion.weight) || criterion.weight < 0 || criterion.weight > 100 ? `${at}.weight: expected a number from 0 to 100` : undefined)
     if (error !== undefined) return error
@@ -1545,7 +1591,7 @@ function checkRichNode(node, path, ctx) {
       for (const key of Object.keys(event)) {
         if (!['id', 'label', 'date', 'time', 'tone', 'detail'].includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: id, label, date, time, tone, detail`
       }
-      if (!isName(event.id) || RESERVED.has(event.id) || ids.has(event.id)) return `${at}.id: expected a unique safe event id`
+      if (!isSafeId(event.id) || ids.has(event.id)) return `${at}.id: expected a unique safe event id`
       const error = richLabel(event.label, `${at}.label`)
         ?? (!isIsoDate(event.date) ? `${at}.date: expected an ISO date (YYYY-MM-DD)` : undefined)
         ?? (event.time !== undefined && (typeof event.time !== 'string' || !EVENT_TIME.test(event.time)) ? `${at}.time: expected HH:MM` : undefined)
@@ -1739,6 +1785,7 @@ function checkFormulas(ctx) {
     if (result.error !== undefined) return `${formula.path}: ${result.error}`
     const problem = kindProblem(result.value, formula.kind)
     if (problem !== undefined) return `${formula.path}: the formula gives ${quoted(result.value)}; ${problem}`
+    if (formula.nonNegative === true && isNumber(result.value) && result.value < 0) return `${formula.path}: the formula gives ${quoted(result.value)}; expected a number from 0 up`
   }
   return undefined
 }
@@ -2054,6 +2101,7 @@ function validateBatchInput(node, value, at) {
     case 'input': {
       if (typeof value !== 'string') return { error: `${at}: expected a string` }
       if (value.length > MAX_TEXT) return { error: `${at}: ${value.length} characters exceeds the limit of ${MAX_TEXT}` }
+      if (node.maxLength !== undefined && value.length > node.maxLength) return { error: `${at}: ${value.length} characters exceeds maxLength ${node.maxLength}` }
       // A read-only input answers what the card declared, not what was sent.
       return { has: true, value: node.readOnly === true ? (typeof node.value === 'string' ? node.value : '') : value }
     }
@@ -2096,7 +2144,7 @@ function validateBatchInput(node, value, at) {
       for (const [key, picked] of Object.entries(value)) {
         if (!questions.includes(key)) return { error: `${at}.${key}: unknown question; allowed: ${allowed(questions)}` }
         if (!scale.has(picked)) return { error: `${at}.${key}: expected one of the scale values` }
-        answers[key] = picked
+        setOwn(answers, key, picked)
       }
       return { has: true, value: answers }
     }

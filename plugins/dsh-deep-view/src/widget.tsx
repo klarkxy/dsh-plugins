@@ -5,6 +5,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } fr
 import type { ComponentType, ReactNode } from 'react'
 import { asText, choiceValue, hasInputs, inputDefault, inputsSummary, mathDefaults, resolve, viewInputs, viewScope } from './core/index.js'
 import { isRankItem, isSourceItem, isStepItem, type ViewNode } from './contracts.ts'
+import { subscribeWorkspaceImageReader } from './workspace-image.ts'
 import { WidgetChart, type ChartHandle } from './chart.tsx'
 import { CheckIcon, CopyIcon, DotsIcon, InfoIcon, LinkIcon, Segmented, TableIcon, english, keyLetter, type ViewT } from './ui.tsx'
 import { RichNode } from './rich-lazy.tsx'
@@ -707,15 +708,25 @@ function DateInput({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
   const start = asText(range ? (Array.isArray(stored) ? stored[0] : '') : stored)
   const end = asText(range && Array.isArray(stored) ? stored[1] : '')
   const bounds = { min: typeof node.min === 'string' ? node.min : undefined, max: typeof node.max === 'string' ? node.max : undefined }
+  const iso = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value)
+  const earlier = (left?: string, right?: string) => left === undefined ? right : right === undefined ? left : left < right ? left : right
+  const later = (left?: string, right?: string) => left === undefined ? right : right === undefined ? left : left > right ? left : right
   const set = (which: 0 | 1, raw: string) => {
     if (!ctx.editable) return
-    ctx.setInput(node.id!, range ? (which === 0 ? [raw, end] : [start, raw]) : raw)
+    // A native date field can be emptied, and an empty value is not a date, so
+    // the last legal date stays.
+    if (!iso(raw)) return
+    if (!range) { ctx.setInput(node.id!, raw); return }
+    const pair: [string, string] = which === 0 ? [raw, end] : [start, raw]
+    // The two fields can cross; move the other end, as a range slider does.
+    if (pair[0] > pair[1]) { if (which === 0) pair[1] = pair[0]; else pair[0] = pair[1] }
+    ctx.setInput(node.id!, pair)
   }
   return <div className="dvui-input-row">
     <InputHead id={id} label={node.label} />
     <div className="dvui-date-pair">
-      <input id={id} type="date" className="dvui-input" aria-label={range ? t('{label} start', { label: node.label ?? '' }) : node.label} value={start} min={bounds.min} max={bounds.max} disabled={ctx.locked} onChange={event => set(0, event.target.value)} />
-      {range ? <input type="date" className="dvui-input" aria-label={t('{label} end', { label: node.label ?? '' })} value={end} min={bounds.min} max={bounds.max} disabled={ctx.locked} onChange={event => set(1, event.target.value)} /> : null}
+      <input id={id} type="date" className="dvui-input" aria-label={range ? t('{label} start', { label: node.label ?? '' }) : node.label} value={start} min={bounds.min} max={earlier(bounds.max, range && iso(end) ? end : undefined)} disabled={ctx.locked} onChange={event => set(0, event.target.value)} />
+      {range ? <input type="date" className="dvui-input" aria-label={t('{label} end', { label: node.label ?? '' })} value={end} min={later(bounds.min, iso(start) ? start : undefined)} max={bounds.max} disabled={ctx.locked} onChange={event => set(1, event.target.value)} /> : null}
     </div>
   </div>
 }
@@ -765,7 +776,7 @@ function GaugeNode({ node, lookup, t }: { node: ViewNode; lookup: (name: string)
   const shown = unit !== '' ? `${grouped(raw)} ${unit}` : `${Math.round(percent)}%`
   const rotate = arc ? 'rotate(180 50 50)' : 'rotate(-90 50 50)'
   return <div className="dvui-gauge" data-tone={TONES.includes(String(tone)) ? String(tone) : undefined} data-shape={arc ? 'arc' : 'ring'}>
-    <svg className="dvui-gauge-svg" viewBox={arc ? '0 0 100 58' : '0 0 100 100'} role="img" aria-label={`${node.label ?? t('Gauge')} ${Math.round(percent)}%`}>
+    <svg className="dvui-gauge-svg" viewBox={arc ? '0 0 100 58' : '0 0 100 100'} role="img" aria-label={`${node.label ?? t('Gauge')} ${shown}`}>
       <circle className="dvui-gauge-track" cx="50" cy="50" r={radius} fill="none" strokeWidth="10" strokeDasharray={arc ? `${span} ${circumference}` : undefined} transform={rotate} />
       <circle className="dvui-gauge-fill" cx="50" cy="50" r={radius} fill="none" strokeWidth="10" strokeLinecap="round" strokeDasharray={`${(percent / 100) * span} ${circumference}`} transform={rotate} />
       <text className="dvui-gauge-text" x="50" y={arc ? 54 : 55} textAnchor="middle">{shown}</text>
@@ -803,6 +814,10 @@ function CardImage({ src, alt, caption, t, resolveImage }: { src: string; alt: s
   const remote = /^https:\/\//i.test(src)
   const [url, setUrl] = useState<string | undefined>(remote ? src : undefined)
   const [failed, setFailed] = useState(false)
+  // The Host reader can arrive after this card mounted, so a path that could not
+  // be read yet is resolved again as soon as it does.
+  const [readerTick, setReaderTick] = useState(0)
+  useEffect(() => subscribeWorkspaceImageReader(() => setReaderTick(tick => tick + 1)), [])
   useEffect(() => {
     setFailed(false)
     if (remote) { setUrl(src); return undefined }
@@ -815,7 +830,7 @@ function CardImage({ src, alt, caption, t, resolveImage }: { src: string; alt: s
     )
     return () => { live = false }
     // A resolver that appears or goes away must drop the URL it produced.
-  }, [src, remote, resolveImage])
+  }, [src, remote, resolveImage, readerTick])
   return <figure className="dvui-image">
     {failed
       ? <div className="dvui-image-fallback" role="img" aria-label={alt}>{alt || t('Image unavailable')}</div>

@@ -77,7 +77,7 @@ export type ViewNode = {
   caption?: Value
   columns?: { key: string; label: string }[] | CompareColumn[]
   rows?: Value[][]
-  kind?: 'bar' | 'hbar' | 'line' | 'area' | 'donut'
+  kind?: 'bar' | 'hbar' | 'line' | 'area' | 'donut' | 'funnel' | 'waterfall' | 'histogram' | 'boxplot'
   categories?: Scalar[]
   series?: { name?: string; values: (number | Formula)[] }[]
   unit?: string

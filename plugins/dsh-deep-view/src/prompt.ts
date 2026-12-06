@@ -90,18 +90,18 @@ Inside a \`\`\`deepui fence, write one \`name = expression\` per line instead of
 | \`Input(label, placeholder?, value?)\` | |
 | \`Rank(label, items)\` / \`RankItem(label, detail?)\` | \`RankItem\` ids are statement names |
 | \`Range(label, min, max, value, step?, unit?)\` | value is \`[low, high]\` |
-| \`Rating(label, max?, value)\` | |
+| \`Rating(label, max, value)\` | five stars is \`max: 5\`; to leave a leading argument out, write one props object instead |
 | \`Date(label, value)\` | value is an ISO date or \`[start, end]\` |
 | \`Likert(label, scale, questions)\` / \`Point(label, value?)\` / \`Question(label)\` | \`Question\` ids are statement names |
 | \`Actions(actions)\` / \`Action(label, value?, tone?)\` | |
 | \`Badge(text, tone?)\` | |
-| \`Gauge(label?, value, max?, tone?)\` | |
+| \`Gauge(label, value, max?, tone?)\` | to leave the label out, write \`Gauge({ value: 72, max: 100 })\` |
 | \`Compare(columns, caption?)\` / \`Candidate(label, highlight?, pros?, cons?, fit?, recommended?)\` | |
-| \`Decision(label?, options, criteria, { scores })\` / \`Alternative(label)\` / \`Criterion(label, weight)\` | \`Alternative\` and \`Criterion\` ids are statement names; \`scores\` is a named prop because a trailing object literal holds named props |
+| \`Decision(label, options, criteria, { scores })\` / \`Alternative(label)\` / \`Criterion(label, weight)\` | \`Alternative\` and \`Criterion\` ids are statement names; \`scores\` is a named prop because a trailing object literal holds named props; to leave the label out, write \`Decision({ options: [...], criteria: [...], scores: {...} })\` |
 | \`Image(src, alt, caption?)\` / \`Gallery(images, caption?)\` / \`Photo(src, alt, caption?)\` | |
 | \`BeforeAfter({...})\` | object form only |
-| \`Calendar({...})\` / \`Event(label, date, time?, tone?)\` | object form only; \`Event\` ids are statement names |
-| \`Wizard(label?, children)\` / \`Carousel(label?, children)\` | children are component names or calls, one page per child in a wizard |
+| \`Calendar({...})\` / \`Event(label, date, time?, tone?)\` | object form only; \`Event\` ids are statement names; the tone is neutral, accent, success, warn or bad |
+| \`Wizard(label, children)\` / \`Carousel(label, children)\` | children are component names or calls, one page per child in a wizard; to leave the label out, write \`Wizard({ children: [page1, page2] })\` |
 | \`Math({...})\` / \`Explore({...})\` / \`Map({...})\` | object form only |
 
 ### Tool arguments: a Deep View Lang string and statement patches
@@ -128,9 +128,9 @@ Every node is an object with \`"type"\` (trailing \`?\` below marks optional fie
   - \`{"type":"compare","columns":[{"label":string,"highlight"?:string,"pros"?:string[],"cons"?:string[],"fit"?:string,"recommended"?:boolean},...],"caption"?:string}\` (2 to 3 columns)
   - \`{"type":"wizard","id"?:string,"label"?:string,"children":[ViewNode,...]}\` (2 to 8 pages shown one at a time with previous/next and a progress row; the last page submits every input on the card, so use it in \`ask_view\` for a multi-page questionnaire)
   - \`{"type":"carousel","id"?:string,"label"?:string,"children":[ViewNode,...]}\` (a horizontally scrollable row of cards)
-  - \`{"type":"calendar","id":string,"label"?:string,"view"?:"week"|"month","start"?:"YYYY-MM-DD","events":[{"id":string,"label":string,"date":"YYYY-MM-DD","time"?:"HH:MM","tone"?:string,"detail"?:string},...],"caption"?:string}\` (a read-only schedule; the id holds the picked event id, or an empty selection, so a formula on the card can read it)
+  - \`{"type":"calendar","id":string,"label"?:string,"view"?:"week"|"month","start"?:"YYYY-MM-DD","events":[{"id":string,"label":string,"date":"YYYY-MM-DD","time"?:"HH:MM","tone"?:"neutral"|"accent"|"success"|"warn"|"bad","detail"?:string},...],"caption"?:string}\` (a read-only schedule; the id holds the picked event id, or an empty selection, so a formula on the card can read it)
   - \`{"type":"decision","label"?:string,"options":[{"id":string,"label":string},...],"criteria":[{"id":string,"label":string,"weight":0..100},...],"scores":{"<optionId>":{"<criterionId>":number}},"caption"?:string}\` (a weighted matrix: each criterion weight is a slider, the weighted totals re-rank live and the leader is highlighted)
-  - \`{"type":"image","src":"https://...","alt":string,"caption"?:string}\` and \`{"type":"gallery","images":[{"src":"https://...","alt":string,"caption"?:string},...],"caption"?:string}\` (https sources only; a picture that fails to load shows its alt text)
+  - \`{"type":"image","src":string,"alt":string,"caption"?:string}\` and \`{"type":"gallery","images":[{"src":string,"alt":string,"caption"?:string},...],"caption"?:string}\` (\`src\` is an \`https://\` address or a relative image path inside the workspace, such as \`docs/plan.png\` — png, jpg, jpeg, gif, webp or avif, with no \`..\` segment; a picture that fails to load shows its alt text. \`beforeAfter\` still takes https only)
   - \`{"type":"beforeAfter","before":{"src"|"text":...,"alt"?:string,"label"?:string},"after":{...},"caption"?:string}\` (both sides pictures, or both sides text)
 - **Table**: \`{"type":"table","columns":[{"key":string,"label":string},...],"rows":[[cell,...],...],"caption"?:string}\` (up to 8 columns, 50 rows; cells accept strings with inline Markdown, numbers, booleans, or formulas).
 - **Chart**: \`{"type":"chart","kind":"bar"|"hbar"|"line"|"area"|"donut"|"funnel"|"waterfall"|"histogram","categories":[string,...],"series":[{"name"?:string,"values":[number|formula,...]},...],"unit"?:string,"caption"?:string}\` (\`donut\`, \`funnel\`, \`waterfall\` and \`histogram\` take 1 series; \`values.length\` must match \`categories.length\`; \`funnel\` and \`histogram\` take values from 0 up, and a \`waterfall\` series holds deltas whose bars carry the running total).

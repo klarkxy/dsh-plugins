@@ -159,9 +159,19 @@ function waterfall({ categories, series, unit }: ChartData, width: number, activ
 }
 
 // Whiskers, a box from q1 to q3 and a median line, one column per declared box.
+/** Box-plot ticks follow the data; 0 joins them only when the boxes span it. */
+export function boxplotTicks(numbers: number[]): number[] {
+  if (numbers.length === 0) return niceTicks(0, 1)
+  const low = Math.min(...numbers)
+  const high = Math.max(...numbers)
+  if (low < 0 && high > 0) return niceTicks(Math.min(0, low), Math.max(0, high))
+  const pad = (high - low) * 0.1 || Math.abs(high) * 0.1 || 1
+  return niceTicks(low - pad, high + pad)
+}
+
 function boxplot({ boxes, unit }: ChartData, width: number, active: number | null): Drawn {
   const numbers = boxes.flatMap(box => [box.min, box.q1, box.median, box.q3, box.max])
-  const ticks = niceTicks(Math.min(...numbers, 0), Math.max(...numbers, 0))
+  const ticks = boxplotTicks(numbers)
   const lo = ticks[0]
   const hi = ticks.at(-1)!
   const left = Math.ceil(Math.max(...ticks.map(tick => textWidth(withUnit(tick, unit), TICK)), 0)) + 12
@@ -338,7 +348,7 @@ function useWidth(box: React.RefObject<HTMLDivElement | null>, initial: number) 
 export type ChartHandle = { label: string | null; asTable: boolean; toggleTable(): void; copy(): void }
 export function ChartTable({ data, t = english }: { data: ChartData; t?: ViewT }) {
   const { categories, series, unit, kind, boxes } = data
-  if (kind === 'boxplot') return <div className="dvui-table"><table><thead><tr><th scope="col" />{BOX_FIELDS.map(field => <th key={field} scope="col" className="dvui-num">{field}</th>)}</tr></thead><tbody>{boxes.map(box => <tr key={box.label}><th scope="row">{box.label}</th>{BOX_FIELDS.map(field => <td key={field} className="dvui-num">{withUnit(box[field], unit)}</td>)}</tr>)}</tbody></table></div>
+  if (kind === 'boxplot') return <div className="dvui-table"><table><thead><tr><th scope="col" />{BOX_FIELDS.map(field => <th key={field} scope="col" className="dvui-num">{t(field)}</th>)}</tr></thead><tbody>{boxes.map(box => <tr key={box.label}><th scope="row">{box.label}</th>{BOX_FIELDS.map(field => <td key={field} className="dvui-num">{withUnit(box[field], unit)}</td>)}</tr>)}</tbody></table></div>
   const heads = series.map((item, index) => item.name || (series.length === 1 ? unit || t('Value') : `${t('Series')} ${index + 1}`))
   return <div className="dvui-table"><table><thead><tr><th scope="col" />{heads.map((head, index) => <th key={index} scope="col" className="dvui-num">{head}</th>)}</tr></thead><tbody>{categories.map((label, at) => <tr key={`${at}-${label}`}><th scope="row">{label}</th>{series.map((item, index) => <td key={index} className="dvui-num">{withUnit(item.values[at], series.length === 1 && !item.name ? '' : unit)}</td>)}</tr>)}</tbody></table></div>
 }

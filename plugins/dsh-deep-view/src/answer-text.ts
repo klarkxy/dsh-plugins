@@ -3,8 +3,11 @@ import { isRecord, type ViewAnswer, type ViewNode } from './contracts.ts'
 
 type Card = { id: string; title: string; view: ViewNode }
 function controls(view: ViewNode): ViewNode[] {
-  return ['options', 'confirm', 'form', 'submit', 'actions', 'wizard'].includes(view.type)
-    ? [view] : (view.children ?? []).flatMap(controls)
+  if (['options', 'confirm', 'form', 'submit', 'actions'].includes(view.type)) return [view]
+  // A wizard answers on its own last page, and a page may hold an answer control
+  // of its own, so it stays a candidate and is still walked.
+  const own = view.type === 'wizard' ? [view] : []
+  return [...own, ...(view.children ?? []).flatMap(controls)]
 }
 
 export function answerText(card: Pick<Card, 'title' | 'view'>, action: string, values: Record<string, unknown>): string {
@@ -59,6 +62,12 @@ function parseLegacyInput(input: ViewNode, raw: string): { ok: true; value: unkn
       if (!Array.isArray(input.value)) return { ok: true, value }
       const parts = value.split('–')
       return parts.length === 2 ? { ok: true, value: parts } : { ok: false }
+    }
+    case 'calendar': {
+      if (value === 'No selection') return { ok: true, value: '' }
+      const events = (Array.isArray(input.events) ? input.events : []) as { id: string; label: string }[]
+      const matches = events.filter(event => event.label === value)
+      return matches.length === 1 ? { ok: true, value: matches[0]!.id } : { ok: false }
     }
     case 'likert': {
       const questions = (Array.isArray(input.questions) ? input.questions : []) as { id: string; label: string }[]

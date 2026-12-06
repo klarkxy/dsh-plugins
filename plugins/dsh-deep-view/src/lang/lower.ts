@@ -113,7 +113,7 @@ const ID_ITEMS = new Set(['Node', 'Field', 'RankItem', 'Question', 'Alternative'
 
 /** Components whose `id` a formula or an answer can read. */
 const ID_TYPES = new Set([
-  'slider', 'number', 'choice', 'toggle', 'input', 'rank', 'range', 'rating', 'date', 'likert', 'math', 'flow', 'explore', 'map',
+  'slider', 'number', 'choice', 'toggle', 'input', 'rank', 'range', 'rating', 'date', 'likert', 'math', 'flow', 'explore', 'map', 'calendar',
   'options', 'confirm', 'form', 'submit', 'actions', 'wizard',
 ])
 
@@ -580,7 +580,9 @@ function lowerComponent(ctx: Ctx, call: CompNode, line: number, self: string | u
     // and never reaches the validator half-filled. `children` is the one
     // exception while it still comes back ok — a layout keeps a skeleton per
     // slot it has not filled — and collapses only when every slot is one.
-    if (ctx.placeholders && ctx.unresolved.length > before && REQUIRED_PROPS[signature.type]?.includes(key) && (!lowered.ok || key !== 'children')) {
+    const required = REQUIRED_PROPS[signature.type]?.includes(key) === true
+      || (signature.type === 'chart' && key === 'boxes' && node.kind === 'boxplot')
+    if (ctx.placeholders && ctx.unresolved.length > before && required && (!lowered.ok || key !== 'children')) {
       pending ??= SKELETON_SHAPES[signature.type] ?? 'block'
       return
     }
@@ -601,7 +603,7 @@ function lowerComponent(ctx: Ctx, call: CompNode, line: number, self: string | u
 function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: number, path: readonly number[]): Maybe {
   switch (key) {
     case 'children':
-      return lowerChildren(ctx, expr, line, path)
+      return lowerChildren(ctx, expr, line, path, type === 'wizard' ? 2 : 1)
     case 'rows':
       return lowerRows(ctx, expr, line)
     case 'items':
@@ -643,7 +645,7 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
   }
 }
 
-function lowerChildren(ctx: Ctx, expr: ASTNode, line: number, path: readonly number[]): Maybe {
+function lowerChildren(ctx: Ctx, expr: ASTNode, line: number, path: readonly number[], minChildren = 1): Maybe {
   const source = arraySource(ctx, expr, line)
   if (!source.ok) return SKIP
   const mark = ctx.skeletons.length
@@ -651,7 +653,9 @@ function lowerChildren(ctx: Ctx, expr: ASTNode, line: number, path: readonly num
   pushChildren(ctx, source.els, line, path, children, { at: 0 })
   // A layout whose every child is still a skeleton cannot be validated on its
   // own, so the parent shows one skeleton for the whole group instead.
-  if (children.length === 0 && ctx.skeletons.length > mark) {
+  // A wizard needs two pages: while a page name is still unwritten, hand the
+  // parent one skeleton for the whole wizard instead of a card validation rejects.
+  if (ctx.skeletons.length > mark && children.length < minChildren) {
     ctx.skeletons.length = mark
     return { ok: false, placeholder: 'block' }
   }

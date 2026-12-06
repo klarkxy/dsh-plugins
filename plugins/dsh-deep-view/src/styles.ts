@@ -395,9 +395,8 @@ export const viewStyles = `
 .dvui-root .dvui-gallery-wrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .dvui-root .dvui-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; min-width: 0; }
 .dvui-root .dvui-ba { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; }
-.dvui-root .dvui-ba-stage { position: relative; min-width: 0; overflow: hidden; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
-.dvui-root .dvui-ba-layer { display: block; min-width: 0; }
-.dvui-root .dvui-ba-layer[data-side=before] { position: absolute; inset: 0; }
+.dvui-root .dvui-ba-stage { position: relative; display: grid; align-items: start; min-width: 0; overflow: hidden; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
+.dvui-root .dvui-ba-layer { grid-area: 1 / 1; min-width: 0; }
 .dvui-root .dvui-ba-img { display: block; width: 100%; height: auto; }
 .dvui-root .dvui-ba-text { padding: 14px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
 .dvui-root .dvui-ba-divider { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--dsw-alias-bg-base); box-shadow: 0 0 0 .5px var(--dsw-alias-border-l3); pointer-events: none; }

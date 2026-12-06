@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createWorkspaceImageResolver, isWorkspaceImagePath } from './workspace-image.ts'
+import { createWorkspaceImageResolver, isWorkspaceImagePath, setWorkspaceImageReader, subscribeWorkspaceImageReader } from './workspace-image.ts'
 
 describe('workspace image paths', () => {
+  it('accepts a non-ASCII workspace image path and refuses an escaping one', () => {
+    expect(isWorkspaceImagePath('docs/架构图.png')).toBe(true)
+    expect(isWorkspaceImagePath('../架构图.png')).toBe(false)
+  })
+
   it('accepts a relative image path and refuses everything else', () => {
     for (const ok of ['docs/shot.png', '.dsh/deep-view/a.webp', 'a.jpg', 'dir/sub/photo.avif', 'x.JPEG']) {
       expect(isWorkspaceImagePath(ok), ok).toBe(true)
@@ -13,6 +18,30 @@ describe('workspace image paths', () => {
 })
 
 describe('workspace image resolver', () => {
+  it('does not cache a failed read, so a later reader can resolve the path', async () => {
+    const createObjectURL = vi.fn(() => 'blob:two')
+    vi.stubGlobal('URL', { createObjectURL })
+    let attempt = 0
+    const read = vi.fn(async () => {
+      attempt += 1
+      return attempt === 1 ? { ok: false as const, error: { message: 'not yet' } } : { ok: true as const, value: { data: new Uint8Array([1]) } }
+    })
+    const resolve = createWorkspaceImageResolver(() => read, 's1')
+    expect(await resolve('docs/shot.png')).toBeUndefined()
+    expect(await resolve('docs/shot.png')).toBe('blob:two')
+    expect(read).toHaveBeenCalledTimes(2)
+    vi.unstubAllGlobals()
+  })
+  it('announces a reader change to a mounted card', () => {
+    const seen: number[] = []
+    const off = subscribeWorkspaceImageReader(() => { seen.push(1) })
+    setWorkspaceImageReader(undefined)
+    expect(seen).toHaveLength(1)
+    off()
+    setWorkspaceImageReader(undefined)
+    expect(seen).toHaveLength(1)
+  })
+
   it('reads a path once and answers an object URL', async () => {
     const createObjectURL = vi.fn(() => 'blob:one')
     vi.stubGlobal('URL', { createObjectURL })

@@ -284,6 +284,75 @@ describe('bounded views and formulas', () => {
     // The beforeAfter slider draws its own pictures, so it stays https only.
     expect(checkShownView('', { type: 'beforeAfter', before: { src: 'docs/a.png', alt: 'A' }, after: { src: 'https://example.com/b.png', alt: 'B' } }).error).toContain('https address')
   })
+  it('checks a wizard id like any other answer control and refuses a bad container label', () => {
+    const pages = [{ type: 'stack', children: [{ type: 'text', text: 'A' }] }, { type: 'stack', children: [{ type: 'text', text: 'B' }] }]
+    const clash = { type: 'stack', children: [
+      { type: 'wizard', id: 'go', children: pages },
+      { type: 'actions', id: 'go', actions: [{ label: 'Approve', value: 'yes' }] },
+    ] }
+    expect(checkShownView('', clash).error).toContain('duplicate id')
+    expect(checkShownView('', { type: 'wizard', id: '', children: pages }).error).toContain('expected a non-empty string')
+    expect(checkShownView('', { type: 'wizard', id: '__proto__', children: pages }).error).toContain('__proto__')
+    expect(checkShownView('', { type: 'carousel', label: { bad: true }, children: [{ type: 'text', text: 'A' }] }).error).toContain('label: expected a string')
+    const shown = checkShownView('', { type: 'wizard', id: 'w', children: pages })
+    if ('error' in shown) throw new Error(shown.error)
+    expect(validateViewAnswer(shown.view, 'w', {})).toEqual({})
+  })
+  it('folds a badge cell and a batch-two tone the way a metric folds them', () => {
+    const shown = checkShownView('', { type: 'table', columns: [{ key: 'k', label: 'K' }], rows: [[{ type: 'Badge', text: 1, tone: 'Good' }]] })
+    if ('error' in shown) throw new Error(shown.error)
+    expect(shown.view.rows?.[0]?.[0]).toEqual({ type: 'badge', text: '1', tone: 'good' })
+    const gauge = checkShownView('', { type: 'gauge', value: 1, tone: 'Success' })
+    if ('error' in gauge) throw new Error(gauge.error)
+    expect(gauge.view.tone).toBe('good')
+    const calendar = checkShownView('', { type: 'calendar', id: 'plan', events: [{ id: 'review', label: '评审', date: '2026-01-07', tone: 'good' }, { id: 'b', label: 'B', date: '2026-01-08', tone: 'Accent' }] })
+    if ('error' in calendar) throw new Error(calendar.error)
+    expect(calendar.view.events?.map(event => event.tone)).toEqual(['success', 'accent'])
+  })
+  it('takes a workspace image path with non-ASCII characters and refuses an escaping one', () => {
+    expect(checkShownView('', { type: 'image', src: 'docs/架构图.png', alt: '架构图' })).not.toHaveProperty('error')
+    expect(checkShownView('', { type: 'image', src: '../架构图.png', alt: 'A' }).error).toContain('workspace image path')
+  })
+  it('never matches text with an empty contains needle and counts length in maxLength units', () => {
+    const shown = checkShownView('', { type: 'stack', children: [
+      { type: 'input', id: 'note', label: 'Note', value: '' },
+      { type: 'input', id: 'keyword', label: 'Keyword', value: '' },
+      { type: 'text', text: { '=': 'contains(note, keyword) ? "hit" : "miss"' } },
+      { type: 'metric', label: 'Length', value: { '=': 'length(note)' } },
+    ] })
+    if ('error' in shown) throw new Error(shown.error)
+    expect(resolve({ '=': 'contains(note, keyword) ? "hit" : "miss"' }, viewScope(shown.view, { note: 'hello', keyword: '' }))).toBe('miss')
+    expect(resolve({ '=': 'contains(note, keyword) ? "hit" : "miss"' }, viewScope(shown.view, { note: 'hello', keyword: 'ell' }))).toBe('hit')
+    // An emoji is two UTF-16 units, which is what maxLength and the answer check count.
+    expect(resolve({ '=': 'length(note)' }, viewScope(shown.view, { note: '👍' }))).toBe(2)
+  })
+  it('rewrites a hyphenated id without colliding with a later valid id of that shape', () => {
+    const shown = checkShownView('', { type: 'rank', id: 'order', label: 'Order', items: [{ id: 'first-item', label: 'A' }, { id: 'first_item', label: 'B' }], value: ['first-item', 'first_item'] })
+    if ('error' in shown) throw new Error(shown.error)
+    expect(shown.view.items?.map(item => item.id)).toEqual(['first_item_2', 'first_item'])
+    expect(shown.view.value).toEqual(['first_item_2', 'first_item'])
+  })
+  it('refuses a formula that yields a negative funnel or histogram value', () => {
+    expect(checkShownView('', { type: 'chart', kind: 'funnel', categories: ['A'], series: [{ values: [{ '=': '0 - 3' }] }] }).error).toContain('expected a number from 0 up')
+    expect(checkShownView('', { type: 'chart', kind: 'histogram', categories: ['A'], series: [{ values: [{ '=': '0 - 3' }] }] }).error).toContain('expected a number from 0 up')
+    expect(checkShownView('', { type: 'chart', kind: 'funnel', categories: ['A'], series: [{ values: [{ '=': '2 + 1' }] }] })).not.toHaveProperty('error')
+  })
+  it('keeps an input within its declared maxLength', () => {
+    expect(checkShownView('', { type: 'input', id: 'name', label: 'Name', value: 'hello world', maxLength: 5 }).error).toContain('exceeds maxLength')
+    const shown = checkShownView('', { type: 'stack', children: [{ type: 'input', id: 'name', label: 'Name', value: 'hi', maxLength: 5 }, { type: 'submit', id: 'send' }] })
+    if ('error' in shown) throw new Error(shown.error)
+    expect(validateViewAnswer(shown.view, 'send', { inputs: { name: 'hello world' } }).error).toContain('exceeds maxLength')
+    expect(validateViewAnswer(shown.view, 'send', { inputs: { name: 'hi' } })).toEqual({ inputs: { name: 'hi' } })
+  })
+  it('refuses __proto__ as a declared id and answers a likert without throwing', () => {
+    expect(checkShownView('', { type: 'likert', id: 's', label: 'S', scale: [{ label: 'Low', value: 1 }, { label: 'High', value: 5 }], questions: [{ id: '__proto__', label: 'Q' }] }).error).toContain('unique safe question id')
+    const shown = checkShownView('', { type: 'stack', children: [
+      { type: 'likert', id: 's', label: 'S', scale: [{ label: 'Low', value: 1 }, { label: 'High', value: 5 }], questions: [{ id: 'q1', label: 'Q' }] },
+      { type: 'submit', id: 'send' },
+    ] })
+    if ('error' in shown) throw new Error(shown.error)
+    expect(validateViewAnswer(shown.view, 'send', { inputs: { s: { q1: 5 } } })).toEqual({ inputs: { s: { q1: 5 } } })
+  })
   it('validates answer values on the Host side', () => {
     const view = { type: 'stack', children: [
       { type: 'toggle', id: 'enabled', label: 'Enabled', value: true },

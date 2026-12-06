@@ -305,6 +305,36 @@ describe('deepui-lang lowering', () => {
       { label: 'B', min: 2, q1: 4, median: 6, q3: 8, max: 10 },
     ])
   })
+  it('binds a calendar statement name so a formula reads the picked event', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([plan, note])',
+      'plan = Calendar({ label: "日程", events: [standup] })',
+      'standup = Event("站会", "2026-01-05")',
+      'note = Metric("当前", plan)',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    expect(view.children?.[0]?.id).toBe('plan')
+    expect(resolve(view.children?.[1]?.value, viewScope(view, { plan: 'standup' }))).toBe('standup')
+  })
+  it('takes a component with no label as one props object', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([ring, pages, shelf])',
+      'ring = Gauge({ value: 72, max: 100 })',
+      'pages = Wizard({ children: [page1, page2] })',
+      'page1 = Stack([Text("A")])',
+      'page2 = Stack([Text("B")])',
+      'shelf = Carousel({ children: [cardA, cardB] })',
+      'cardA = Metric("A", 1)',
+      'cardB = Metric("B", 2)',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const [ring, pages, shelf] = viewOf(compiled).children ?? []
+    expect(ring).toMatchObject({ type: 'gauge', value: 72, max: 100 })
+    expect(ring?.label).toBeUndefined()
+    expect(pages?.children).toHaveLength(2)
+    expect(shelf?.children).toHaveLength(2)
+  })
   it('refuses to inline one component twice or around a cycle', () => {
     const twice = compileDeepUiLang(lines('root = Stack([a, a])', 'a = Text("A")'), true)
     expect(twice.state).toBe('invalid')

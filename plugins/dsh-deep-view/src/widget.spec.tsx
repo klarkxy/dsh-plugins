@@ -659,6 +659,72 @@ describe('batch-two display components', () => {
     expect(document.querySelector('.dvui-image-fallback')!.textContent).toBe('Shot')
     await act(async () => root.unmount())
   })
+  it('keeps a cleared date and orders a crossed date range', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const tp = (key: string, params?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+    const view = { type: 'stack' as const, children: [
+      { type: 'date' as const, id: 'day', label: 'Day', value: '2026-01-05' },
+      { type: 'date' as const, id: 'window', label: 'Window', value: ['2026-01-01', '2026-01-31'] },
+      { type: 'submit' as const, id: 'send' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={tp} labels={labels} onSubmit={onSubmit} />))
+    const dates = () => [...document.querySelectorAll('input[type=date]')] as HTMLInputElement[]
+    // Each field of a range is bounded by the other one.
+    expect(dates()[1]!.getAttribute('max')).toBe('2026-01-31')
+    expect(dates()[2]!.getAttribute('min')).toBe('2026-01-01')
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+    // An emptied native field keeps the last legal date.
+    await act(async () => { setter.call(dates()[0]!, ''); dates()[0]!.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+    // A start that passes the end moves the end with it.
+    await act(async () => { setter.call(dates()[1]!, '2026-02-10'); dates()[1]!.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+    await act(async () => (document.querySelector('button.dvui-submit') as HTMLButtonElement).click())
+    expect(onSubmit).toHaveBeenCalledWith('send', { inputs: { day: '2026-01-05', window: ['2026-02-10', '2026-02-10'] } })
+    await act(async () => root.unmount())
+  })
+  it('keeps both beforeAfter sides in one grid cell so the taller side is not clipped', () => {
+    expect(viewStyles).toContain('.dvui-root .dvui-ba-stage { position: relative; display: grid;')
+    expect(viewStyles).toContain('.dvui-root .dvui-ba-layer { grid-area: 1 / 1;')
+    expect(viewStyles).not.toContain('.dvui-ba-layer[data-side=before] { position: absolute')
+  })
+  it('resolves a workspace image again when the Host reader arrives', async () => {
+    const { createWorkspaceImageResolver, getWorkspaceImageReader, setWorkspaceImageReader } = await import('./workspace-image.ts')
+    const original = URL.createObjectURL
+    // @ts-expect-error a test double for the object-URL factory
+    URL.createObjectURL = () => 'blob:late'
+    const root = createRoot(document.getElementById('root')!)
+    try {
+      setWorkspaceImageReader(undefined)
+      await act(async () => root.render(<WidgetCard view={{ type: 'image' as const, src: 'docs/shot.png', alt: 'Shot' }} t={t} labels={labels} resolveImage={createWorkspaceImageResolver(getWorkspaceImageReader, 's1')} />))
+      await act(async () => { await new Promise(done => setTimeout(done, 0)) })
+      expect(document.querySelector('.dvui-image-fallback')!.textContent).toBe('Shot')
+      setWorkspaceImageReader(async () => ({ ok: true as const, value: { data: new Uint8Array([1]) } }))
+      await act(async () => { await new Promise(done => setTimeout(done, 0)) })
+      expect((document.querySelector('img.dvui-image-img') as HTMLImageElement).getAttribute('src')).toBe('blob:late')
+      await act(async () => root.unmount())
+    } finally {
+      setWorkspaceImageReader(undefined)
+      URL.createObjectURL = original
+    }
+  })
+  it('translates the box-plot table headers like the tooltip', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const table: Record<string, string> = { min: '最小值', q1: '下四分位', median: '中位数', q3: '上四分位', max: '最大值' }
+    const zh = (key: string) => table[key] ?? key
+    const box = { type: 'chart' as const, kind: 'boxplot' as const, boxes: [{ label: 'A', min: 1, q1: 3, median: 5, q3: 7, max: 9 }] }
+    await act(async () => root.render(<WidgetCard view={box} t={zh} labels={labels} />))
+    await act(async () => (document.querySelector('.dvui-more') as HTMLButtonElement).click())
+    await act(async () => [...document.querySelectorAll('[role=menuitem]')].find(button => button.textContent === 'View as table')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect([...document.querySelectorAll('.dvui-table thead th')].map(node => node.textContent)).toEqual(['', '最小值', '下四分位', '中位数', '上四分位', '最大值'])
+    await act(async () => root.unmount())
+  })
+  it('announces the value a gauge with a unit shows', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard view={{ type: 'gauge' as const, label: 'Rate', value: 36, max: 50, unit: 'kg' }} t={t} labels={labels} />))
+    expect(document.querySelector('.dvui-gauge-text')!.textContent).toBe('36 kg')
+    expect(document.querySelector('.dvui-gauge-svg')!.getAttribute('aria-label')).toBe('Rate 36 kg')
+    await act(async () => root.unmount())
+  })
   it('falls back to alt text when a picture fails and clips a beforeAfter slider', async () => {
     const root = createRoot(document.getElementById('root')!)
     const view = { type: 'stack' as const, children: [

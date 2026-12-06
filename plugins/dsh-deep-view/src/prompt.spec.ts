@@ -27,6 +27,23 @@ describe('model-facing Deep View protocols', () => {
     }
   })
 
+  it('documents no optional DSL argument in front of a required one', () => {
+    const tick = String.fromCharCode(96)
+    const rows = DEEP_VIEW_PROMPT.split('\n').filter(line => line.startsWith('| ' + tick))
+    expect(rows.length).toBeGreaterThan(20)
+    for (const row of rows) {
+      const signature = row.split(tick)[1] ?? ''
+      const inside = signature.slice(signature.indexOf('(') + 1, signature.lastIndexOf(')'))
+      const params = inside.split(',').map(part => part.trim()).filter(Boolean)
+      const optional = params.findIndex(part => part.endsWith('?'))
+      const required = params.findIndex(part => !part.endsWith('?'))
+      if (optional !== -1 && required !== -1) expect(optional, row).toBeGreaterThan(required)
+    }
+  })
+  it('tells the model that an image source may be a workspace path', () => {
+    expect(DEEP_VIEW_PROMPT).toContain('relative image path inside the workspace')
+    expect(DEEP_VIEW_PROMPT).toContain('beforeAfter' + String.fromCharCode(96) + ' still takes https only')
+  })
   it('keeps canvas visual and motion rules in the on-demand skill only', () => {
     for (const expected of ['Canvas visual and motion discipline', 'prefers-reduced-motion: reduce', 'tabular-nums', '140–240ms', '`transition: all`', 'WCAG AA', 'segmented toggle']) {
       expect(DEEP_VIEW_SKILL).toContain(expected)

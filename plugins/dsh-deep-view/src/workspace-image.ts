@@ -2,7 +2,7 @@
 // uses, then handed to the card as an object URL: the bytes never leave the
 // page, no iframe is involved and no dependency is added.
 
-const WORKSPACE_IMAGE_PATH = /^(?![/\\])(?!.*(?:^|\/)\.\.(?:\/|$))[\w.-][\w.\-/]*\.(?:png|jpe?g|gif|webp|avif)$/i
+const WORKSPACE_IMAGE_PATH = /^(?![/\\])(?!.*(?:^|\/)\.\.(?:\/|$))[\p{L}\p{N}._-][\p{L}\p{N}._\/-]*\.(?:png|jpe?g|gif|webp|avif)$/iu
 const IMAGE_TYPES: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
 }
@@ -25,8 +25,17 @@ export type WorkspaceImageResolver = (src: string) => Promise<string | undefined
  * it at call time, so a card that mounted before the injection still resolves.
  */
 let currentRead: ReadWorkspaceImageBytes | undefined
-export function setWorkspaceImageReader(read: ReadWorkspaceImageBytes | undefined): void { currentRead = read }
+const listeners = new Set<() => void>()
+export function setWorkspaceImageReader(read: ReadWorkspaceImageBytes | undefined): void {
+  currentRead = read
+  for (const listener of [...listeners]) listener()
+}
 export function getWorkspaceImageReader(): ReadWorkspaceImageBytes | undefined { return currentRead }
+/** Tell a mounted card the reader changed, so it can resolve a path again. */
+export function subscribeWorkspaceImageReader(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
 
 /**
  * Resolve workspace image paths to object URLs for one session.
@@ -36,8 +45,8 @@ export function getWorkspaceImageReader(): ReadWorkspaceImageBytes | undefined {
  */
 export function createWorkspaceImageResolver(getRead: () => ReadWorkspaceImageBytes | undefined, sessionId: string): WorkspaceImageResolver {
   const cache = new Map<string, Promise<string | undefined>>()
-  return src => {
-    if (!isWorkspaceImagePath(src)) return Promise.resolve(undefined)
+  return async src => {
+    if (!isWorkspaceImagePath(src)) return undefined
     const hit = cache.get(src)
     if (hit !== undefined) return hit
     const pending = (async () => {
@@ -51,6 +60,9 @@ export function createWorkspaceImageResolver(getRead: () => ReadWorkspaceImageBy
       } catch { return undefined }
     })()
     cache.set(src, pending)
-    return pending
+    const url = await pending
+    // A path that could not be read now may read later, so only a success is kept.
+    if (url === undefined) cache.delete(src)
+    return url
   }
 }
