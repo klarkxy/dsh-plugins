@@ -1,6 +1,7 @@
 // Canvas renderer registration: the preview definition and the keyed document
 // body share one implementation id, gated on the host's developer-tools switch.
 import { CANVAS_RENDERER_ID, canvasPreviewDefinition, type CanvasPreviewDefinition } from './definition.ts'
+import { InlineHtmlCard, type InlineHtmlCardProps } from './InlineHtmlCard.tsx'
 import { sessionFileOf } from '../file-address.ts'
 import type { CanvasFileBytes } from './pack.ts'
 import type { RemoteResult, ReadCanvasRelated } from './read-relative.ts'
@@ -19,6 +20,7 @@ export {
   CANVAS_RENDERER_ID,
   canvasPreviewDefinition,
   InlineCanvasPreview,
+  InlineHtmlCard,
   notifyInlineCanvasResource,
   notifySessionInlineCanvases,
   readMountedCanvasSettlement,
@@ -26,6 +28,7 @@ export {
 export type {
   CanvasFileBytes,
   CanvasFirstPaintReport,
+  InlineHtmlCardProps,
   ReadWorkspaceCanvasBytes,
   SubscribeCanvasResource,
   RemoteResult,

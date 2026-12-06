@@ -18,6 +18,8 @@ import {
   RPC_CHANNEL,
   VIEW_OWNER,
   CANVAS_OWNER,
+  WIDGET_OWNER,
+  INLINE_HTML_MAX_CHARS,
   isRecord,
   clampCanvasPreferredWidth,
   type CanvasHealthReport,
@@ -33,6 +35,7 @@ import {
   type ViewPresentation,
   type ViewAnswerMetadata,
   type ViewSnapshot,
+  type WidgetPresentation,
 } from './contracts.ts'
 import { fileAddressFor, isAbsoluteWorkspacePath, sessionFileAddress, sessionFileOf } from './file-address.ts'
 import { precheckCanvasHtml, type CanvasPrecheckFinding } from './canvas/precheck.ts'
@@ -624,6 +627,93 @@ function canvasPresentation(_args: unknown, value: unknown): CanvasPresentation 
   }
 }
 
+/** presentationMeta only for a shown widget: the client card keys on `owner`. */
+function widgetPresentation(_args: unknown, value: unknown): WidgetPresentation | null {
+  if (!isRecord(value) || value.owner !== WIDGET_OWNER || value.status !== 'shown') return null
+  if (typeof value.html !== 'string' || value.html === '' || value.html.length > INLINE_HTML_MAX_CHARS) return null
+  return {
+    owner: WIDGET_OWNER,
+    ...(short(value.title, 120) ? { title: value.title } : {}),
+    html: value.html,
+  }
+}
+
+/**
+ * `show_widget`: mount a self-contained HTML fragment as an inline sandboxed
+ * card without writing a workspace file. The card is drawn from the settled
+ * result, so it appears when the tool result arrives; the streaming form is the
+ * `deepui-html` fence in the reply body.
+ */
+export function createShowWidgetTool(host: Host, logger?: PluginLogger): Record<string, unknown> {
+  return {
+    name: 'show_widget',
+    description: 'Render a self-contained HTML fragment as an auto-resizing sandboxed card in the chat stream, with no workspace file and no network access. The card appears when this result arrives; to let a card grow while you write it, emit a ```deepui-html fence in the reply instead.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Optional short label for the card.' },
+        html: { type: 'string', description: 'Self-contained HTML fragment: inline <style> and <script> only, no external URLs and no local file references. Scripts run once after the card mounts.' },
+      },
+      required: ['html'],
+    } satisfies ObjectJsonSchema,
+    output: {
+      schema: { type: 'object', properties: { owner: { type: 'string', const: WIDGET_OWNER }, status: { type: 'string' }, title: { type: 'string' }, html: { type: 'string' }, summary: { type: 'string' } }, required: ['owner', 'status', 'summary'], additionalProperties: false },
+      render: (_args: unknown, value: { summary?: string }) => [{ type: 'text', text: String(value.summary ?? '') }],
+      presentationMeta: widgetPresentation,
+    },
+    async execute(args: unknown, exec: { agent?: AgentLike; callId?: string; signal?: AbortSignal; concludeTurn(): void }) {
+      const input = isRecord(args) ? args : {}
+      if (typeof input.html !== 'string' || input.html.trim() === '') {
+        return { owner: WIDGET_OWNER, status: 'invalid', summary: 'html: expected a non-empty HTML fragment' }
+      }
+      if (input.html.length > INLINE_HTML_MAX_CHARS) {
+        return { owner: WIDGET_OWNER, status: 'invalid', summary: `html: expected at most ${INLINE_HTML_MAX_CHARS} characters; write a workspace .html file and use show_canvas for a larger page` }
+      }
+      if (input.title !== undefined && !short(input.title, 120)) {
+        return { owner: WIDGET_OWNER, status: 'invalid', summary: 'title: expected a string of at most 120 characters' }
+      }
+      const id = exec.agent?.id
+      const agent = id === undefined ? undefined : host.agents.get(id)
+      if (!isLiveRoot(host, agent)) {
+        logger?.debug('widget.non-root-rejected', 'Rejected show_widget outside a live root session.', { sessionId: id ?? null })
+        return { owner: WIDGET_OWNER, status: 'invalid', summary: 'Inline HTML cards require a live root session; state the content directly in your reply.' }
+      }
+      if (exec.signal?.aborted) {
+        return { owner: WIDGET_OWNER, status: 'cancelled', summary: 'The inline HTML card was cancelled before it could be shown.' }
+      }
+      const html = input.html
+      const findings = await precheckCanvasHtml(html, 'inline-widget.html', undefined, { surface: 'inline' })
+      const hasErrors = findings.some(item => item.severity === 'error')
+      const hasWarnings = findings.some(item => item.severity === 'warn')
+      const sections: string[] = [
+        'Inline sandboxed HTML card queued for the reply stream. Its scripts run when the client mounts the card, so a runtime error appears only in the card error bar and not in this result.',
+      ]
+      if (findings.length > 0) {
+        sections.push(`Static precheck diagnostics:\n${findings.map((item, idx) => `${idx + 1}. [${item.severity}] ${item.message}`).join('\n')}`)
+      }
+      sections.push(
+        hasErrors
+          ? 'Fix the errors above by calling show_widget again with corrected HTML, then finish with a concise final answer.'
+          : hasWarnings
+            ? 'Review the warnings above and resend corrected HTML if unintended, then finish with a concise final answer.'
+            : 'Finish with a concise final answer.',
+      )
+      logger?.info('widget.shown', 'Mounted an inline HTML widget card.', {
+        sessionId: agent.id,
+        staticIssues: findings.length,
+      })
+      return {
+        owner: WIDGET_OWNER,
+        status: 'shown',
+        ...(typeof input.title === 'string' ? { title: input.title } : {}),
+        html,
+        summary: sections.join('\n\n'),
+      }
+    },
+    isConcurrencySafe: () => false,
+  }
+}
+
 export function createShowCanvasTool(
   host: Host,
   services: { current: CanvasServices },
@@ -1164,6 +1254,21 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
       return () => {}
     }
   }, 'deep-view.canvas')
+  ctx.effect(() => {
+    if (host.tools.get('show_widget')) {
+      logger.warn('tool.already-registered', 'show_widget is already registered by another plugin; skipping registration.')
+      host.logger?.warn('deep-view: show_widget is already registered by another plugin; this bundle stays disabled for the widget tool')
+      return () => {}
+    }
+    try {
+      return host.tools.register(createShowWidgetTool(host, logger))
+    }
+    catch (error) {
+      logger.warn('tool.register-failed', 'show_widget tool registration failed.', error)
+      host.logger?.warn('deep-view: show_widget registration skipped: %s', error instanceof Error ? error.message : String(error))
+      return () => {}
+    }
+  }, 'deep-view.widget')
   // Only admission events are observed, never scanned. A new human message closes a stale card.
   ctx.effect(() => ctx.on('session/event', (session: { id: string }, event: { type: string; data?: unknown }) => {
     if (event.type !== 'user/message' || !isRecord(event.data) || !isRecord(event.data.source) || event.data.source.kind !== 'user') return

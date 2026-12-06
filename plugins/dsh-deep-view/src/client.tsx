@@ -4,9 +4,9 @@ import { Button, MarkdownText, type MarkdownLabels } from '@deepseek-ai/dsh-clie
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { checkShownView, validateViewAnswer } from './core/index.js'
 import { createClientPluginLogger, installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { CANVAS_OWNER, PLUGIN_NAME, RPC_CHANNEL, VIEW_OWNER, clampCanvasPreferredWidth, isRecord, type CanvasProbeDescriptor, type CanvasSurface, type PendingView, type RpcResult, type ShownView, type ViewNode, type ViewPresentation } from './contracts.ts'
+import { CANVAS_OWNER, PLUGIN_NAME, RPC_CHANNEL, VIEW_OWNER, WIDGET_OWNER, clampCanvasPreferredWidth, isRecord, type CanvasProbeDescriptor, type CanvasSurface, type PendingView, type RpcResult, type ShownView, type ViewNode, type ViewPresentation } from './contracts.ts'
 import { sessionFileAddress, sessionFileOf } from './file-address.ts'
-import { InlineCanvasPreview, notifyInlineCanvasResource, notifySessionInlineCanvases, readMountedCanvasSettlement, registerCanvasPreview, type CanvasFirstPaintReport, type CanvasScope, type ReadWorkspaceCanvasBytes, type SubscribeCanvasResource } from './canvas/index.ts'
+import { InlineCanvasPreview, InlineHtmlCard, notifyInlineCanvasResource, notifySessionInlineCanvases, readMountedCanvasSettlement, registerCanvasPreview, type CanvasFirstPaintReport, type CanvasScope, type ReadWorkspaceCanvasBytes, type SubscribeCanvasResource } from './canvas/index.ts'
 import type { ToolViewProps, ToolArgsView, ReplyViewProps, ReplySnapshot } from './runtime.ts'
 import { WidgetCard, type Answer } from './widget.tsx'
 import { themeStyles } from './theme-styles.ts'
@@ -21,7 +21,8 @@ import { createViewStateStore, useLatestPending, useLiveSnapshot, useViewPending
 import { answerText } from './answer-text.ts'
 import { fillComposerDraft, type ComposerActions, type FillDraft, type InputSnapshot } from './draft.ts'
 import { DeepViewFence, type DeepViewFenceProps } from './fence.tsx'
-import { DEEP_VIEW_FENCE_LANGUAGES } from './parser.ts'
+import { DeepViewHtmlFence } from './html-fence.tsx'
+import { DEEP_VIEW_FENCE_LANGUAGES, DEEP_VIEW_HTML_FENCE_LANGUAGES } from './parser.ts'
 
 export const name = 'dsh-deep-view-client'
 export const inject = ['slots', 'connection', 'locale'] as const
@@ -487,6 +488,64 @@ export function DeepViewFenceSlot(props: DeepViewFenceProps) {
   return <div className="dvui-root" data-deep-view-inline><DeepViewFence {...props} /></div>
 }
 
+export function DeepViewHtmlFenceSlot(props: DeepViewFenceProps) {
+  return <div className="dvui-root" data-deep-view-inline-html-fence><DeepViewHtmlFence {...props} /></div>
+}
+
+/**
+ * Read a `show_widget` call. A tool argument cannot be drawn before its result
+ * arrives, so only the settled result's persisted metadata carries the HTML.
+ */
+export function readWidgetCall(props: Pick<ToolViewProps, 'phase' | 'block'>): {
+  html?: string
+  title?: string
+  failure?: string
+  /** A settled result that carries no card and was marked as an error. */
+  failed: boolean
+  shown: boolean
+  phase: string
+} {
+  const phase = props.phase ?? (props.block.kind === 'tool-result' ? 'result' : 'start')
+  const meta = phase === 'result' || props.block.kind === 'tool-result' ? props.block.meta : undefined
+  if (isRecord(meta) && meta.owner === WIDGET_OWNER && typeof meta.html === 'string' && meta.html !== '') {
+    return {
+      shown: true, phase, html: meta.html, failed: false,
+      title: typeof meta.title === 'string' ? meta.title : undefined,
+    }
+  }
+  const failure = phase === 'result'
+    ? props.block.content?.map(item => isRecord(item) && item.type === 'text' && typeof item.text === 'string' ? item.text : '').filter(Boolean).join('\n') || props.block.error?.reason
+    : undefined
+  // A settled result without a card is a failure, even when the host set only
+  // `isError` and no text: it must never read as a card still being composed.
+  return { shown: false, phase, failed: phase === 'result' && props.block.isError === true, ...(failure ? { failure } : {}) }
+}
+
+/** `show_widget` card: a self-contained HTML fragment in the chat stream, no workspace file and no coding-view switch. */
+export function WidgetToolCall(props: ToolViewProps) {
+  const t = props.t
+  const read = useMemo(() => readWidgetCall(props), [props.block, props.phase])
+  const failure = read.failure ?? (read.failed ? t('error') : undefined)
+  if (read.phase === 'preparing' || (!read.shown && failure === undefined)) {
+    return <div className="dvui-root dvui-tool-loading" role="status">{t('preparing')}</div>
+  }
+  return <div className="dvui-root">
+    <div className="dvui-canvas-card" data-canvas-surface="inline">
+      <div className="dvui-canvas-card-head">
+        <span className="dvui-canvas-card-title">{read.title ?? t('canvasFrame')}</span>
+      </div>
+      {failure ? <p className="dvui-tool-error" role="alert">{failure}</p> : null}
+      {read.shown && read.html !== undefined ? <InlineHtmlCard
+        html={read.html}
+        streaming={false}
+        t={t}
+        {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})}
+        {...(props.useInput !== undefined ? { useInput: props.useInput } : {})}
+      /> : null}
+    </div>
+  </div>
+}
+
 /** Read a show_canvas call: persisted meta on a settled result, live args otherwise. */
 export function readCanvasCall(props: Pick<ToolViewProps, 'phase' | 'block'>): {
   path?: string
@@ -947,9 +1006,15 @@ export function apply(ctx: Context): void {
     name: 'tool.call.toolview', key: 'show_canvas', locale: LOCALE,
     inject: () => ({ call, reportFirstPaint, runtime: canvasRuntime }),
   }, CanvasToolCall)), 'deep-view.canvas-tool')
+  ctx.effect(() => client.slots.inject('tool.call.toolview', () => client.slots.register({
+    name: 'tool.call.toolview', key: 'show_widget', locale: LOCALE,
+  }, WidgetToolCall)), 'deep-view.widget-tool')
   for (const language of DEEP_VIEW_FENCE_LANGUAGES) ctx.effect(() => client.slots.inject('conversation.chat.markdown.fence', () => client.slots.register({
     name: 'conversation.chat.markdown.fence', id: 'deep-view', key: language, locale: LOCALE,
   }, DeepViewFenceSlot)), `deep-view.fence.${language}`)
+  for (const language of DEEP_VIEW_HTML_FENCE_LANGUAGES) ctx.effect(() => client.slots.inject('conversation.chat.markdown.fence', () => client.slots.register({
+    name: 'conversation.chat.markdown.fence', id: 'deep-view', key: language, locale: LOCALE,
+  }, DeepViewHtmlFenceSlot)), `deep-view.fence.${language}`)
   ctx.effect(() => client.slots.inject('conversation.input.dock', () => client.slots.register({
     name: 'conversation.input.dock', id: 'deep-view', order: 12, locale: LOCALE,
     inject: () => ({ call, store }),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEEP_VIEW_FENCE_LANGUAGES, compileDeepUi, isDeepViewFenceLanguage, parseDeepUi } from './parser.ts'
+import { DEEP_VIEW_FENCE_LANGUAGES, DEEP_VIEW_HTML_FENCE_LANGUAGES, compileDeepUi, isDeepViewFenceLanguage, parseDeepUi } from './parser.ts'
 import { VIEW_BYTE_LIMIT } from './core/index.js'
 
 const card = JSON.stringify({ title: 'Report', view: { type: 'metric', label: 'Revenue', value: 42 } })
@@ -29,6 +29,14 @@ describe('deepui fenced parser', () => {
       expect(parts).toHaveLength(1)
       expect(parts[0]!.kind).toBe('view')
     }
+  })
+  it('leaves a deepui-html fence to the inline HTML card instead of the Deep View parser', () => {
+    expect(DEEP_VIEW_HTML_FENCE_LANGUAGES).toEqual(['deepui-html'])
+    expect(isDeepViewFenceLanguage('deepui-html')).toBe(false)
+    const source = '```deepui-html\n<div>hi</div>\n```'
+    const parts = parseDeepUi(source)
+    expect(parts.every(part => part.kind === 'markdown')).toBe(true)
+    expect(parts.map(part => part.text).join('')).toBe(source)
   })
   it('recognizes common casing and spelling variants of the fence language', () => {
     for (const language of ['DeepUI', 'deepview', 'deep-view', 'deep view', 'deep_ui', 'deepui 演示标题', 'deep view 演示标题']) {

@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { Script } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { compileDeepUi, parseDeepUi } from './parser.ts'
 import { resolve, viewScope } from './core/index.js'
-import { DEEP_VIEW_PROMPT } from './prompt.ts'
+import { DEEP_VIEW_POLICY, DEEP_VIEW_PROMPT } from './prompt.ts'
 import { DEEP_VIEW_SKILL } from './skill.ts'
 
 const examples = (text: string) => [...text.matchAll(/```deepui\n([\s\S]*?)\n```/g)].map(match => match[1]!)
@@ -30,12 +31,54 @@ describe('model-facing Deep View protocols', () => {
     for (const expected of ['Canvas visual and motion discipline', 'prefers-reduced-motion: reduce', 'tabular-nums', '140–240ms', '`transition: all`', 'WCAG AA', 'segmented toggle']) {
       expect(DEEP_VIEW_SKILL).toContain(expected)
     }
-    expect(DEEP_VIEW_PROMPT).toContain('before writing a Tier 2 or Tier 3 page, load the `deep-view` skill')
+    expect(DEEP_VIEW_PROMPT).toContain('before writing a Tier 2, Tier 3 or Tier 4 card, load the `deep-view` skill')
     for (const unexpected of ['tabular-nums', 'prefers-reduced-motion', 'Canvas visual and motion discipline']) {
       expect(DEEP_VIEW_PROMPT).not.toContain(unexpected)
     }
   })
 
+  it('routes the inline HTML card tier between the zero-script cards and show_canvas', () => {
+    for (const text of [DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]) {
+      expect(text).toContain('deepui-html')
+      expect(text).toContain('show_widget')
+    }
+    expect([...DEEP_VIEW_PROMPT.matchAll(/\*\*[^*]*\([^)]*Tier (\d)/g)].map(match => Number(match[1]))).toEqual([1, 2, 3, 4])
+    expect(DEEP_VIEW_PROMPT).toContain('runs once after the fence closes')
+    // The fence streams; a tool argument cannot be drawn before its result arrives.
+    expect(DEEP_VIEW_PROMPT).toContain('a tool argument cannot be drawn before its result arrives')
+    expect(DEEP_VIEW_SKILL).toContain('Inline HTML card rules')
+  })
+
+  it('keeps the inline card example script parseable', () => {
+    for (const text of [DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]) {
+      const bodies = [...text.matchAll(/```deepui-html\n([\s\S]*?)\n```/g)].map(match => match[1]!)
+      expect(bodies.length).toBeGreaterThan(0)
+      const scripts = bodies.flatMap(body => [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]!))
+      expect(scripts.length).toBeGreaterThan(0)
+      for (const code of scripts) expect(() => new Script(code)).not.toThrow()
+    }
+  })
+
+  it('limits the streaming claim to the fence and states the two size limits separately', () => {
+    expect(DEEP_VIEW_POLICY).toContain('write the HTML fragment in a ```deepui-html fence and the card grows in place while you write it')
+    expect(DEEP_VIEW_POLICY).toContain('`show_widget` mounts the same card once the tool result returns')
+    expect(DEEP_VIEW_POLICY).not.toContain('(or call `show_widget`) and the card grows in place')
+
+    expect(DEEP_VIEW_SKILL).toContain('a ```deepui-html fence renders the HTML that has arrived while you write it')
+    expect(DEEP_VIEW_SKILL).toContain('`show_widget` mounts the card when its result returns and runs its scripts once at that mount')
+    expect(DEEP_VIEW_SKILL).toContain('`XMLHttpRequest` and remote `@import` are blocked silently, with no report')
+    expect(DEEP_VIEW_SKILL).not.toContain('and surface in its error bar')
+
+    const packageDir = fileURLToPath(new URL('../', import.meta.url))
+    const zh = readFileSync(`${packageDir}README.md`, 'utf8')
+    const en = readFileSync(`${packageDir}README.en.md`, 'utf8')
+    for (const text of [zh, en]) {
+      expect(text).toContain('131072')
+      expect(text).not.toContain('128 KiB')
+    }
+    expect(zh).toContain('不是 UTF-8 字节')
+    expect(en).toContain('not UTF-8 bytes')
+  })
   it('provides comparison and architecture examples without loading a skill', () => {
     const views = examples(DEEP_VIEW_PROMPT).map(body => compileDeepUi(body))
     const types = views.flatMap(result => result.state === 'complete' ? [result.shown.view.type] : [])

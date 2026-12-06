@@ -8,7 +8,7 @@ import { DEEP_VIEW_PROMPT } from './prompt.ts'
 // tokens; model-specific palette corrections, image generation, and dev-server
 // screenshot review are omitted.
 
-export const DEEP_VIEW_SKILL_DESCRIPTION = 'Deep View reference for interactive math planes (math), linked scatter data exploration (explore), geographic maps (map), composite multi-select/multi-field forms (choice/form/submit), blocking ask_view vs non-blocking show_view, view revisions, and visual/motion rules for show_canvas pages. 中文：交互数学图、联动散点探索、地图、多选复合表单与 show_canvas 页面排版动效规范参考。'
+export const DEEP_VIEW_SKILL_DESCRIPTION = 'Deep View reference for interactive math planes (math), linked scatter data exploration (explore), geographic maps (map), composite multi-select/multi-field forms (choice/form/submit), blocking ask_view vs non-blocking show_view, view revisions, inline HTML cards (deepui-html / show_widget) and visual/motion rules for show_canvas pages. 中文：交互数学图、联动散点探索、地图、多选复合表单、内联 HTML 卡片与 show_canvas 页面排版动效规范参考。'
 
 export const DEEP_VIEW_SKILL = `# Deep View reference
 
@@ -43,6 +43,18 @@ Apply these rules to every \`show_canvas\` page, inline card or sidebar:
 - **Typography**: use at most 2 font families and 3 type sizes (title, body, small supporting text; 4 for dense data tables). Set \`font-variant-numeric: tabular-nums\` on numbers and stat columns instead of adding a monospace font, and keep first-view text at 13px or larger.
 - **Plain structure**: start each section directly with its \`<h1>\` or \`<h2>\`. Leave out eyebrow labels above headings, non-interactive decorative pills and tags, cards nested inside cards, decorative \`01\`/\`02\` numbering, and fake \`LIVE\` or \`SCROLL\` indicators. Status badges are allowed when they carry real meaning (for example a risk level or live health state). Give each content area at most one primary call to action, and present mode or filter switches as a segmented toggle, tabs, radio group, or \`<select>\`.
 - **Motion hygiene**: keep interactive transitions at 140–240ms with an ease-out curve, list the transitioned properties explicitly (such as \`transform\` and \`opacity\`; avoid \`transition: all\`), and always include a \`@media (prefers-reduced-motion: reduce)\` rule that removes or shortens nonessential motion. Ambient looping motion is allowed only when it encodes data flow or live state, and it must also stop under reduced motion.
+
+## Inline HTML card rules (\`\`\`deepui-html fence and \`show_widget\`)
+
+An inline HTML card is a fragment, not a page: it runs in a sandboxed frame that already carries the host theme, sizes itself to its content, and has no network access. A \`\`\`deepui-html fence streams into the card while you write it; \`show_widget\` mounts the same finished card when its result returns. Apply the canvas rules above plus these:
+
+- **Fragment only**: write the body content (\`<div>\`, \`<svg>\`, \`<style>\`, \`<script>\`) without \`<html>\`, \`<head>\` or \`<body>\`; a full document is accepted, but its wrapper tags are dropped.
+- **Self-contained**: inline \`<style>\` and \`<script>\` only. External scripts and stylesheets, \`fetch\` / \`XMLHttpRequest\`, remote images and \`@import\` are blocked by the card's Content-Security-Policy. Script exceptions, unhandled \`fetch\` rejections, and \`img\` / \`script\` / stylesheet load failures reach the card's error bar; \`XMLHttpRequest\` and remote \`@import\` are blocked silently, with no report. Inline SVG and \`data:\` images are fine.
+- **No inline handlers**: inline event-handler attributes (for example \`onclick\` or \`onerror\`), \`javascript:\` URLs and refresh \`<meta>\` tags are stripped before anything renders, so put the behaviour in the final script.
+- **Static first, script last**: a \`\`\`deepui-html fence renders the HTML that has arrived while you write it and runs every \`<script>\` once, after the fence closes; \`show_widget\` mounts the card when its result returns and runs its scripts once at that mount. Build the DOM statically, give scripted elements stable \`id\`s, and keep all behaviour in one script at the end.
+- **Theme tokens**: take colours from the bridged official \`--dsw-*\` tokens with \`color-scheme\`-aware fallbacks (for example \`var(--dsw-alias-label-primary)\`), so the card follows the host light and dark theme.
+- **Intrinsic height**: the frame sizes itself to its content (\`data-card-sizing="content"\`), so use intrinsic heights and \`max-width: 100%\`; avoid \`100vh\` / \`100dvh\` and other viewport units.
+- **Motion and accessibility**: keep transitions in the 140–240ms ease-out range with explicit properties, stop non-essential motion under \`@media (prefers-reduced-motion: reduce)\`, keep body text at 13px or larger with WCAG AA contrast, label interactive controls, and never trap focus.
 
 ## Worked examples
 
