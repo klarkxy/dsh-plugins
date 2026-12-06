@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ComposerActions, InputSnapshot } from './draft.ts'
 import { DEEP_VIEW_FENCE_LANGUAGES } from './parser.ts'
+import { SKELETON_MIN_HEIGHT } from './lang/skeleton.ts'
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
 vi.stubGlobal('window', dom.window)
@@ -243,6 +244,117 @@ describe('deepui fence layer', () => {
     expect(document.body.textContent).not.toContain('Local preview only; this card does not send an answer.')
     expect(document.querySelector('button.dvui-option')).toBeTruthy()
     await act(async () => root.unmount())
+  })
+})
+describe('streaming skeletons', () => {
+  const slots = () => [...document.querySelector('.dvui-stack')!.children] as HTMLElement[]
+  it('draws a skeleton for an undefined reference and replaces it in place', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewFence code={'root = Stack([a, b])\na = Text("A")\n'} streaming t={t} />))
+    // The card is mounted and the undefined reference holds the second slot.
+    expect(document.querySelector('.dvui-view')).toBeTruthy()
+    expect(slots().map(slot => slot.getAttribute('data-dvui-skeleton'))).toEqual([null, 'block'])
+    expect(slots()[0]!.textContent).toBe('A')
+    // Size contract: the skeleton promises the height of the block it stands for.
+    expect(slots()[1]!.style.minHeight).toBe(`${SKELETON_MIN_HEIGHT.block}px`)
+    expect(slots()[1]!.getAttribute('aria-hidden')).toBe('true')
+    expect(slots()[1]!.querySelectorAll('.dvui-skeleton-bar').length).toBeGreaterThan(0)
+
+    await act(async () => root.render(<DeepViewFence code={'root = Stack([a, b])\na = Text("A")\nb = Text("B")\n'} streaming t={t} />))
+    // Same slot count, same order: the definition took the skeleton's place.
+    expect(document.querySelector('[data-dvui-skeleton]')).toBeNull()
+    expect(slots().map(slot => slot.textContent)).toEqual(['A', 'B'])
+    await act(async () => root.unmount())
+  })
+  it('gives each skeleton the shape of the component it stands for', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const code = [
+      'root = Stack([m, t, c, plain])',
+      'plain = Text("P")',
+      'm = Metric("M", total)',
+      't = Table(cols, rows)',
+      'c = Chart("bar", cats, series)',
+      'cols = ["A"]',
+      'cats = ["Jan"]',
+    ].join('\n')
+    await act(async () => root.render(<DeepViewFence code={code} streaming t={t} />))
+    expect(slots().map(slot => slot.getAttribute('data-dvui-skeleton'))).toEqual(['metric', 'rows', 'chart', null])
+    expect(slots().slice(0, 3).map(slot => slot.style.minHeight)).toEqual([
+      `${SKELETON_MIN_HEIGHT.metric}px`, `${SKELETON_MIN_HEIGHT.rows}px`, `${SKELETON_MIN_HEIGHT.chart}px`,
+    ])
+    expect(slots()[3]!.textContent).toBe('P')
+    await act(async () => root.unmount())
+  })
+  it('keeps the card growing while a required list still misses a name', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const code = 'root = Stack([intro, chart])\nintro = Text("概览")\nchart = Chart("bar", ["Q1"], [revenue])\n'
+    await act(async () => root.render(<DeepViewFence code={code} streaming t={t} />))
+    // The chart cannot be drawn yet, but its sibling must not fall back to the
+    // waiting placeholder or to an earlier card.
+    expect(document.querySelector('.dvui-fence-pending')).toBeNull()
+    expect(document.body.textContent).toContain('概览')
+    expect(document.querySelector('[data-dvui-skeleton=chart]')).toBeTruthy()
+    await act(async () => root.unmount())
+  })
+  it('keeps the stagger cancelled once the fence finishes streaming', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const code = 'root = Stack([a, b, c])\na = Text("A")\nb = Text("B")\nc = Text("C")\n'
+    await act(async () => root.render(<DeepViewFence code={code} streaming t={t} />))
+    expect(document.querySelector('.dvui-view')!.hasAttribute('data-dvui-streaming')).toBe(true)
+    await act(async () => root.render(<DeepViewFence code={code} streaming={false} t={t} />))
+    const finished = document.querySelector('.dvui-view')!
+    expect(finished.hasAttribute('data-dvui-streaming')).toBe(false)
+    // The marker outlives the stream, so no child's animation-delay goes from
+    // 0 back to a positive value and nothing fades in a second time.
+    expect(finished.hasAttribute('data-dvui-instant')).toBe(true)
+    await act(async () => root.unmount())
+    document.body.innerHTML = '<div id="root"></div>'
+    // A card that never streamed keeps the ordinary staggered entrance.
+    const next = createRoot(document.getElementById('root')!)
+    await act(async () => next.render(<DeepViewFence code={card} streaming={false} t={t} />))
+    expect(document.querySelector('.dvui-view')!.hasAttribute('data-dvui-instant')).toBe(false)
+    await act(async () => next.unmount())
+  })
+  it('keeps a final body and a final invalid body free of skeletons', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewFence code={'root = Stack([a, b])\na = Text("A")\nb = Text("B")\n'} streaming={false} t={t} />))
+    expect(document.querySelector('.dvui-view')).toBeTruthy()
+    expect(document.querySelector('[data-dvui-skeleton]')).toBeNull()
+    // A final body that still misses a name is the invalid fallback, never a skeleton.
+    await act(async () => root.render(<DeepViewFence code={'root = Stack([a, b])\na = Text("A")\n'} streaming={false} t={t} children={<pre data-raw />} />))
+    expect(document.querySelector('[data-dvui-skeleton]')).toBeNull()
+    expect(document.querySelector('.dvui-fence-failed')).toBeTruthy()
+    await act(async () => root.unmount())
+  })
+  it('skips the metric count-up under prefers-reduced-motion', async () => {
+    const frames: FrameRequestCallback[] = []
+    let reduce = false
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length })
+    vi.stubGlobal('cancelAnimationFrame', () => {})
+    vi.stubGlobal('matchMedia', () => ({ matches: reduce, addEventListener() {}, removeEventListener() {} }))
+    const restore = () => {
+      vi.unstubAllGlobals()
+      vi.stubGlobal('window', dom.window)
+      vi.stubGlobal('document', dom.window.document)
+      vi.stubGlobal('navigator', dom.window.navigator)
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    }
+    try {
+      const root = createRoot(document.getElementById('root')!)
+      const metric = (value: number) => <DeepViewFence code={JSON.stringify({ view: { type: 'metric', label: 'Total', value } })} streaming t={t} />
+      await act(async () => root.render(metric(42)))
+      // Motion allowed: the count-up starts from zero and owns a frame.
+      expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('0')
+      expect(frames.length).toBeGreaterThan(0)
+      reduce = true
+      await act(async () => root.render(metric(7)))
+      // Reduced motion: the value is already on screen, with no frame queued.
+      expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('7')
+      expect(frames).toHaveLength(1)
+      await act(async () => root.unmount())
+    } finally {
+      restore()
+    }
   })
 })
 describe('streamTitle', () => {

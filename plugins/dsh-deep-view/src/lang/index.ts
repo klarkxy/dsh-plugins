@@ -15,6 +15,7 @@ export { parseExpression, parseExpressionChecked, type ParsedExpression } from '
 export { printFormula } from './formula-print.ts'
 export { tokenize } from './lexer.ts'
 export { lowerDeepUiLang, type LangProblem, type LoweredLang } from './lower.ts'
+export { SKELETON_BARS, SKELETON_MIN_HEIGHT, type LangSkeleton, type SkeletonShape } from './skeleton.ts'
 export {
   createStreamParser, preprocess,
   type LangDropped, type LangParse, type LangStatement, type StreamParser,
@@ -51,7 +52,9 @@ function uniqueProblems(problems: readonly LangProblem[]): LangProblem[] {
  * renders a half-written node.
  */
 export function compileDeepUiLang(source: string, strict: boolean): DeepUiCompile {
-  const lowered: LoweredLang = lowerDeepUiLang(parseDeepUiLang(source, strict))
+  // Only a streaming body gets placeholders: a final body must keep #75's
+  // rules exactly, so an unresolved name stays an error with its line.
+  const lowered: LoweredLang = lowerDeepUiLang(parseDeepUiLang(source, strict), !strict)
   const problems = uniqueProblems(lowered.errors)
   const message = problems.map(problem => `${problem.message} (line ${problem.line})`).join('; ')
   if (lowered.view === undefined) {
@@ -65,7 +68,7 @@ export function compileDeepUiLang(source: string, strict: boolean): DeepUiCompil
   }
   if (strict) return problems.length > 0 ? { state: 'invalid', error: message } : { state: 'complete', shown: checked }
   if (problems.length > 0 || lowered.unresolved.length > 0 || lowered.incomplete) {
-    return { state: 'partial', shown: checked, title: checked.title }
+    return { state: 'partial', shown: checked, title: checked.title, skeletons: lowered.skeletons }
   }
   return { state: 'complete', shown: checked }
 }
