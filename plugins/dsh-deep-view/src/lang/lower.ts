@@ -11,14 +11,15 @@
 //     layout, wrapping a non-layout root in a `stack`;
 //  4. an expression in a property position becomes `{ "=": "<formula>" }`;
 //  5. a component reference in a child or array position is inlined once —
-//     reusing it, or a cycle, is an error;
+//     reusing it, or a cycle, is an error; data (a list, an object, a
+//     `Series` / `Step` / `Col` item) may be reused and only a cycle is an error;
 //  6. `Edge(a, b)` resolves its references to node ids;
 //  7. an unresolved name is an error in a final body and is omitted while
 //     streaming; an unresolved root leaves the result partial;
 //  8. a statement nothing reaches is ignored.
 
-import { FORMULA_FUNCTIONS } from '../core/index.js'
-import { literalValue, walkAST, type ASTNode, type CompNode } from './ast.ts'
+import { FORMULA_FUNCTIONS, MATH_CONSTANTS } from '../core/index.js'
+import { literalValue, walkAST, type ArrNode, type ASTNode, type CompNode, type ObjNode } from './ast.ts'
 import { printFormula } from './formula-print.ts'
 import type { LangDropped, LangParse, LangStatement } from './parser.ts'
 
@@ -130,6 +131,20 @@ function claim(ctx: Ctx, id: string, line: number): boolean {
   return true
 }
 
+/**
+ * Enter a data statement — a list, an object, a `Series` / `Step` / `Col` item.
+ * The stack still stops a cycle, but the name is free again afterwards, so the
+ * same data can feed a second chart or row.
+ */
+function enter(ctx: Ctx, id: string, line: number): boolean {
+  if (ctx.stack.includes(id)) {
+    problem(ctx, line, `"${id}" refers to itself`)
+    return false
+  }
+  ctx.stack.push(id)
+  return true
+}
+
 function release(ctx: Ctx, id: string): void {
   const at = ctx.stack.lastIndexOf(id)
   if (at >= 0) ctx.stack.splice(at, 1)
@@ -152,6 +167,34 @@ function resolveTerminal(ctx: Ctx, name: string, line: number): Terminal | undef
   }
 }
 
+/** The literal a node stands for, following a reference to a literal statement. */
+function literalOf(parse: LangParse, node: ASTNode, seen = new Set<string>()): { v: unknown } | undefined {
+  const direct = literalValue(node)
+  if (direct !== undefined) return direct
+  if (node.k !== 'Ref' || seen.has(node.n)) return undefined
+  seen.add(node.n)
+  const stmt = parse.statements.get(node.n)
+  return stmt === undefined ? undefined : literalOf(parse, stmt.expr, seen)
+}
+
+/** The object a node stands for: an object literal, or a reference to one. */
+function objectOf(parse: LangParse, node: ASTNode, seen = new Set<string>()): ObjNode | undefined {
+  if (node.k === 'Obj') return node
+  if (node.k !== 'Ref' || seen.has(node.n)) return undefined
+  seen.add(node.n)
+  const stmt = parse.statements.get(node.n)
+  return stmt === undefined ? undefined : objectOf(parse, stmt.expr, seen)
+}
+
+/** The list a node stands for: an array literal, or a reference to one. */
+function arrayOf(parse: LangParse, node: ASTNode, seen = new Set<string>()): ArrNode | undefined {
+  if (node.k === 'Arr') return node
+  if (node.k !== 'Ref' || seen.has(node.n)) return undefined
+  seen.add(node.n)
+  const stmt = parse.statements.get(node.n)
+  return stmt === undefined ? undefined : arrayOf(parse, stmt.expr, seen)
+}
+
 function classify(expr: ASTNode): Kind {
   if (literalValue(expr) !== undefined) return 'literal'
   // An unknown PascalCase name stays a component so the caller reports it.
@@ -160,30 +203,34 @@ function classify(expr: ASTNode): Kind {
   return 'collection'
 }
 
-function splitArgs(args: readonly ASTNode[]): { positional: ASTNode[]; named: [string, ASTNode][] } {
+function splitArgs(parse: LangParse, args: readonly ASTNode[]): { positional: ASTNode[]; named: [string, ASTNode][] } {
   const last = args.at(-1)
-  if (last !== undefined && last.k === 'Obj') return { positional: args.slice(0, -1), named: last.entries }
+  // A trailing object literal, or a reference to an object statement, holds the
+  // call's named props.
+  const object = last === undefined ? undefined : objectOf(parse, last)
+  if (object !== undefined) return { positional: args.slice(0, -1), named: object.entries }
   return { positional: [...args], named: [] }
 }
 
 /** The `id` a component call declares in its trailing props object. */
-function explicitIdOf(call: CompNode): string | undefined {
-  const { named } = splitArgs(call.args)
+function explicitIdOf(parse: LangParse, call: CompNode): string | undefined {
+  const { named } = splitArgs(parse, call.args)
   const entry = named.find(([key]) => key === 'id')
-  const literal = entry === undefined ? undefined : literalValue(entry[1])
+  const literal = entry === undefined ? undefined : literalOf(parse, entry[1])
   return typeof literal?.v === 'string' ? literal.v : undefined
 }
 
-function mathPointIds(call: CompNode): string[] {
-  const { named } = splitArgs(call.args)
+function mathPointIds(parse: LangParse, call: CompNode): string[] {
+  const { named } = splitArgs(parse, call.args)
   const entry = named.find(([key]) => key === 'mathPoints')
-  const literal = entry === undefined ? undefined : literalValue(entry[1])
-  if (literal === undefined || !Array.isArray(literal.v)) return []
+  const points = entry === undefined ? undefined : arrayOf(parse, entry[1])
+  if (points === undefined) return []
   const ids: string[] = []
-  for (const point of literal.v) {
-    if (point === null || typeof point !== 'object' || Array.isArray(point)) continue
-    const id = (point as Record<string, unknown>).id
-    if (typeof id === 'string') ids.push(id)
+  for (const element of points.els) {
+    const point = objectOf(parse, element)
+    const id = point?.entries.find(([key]) => key === 'id')
+    const literal = id === undefined ? undefined : literalOf(parse, id[1])
+    if (typeof literal?.v === 'string') ids.push(literal.v)
   }
   return ids
 }
@@ -196,13 +243,13 @@ function collectBindings(parse: LangParse): Set<string> {
       if (node.k !== 'Comp') return
       const signature = COMPONENTS[node.name]
       if (signature === undefined) return
-      const explicit = explicitIdOf(node)
+      const explicit = explicitIdOf(parse, node)
       if (ID_TYPES.has(signature.type)) {
         if (explicit !== undefined) names.add(explicit)
         if (node === stmt.expr) names.add(stmt.id)
       }
       if (signature.type === 'math') {
-        for (const point of mathPointIds(node)) {
+        for (const point of mathPointIds(parse, node)) {
           names.add(`${point}X`)
           names.add(`${point}Y`)
         }
@@ -246,7 +293,7 @@ function substituteRef(ctx: Ctx, node: ASTNode, line: number): ASTNode {
     case 'component': {
       const call = terminal.expr as CompNode
       const type = COMPONENTS[call.name]?.type
-      if (type !== undefined && ID_TYPES.has(type)) return { k: 'Ref', n: explicitIdOf(call) ?? terminal.id }
+      if (type !== undefined && ID_TYPES.has(type)) return { k: 'Ref', n: explicitIdOf(ctx.parse, call) ?? terminal.id }
       return { k: 'Ref', n: terminal.id }
     }
     default:
@@ -274,6 +321,9 @@ function formulaText(ctx: Ctx, expr: ASTNode, line: number): string | undefined 
       ctx.referenced.add(name)
       continue
     }
+    // The formula interpreter resolves these built-in constants when no input or
+    // let name shadows them, exactly as the JSON formula form does.
+    if (MATH_CONSTANTS.has(name)) continue
     if (stmt !== undefined) {
       problem(ctx, line, `"${name}" is not a value a formula can read`)
       return undefined
@@ -309,7 +359,15 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): 
   switch (expr.k) {
     case 'Ref': {
       const terminal = resolveTerminal(ctx, expr.n, line)
-      if (terminal === undefined) return unresolvedRef(ctx, expr.n, line)
+      if (terminal === undefined) {
+        // A name with no statement of its own can still be an input id, a math
+        // point binding or a formula constant: read it as a formula, exactly as
+        // the same name inside a larger expression would be.
+        if (ctx.bindings.has(expr.n) || MATH_CONSTANTS.has(expr.n)) {
+          return scalarOnly ? notScalar(ctx, line) : OK({ '=': expr.n })
+        }
+        return unresolvedRef(ctx, expr.n, line)
+      }
       switch (classify(terminal.expr)) {
         case 'literal':
           return OK(literalValue(terminal.expr)!.v)
@@ -320,7 +378,7 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): 
           const call = terminal.expr as CompNode
           const type = COMPONENTS[call.name]?.type
           if (type !== undefined && ID_TYPES.has(type)) {
-            return scalarOnly ? notScalar(ctx, line) : OK({ '=': explicitIdOf(call) ?? terminal.id })
+            return scalarOnly ? notScalar(ctx, line) : OK({ '=': explicitIdOf(ctx.parse, call) ?? terminal.id })
           }
           problem(ctx, line, `"${expr.n}" is a component; it cannot be used as a value`)
           return SKIP
@@ -329,7 +387,7 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): 
           problem(ctx, line, `"${expr.n}" is an item; it belongs in a list`)
           return SKIP
         default: {
-          if (!claim(ctx, terminal.id, line)) return SKIP
+          if (!enter(ctx, terminal.id, line)) return SKIP
           const lowered = lowerValue(ctx, terminal.expr, terminal.line, scalarOnly)
           release(ctx, terminal.id)
           return lowered
@@ -380,10 +438,10 @@ function arraySource(ctx: Ctx, expr: ASTNode, line: number): { ok: true; els: AS
       problem(ctx, line, `"${expr.n}" is not a list`)
       return { ok: false }
     }
-    const claimed = kind === 'collection'
-    if (claimed && !claim(ctx, terminal.id, line)) return { ok: false }
+    const entered = kind === 'collection'
+    if (entered && !enter(ctx, terminal.id, line)) return { ok: false }
     const inner = arraySource(ctx, terminal.expr, terminal.line)
-    if (claimed) release(ctx, terminal.id)
+    if (entered) release(ctx, terminal.id)
     return inner
   }
   return { ok: true, els: [expr] }
@@ -414,7 +472,7 @@ function lowerComponent(ctx: Ctx, call: CompNode, line: number, self?: string): 
     problem(ctx, line, ITEMS[call.name] === undefined ? `unknown component ${call.name}` : `${call.name}() is an item, not a component`)
     return SKIP
   }
-  const { positional, named } = splitArgs(call.args)
+  const { positional, named } = splitArgs(ctx.parse, call.args)
   if (positional.length > signature.params.length) {
     const most = signature.params.length
     problem(ctx, line, `${call.name}() takes at most ${most} argument${most === 1 ? '' : 's'}; got ${positional.length}`)
@@ -521,7 +579,10 @@ function lowerItemElement(ctx: Ctx, itemName: string, element: ASTNode, line: nu
         problem(ctx, line, `expected ${itemName}() here`)
         return SKIP
       }
-      if (!claim(ctx, terminal.id, line)) return SKIP
+      // `Node` and `Field` carry an id, so they may only appear once; every
+      // other item is data a second list may reuse.
+      const once = itemName === 'Node' || itemName === 'Field'
+      if (!(once ? claim(ctx, terminal.id, line) : enter(ctx, terminal.id, line))) return SKIP
       const lowered = lowerItem(ctx, itemName, call, terminal.line, terminal.id, valueKey)
       release(ctx, terminal.id)
       return lowered
@@ -535,7 +596,7 @@ function lowerItemElement(ctx: Ctx, itemName: string, element: ASTNode, line: nu
 
 function lowerItem(ctx: Ctx, itemName: string, call: CompNode, line: number, self: string | undefined, valueKey?: string): Maybe {
   const params = ITEMS[itemName]!
-  const { positional, named } = splitArgs(call.args)
+  const { positional, named } = splitArgs(ctx.parse, call.args)
   if (positional.length > params.length) {
     const most = params.length
     problem(ctx, line, `${itemName}() takes at most ${most} argument${most === 1 ? '' : 's'}; got ${positional.length}`)
@@ -579,7 +640,7 @@ function lowerNodeId(ctx: Ctx, expr: ASTNode, line: number): Maybe {
       return SKIP
     }
     if (kind === 'item' || kind === 'component') {
-      return OK(explicitIdOf(terminal.expr as CompNode) ?? terminal.id)
+      return OK(explicitIdOf(ctx.parse, terminal.expr as CompNode) ?? terminal.id)
     }
     problem(ctx, line, `"${expr.n}" is not a node name`)
     return SKIP
@@ -611,7 +672,7 @@ function lowerRows(ctx: Ctx, expr: ASTNode, line: number): Maybe {
         continue
       }
       if (kind === 'collection' && terminal.expr.k === 'Arr') {
-        if (!claim(ctx, terminal.id, line)) continue
+        if (!enter(ctx, terminal.id, line)) continue
         rows.push(cellsOf(ctx, terminal.expr.els, terminal.line))
         release(ctx, terminal.id)
         continue
@@ -666,7 +727,7 @@ function lowerLetProp(ctx: Ctx, expr: ASTNode, line: number): Maybe {
 }
 
 function lowerId(ctx: Ctx, expr: ASTNode, line: number): Maybe {
-  const literal = literalValue(expr)
+  const literal = literalOf(ctx.parse, expr)
   if (typeof literal?.v === 'string') return OK(literal.v)
   problem(ctx, line, 'id must be a string')
   return SKIP

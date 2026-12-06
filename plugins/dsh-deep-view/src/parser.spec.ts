@@ -121,6 +121,14 @@ describe('deepui-lang fence bodies', () => {
     expect(compileDeepUi('not a statement {').state).toBe('partial')
   })
 
+  it('detects a body that opens with a blank line before its comments', () => {
+    const lang = 'title = "资源估算"\nroot = Text("hi")'
+    expect(compileDeepUi(`\n# 季度估算\n${lang}`, true).state).toBe('complete')
+    expect(compileDeepUi(`# note\n\n// second\n${lang}`, true).state).toBe('complete')
+    expect(compileDeepUi(`\n\n${card}`, true).state).toBe('complete')
+    expect(compileDeepUi(`\n// note\n${card}`, true).state).toBe('complete')
+  })
+
   it('routes the deepui-lang alias to a live card', () => {
     expect(isDeepViewFenceLanguage('deepui-lang')).toBe(true)
     const parts = parseDeepUi('```deepui-lang\nroot = Text("hi")\n```')

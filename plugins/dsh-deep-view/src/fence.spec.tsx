@@ -195,6 +195,23 @@ describe('deepui fence layer', () => {
     expect(document.body.textContent).toContain('A')
     await act(async () => root.unmount())
   })
+  it('follows a rewritten input default until the user moves the control', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const body = (value: number) => `root = Stack([q, m])\nq = Slider("N", 0, 10, ${value})\nm = Metric("N", q * 2)\n`
+    await act(async () => root.render(<DeepViewFence code={body(1)} streaming t={t} />))
+    expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('2')
+    // The same fence rewrites the declared default: an untouched id follows it.
+    await act(async () => root.render(<DeepViewFence code={body(9)} streaming t={t} />))
+    expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('18')
+    const range = document.querySelector('input[type=range]')! as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => { setter.call(range, '4'); range.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+    expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('8')
+    // A later rewrite must not discard what the user dragged.
+    await act(async () => root.render(<DeepViewFence code={body(7)} streaming t={t} />))
+    expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('8')
+    await act(async () => root.unmount())
+  })
   it('keeps a streaming card local-only and restores interactivity once final', async () => {
     const root = createRoot(document.getElementById('root')!)
     const composer = actions()

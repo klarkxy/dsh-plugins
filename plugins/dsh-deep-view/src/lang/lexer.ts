@@ -31,6 +31,20 @@
 
 import { T, type Token } from './tokens.ts'
 
+const NUMBER = /(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y
+
+/**
+ * End offset of a number literal starting at `from`, or -1 when there is none.
+ * The rule is the one `src/core/formula.js` uses, so a number a view formula
+ * accepts is a number here too: `10.` and `.5` are literals, and an exponent
+ * belongs to the number only when digits follow it (`1e` is `1` then `e`).
+ */
+function numberEnd(src: string, from: number): number {
+  NUMBER.lastIndex = from
+  const match = NUMBER.exec(src)
+  return match === null ? -1 : from + match[0].length
+}
+
 /**
  * Tokenize a deepui-lang source string into a flat token array. Newlines are
  * significant; horizontal whitespace is not.
@@ -106,8 +120,8 @@ export function tokenize(src: string): Token[] {
       continue
     }
 
-    // ── Dot ───────────────────────────────────────────────────────────
-    if (c === '.') { tokens.push({ t: T.Dot, start: i }); i++; continue }
+    // ── Dot (a dot that starts a number belongs to the number) ───────
+    if (c === '.' && numberEnd(src, i) < 0) { tokens.push({ t: T.Dot, start: i }); i++; continue }
 
     // ── Question ──────────────────────────────────────────────────────
     if (c === '?') { tokens.push({ t: T.Question, start: i }); i++; continue }
@@ -142,9 +156,15 @@ export function tokenize(src: string): Token[] {
       const start = i
       i++ // skip opening quote
       let isClosed = false
-      // Fast-forward to the closing quote, respecting escapes
+      // Fast-forward to the closing quote, respecting escapes. An unclosed
+      // string stops at the end of its line: a missing quote must not swallow
+      // the newline and the statements after it, so the newline is left for
+      // the Newline token and `split` can cut at the next `name =`.
       while (i < n) {
+        if (src[i] === '\n') break
         if (src[i] === '\\') {
+          // A backslash before the newline does not extend the line either.
+          if (i + 1 < n && src[i + 1] === '\n') break
           i += 2 // skip backslash and the escaped character
         } else if (src[i] === '"') {
           i++ // include the closing quote
@@ -175,8 +195,11 @@ export function tokenize(src: string): Token[] {
       const start = i
       i++ // skip opening quote
       let result = ''
+      // As with the double quote: the string ends at an unescaped newline.
       while (i < n) {
+        if (src[i] === '\n') break
         if (src[i] === '\\') {
+          if (i + 1 < n && src[i + 1] === '\n') break
           i++ // skip backslash
           if (i < n) {
             const esc = src[i]
@@ -214,7 +237,7 @@ export function tokenize(src: string): Token[] {
           prev.t === T.False ||
           prev.t === T.Null)
 
-      if (!afterValue && i + 1 < n && src[i + 1] >= '0' && src[i + 1] <= '9') {
+      if (!afterValue && numberEnd(src, i + 1) >= 0) {
         // Negative number literal — fall through to number parsing below
       } else {
         // Binary subtraction operator (or unary minus handled by the parser)
@@ -224,25 +247,15 @@ export function tokenize(src: string): Token[] {
       }
     }
 
-    // ── Number literal: 42, -3, 1.5, 1e10 ────────────────────────────
-    const isDigit = c >= '0' && c <= '9'
-    const isNegDigit = c === '-' && i + 1 < n && src[i + 1] >= '0' && src[i + 1] <= '9'
-    if (isDigit || isNegDigit) {
-      const start = i
-      if (src[i] === '-') i++ // optional minus
-      while (i < n && src[i] >= '0' && src[i] <= '9') i++ // integer part
-      if (i < n && src[i] === '.' && i + 1 < n && src[i + 1] >= '0' && src[i + 1] <= '9') {
-        // optional decimal — only if a digit follows the dot
-        i++
-        while (i < n && src[i] >= '0' && src[i] <= '9') i++
-      }
-      if (i < n && (src[i] === 'e' || src[i] === 'E')) {
-        // optional exponent
-        i++
-        if (i < n && (src[i] === '+' || src[i] === '-')) i++
-        while (i < n && src[i] >= '0' && src[i] <= '9') i++
-      }
-      tokens.push({ t: T.Num, v: +src.slice(start, i), start })
+    // ── Number literal: 42, -3, 1.5, .5, 10., 1e10 ──────────────────
+    const start = i
+    const end = numberEnd(src, c === '-' ? i + 1 : i)
+    if (end >= 0) {
+      i = end
+      const value = +src.slice(start, end)
+      // A literal that overflows to Infinity is not a number a view can hold:
+      // emit no Num token, so the line is dropped instead of showing NaN.
+      if (Number.isFinite(value)) tokens.push({ t: T.Num, v: value, start })
       continue
     }
 

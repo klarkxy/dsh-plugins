@@ -45,6 +45,9 @@ const PREC_MUL = 7
 
 export type ParsedExpression = { node: ASTNode; problem?: string }
 
+/** True for the two exponentiation tokens (`**` and `^`). */
+const isPower = (tok: Token | undefined): boolean => tok?.t === T.Pow || tok?.t === T.Caret
+
 const PUNCTUATION: Partial<Record<T, string>> = {
   [T.LParen]: '"("',
   [T.RParen]: '")"',
@@ -145,9 +148,7 @@ export function parseExpressionChecked(tokens: Token[]): ParsedExpression {
 
   // ── Prefix / atoms ─────────────────────────────────────────────────────
   function parsePrefix(): ASTNode {
-    const tok = cur()
-    if (tok.t === T.Not || tok.t === T.Minus || tok.t === T.Plus) return parseUnary()
-    return parsePower()
+    return parseUnary()
   }
 
   // Unary binds looser than exponentiation, as in the formula interpreter:
@@ -165,6 +166,21 @@ export function parseExpressionChecked(tokens: Token[]): ParsedExpression {
     if (tok.t === T.Plus) {
       adv()
       return { k: 'UnaryOp', op: '+', operand: parseUnary() }
+    }
+    // The lexer folds a leading `-` into the number literal, so `-1 ** n` arrives
+    // as a single token. In a unary position it still reads as `-(1 ** n)`, the
+    // same as `-x ** n`; a parenthesised `(-1)` is followed by `)` here and
+    // stays the base of the power.
+    if (tok.t === T.Num && (tok.v as number) < 0 && isPower(tokens[pos + 1])) {
+      const base = adv()
+      const op = adv()
+      const power: ASTNode = {
+        k: 'BinOp',
+        op: op.t === T.Pow ? '**' : '^',
+        left: { k: 'Num', v: -(base.v as number) },
+        right: parseUnary(),
+      }
+      return { k: 'UnaryOp', op: '-', operand: power }
     }
     return parsePower()
   }

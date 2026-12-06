@@ -96,6 +96,19 @@ function stripComments(input: string): string {
     .join('\n')
 }
 
+/** True when the next non-empty line of `text` from `from` opens a `name =` statement. */
+function nextLineStartsStatement(text: string, from: number): boolean {
+  let at = from
+  while (at < text.length) {
+    const end = text.indexOf('\n', at)
+    const line = text.slice(at, end === -1 ? text.length : end)
+    if (line.trim() !== '') return /^[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*=/.test(line)
+    if (end === -1) return false
+    at = end + 1
+  }
+  return false
+}
+
 /**
  * Clean a fence body: strip comments. Line breaks are kept one for one so a
  * reported line number is the line the model wrote.
@@ -171,19 +184,24 @@ export function createStreamParser(): StreamParser {
 
     for (let i = completedEnd; i < cleaned.length; i++) {
       const c = cleaned[i]
-      if (esc) {
-        esc = false
-        continue
-      }
-      if (c === '\\' && inStr) {
-        esc = true
-        continue
-      }
+      const wasEscaped = esc
+      esc = false
       if (inStr) {
-        if (c === inStr) inStr = false
-        continue
-      }
-      if (c === '"' || c === "'") {
+        if (!wasEscaped && c === inStr) {
+          inStr = false
+          continue
+        }
+        // An unclosed quote must not swallow the statements after it: cut the
+        // string at a newline whose next non-empty line starts `name =`, the
+        // same recovery an unclosed bracket already gets, and let the newline
+        // below end the statement.
+        if (c === '\n' && nextLineStartsStatement(cleaned, i + 1)) {
+          inStr = false
+        } else {
+          if (!wasEscaped && c === '\\') esc = true
+          continue
+        }
+      } else if (c === '"' || c === "'") {
         inStr = c
         continue
       }

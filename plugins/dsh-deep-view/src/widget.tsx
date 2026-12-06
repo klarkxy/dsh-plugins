@@ -74,6 +74,8 @@ const sourcesOf = (node: ViewNode) => (Array.isArray(node.items) ? node.items : 
 const stepsOf = (node: ViewNode) => (Array.isArray(node.items) ? node.items : []).filter(isStepItem)
 const cellText = (value: unknown) => value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : asText(value)
 const NUMERIC_CELL = /^[-+]?[\d.,]+\s?(%|[a-zA-Z]{1,4})?$/
+// Declared defaults are JSON values (numbers, strings, booleans, lists, point maps).
+const sameDefault = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right)
 const RICH_MARKDOWN_CELL = /[*`\[_~]/
 function hasType(node: ViewNode, types: Set<string>): boolean {
   return types.has(node.type) || (Array.isArray(node.children) && node.children.some(child => hasType(child, types)))
@@ -552,11 +554,33 @@ function WidgetNode({ node, ctx, Markdown, labels, t }: { node: ViewNode; ctx: C
 export function WidgetView({ view, onSubmit, onFillDraft, settled = false, closed = false, answer = null, busy = false, ButtonComponent, registerChart, refreshCharts, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, values: controlled, onValuesChange }: Omit<WidgetCardProps, 'title'> & { registerChart: Ctx['registerChart']; refreshCharts: () => void }) {
   const inputs = useMemo(() => viewInputs(view) as ViewNode[], [view])
   const [localValues, setLocalValues] = useState<Record<string, unknown>>(() => Object.fromEntries(inputs.map(node => [node.id, inputDefault(node)])))
+  // Ids the user has moved, and the declared default each stored value came from.
+  // A later statement that rewrites an input's default updates an id the user
+  // never touched, without remounting the card or discarding a real drag.
+  const touched = useRef(new Set<string>())
+  const declared = useRef(new Map<string, unknown>(inputs.map(node => [node.id!, inputDefault(node)])))
   const supplied = controlled ?? localValues
   const values = useMemo(() => Object.fromEntries(inputs.map(node => [node.id,
     supplied && Object.hasOwn(supplied, node.id!) ? supplied[node.id!] : inputDefault(node)])), [inputs, supplied])
   const valueRef = useRef(values)
   valueRef.current = values
+  useEffect(() => {
+    const next: Record<string, unknown> = { ...valueRef.current }
+    let changed = false
+    for (const node of inputs) {
+      const id = node.id!
+      const fresh = inputDefault(node)
+      const known = declared.current.has(id)
+      const seen = declared.current.get(id)
+      declared.current.set(id, fresh)
+      if (known && (touched.current.has(id) || sameDefault(seen, fresh))) continue
+      next[id] = fresh
+      changed = true
+    }
+    if (!changed) return
+    valueRef.current = next
+    setLocalValues(next)
+  }, [inputs])
   const changeRef = useRef(onValuesChange)
   changeRef.current = onValuesChange
   const setInput = useCallback((id: string, value: unknown) => {
@@ -571,7 +595,11 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
       const pair: unknown[] = Array.isArray(previous[point.id]) ? [...previous[point.id] as unknown[]] : [point.x, point.y]
       pair[`${point.id}X` === id ? 0 : 1] = value
       next[math.id] = { ...previous, [point.id]: pair }
-    } else next[id] = value
+      touched.current.add(math.id)
+    } else {
+      next[id] = value
+      touched.current.add(id)
+    }
     valueRef.current = next
     setLocalValues(next)
     changeRef.current?.(next)

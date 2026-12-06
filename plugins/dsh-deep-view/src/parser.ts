@@ -41,13 +41,14 @@ export type DeepUiCompile =
   | { state: 'partial'; shown?: ShownView; title?: string }
 
 /**
- * The body's first meaningful text: leading blank and `#` / `//` comment lines
- * are skipped so a commented body is still recognised as JSON or deepui-lang.
+ * The body's first meaningful text: leading blank lines and `#` / `//` comment
+ * lines are skipped together, so a body that opens with a blank line before its
+ * comments is still recognised as JSON or deepui-lang.
  */
 function fenceHead(body: string): string {
   const lines = body.split('\n')
   let index = 0
-  while (index < lines.length && /^\s*(?:#|\/\/)/.test(lines[index]!)) index += 1
+  while (index < lines.length && (lines[index]!.trim() === '' || /^\s*(?:#|\/\/)/.test(lines[index]!))) index += 1
   return lines.slice(index).join('\n').trimStart()
 }
 
