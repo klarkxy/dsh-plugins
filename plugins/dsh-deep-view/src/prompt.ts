@@ -110,7 +110,7 @@ When \`show_view\` updates a card it created from deepui-lang (\`view_id\` + \`b
 
 ### Named props and limits
 
-Any component may take one object of named props instead of positional arguments, so pass the props you need in that object. Tones are \`neutral\`, \`info\`, \`good\`, \`warn\`, \`bad\`, \`accent\` and \`muted\` where a component allows them.
+Any component may take one object of named props instead of positional arguments, so pass the props you need in that object. A tone is per component: \`Text\` takes \`muted\` only, \`Callout\` takes \`info | good | warn | bad\`, \`Metric\`, \`Progress\` and \`Gauge\` take \`good | warn | bad | accent\`, \`Badge\` and a badge cell take \`neutral | good | warn | bad | accent\`, a progress segment adds \`neutral\`, and a flow \`Node\` / \`Edge\` and a calendar \`Event\` take \`neutral | accent | success | warn | bad\`; an \`Actions\` button takes \`primary | secondary | danger\`.
 
 - **Layout**: \`let\` on the outermost \`Stack\` / \`Row\`; a statement that is a plain expression already becomes one.
 - **Metric / Progress**: \`{unit, tone, caption}\` and \`{label, percent}\` or \`{value, max}\`. A progress may take \`{segments: [{label?, value, tone?}]}\` for a segmented bar whose parts share the total, or \`{variant: "ring"}\` for a ring. A metric may also take \`{delta, deltaLabel, deltaTone}\` for the period-over-period change (coloured by sign with an arrow unless \`deltaTone\` says otherwise), \`{trend: [n, n, ...]}\` for a mini sparkline and \`{target}\` for goal attainment.
