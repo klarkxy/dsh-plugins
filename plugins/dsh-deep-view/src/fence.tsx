@@ -7,6 +7,7 @@ import { Button, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
 import { validateViewAnswer } from './core/index.js'
 import type { ShownView } from './contracts.ts'
 import { compileDeepUi } from './parser.ts'
+import type { LangSkeleton } from './lang/skeleton.ts'
 import { answerText } from './answer-text.ts'
 import { fillComposerDraft, type ComposerActions, type InputSnapshot } from './draft.ts'
 import { WidgetCard, settledCardSummary, type Answer, type ViewLabels } from './widget.tsx'
@@ -99,16 +100,18 @@ export function streamTitle(code: string): string | undefined {
 export function DeepViewFence(props: DeepViewFenceProps) {
   const compiled = useMemo(() => compileDeepUi(props.code, !props.streaming), [props.code, props.streaming])
   const current: ShownView | undefined = compiled.state === 'complete' ? compiled.shown : compiled.state === 'partial' ? compiled.shown : undefined
+  const currentSkeletons: readonly LangSkeleton[] = compiled.state === 'partial' ? compiled.skeletons ?? [] : []
   // A streaming body can fail to compile for a moment — a half-written line, a
   // name that has not arrived yet — so the last tree that worked stays on
-  // screen instead of flickering back to the placeholder.
-  const lastShown = useRef<{ shown: ShownView; code: string } | undefined>(undefined)
-  if (current !== undefined) lastShown.current = { shown: current, code: props.code }
+  // screen instead of flickering back to the placeholder, skeletons included.
+  const lastGood = useRef<{ shown: ShownView; skeletons: readonly LangSkeleton[]; code: string } | undefined>(undefined)
+  if (current !== undefined) lastGood.current = { shown: current, skeletons: currentSkeletons, code: props.code }
   // The kept card only stands in while the body still extends the text that
   // produced it; a replaced body falls back to the placeholder instead of
   // showing a card that is no longer in the fence.
-  if (lastShown.current !== undefined && !props.code.startsWith(lastShown.current.code)) lastShown.current = undefined
-  const shown: ShownView | undefined = current ?? (props.streaming ? lastShown.current?.shown : undefined)
+  if (lastGood.current !== undefined && !props.code.startsWith(lastGood.current.code)) lastGood.current = undefined
+  const shown: ShownView | undefined = current ?? (props.streaming ? lastGood.current?.shown : undefined)
+  const skeletons = current !== undefined ? currentSkeletons : props.streaming ? lastGood.current?.skeletons ?? [] : []
   const t = props.t
   const viewT = useMemo(() => fenceViewT(t), [t])
   const labels = useMemo<ViewLabels>(() => ({
@@ -173,6 +176,7 @@ export function DeepViewFence(props: DeepViewFenceProps) {
     <WidgetCard title={shown.title} view={shown.view} ButtonComponent={Button}
       onFillDraft={canFill && !props.streaming ? onFillDraft : undefined}
       localOnly={!canFill || props.streaming}
+      skeletons={skeletons} streaming={props.streaming}
       t={viewT} labels={labels} Markdown={FenceMarkdown} />
     {status ? <p className={status.state === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={status.state === 'filled' ? 'status' : 'alert'}>
       {status.state === 'filled' ? t('filled') : status.state === 'fillFailed' ? t('fillFailed') : status.text}

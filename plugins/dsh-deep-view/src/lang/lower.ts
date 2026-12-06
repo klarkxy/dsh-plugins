@@ -15,13 +15,15 @@
 //     `Series` / `Step` / `Col` item) may be reused and only a cycle is an error;
 //  6. `Edge(a, b)` resolves its references to node ids;
 //  7. an unresolved name is an error in a final body and is omitted while
-//     streaming; an unresolved root leaves the result partial;
+//     streaming, where it also keeps its slot as a client-only skeleton
+//     (see skeleton.ts); an unresolved root leaves the result partial;
 //  8. a statement nothing reaches is ignored.
 
 import { FORMULA_FUNCTIONS, MATH_CONSTANTS } from '../core/index.js'
 import { literalValue, walkAST, type ArrNode, type ASTNode, type CompNode, type ObjNode } from './ast.ts'
 import { printFormula } from './formula-print.ts'
 import type { LangDropped, LangParse, LangStatement } from './parser.ts'
+import type { LangSkeleton, SkeletonShape } from './skeleton.ts'
 
 /** A problem the DSL compiler itself reports; `line` is 1-based in the fence body. */
 export type LangProblem = { line: number; message: string }
@@ -34,6 +36,8 @@ export type LoweredLang = {
   unresolved: string[]
   dropped: LangDropped[]
   incomplete: boolean
+  /** Slots a streaming body has not filled yet; always empty for a final body. */
+  skeletons: LangSkeleton[]
 }
 
 type Signature = { type: string; params: readonly string[] }
@@ -86,9 +90,31 @@ const ID_TYPES = new Set([
 /** Keys that must never reach an object literal the validator reads. */
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
-type Maybe = { ok: true; value: unknown } | { ok: false }
+type Failed = { ok: false; placeholder?: SkeletonShape }
+type Maybe = { ok: true; value: unknown } | Failed
 const OK = (value: unknown): Maybe => ({ ok: true, value })
 const SKIP: Maybe = { ok: false }
+
+/**
+ * Properties whose missing value leaves the component unable to render, so a
+ * skeleton stands in for the whole node while it streams. Mirrors what the
+ * view validator requires; anything outside this list is dropped as before.
+ */
+const REQUIRED_PROPS: Record<string, readonly string[]> = {
+  stack: ['children'], row: ['children'],
+  text: ['text'], callout: ['text'],
+  metric: ['label', 'value'],
+  table: ['columns', 'rows'],
+  chart: ['categories', 'series'],
+  progress: ['percent'],
+  sources: ['items'], steps: ['items'],
+  slider: ['min', 'max', 'value'], number: ['value'],
+  choice: ['options'], options: ['options'], form: ['fields'],
+  math: ['mathPoints'], flow: ['nodes'], explore: ['data', 'xKey', 'yKey'], map: ['locations'],
+}
+
+/** The shape that approximates each component; everything else is a block. */
+const SKELETON_SHAPES: Record<string, SkeletonShape> = { metric: 'metric', table: 'rows', chart: 'chart' }
 
 type Terminal = { id: string; expr: ASTNode; line: number }
 type Kind = 'literal' | 'component' | 'item' | 'formula' | 'collection'
@@ -105,16 +131,22 @@ type Ctx = {
   referenced: Set<string>
   /** Input ids and math point bindings a formula may read. */
   bindings: Set<string>
+  /** Slots a streaming body has not filled yet, in lowering order. */
+  skeletons: LangSkeleton[]
+  /** False for a final body: an unresolved name stays an error, never a skeleton. */
+  placeholders: boolean
 }
 
 function problem(ctx: Ctx, line: number, message: string): void {
   ctx.errors.push({ line, message })
 }
 
-function unresolvedRef(ctx: Ctx, name: string, line: number): { ok: false } {
+function unresolvedRef(ctx: Ctx, name: string, line: number): Failed {
   ctx.unresolved.push(name)
   problem(ctx, line, `unknown name ${name}`)
-  return { ok: false }
+  // The caller decides whether the slot can hold a skeleton: only a layout
+  // child or a component standing in a layout child has somewhere to put one.
+  return { ok: false, placeholder: 'block' }
 }
 
 function claim(ctx: Ctx, id: string, line: number): boolean {
@@ -446,7 +478,7 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): 
 }
 
 /** The elements of an array property, following a reference to a list statement. */
-function arraySource(ctx: Ctx, expr: ASTNode, line: number): { ok: true; els: ASTNode[] } | { ok: false } {
+function arraySource(ctx: Ctx, expr: ASTNode, line: number): { ok: true; els: ASTNode[] } | Failed {
   if (expr.k === 'Arr') return { ok: true, els: expr.els }
   if (expr.k === 'Ref') {
     const terminal = resolveTerminal(ctx, expr.n, line)
@@ -468,9 +500,9 @@ function arraySource(ctx: Ctx, expr: ASTNode, line: number): { ok: true; els: AS
   return { ok: true, els: [expr] }
 }
 
-/** Lower a component node in a child or root position. */
-function lowerNode(ctx: Ctx, expr: ASTNode, line: number, self?: string): Maybe {
-  if (expr.k === 'Comp') return lowerComponent(ctx, expr, line, self)
+/** Lower a component node in a child or root position; `path` is its slot in the validated tree. */
+function lowerNode(ctx: Ctx, expr: ASTNode, line: number, self: string | undefined, path: readonly number[]): Maybe {
+  if (expr.k === 'Comp') return lowerComponent(ctx, expr, line, self, path)
   if (expr.k === 'Ref') {
     const terminal = resolveTerminal(ctx, expr.n, line)
     if (terminal === undefined) return unresolvedRef(ctx, expr.n, line)
@@ -479,7 +511,7 @@ function lowerNode(ctx: Ctx, expr: ASTNode, line: number, self?: string): Maybe 
       return SKIP
     }
     if (!claim(ctx, terminal.id, line)) return SKIP
-    const lowered = lowerComponent(ctx, terminal.expr as CompNode, terminal.line, terminal.id)
+    const lowered = lowerComponent(ctx, terminal.expr as CompNode, terminal.line, terminal.id, path)
     release(ctx, terminal.id)
     return lowered
   }
@@ -487,7 +519,7 @@ function lowerNode(ctx: Ctx, expr: ASTNode, line: number, self?: string): Maybe 
   return SKIP
 }
 
-function lowerComponent(ctx: Ctx, call: CompNode, line: number, self?: string): Maybe {
+function lowerComponent(ctx: Ctx, call: CompNode, line: number, self: string | undefined, path: readonly number[]): Maybe {
   const signature = COMPONENTS[call.name]
   if (signature === undefined) {
     problem(ctx, line, ITEMS[call.name] === undefined ? `unknown component ${call.name}` : `${call.name}() is an item, not a component`)
@@ -499,24 +531,35 @@ function lowerComponent(ctx: Ctx, call: CompNode, line: number, self?: string): 
     problem(ctx, line, `${call.name}() takes at most ${most} argument${most === 1 ? '' : 's'}; got ${positional.length}`)
     return SKIP
   }
+  const mark = ctx.skeletons.length
   const node: Record<string, unknown> = { type: signature.type }
-  positional.forEach((arg, index) => {
-    const key = signature.params[index]!
-    const lowered = lowerProp(ctx, signature.type, key, arg, line)
-    if (lowered.ok) setProp(ctx, node, key, lowered.value, line)
-  })
-  for (const [key, arg] of named) {
-    const lowered = lowerProp(ctx, signature.type, key, arg, line)
-    if (lowered.ok) setProp(ctx, node, key, lowered.value, line)
+  let pending: SkeletonShape | undefined
+  const read = (key: string, arg: ASTNode) => {
+    const before = ctx.unresolved.length
+    const lowered = lowerProp(ctx, signature.type, key, arg, line, path)
+    if (lowered.ok) { setProp(ctx, node, key, lowered.value, line); return }
+    // A property the body has not written yet leaves the component unable to
+    // render, so one skeleton of the component's own shape takes its slot.
+    if (ctx.placeholders && ctx.unresolved.length > before && REQUIRED_PROPS[signature.type]?.includes(key)) {
+      pending ??= SKELETON_SHAPES[signature.type] ?? 'block'
+    }
+  }
+  positional.forEach((arg, index) => read(signature.params[index]!, arg))
+  for (const [key, arg] of named) read(key, arg)
+  if (pending !== undefined) {
+    // The slots this component's own children claimed belong to a node that is
+    // now one skeleton, so they go back with it.
+    ctx.skeletons.length = mark
+    return { ok: false, placeholder: pending }
   }
   if (self !== undefined && ID_TYPES.has(signature.type) && node.id === undefined) node.id = self
   return OK(node)
 }
 
-function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: number): Maybe {
+function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: number, path: readonly number[]): Maybe {
   switch (key) {
     case 'children':
-      return lowerChildren(ctx, expr, line)
+      return lowerChildren(ctx, expr, line, path)
     case 'rows':
       return lowerRows(ctx, expr, line)
     case 'items':
@@ -544,20 +587,37 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
   }
 }
 
-function lowerChildren(ctx: Ctx, expr: ASTNode, line: number): Maybe {
+function lowerChildren(ctx: Ctx, expr: ASTNode, line: number, path: readonly number[]): Maybe {
   const source = arraySource(ctx, expr, line)
   if (!source.ok) return SKIP
+  const mark = ctx.skeletons.length
   const children: unknown[] = []
-  for (const element of source.els) {
-    if (element.k === 'Arr') {
-      const inner = lowerChildren(ctx, element, line)
-      if (inner.ok) children.push(...(inner.value as unknown[]))
-      continue
-    }
-    const lowered = lowerNode(ctx, element, line)
-    if (lowered.ok) children.push(lowered.value)
+  pushChildren(ctx, source.els, line, path, children, { at: 0 })
+  // A layout whose every child is still a skeleton cannot be validated on its
+  // own, so the parent shows one skeleton for the whole group instead.
+  if (children.length === 0 && ctx.skeletons.length > mark) {
+    ctx.skeletons.length = mark
+    return { ok: false, placeholder: 'block' }
   }
   return OK(children)
+}
+
+/**
+ * Flatten one level of a children array into `out`. A slot the body has not
+ * written yet keeps its place as a skeleton: `drawn.at` counts the slots this
+ * parent already holds, so a skeleton and the child after it never share one.
+ * A resolved child keeps its index in `out`, which is what `path` walks.
+ */
+function pushChildren(ctx: Ctx, els: readonly ASTNode[], line: number, path: readonly number[], out: unknown[], drawn: { at: number }): void {
+  for (const element of els) {
+    if (element.k === 'Arr') { pushChildren(ctx, element.els, line, path, out, drawn); continue }
+    const lowered = lowerNode(ctx, element, line, undefined, [...path, out.length])
+    if (lowered.ok) { out.push(lowered.value); drawn.at += 1 }
+    else if (ctx.placeholders && lowered.placeholder !== undefined) {
+      ctx.skeletons.push({ path, index: drawn.at, shape: lowered.placeholder })
+      drawn.at += 1
+    }
+  }
 }
 
 function lowerItems(ctx: Ctx, itemName: string, expr: ASTNode, line: number, valueKey?: string): Maybe {
@@ -801,8 +861,13 @@ function withLets(view: unknown, lets: Map<string, string>): unknown {
   return { type: 'stack', let: entries, children: [view] }
 }
 
-/** Lower a parsed program; `view` is `undefined` while `root` is unresolved. */
-export function lowerDeepUiLang(parse: LangParse): LoweredLang {
+/**
+ * Lower a parsed program; `view` is `undefined` while `root` is unresolved.
+ * `placeholders` is for a streaming body only: an unresolved name then keeps
+ * its slot as a skeleton, and a final body (`placeholders` false) lowers
+ * exactly as before.
+ */
+export function lowerDeepUiLang(parse: LangParse, placeholders = false): LoweredLang {
   const ctx: Ctx = {
     parse,
     errors: [],
@@ -811,12 +876,14 @@ export function lowerDeepUiLang(parse: LangParse): LoweredLang {
     stack: [],
     referenced: new Set<string>(),
     bindings: collectBindings(parse),
+    skeletons: [],
+    placeholders,
   }
   const title = readTitle(ctx)
   let view: unknown | undefined
   const root = parse.statements.get('root')
   if (root !== undefined && claim(ctx, 'root', root.line)) {
-    const lowered = lowerNode(ctx, root.expr, root.line, 'root')
+    const lowered = lowerNode(ctx, root.expr, root.line, 'root', [])
     release(ctx, 'root')
     if (lowered.ok) view = lowered.value
   }
@@ -828,5 +895,6 @@ export function lowerDeepUiLang(parse: LangParse): LoweredLang {
     unresolved: [...new Set(ctx.unresolved)],
     dropped: parse.dropped,
     incomplete: parse.incomplete,
+    skeletons: ctx.skeletons,
   }
 }

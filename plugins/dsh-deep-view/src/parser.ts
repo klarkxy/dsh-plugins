@@ -1,6 +1,7 @@
 import { jsonrepair } from 'jsonrepair'
 import { checkShownView, VIEW_BYTE_LIMIT } from './core/index.js'
 import { compileDeepUiLang } from './lang/index.ts'
+import type { LangSkeleton } from './lang/skeleton.ts'
 import type { ShownView } from './contracts.ts'
 
 /** Canonical Markdown fence language tags routed to Deep View in both Host/reply parsing and Web Client slots. */
@@ -31,14 +32,15 @@ export type TextPart = { kind: 'markdown' | 'view'; key: string; text: string; s
  * Single-fence-body compile result. 'partial' means strict JSON parsing failed
  * on a non-final body, or that a streaming deepui-lang body still has names it
  * cannot resolve — which a streaming caller may keep waiting on, and which may
- * carry the part of a DSL card that already validates; 'invalid' means a final
+ * carry the part of a DSL card that already validates plus the client-only
+ * `skeletons` for the slots it has not written yet; 'invalid' means a final
  * body could not be recovered or checkShownView rejected the parsed payload, a
  * definitive failure for the same text.
  */
 export type DeepUiCompile =
   | { state: 'complete'; shown: ShownView }
   | { state: 'invalid'; error: string }
-  | { state: 'partial'; shown?: ShownView; title?: string }
+  | { state: 'partial'; shown?: ShownView; title?: string; skeletons?: readonly LangSkeleton[] }
 
 /**
  * The body's first meaningful text: leading blank lines and `#` / `//` comment

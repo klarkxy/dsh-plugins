@@ -157,8 +157,11 @@ instead of only skipped; src/lang/merge.ts keeps the upstream merge by
 statement name and its garbage collection while omitting fence stripping and
 the `$state` and `RuntimeRef` handling, keeping `title` next to `root`, and
 deleting a name only for a statement that parses cleanly to `null`; and
-src/lang/lower.ts, src/lang/formula-print.ts and src/lang/index.ts are new code
-written for this package.
+src/lang/lower.ts, src/lang/formula-print.ts, src/lang/index.ts and
+src/lang/skeleton.ts are new code written for this package.
+src/lang/skeleton.ts follows the upstream idea of a placeholder for an
+unresolvable reference (`Ph` in packages/lang-core/src/parser/ast.ts and
+materialize.ts) without copying upstream code.
 
 ## OpenAI Apps SDK UI (MIT License)
 

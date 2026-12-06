@@ -291,6 +291,15 @@ export const viewStyles = `
 .dvui-root .dvui-chart-line { stroke-dasharray:1; stroke-dashoffset:1; animation:dvui-chart-draw var(--dvui-dur-slow) var(--dvui-ease-out) forwards; }
 .dvui-root .dvui-chart-area { opacity:1; }
 .dvui-root .dvui-chart-mark { transform-box:fill-box; transform-origin:center bottom; animation:dvui-pop var(--dvui-dur-slow) var(--dvui-ease-out) backwards; }
+/* Streaming: a node that mounts while the card grows fades in at any depth, and a slot the body has not written yet keeps its place as a skeleton of the shape it stands for. */
+.dvui-root .dvui-stack > *,.dvui-root .dvui-row > * { animation:dvui-card-in var(--dvui-dur) var(--dvui-ease-out) backwards }
+.dvui-root .dvui-view[data-dvui-streaming] .dvui-body > .dvui-stack > *,.dvui-root .dvui-view[data-dvui-streaming] .dvui-body > * { animation-delay:0s }
+.dvui-root .dvui-skeleton { position:relative; display:flex; flex-direction:column; justify-content:center; gap:8px; min-width:0; padding:13px 14px 12px; overflow:hidden; border:.5px solid var(--dsw-alias-border-l1); border-radius:var(--dvui-radius-ctl); background:var(--dsw-alias-bg-layer-2); animation:dvui-card-in var(--dvui-dur) var(--dvui-ease-out) backwards }
+.dvui-root .dvui-skeleton::after { content:""; position:absolute; inset:0; width:42%; border-radius:inherit; background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent); animation:dvui-shimmer 1.4s ease-in-out infinite; pointer-events:none }
+.dvui-root .dvui-skeleton-bar { display:block; flex:none; height:10px; border-radius:999px; background:var(--dsw-alias-bg-layer-3) }
+.dvui-root .dvui-skeleton[data-dvui-skeleton=metric] .dvui-skeleton-bar:last-child { height:26px }
+.dvui-root .dvui-skeleton[data-dvui-skeleton=rows] .dvui-skeleton-bar { height:14px }
+.dvui-root .dvui-skeleton[data-dvui-skeleton=chart] .dvui-skeleton-bar { flex:1 1 auto; height:auto; min-height:100px; border-radius:var(--dsw-radius-sm) }
 @media (prefers-reduced-motion:reduce) { .dvui-root *,.dvui-root *::before,.dvui-root *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important } .dvui-root .dvui-chart-line { stroke-dasharray:none !important; stroke-dashoffset:0 !important } }
 
 `

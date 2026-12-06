@@ -2,12 +2,13 @@
 // DSH migration: html/PNG export/Bot persistence are excluded. Local controls
 // remain live; only a supplied onSubmit callback may deliver an answer.
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { ComponentType } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import { asText, choiceValue, hasInputs, inputDefault, inputsSummary, mathDefaults, resolve, viewInputs, viewScope } from './core/index.js'
 import { isSourceItem, isStepItem, type ViewNode } from './contracts.ts'
 import { WidgetChart, type ChartHandle } from './chart.tsx'
 import { CheckIcon, CopyIcon, DotsIcon, InfoIcon, LinkIcon, Segmented, TableIcon, english, keyLetter, type ViewT } from './ui.tsx'
 import { RichNode } from './rich-lazy.tsx'
+import { SKELETON_BARS, SKELETON_MIN_HEIGHT, type LangSkeleton, type SkeletonShape } from './lang/skeleton.ts'
 
 // Structural twin of the official MarkdownLabels: the widget layer stays
 // runtime-neutral, and any component accepting this shape (the official
@@ -43,6 +44,14 @@ export type WidgetCardProps = {
   embedded?: boolean
   /** Browser hosts inject their native button without coupling the shared widget to DSH. */
   ButtonComponent?: ButtonHost
+  /**
+   * Slots a streaming body has not filled yet, as positions in `view`. They
+   * are drawn as skeletons and never become part of the view, an answer or a
+   * snapshot.
+   */
+  skeletons?: readonly LangSkeleton[]
+  /** The card is still growing: a node that mounts now fades in without the stagger delay. */
+  streaming?: boolean
 }
 type Ctx = {
   values: Record<string, unknown>
@@ -90,6 +99,35 @@ function ActionButton({ primary = false, className = '', children, host: Host, .
     : <button type={props.type ?? 'button'} className={classes} {...props}>{children}</button>
 }
 function FallbackMarkdown({ text }: MarkdownProps) { return <span>{text}</span> }
+
+const NO_SKELETONS: readonly LangSkeleton[] = []
+const ROOT_PATH: readonly number[] = []
+type SkeletonAt = (path: readonly number[]) => readonly LangSkeleton[]
+
+/** Index a skeleton list by the parent it belongs to, in slot order. */
+function skeletonLookup(list: readonly LangSkeleton[] | undefined): SkeletonAt {
+  if (list === undefined || list.length === 0) return () => NO_SKELETONS
+  const byPath = new Map<string, LangSkeleton[]>()
+  for (const item of list) {
+    const key = item.path.join('.')
+    const bucket = byPath.get(key)
+    if (bucket === undefined) byPath.set(key, [item])
+    else bucket.push(item)
+  }
+  for (const bucket of byPath.values()) bucket.sort((left, right) => left.index - right.index)
+  return path => byPath.get(path.join('.')) ?? NO_SKELETONS
+}
+
+/**
+ * A slot a streaming body has not filled yet. It draws the shape of the
+ * component it stands for and promises that component's height, so the card
+ * does not move when the real node takes the same slot.
+ */
+function ViewSkeleton({ shape }: { shape: SkeletonShape }) {
+  return <div className="dvui-skeleton" data-dvui-skeleton={shape} aria-hidden="true" style={{ minHeight: SKELETON_MIN_HEIGHT[shape] }}>
+    {SKELETON_BARS[shape].map((width, index) => <span key={index} className="dvui-skeleton-bar" style={{ width }} />)}
+  </div>
+}
 
 function findControl(view: ViewNode, id: string): ViewNode | undefined {
   if (['options', 'confirm', 'form', 'submit'].includes(view.type) && view.id === id) return view
@@ -521,10 +559,28 @@ function ToggleInput({ node, ctx }: { node: ViewNode; ctx: Ctx }) {
   const on = ctx.values[node.id!] === true
   return <div className="dvui-toggle"><span className="dvui-input-label">{node.label}</span><button type="button" role="switch" className="dvui-switch" aria-checked={on} aria-label={node.label} disabled={ctx.locked} onClick={() => ctx.setInput(node.id!, !on)}><span className="dvui-switch-knob" aria-hidden="true" /></button></div>
 }
-function WidgetNode({ node, ctx, Markdown, labels, t }: { node: ViewNode; ctx: Ctx; Markdown: ComponentType<MarkdownProps>; labels: ViewLabels; t: ViewT }) {
+function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node: ViewNode; ctx: Ctx; Markdown: ComponentType<MarkdownProps>; labels: ViewLabels; t: ViewT; path: readonly number[]; skeletons: SkeletonAt }) {
   const { lookup } = ctx
   switch (node.type) {
-    case 'stack': case 'row': return <div className={node.type === 'row' ? 'dvui-row' : 'dvui-stack'}>{(node.children ?? []).map((child, index) => <WidgetNode key={child.id ?? `${child.type}-${index}`} node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} />)}</div>
+    case 'stack': case 'row': {
+      const children = node.children ?? []
+      const slots = skeletons(path)
+      const drawn: ReactNode[] = []
+      // Skeletons and resolved children share one slot order, so a skeleton
+      // holds the place its component will take and nothing shifts when the
+      // definition arrives.
+      for (let position = 0, cursor = 0; position < children.length + slots.length; position += 1) {
+        if (cursor < slots.length && slots[cursor]!.index === position) {
+          drawn.push(<ViewSkeleton key={`skeleton-${position}`} shape={slots[cursor]!.shape} />)
+          cursor += 1
+          continue
+        }
+        const index = position - cursor
+        const child = children[index]!
+        drawn.push(<WidgetNode key={child.id ?? `${child.type}-${index}`} node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, index]} skeletons={skeletons} />)
+      }
+      return <div className={node.type === 'row' ? 'dvui-row' : 'dvui-stack'}>{drawn}</div>
+    }
     case 'text': {
       const text = <Markdown text={asText(resolve(node.text, lookup, ''))} labels={labels} variant="compact" />
       return node.tone === 'muted' ? <div className="dvui-muted">{text}</div> : text
@@ -551,7 +607,8 @@ function WidgetNode({ node, ctx, Markdown, labels, t }: { node: ViewNode; ctx: C
     default: return null
   }
 }
-export function WidgetView({ view, onSubmit, onFillDraft, settled = false, closed = false, answer = null, busy = false, ButtonComponent, registerChart, refreshCharts, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, values: controlled, onValuesChange }: Omit<WidgetCardProps, 'title'> & { registerChart: Ctx['registerChart']; refreshCharts: () => void }) {
+export function WidgetView({ view, onSubmit, onFillDraft, settled = false, closed = false, answer = null, busy = false, ButtonComponent, registerChart, refreshCharts, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, values: controlled, onValuesChange, skeletons }: Omit<WidgetCardProps, 'title'> & { registerChart: Ctx['registerChart']; refreshCharts: () => void }) {
+  const skeletonAt = useMemo(() => skeletonLookup(skeletons), [skeletons])
   const inputs = useMemo(() => viewInputs(view) as ViewNode[], [view])
   const [localValues, setLocalValues] = useState<Record<string, unknown>>(() => Object.fromEntries(inputs.map(node => [node.id, inputDefault(node)])))
   // Ids the user has moved, and the declared default each stored value came from.
@@ -618,7 +675,7 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
     locked: settled || closed || busy, answerLocked: settled || busy || submit === undefined, fillLocked: settled || busy || fill === undefined,
     setInput, registerChart, refreshCharts,
   }
-  return <WidgetNode node={view} ctx={ctx} Markdown={Markdown} labels={labels} t={t} />
+  return <WidgetNode node={view} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={ROOT_PATH} skeletons={skeletonAt} />
 }
 function useChartHandles() {
   const [, bump] = useState(0)
@@ -644,7 +701,7 @@ function ViewMenu({ charts, t }: { charts: ChartHandle[]; t: ViewT }) {
   }, [open])
   return <div ref={root} className="dvui-tools" data-open={open ? '' : undefined}><button type="button" className="dvui-more" aria-label={t('Chart options')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><DotsIcon /></button>{open ? <div className="dvui-menu" role="menu">{charts.map((chart, index) => <Fragment key={`${chart.label}-${index}`}>{charts.length > 1 ? <div className="dvui-menu-label">{chart.label ?? t('Chart {n}', { n: index + 1 })}</div> : null}<button type="button" role="menuitem" onClick={() => { setOpen(false); chart.toggleTable() }}><TableIcon />{chart.asTable ? t('View as chart') : t('View as table')}</button><button type="button" role="menuitem" onClick={() => { setOpen(false); chart.copy() }}><CopyIcon />{t('Copy data')}</button></Fragment>)}</div> : null}</div>
 }
-export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onDismiss, busy = false, settled = false, closed = false, embedded = false, answer = null, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, localOnly = false, localNote, ButtonComponent, values, onValuesChange }: WidgetCardProps) {
+export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onDismiss, busy = false, settled = false, closed = false, embedded = false, answer = null, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, localOnly = false, localNote, ButtonComponent, values, onValuesChange, skeletons, streaming = false }: WidgetCardProps) {
   const titleId = useId()
   const { charts, registerChart, refreshCharts } = useChartHandles()
   const collapsible = settled && !closed && answer !== null
@@ -656,14 +713,14 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onDismiss,
   const selfFramed = !title && !onDismiss && (view.type === 'callout' || view.type === 'sources')
   const showHead = Boolean(title || onDismiss || charts.length > 0)
   const toolsOnlyHead = !title && !onDismiss && charts.length > 0
-  return <div className={`dvui-view ${framed ? 'dvui-framed' : 'dvui-bare'}${selfFramed ? ' dvui-bare-inline' : ''}${settled ? ' dvui-settled' : ''}${closed ? ' dvui-closed' : ''}${embedded ? ' dvui-embedded' : ''}${collapsible && !expanded ? ' dvui-collapsed' : ''}`} role="group" aria-labelledby={title ? titleId : undefined} aria-label={title ? undefined : t('View')} aria-busy={busy || undefined}>
+  return <div className={`dvui-view ${framed ? 'dvui-framed' : 'dvui-bare'}${selfFramed ? ' dvui-bare-inline' : ''}${settled ? ' dvui-settled' : ''}${closed ? ' dvui-closed' : ''}${embedded ? ' dvui-embedded' : ''}${collapsible && !expanded ? ' dvui-collapsed' : ''}`} data-dvui-streaming={streaming ? '' : undefined} role="group" aria-labelledby={title ? titleId : undefined} aria-label={title ? undefined : t('View')} aria-busy={busy || undefined}>
     {collapsible && answer ? <button type="button" className="dvui-settled-bar" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
       <span className="dvui-settled-check" aria-hidden="true"><CheckIcon /></span>
       <span className="dvui-settled-text">{settledCardSummary(title, view, answer, t)}</span>
       <span className="dvui-settled-toggle">{expanded ? t('Collapse') : t('Expand')}</span>
     </button> : null}
     {showHead ? <div className={`dvui-head${toolsOnlyHead ? ' dvui-head-tools-only' : ''}`}>{title ? <p className="dvui-title" id={titleId}>{title}</p> : null}{charts.length > 0 ? <ViewMenu charts={charts} t={t} /> : null}{onDismiss ? <button type="button" className="dvui-dismiss" aria-label={t('Dismiss view')} onClick={onDismiss} disabled={busy}>×</button> : null}</div> : null}
-    <div className="dvui-body"><WidgetView view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} settled={settled} closed={closed} answer={answer} busy={busy} ButtonComponent={ButtonComponent} registerChart={registerChart} refreshCharts={refreshCharts} t={t} labels={labels} Markdown={Markdown} values={values} onValuesChange={onValuesChange} /></div>
+    <div className="dvui-body"><WidgetView view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} settled={settled} closed={closed} answer={answer} busy={busy} ButtonComponent={ButtonComponent} registerChart={registerChart} refreshCharts={refreshCharts} t={t} labels={labels} Markdown={Markdown} values={values} onValuesChange={onValuesChange} skeletons={skeletons} /></div>
     {(localOnly || closed) && hasType(view, new Set(['options', 'confirm', 'form', 'submit'])) ? <p className="dvui-local-note" role="note">{localNote ?? t('Local preview only; this card does not send an answer.')}</p> : null}
   </div>
 }
