@@ -10,6 +10,7 @@ import { lowerDeepUiLang, type LangProblem, type LoweredLang } from './lower.ts'
 import { createStreamParser, type LangParse } from './parser.ts'
 
 export { literalValue, walkAST, type ASTNode, type ArrNode, type CompNode, type ObjNode } from './ast.ts'
+export { mergeStatements } from './merge.ts'
 export { parseExpression, parseExpressionChecked, type ParsedExpression } from './expressions.ts'
 export { printFormula } from './formula-print.ts'
 export { tokenize } from './lexer.ts'

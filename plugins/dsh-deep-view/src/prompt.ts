@@ -42,7 +42,7 @@ Choose the lightest tier that fits:
 
 ### deepui-lang: the line-by-line fence form (preferred)
 
-Inside a \`\`\`deepui fence, write one \`name = expression\` per line instead of JSON: the card grows while you write it and costs fewer tokens. JSON is still accepted, and \`ask_view\` / \`show_view\` payloads stay JSON.
+Inside a \`\`\`deepui fence, write one \`name = expression\` per line instead of JSON: the card grows while you write it and costs fewer tokens. JSON is still accepted, and the same lines work as the \`view\` argument of \`ask_view\` / \`show_view\`.
 
 - One statement per line; \`#\` and \`//\` comments are allowed; \`root\` is required and \`title = "..."\` is optional.
 - A PascalCase call is a component. Arguments are positional per the table below, the last argument may be an object literal of named props, and any component may take a single object of props instead.
@@ -70,9 +70,15 @@ Inside a \`\`\`deepui fence, write one \`name = expression\` per line instead of
 | \`Form(fields, submitLabel?)\` / \`Field(label, placeholder?)\` | \`Field\` ids are statement names |
 | \`Math({...})\` / \`Explore({...})\` / \`Map({...})\` | object form only |
 
+### Tool arguments: a Deep View Lang string and statement patches
+
+\`ask_view\` / \`show_view\` take \`view\` either as one ViewNode object or as a Deep View Lang string holding the same statements a \`\`\`deepui fence takes. Prefer the string: it is shorter to write, and a card that does not compile comes back as \`status: "invalid"\` with the line numbers to fix in the same turn.
+
+When \`show_view\` updates a card it created from deepui-lang (\`view_id\` + \`base_revision\`), send only the statements that changed, for example \`step3 = Step("部署", "done")\`. The Host merges them into the card's own statements by name, adds statements the card does not have yet, drops a statement sent as \`name = null\`, then recompiles and validates the whole card. A card created from JSON has no statements to merge into, so send its complete view again.
+
 ### Core ViewNode JSON protocol
 
-This is the JSON form: use it for \`ask_view\` / \`show_view\` payloads, and for a fence body when you prefer JSON to deepui-lang.
+This is the JSON form: use it for a fence body, or for an \`ask_view\` / \`show_view\` \`view\` argument, when you prefer JSON to deepui-lang.
 
 Every node is an object with \`"type"\` (trailing \`?\` below marks optional fields in this guide; write plain key names in JSON). Formula values use \`{"=":"expression"}\` with operators \`+ - * / % ** ^ == != < <= > >= && || ? :\`, constants \`PI\` and \`E\`, and built-in functions \`min, max, abs, round, floor, ceil, sqrt, pow, clamp, fixed, format, percent, sum, mean, avg, count, join, contains, sin, cos, tan, exp, ln, log, log2\`.
 

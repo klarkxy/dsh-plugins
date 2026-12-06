@@ -64,8 +64,14 @@ describe('show_view Host boundary', () => {
       view: { type: 'stack', children: [{ type: 'metric', label: 'Total', value: 42 }] },
       await_reply: false,
     })).toEqual([])
+    // Deep View Lang is a string, and an update may send only the statements that changed.
+    expect(validateJsonSchemaValue(parameters, { view: 'root = Text("hi")' })).toEqual([])
+    expect(validateJsonSchemaValue(parameters, {
+      view_id: 'v', base_revision: 2, view: 'step3 = Step("部署", "done")',
+    })).toEqual([])
+    expect(JSON.stringify(parameters.properties?.view)).toContain('Deep View Lang')
     for (const invalid of [
-      {}, { title: 'Missing view' }, { view: 'not an object' },
+      {}, { title: 'Missing view' }, { view: 42 }, { view: [] },
       { view: interactiveView, title: {} }, { view: interactiveView, await_reply: 'yes' },
     ]) {
       expect(validateJsonSchemaValue(parameters, invalid).length).toBeGreaterThan(0)
@@ -103,6 +109,52 @@ describe('show_view Host boundary', () => {
     expect(await rpc('reply', { sessionId: 'session-test', viewId: 'revisions', action: 'pick', values: { selected: ['Two'] }, revision: 2 }, new AbortController().signal)).toMatchObject({ ok: true })
     expect((messages[0] as { source: { deepView: { answer: unknown } } }).source.deepView.answer).toMatchObject({ revision: 2 })
     expect(await tool.execute({ view_id: 'revisions', view: secondView, base_revision: 2 }, { ...exec, callId: 'r3' })).toMatchObject({ status: 'stale' })
+  })
+  it('accepts a Deep View Lang string and keeps its compiled card and source', async () => {
+    const { host, agent } = hostFixture()
+    const latest = new Map()
+    const tool = createShowViewTool(host, new Map(), () => 'lang-view', undefined, latest) as {
+      execute(args: unknown, exec: unknown): Promise<Record<string, unknown>>
+      output: { presentationMeta(args: unknown, value: unknown): unknown }
+    }
+    const source = ['title = "部署进度"', 'root = Steps([step1, step2])', 'step1 = Step("构建", "done")', 'step2 = Step("测试", "active")'].join('\n')
+    const value = await tool.execute({ view: source }, { agent, callId: 'lang', concludeTurn() {} })
+    expect(value).toMatchObject({ owner: 'dsh-deep-view', status: 'shown', viewId: 'lang-view', revision: 1, awaitReply: false })
+    expect((value.snapshot as { source?: string }).source).toBe(source)
+    expect(tool.output.presentationMeta({}, value)).toMatchObject({
+      owner: 'dsh-deep-view', viewId: 'lang-view', title: '部署进度', revision: 1,
+      view: { type: 'steps', items: [{ label: '构建', status: 'done' }, { label: '测试', status: 'active' }] },
+    })
+  })
+  it('returns an invalid result with line numbers when Deep View Lang does not compile', async () => {
+    const { host, agent } = hostFixture()
+    const tool = createShowViewTool(host, new Map()) as { execute(args: unknown, exec: unknown): Promise<Record<string, unknown>> }
+    const value = await tool.execute({ view: ['root = Stack([a])', 'a = Text(greeting)'].join('\n') }, { agent, concludeTurn() {} })
+    expect(value).toMatchObject({ status: 'invalid', awaitReply: false })
+    expect(String(value.summary)).toContain('unknown name greeting (line 2)')
+  })
+  it('merges a statement patch into the card source, restores the newest card and still refuses a stale revision', async () => {
+    const { host, agent } = hostFixture()
+    const latest = new Map()
+    const tool = createShowViewTool(host, new Map(), () => 'patched', undefined, latest) as {
+      execute(args: unknown, exec: unknown): Promise<Record<string, unknown>>
+      output: { presentationMeta(args: unknown, value: unknown): unknown }
+    }
+    const exec = { agent, callId: 'p1', concludeTurn() {} }
+    const card = ['title = "部署进度"', 'root = Steps([step1, step2, step3])', 'step1 = Step("构建", "done")', 'step2 = Step("测试", "active")', 'step3 = Step("部署", "pending")'].join('\n')
+    expect(await tool.execute({ view: card }, exec)).toMatchObject({ status: 'shown', revision: 1 })
+    const patched = await tool.execute({ view_id: 'patched', base_revision: 1, view: 'step3 = Step("部署", "done")' }, { ...exec, callId: 'p2' })
+    expect(patched).toMatchObject({ status: 'shown', revision: 2 })
+    const resent = await tool.execute({ view_id: 'patched', base_revision: 2, view: card.replace('"pending"', '"done"') }, { ...exec, callId: 'p3' })
+    expect(resent).toMatchObject({ status: 'shown', revision: 3 })
+    // A patch and the whole card resent with the same change compile to the same view.
+    expect((patched.snapshot as { view: unknown }).view).toEqual((resent.snapshot as { view: unknown }).view)
+    // Restore replays the newest compiled card rather than the patch text.
+    const restored = tool.output.presentationMeta({}, patched) as { revision: number; title: string; view: { items: { label: string; status?: string }[] } }
+    expect(restored).toMatchObject({ revision: 2, title: '部署进度', view: { type: 'steps' } })
+    expect(restored.view.items[2]).toMatchObject({ label: '部署', status: 'done' })
+    expect(await tool.execute({ view_id: 'patched', base_revision: 1, view: 'step2 = Step("测试", "done")' }, { ...exec, callId: 'p4' })).toMatchObject({ status: 'stale' })
+    expect(latest.get('patched')).toMatchObject({ revision: 3 })
   })
   it('rejects changing answer controls during a revision', async () => {
     const { host, agent } = hostFixture()
@@ -302,8 +354,28 @@ describe('ask_view synchronous & deferrable Host boundary', () => {
     const { parameters } = JSON.parse(JSON.stringify(projectToolSchema(tool, true)))
     assertObjectJsonSchema(parameters)
     expect(parameters.required).toEqual(['view'])
+    expect(validateJsonSchemaValue(parameters, { view: 'root = Options([Option("One")])' })).toEqual([])
     expect(await tool.execute({ view: { type: 'metric', label: 'M', value: 1 } }, { agent, concludeTurn() {} })).toMatchObject({ status: 'invalid', awaitReply: false })
     expect(await tool.execute({ view: interactiveView }, { agent: undefined, concludeTurn() {} })).toMatchObject({ status: 'invalid', awaitReply: false })
+  })
+
+  it('accepts a Deep View Lang string and rejects one that does not compile', async () => {
+    const { host, agent } = hostFixture()
+    const pending = new Map()
+    const waiters = new Map<string, PendingWaiter>()
+    const tool = createAskViewTool(host, pending, waiters, () => 'ask-lang') as { execute(args: unknown, exec: unknown): Promise<Record<string, unknown>> }
+    const broken = await tool.execute({ view: ['root = Options([pick])', 'pick = Option(greeting)'].join('\n') }, { agent, concludeTurn() {} })
+    expect(broken).toMatchObject({ status: 'invalid', awaitReply: false })
+    expect(String(broken.summary)).toContain('unknown name greeting (line 2)')
+    expect(pending.size).toBe(0)
+
+    const source = ['title = "选择环境"', 'root = Options([Option("预发"), Option("生产")])'].join('\n')
+    const controller = new AbortController()
+    const execution = tool.execute({ view: source }, { agent, callId: 'ask-lang', signal: controller.signal, concludeTurn() {} })
+    expect(pending.get('session-test')).toMatchObject({ id: 'ask-lang', blocking: true, title: '选择环境', source })
+    expect(pending.get('session-test')?.view).toMatchObject({ type: 'options', options: [{ label: '预发' }, { label: '生产' }] })
+    controller.abort()
+    expect(await execution).toMatchObject({ status: 'cancelled' })
   })
 
   it('suspends until reply RPC and resolves in-turn without followup messages, persisting meta.answer', async () => {

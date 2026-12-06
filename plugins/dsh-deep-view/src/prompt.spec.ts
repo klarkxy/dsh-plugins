@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { compileDeepUi, parseDeepUi } from './parser.ts'
 import { resolve, viewScope } from './core/index.js'
@@ -39,6 +41,20 @@ describe('model-facing Deep View protocols', () => {
     const types = views.flatMap(result => result.state === 'complete' ? [result.shown.view.type] : [])
     expect(types).toContain('table')
     expect(types).toContain('flow')
+  })
+
+  it('documents the Deep View Lang tool argument and statement patches in the prompt and both READMEs', () => {
+    for (const text of [DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]) {
+      expect(text).toContain('Deep View Lang string')
+      expect(text).toContain('only the statements that changed')
+    }
+    const packageDir = fileURLToPath(new URL('../', import.meta.url))
+    const zh = readFileSync(`${packageDir}README.md`, 'utf8')
+    const en = readFileSync(`${packageDir}README.en.md`, 'utf8')
+    expect(zh).toContain('deepui-lang')
+    expect(zh).toContain('只发送变化的语句')
+    expect(en).toContain('deepui-lang')
+    expect(en).toContain('only the statements that changed')
   })
 
   it('recalculates the directly supplied estimate with changed local inputs', () => {
