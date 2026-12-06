@@ -197,3 +197,25 @@ describe('deepui-lang prompt examples', () => {
     })
   })
 })
+
+describe('component review protocol text', () => {
+  it('names the constraints the validator enforces on the reviewed props', () => {
+    const tick = String.fromCharCode(96)
+    // deltaTone takes its own three values, not the metric tone set.
+    expect(DEEP_VIEW_PROMPT).toContain(tick + 'deltaTone' + tick + ' itself takes only ' + tick + 'good' + tick + ', ' + tick + 'bad' + tick + ' or ' + tick + 'neutral' + tick)
+    // A group id has to be a safe identifier, so a hyphen or a Chinese id is refused.
+    expect(DEEP_VIEW_PROMPT).toContain('a group ' + tick + 'id' + tick + ' must match ' + tick + '[A-Za-z_][A-Za-z0-9_]*' + tick)
+    // highlightRows is a 0-based data-row index.
+    expect(DEEP_VIEW_PROMPT).toContain('marks rows by their 0-based data-row index')
+    // A funnel or histogram series starts at zero.
+    expect(DEEP_VIEW_PROMPT).toContain('series takes values from 0 up')
+    // A target line and an annotation need a value axis.
+    expect(DEEP_VIEW_PROMPT).toContain('Both need a value axis')
+  })
+
+  it('names the real field names a scatter interval answer uses', () => {
+    const tick = String.fromCharCode(96)
+    expect(DEEP_VIEW_SKILL).toContain(tick + '{day: [1, 3], cost: [10, 40]}' + tick)
+    expect(DEEP_VIEW_SKILL).toContain('never the literal keys ' + tick + 'xKey' + tick + ' / ' + tick + 'yKey' + tick)
+  })
+})
