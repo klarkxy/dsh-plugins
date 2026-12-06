@@ -3,7 +3,7 @@ import { isRecord, type ViewAnswer, type ViewNode } from './contracts.ts'
 
 type Card = { id: string; title: string; view: ViewNode }
 function controls(view: ViewNode): ViewNode[] {
-  if (['options', 'confirm', 'form', 'submit', 'actions'].includes(view.type)) return [view]
+  if (['options', 'confirm', 'form', 'submit', 'actions', 'suggestions', 'quiz', 'flashcard', 'stepper'].includes(view.type)) return [view]
   // A wizard answers on its own last page, and a page may hold an answer control
   // of its own, so it stays a candidate and is still walked.
   const own = view.type === 'wizard' ? [view] : []
@@ -12,6 +12,23 @@ function controls(view: ViewNode): ViewNode[] {
 
 export function answerText(card: Pick<Card, 'title' | 'view'>, action: string, values: Record<string, unknown>): string {
   const node = controls(card.view).find(node => node.id === action)
+  // A follow-up chip writes its own text into the composer and nothing else, so
+  // the card title and any inputs on the card stay out of the draft.
+  if (node?.type === 'suggestions') return String(values.chosen ?? '')
+  if (node?.type === 'quiz' && isRecord(values.answers)) {
+    const lines = [card.title || 'Deep View']
+    // `questions` is shared with likert, so a quiz reads its own shape here.
+    const questions = (Array.isArray(node.questions) ? node.questions : []) as { id: string; label: string; options?: { label?: string; value?: string | number | boolean }[] }[]
+    for (const question of questions) {
+      const picked = values.answers[question.id]
+      if (picked === undefined) continue
+      const option = (Array.isArray(question.options) ? question.options : []).find(item => choiceValue(item) === picked)
+      lines.push(`${question.label}: ${option?.label ?? String(picked)}`)
+    }
+    return lines.join('\n')
+  }
+  if (node?.type === 'flashcard' && typeof values.seen === 'number') return `${card.title || 'Deep View'}\nReviewed ${values.seen} of ${(Array.isArray(node.cards) ? node.cards : []).length} cards`
+  if (node?.type === 'stepper' && typeof values.reached === 'number') return `${card.title || 'Deep View'}\nReached step ${values.reached} of ${(Array.isArray(node.items) ? node.items : []).length}`
   const lines = [card.title || 'Deep View']
   if (Array.isArray(values.selected)) lines.push(values.selected.map(String).join(', '))
   if (typeof values.confirmed === 'boolean') lines.push(values.confirmed

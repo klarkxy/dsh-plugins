@@ -80,6 +80,19 @@ const COMPONENTS: Record<string, Signature> = {
   Calendar: { type: 'calendar', params: [] },
   Wizard: { type: 'wizard', params: ['label', 'children'] },
   Carousel: { type: 'carousel', params: ['label', 'children'] },
+  Tabs: { type: 'tabs', params: ['label', 'children'] },
+  Accordion: { type: 'accordion', params: ['label', 'children'] },
+  Grid: { type: 'grid', params: ['cols', 'children'] },
+  Suggestions: { type: 'suggestions', params: ['label', 'items'] },
+  Timeline: { type: 'timeline', params: ['items', 'caption'] },
+  Tree: { type: 'tree', params: [] },
+  Kanban: { type: 'kanban', params: [] },
+  Diff: { type: 'diff', params: ['original', 'modified', 'language', 'caption'] },
+  Entity: { type: 'entity', params: [] },
+  Mermaid: { type: 'mermaid', params: ['code', 'caption'] },
+  Quiz: { type: 'quiz', params: [] },
+  Flashcard: { type: 'flashcard', params: ['label', 'cards', 'caption'] },
+  Stepper: { type: 'stepper', params: ['label', 'items', 'caption'] },
   // Object form only: the single argument is the JSON props object.
   Math: { type: 'math', params: [] },
   Explore: { type: 'explore', params: [] },
@@ -106,6 +119,10 @@ const ITEMS: Record<string, readonly string[]> = {
   Criterion: ['label', 'weight'],
   Event: ['label', 'date', 'time', 'tone'],
   Box: ['label', 'min', 'q1', 'median', 'q3', 'max'],
+  Suggestion: ['label', 'prompt'],
+  Milestone: ['label', 'time', 'detail', 'tone'],
+  Card: ['front', 'back', 'detail'],
+  Stage: ['label', 'detail', 'tone'],
 }
 
 /** Item constructors whose `id` comes from the statement name. */
@@ -114,7 +131,7 @@ const ID_ITEMS = new Set(['Node', 'Field', 'RankItem', 'Question', 'Alternative'
 /** Components whose `id` a formula or an answer can read. */
 const ID_TYPES = new Set([
   'slider', 'number', 'choice', 'toggle', 'input', 'rank', 'range', 'rating', 'date', 'likert', 'math', 'flow', 'explore', 'map', 'calendar',
-  'options', 'confirm', 'form', 'submit', 'actions', 'wizard',
+  'options', 'confirm', 'form', 'submit', 'actions', 'wizard', 'suggestions', 'quiz', 'flashcard', 'stepper',
 ])
 
 /** The `kind` a chart call declares, positionally or in its trailing props. */
@@ -167,6 +184,8 @@ const REQUIRED_PROPS: Record<string, readonly string[]> = {
   likert: ['scale', 'questions'], actions: ['actions'],
   badge: ['text'], gauge: ['value'], compare: ['columns'], image: ['src', 'alt'], gallery: ['images'], beforeAfter: ['before', 'after'],
   decision: ['options', 'criteria', 'scores'], calendar: ['events'], wizard: ['children'], carousel: ['children'],
+  tabs: ['children'], accordion: ['children'], grid: ['children'], suggestions: ['items'],
+  timeline: ['items'], tree: ['items'], kanban: ['columns'], diff: ['original', 'modified'], entity: ['label'], mermaid: ['code'], quiz: ['questions'], flashcard: ['cards'], stepper: ['items'],
   math: ['mathPoints'], flow: ['nodes'], explore: ['data', 'xKey', 'yKey'], map: ['locations'],
 }
 
@@ -643,8 +662,16 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
       return lowerChildren(ctx, expr, line, path, type === 'wizard' ? 2 : 1)
     case 'rows':
       return lowerRows(ctx, expr, line)
+    case 'questions':
+      // A quiz question nests its own options, so it takes plain object literals.
+      return type === 'quiz' ? lowerValue(ctx, expr, line) : lowerItems(ctx, 'Question', expr, line)
+    case 'cards':
+      return lowerItems(ctx, 'Card', expr, line)
     case 'items':
-      return lowerItems(ctx, type === 'sources' ? 'Source' : type === 'rank' ? 'RankItem' : 'Step', expr, line)
+      // A tree nests its own nodes, so it takes them as plain object literals
+      // rather than through an item constructor.
+      return type === 'tree' ? lowerValue(ctx, expr, line)
+        : lowerItems(ctx, type === 'sources' ? 'Source' : type === 'rank' ? 'RankItem' : type === 'suggestions' ? 'Suggestion' : type === 'timeline' ? 'Milestone' : type === 'stepper' ? 'Stage' : 'Step', expr, line)
     case 'scale':
       return lowerItems(ctx, 'Point', expr, line)
     case 'questions':
@@ -670,7 +697,7 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
     case 'boxes':
       return lowerItems(ctx, 'Box', expr, line)
     case 'columns':
-      return lowerItems(ctx, type === 'compare' ? 'Candidate' : 'Col', expr, line)
+      return type === 'kanban' ? lowerValue(ctx, expr, line) : lowerItems(ctx, type === 'compare' ? 'Candidate' : 'Col', expr, line)
     case 'images':
       return lowerItems(ctx, 'Photo', expr, line)
     case 'series':

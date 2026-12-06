@@ -6,6 +6,10 @@ import { viewStyles } from './styles.ts'
 import { themeStyles } from './theme-styles.ts'
 import { richStyles } from './rich-styles.ts'
 
+// The diagram runtime is never loaded for real in this file either.
+const mermaidMocks = vi.hoisted(() => ({ initialize: vi.fn(), render: vi.fn() }))
+vi.mock('mermaid', () => ({ default: { initialize: mermaidMocks.initialize, render: mermaidMocks.render } }))
+
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
 vi.stubGlobal('window', dom.window)
 vi.stubGlobal('document', dom.window.document)
@@ -791,6 +795,87 @@ describe('batch-two display components', () => {
     expect(document.querySelector('.dvui-gauge-svg')!.getAttribute('aria-label')).toBe('Rate 36 kg')
     await act(async () => root.unmount())
   })
+  it('draws the radar and heatmap kinds', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'stack' as const, children: [
+      { type: 'chart' as const, kind: 'radar' as const, categories: ['速度', '成本', '稳定'], series: [{ name: 'A', values: [3, 2, 5] }] },
+      { type: 'chart' as const, kind: 'heatmap' as const, categories: ['一', '二'], series: [{ name: '行1', values: [1, 2] }] },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    // A radar draws its four axis rings plus one polygon per series.
+    expect(document.querySelectorAll('.dvui-chart-svg polygon').length).toBe(5)
+    // A heatmap draws one cell per value, and the hit areas are not cells.
+    expect(document.querySelectorAll('.dvui-chart-svg rect.dvui-chart-mark').length).toBe(2)
+    await act(async () => root.unmount())
+  })
+  it('draws a mermaid diagram through the lazily loaded view', async () => {
+    mermaidMocks.render.mockResolvedValue({ svg: '<svg id="drawn"></svg>' })
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard view={{ type: 'mermaid' as const, code: 'graph TD; A-->B', caption: '调用链' }} t={t} labels={labels} />))
+    // The lazy view, then the runtime, then the draw each answer on a later tick.
+    for (let attempt = 0; attempt < 20 && !document.querySelector('.dvui-mermaid-svg svg'); attempt += 1) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    }
+    expect(document.querySelector('.dvui-mermaid-svg svg')!.id).toBe('drawn')
+    expect(document.querySelector('.dvui-caption')!.textContent).toBe('调用链')
+    await act(async () => root.unmount())
+  })
+  it('draws the sankey and gantt kinds', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'stack' as const, children: [
+      { type: 'chart' as const, kind: 'sankey' as const, links: [{ source: 'A', target: 'B', value: 3 }, { source: 'A', target: 'C', value: 1 }] },
+      { type: 'chart' as const, kind: 'gantt' as const, tasks: [{ label: '设计', start: '2026-01-01', end: '2026-01-10' }] },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    // Three sankey node bars and one gantt bar are marks; the two flows are bands.
+    expect(document.querySelectorAll('.dvui-chart-svg rect.dvui-chart-mark').length).toBe(4)
+    expect(document.querySelectorAll('.dvui-chart-svg path.dvui-chart-mark').length).toBe(2)
+    await act(async () => root.unmount())
+  })
+  it('answers a quiz from its last question and marks the pick once settled', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const view = { type: 'quiz' as const, id: 'quiz', questions: [
+      { id: 'q1', label: '哪个更省', options: [{ label: 'A', value: 'a' }, { label: 'B', value: 'b' }], answer: 'b', explanation: 'B 更省' },
+      { id: 'q2', label: '哪个更快', options: [{ label: '快' }, { label: '慢' }], answer: '快' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} onSubmit={onSubmit} />))
+    expect(document.querySelector('.dvui-quiz-question')!.textContent).toBe('哪个更省')
+    const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('.dvui-actions button')]
+    await act(async () => { buttons().find(button => button.textContent === 'Next')!.click() })
+    expect(document.querySelector('.dvui-quiz-question')!.textContent).toBe('哪个更快')
+    await act(async () => { document.querySelectorAll<HTMLButtonElement>('.dvui-option')[0]!.click() })
+    expect(buttons().find(button => button.textContent === 'Submit')!.disabled).toBe(false)
+    await act(async () => { buttons().find(button => button.textContent === 'Submit')!.click() })
+    expect(onSubmit).toHaveBeenCalledWith('quiz', { answers: { q2: '快' } })
+    await act(async () => root.unmount())
+  })
+  it('walks a flashcard deck to its last card and submits from there', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const deck = { type: 'flashcard' as const, id: 'deck', cards: [{ front: '术语', back: '解释', detail: '补充' }, { front: '二', back: '二释' }] }
+    await act(async () => root.render(<WidgetCard view={deck} t={t} labels={labels} onSubmit={onSubmit} />))
+    expect(document.querySelector('.dvui-flashcard-text')!.textContent).toBe('术语')
+    await act(async () => { document.querySelector<HTMLButtonElement>('.dvui-flashcard-face')!.click() })
+    expect(document.querySelector('.dvui-flashcard-text')!.textContent).toBe('解释')
+    const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('.dvui-actions button')]
+    await act(async () => { buttons().find(button => button.textContent === 'Next')!.click() })
+    expect(document.querySelector('.dvui-flashcard-text')!.textContent).toBe('二')
+    await act(async () => { buttons().find(button => button.textContent === 'Submit')!.click() })
+    expect(onSubmit).toHaveBeenCalledWith('deck', { seen: 2 })
+    await act(async () => root.unmount())
+  })
+  it('marks a settled quiz pick against the answer the card declared', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'quiz' as const, id: 'quiz', questions: [
+      { id: 'q1', label: 'Q', options: [{ label: 'A', value: 'a' }, { label: 'B', value: 'b' }], answer: 'b', explanation: '因为 B' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} settled answer={{ id: 'quiz', action: 'quiz', values: { answers: { q1: 'a' } } }} />))
+    expect(document.querySelectorAll('.dvui-option[data-right]').length).toBe(1)
+    expect(document.querySelectorAll('.dvui-option[data-wrong]').length).toBe(1)
+    expect(document.querySelector('.dvui-quiz-explanation')!.textContent).toBe('因为 B')
+    await act(async () => root.unmount())
+  })
   it('falls back to alt text when a picture fails and clips a beforeAfter slider', async () => {
     const root = createRoot(document.getElementById('root')!)
     const view = { type: 'stack' as const, children: [
@@ -812,6 +897,125 @@ describe('batch-two display components', () => {
     const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
     await act(async () => { setter.call(slider, '20'); slider.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
     expect((document.querySelector('.dvui-ba-layer[data-side=before]') as HTMLElement).style.clipPath).toBe('inset(0 80% 0 0)')
+    await act(async () => root.unmount())
+  })
+})
+
+describe('issue 80 batch one: tabs, accordion, grid and suggestions', () => {
+  it('shows one tab panel at a time and keeps the others reachable', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'tabs' as const, label: '方案', children: [
+      { type: 'stack' as const, label: '概览', children: [{ type: 'text' as const, text: '概览内容' }] },
+      { type: 'stack' as const, label: '细节', children: [{ type: 'text' as const, text: '细节内容' }] },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role=tab]')]
+    expect(tabs.map(tab => tab.textContent)).toEqual(['概览', '细节'])
+    expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
+    expect(document.querySelector('[role=tabpanel]')!.textContent).toContain('概览内容')
+    expect(document.body.textContent).not.toContain('细节内容')
+    await act(async () => { tabs[1]!.click() })
+    expect(tabs[1]!.getAttribute('aria-selected')).toBe('true')
+    expect(document.querySelector('[role=tabpanel]')!.textContent).toContain('细节内容')
+    await act(async () => root.unmount())
+  })
+  it('expands accordion panels on demand and spans a grid child across columns', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'stack' as const, children: [
+      { type: 'accordion' as const, children: [
+        { type: 'stack' as const, label: '一', children: [{ type: 'text' as const, text: '第一段' }] },
+        { type: 'stack' as const, label: '二', children: [{ type: 'text' as const, text: '第二段' }] },
+      ] },
+      { type: 'grid' as const, cols: 3, children: [
+        { type: 'stack' as const, span: 2, children: [{ type: 'text' as const, text: '宽格' }] },
+        { type: 'metric' as const, label: '窄格', value: 1 },
+      ] },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    // The first panel opens by default; the second stays collapsed until asked.
+    expect(document.body.textContent).toContain('第一段')
+    expect(document.body.textContent).not.toContain('第二段')
+    const heads = [...document.querySelectorAll<HTMLButtonElement>('.dvui-accordion-head')]
+    expect(heads.map(head => head.getAttribute('aria-expanded'))).toEqual(['true', 'false'])
+    await act(async () => { heads[1]!.click() })
+    expect(document.body.textContent).toContain('第二段')
+    await act(async () => { heads[0]!.click() })
+    expect(document.body.textContent).not.toContain('第一段')
+    // Every grid child is its own cell, and the declared span reaches the cell.
+    const cells = [...document.querySelectorAll<HTMLElement>('.dvui-grid-cell')]
+    expect(cells).toHaveLength(2)
+    expect(cells[0]!.getAttribute('style')).toContain('span 2')
+    expect(cells[1]!.getAttribute('style')).toBeNull()
+    await act(async () => root.unmount())
+  })
+  it('fills the composer with the prompt of a clicked follow-up chip', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onFillDraft = vi.fn()
+    const view = { type: 'suggestions' as const, id: 'next', items: [
+      { label: '展开配置项' },
+      { label: '生成脚本', prompt: '生成隔离验收脚本' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} onFillDraft={onFillDraft} />))
+    const chips = [...document.querySelectorAll<HTMLButtonElement>('.dvui-suggestion')]
+    expect(chips.map(chip => chip.textContent)).toEqual(['展开配置项', '生成脚本'])
+    await act(async () => { chips[1]!.click() })
+    // A chip without a prompt fills the composer with its own label.
+    expect(onFillDraft).toHaveBeenCalledWith('next', { chosen: '生成隔离验收脚本' })
+    await act(async () => { chips[0]!.click() })
+    expect(onFillDraft).toHaveBeenLastCalledWith('next', { chosen: '展开配置项' })
+    await act(async () => root.unmount())
+  })
+})
+
+describe('issue 80 batch two: timeline, tree, kanban and diff', () => {
+  it('draws a timeline, a nested tree and a read-only board', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'stack' as const, children: [
+      { type: 'timeline' as const, items: [{ label: '提交', time: '09:30', detail: '合并到主干', tone: 'success' as const }, { label: '发布' }] },
+      { type: 'tree' as const, items: [{ label: '根', children: [{ label: '子', detail: '说明' }] }] },
+      { type: 'kanban' as const, columns: [{ label: '待办', cards: [{ label: '写文档' }] }, { label: '完成' }] },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    expect(document.querySelectorAll('.dvui-timeline-item')).toHaveLength(2)
+    expect(document.querySelector('.dvui-timeline-time')!.textContent).toBe('09:30')
+    // A nested node is drawn inside its parent branch, not flattened beside it.
+    expect(document.querySelector('.dvui-tree-children .dvui-tree-label')!.textContent).toBe('子')
+    expect(document.querySelectorAll('.dvui-kanban-column')).toHaveLength(2)
+    expect(document.querySelector('.dvui-kanban-card-label')!.textContent).toBe('写文档')
+    // An empty column says so rather than leaving a blank gap.
+    expect(document.querySelectorAll('.dvui-kanban-empty')).toHaveLength(1)
+    await act(async () => root.unmount())
+  })
+  it('draws an entity card and falls back to its placeholder without a picture', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'stack' as const, children: [
+      { type: 'entity' as const, label: 'DeepSeek-V3', subtitle: '模型', summary: '稀疏混合专家模型',
+        image: { src: 'https://example.com/a.png', alt: '标志' }, rating: { value: 4, max: 5 },
+        tags: ['开源'], sources: [{ label: '官网', url: 'https://example.com' }] },
+      { type: 'entity' as const, label: '无图' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    expect(document.querySelector('.dvui-entity-img')!.getAttribute('src')).toBe('https://example.com/a.png')
+    expect(document.querySelector('.dvui-entity-label')!.textContent).toBe('DeepSeek-V3')
+    expect(document.querySelector('.dvui-entity-score')!.textContent).toBe('4 / 5')
+    expect(document.querySelectorAll('.dvui-entity-star[data-on]').length).toBe(4)
+    expect(document.querySelector('.dvui-entity-tags .dvui-badge')!.textContent).toBe('开源')
+    expect(document.querySelector('.dvui-entity .dvui-source')!.getAttribute('href')).toBe('https://example.com')
+    // A card without a picture shows its placeholder rather than a broken image.
+    expect(document.querySelectorAll('.dvui-entity-placeholder').length).toBe(1)
+    expect(document.querySelector('.dvui-entity-placeholder')!.textContent).toBe('无图')
+    await act(async () => root.unmount())
+  })
+  it('marks the added and removed lines of a diff and leaves the rest alone', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'diff' as const, original: 'keep\nold\nend', modified: 'keep\nnew\nend', language: 'ts' }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    const rows = [...document.querySelectorAll<HTMLElement>('.dvui-diff-row')]
+    expect(rows.map(row => row.dataset.kind)).toEqual(['same', 'del', 'add', 'same'])
+    expect(rows.map(row => row.querySelector('.dvui-diff-text')!.textContent)).toEqual(['keep', 'old', 'new', 'end'])
+    expect(document.querySelector('.dvui-diff-stat[data-kind=add]')!.textContent).toBe('+1')
+    expect(document.querySelector('.dvui-diff-stat[data-kind=del]')!.textContent).toBe('−1')
+    expect(document.querySelector('.dvui-diff-lang')!.textContent).toBe('ts')
     await act(async () => root.unmount())
   })
 })

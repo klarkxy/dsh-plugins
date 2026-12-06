@@ -252,6 +252,87 @@ describe('bounded views and formulas', () => {
     expect(checkShownView('', { type: 'carousel', children: [{ type: 'metric', label: 'A', value: 1 }, { type: 'metric', label: 'B', value: 2 }] })).not.toHaveProperty('error')
     expect(checkShownView('', { type: 'carousel', children: [] }).error).toContain('1 to 16 children')
   })
+  it('accepts tabs, accordion and grid, keeps their nested inputs, and rejects a broken panel or span', () => {
+    const shown = checkShownView('Long answer', { type: 'tabs', label: '方案', children: [
+      { type: 'stack', label: '概览', children: [{ type: 'input', id: 'name', label: 'Name', value: '' }] },
+      { type: 'stack', label: '细节', children: [{ type: 'text', text: '细节说明' }] },
+    ] })
+    if ('error' in shown) throw new Error(shown.error)
+    // A panel container is walked like a layout, so an input inside a tab answers too.
+    expect(viewInputs(shown.view).map(node => node.id)).toEqual(['name'])
+    expect(checkShownView('', { type: 'accordion', children: [
+      { type: 'row', label: '一', children: [{ type: 'metric', label: 'A', value: 1 }] },
+      { type: 'row', label: '二', children: [{ type: 'metric', label: 'B', value: 2 }] },
+    ] })).not.toHaveProperty('error')
+
+    // A panel without a title cannot fill a tab or an accordion header.
+    expect(checkShownView('', { type: 'tabs', children: [{ type: 'stack', children: [{ type: 'text', text: 'A' }] }, { type: 'stack', label: 'B', children: [{ type: 'text', text: 'B' }] }] }).error).toContain('expected a non-empty label')
+    expect(checkShownView('', { type: 'tabs', children: [{ type: 'text', text: 'A', label: 'A' }, { type: 'stack', label: 'B', children: [{ type: 'text', text: 'B' }] }] }).error).toContain('a panel is a stack or a row')
+    expect(checkShownView('', { type: 'tabs', children: [{ type: 'stack', label: 'A', children: [{ type: 'text', text: 'A' }] }] }).error).toContain('2 to 8 panels')
+    expect(checkShownView('', { type: 'accordion', children: [{ type: 'stack', label: 'A', children: [{ type: 'text', text: 'A' }] }, { type: 'stack', label: 'A', children: [{ type: 'text', text: 'B' }] }] }).error).toContain('duplicate label')
+
+    const grid = checkShownView('', { type: 'grid', cols: '3', children: [
+      { type: 'stack', span: '2', children: [{ type: 'metric', label: 'Wide', value: 1 }] },
+      { type: 'metric', label: 'Narrow', value: 2 },
+    ] })
+    if ('error' in grid) throw new Error(grid.error)
+    // A numeric string from a provider reads as the number it spells.
+    expect(grid.view.cols).toBe(3)
+    expect(grid.view.children?.[0]?.span).toBe(2)
+    expect(checkShownView('', { type: 'grid', cols: 5, children: [{ type: 'metric', label: 'A', value: 1 }] }).error).toContain('whole number from 2 to 4')
+    expect(checkShownView('', { type: 'grid', cols: 2, children: [{ type: 'stack', span: 3, children: [{ type: 'text', text: 'A' }] }] }).error).toContain('whole number from 1 to 2')
+    // Only a layout may span, so a span on any other child stays unknown.
+    expect(checkShownView('', { type: 'grid', children: [{ type: 'metric', label: 'A', value: 1, span: 2 }] }).error).toContain('unknown property')
+  })
+  it('accepts timeline, tree, kanban and diff, and bounds each of them', () => {
+    const shown = checkShownView('Structure', { type: 'stack', children: [
+      { type: 'timeline', items: [{ label: '提交', time: '09:30', detail: '合并到主干', tone: 'success' }, { label: '发布' }], caption: '发布记录' },
+      { type: 'tree', items: [{ label: '根', children: [{ label: '子', detail: '说明' }] }] },
+      { type: 'kanban', columns: [{ label: '待办', cards: [{ label: '写文档' }] }, { label: '完成' }] },
+      { type: 'diff', original: 'a\nb', modified: 'a\nc', language: 'ts' },
+    ] })
+    expect(shown).not.toHaveProperty('error')
+
+    expect(checkShownView('', { type: 'timeline', items: [] }).error).toContain('1 to 12 entries')
+    expect(checkShownView('', { type: 'timeline', items: [{ label: 'A', when: 'now' }] }).error).toContain('unknown property')
+    expect(checkShownView('', { type: 'timeline', items: [{ label: 'A', tone: 'purple' }] }).error).toContain('unsupported tone')
+    // A tree is bounded by depth and by its own node budget.
+    expect(checkShownView('', { type: 'tree', items: [{ label: '1', children: [{ label: '2', children: [{ label: '3', children: [{ label: '4', children: [{ label: '5' }] }] }] }] }] }).error).toContain('exceeds the limit of 4')
+    expect(checkShownView('', { type: 'tree', items: [{ label: 'A', children: [] }] }).error).toContain('1 to 8 children')
+    // Four roots of eight children stay inside the per-node child cap and still exceed the node budget.
+    expect(checkShownView('', { type: 'tree', items: Array.from({ length: 4 }, (_, root) => ({ label: `r${root}`, children: Array.from({ length: 8 }, (_, child) => ({ label: `c${child}` })) })) }).error).toContain('more than 24 tree nodes')
+    expect(checkShownView('', { type: 'kanban', columns: [] }).error).toContain('1 to 5 columns')
+    expect(checkShownView('', { type: 'kanban', columns: [{ label: 'A' }, { label: 'A' }] }).error).toContain('duplicate label')
+    expect(checkShownView('', { type: 'kanban', columns: [{ label: 'A', cards: [{ label: 'c', owner: 'x' }] }] }).error).toContain('unknown property')
+    expect(checkShownView('', { type: 'diff', original: 1, modified: 'b' }).error).toContain('expected a string')
+    expect(checkShownView('', { type: 'diff', original: 'a', modified: 'b', language: 'x'.repeat(41) }).error).toContain('at most 40 characters')
+    expect(checkShownView('', { type: 'diff', original: Array.from({ length: 121 }, (_, index) => index).join('\n'), modified: 'b' }).error).toContain('at most 120 lines')
+  })
+  it('answers a follow-up chip with the text the composer receives', () => {
+    const shown = checkShownView('', { type: 'suggestions', id: 'next', items: [
+      { label: '展开配置项' },
+      { label: '生成脚本', prompt: '生成隔离验收脚本' },
+    ] })
+    if ('error' in shown) throw new Error(shown.error)
+    expect(shown.interactive).toBe(true)
+    // A chip answers with its prompt, and a chip without one answers with its label.
+    expect(validateViewAnswer(shown.view, 'next', { chosen: '生成隔离验收脚本' })).toEqual({ chosen: '生成隔离验收脚本' })
+    expect(validateViewAnswer(shown.view, 'next', { chosen: '展开配置项' })).toEqual({ chosen: '展开配置项' })
+    expect(validateViewAnswer(shown.view, 'next', { chosen: '别的' }).error).toContain('expected one of')
+    expect(validateViewAnswer(shown.view, 'next', { chosen: 1 }).error).toContain('expected the text of a declared follow-up')
+
+    // The issue asks for two or three follow-ups, so one or four are refused.
+    expect(checkShownView('', { type: 'suggestions', items: [{ label: 'A' }] }).error).toContain('2 to 3 follow-ups')
+    expect(checkShownView('', { type: 'suggestions', items: [{ label: 'A' }, { label: 'B' }, { label: 'C' }, { label: 'D' }] }).error).toContain('2 to 3 follow-ups')
+    expect(checkShownView('', { type: 'suggestions', items: [{ label: 'A', prompt: '同' }, { label: 'B', prompt: '同' }] }).error).toContain('duplicate follow-up text')
+    expect(checkShownView('', { type: 'suggestions', items: [{ label: 'A', text: 'x' }, { label: 'B' }] }).error).toContain('unknown property')
+
+    // A shorthand string list and a `query` alias become chips, and an omitted id is supplied.
+    const shorthand = checkShownView('', { type: 'suggestions', items: ['继续', { label: '细化', query: '细化上一节' }] })
+    if ('error' in shorthand) throw new Error(shorthand.error)
+    expect(shorthand.view.id).toBe('suggestions_1')
+    expect(shorthand.view.items).toEqual([{ label: '继续' }, { label: '细化', prompt: '细化上一节' }])
+  })
   it('accepts the funnel, waterfall, histogram and boxplot kinds and rejects a broken one', () => {
     const shown = checkShownView('Charts', { type: 'stack', children: [
       { type: 'chart', kind: 'funnel', categories: ['Visits', 'Signups'], series: [{ values: [100, 40] }] },
@@ -352,6 +433,93 @@ describe('bounded views and formulas', () => {
     ] })
     if ('error' in shown) throw new Error(shown.error)
     expect(validateViewAnswer(shown.view, 'send', { inputs: { s: { q1: 5 } } })).toEqual({ inputs: { s: { q1: 5 } } })
+  })
+  it('accepts the radar and heatmap kinds within their grid bounds', () => {
+    const shown = checkShownView('Charts', { type: 'stack', children: [
+      { type: 'chart', kind: 'radar', categories: ['速度', '成本', '稳定'], series: [{ name: 'A', values: [3, 2, 5] }, { name: 'B', values: [1, 4, 2] }] },
+      { type: 'chart', kind: 'heatmap', categories: ['一', '二'], series: [{ name: '行1', values: [1, 2] }, { name: '行2', values: [3, 4] }] },
+    ] })
+    expect(shown).not.toHaveProperty('error')
+    // A radar needs three axes to enclose an area, and both grids stay bounded.
+    expect(checkShownView('', { type: 'chart', kind: 'radar', categories: ['A', 'B'], series: [{ values: [1, 2] }] }).error).toContain('3 to 8 axes')
+    expect(checkShownView('', { type: 'chart', kind: 'radar', categories: ['A', 'B', 'C'], series: [{ values: [1, 2, 3] }, { values: [1, 2, 3] }, { values: [1, 2, 3] }, { values: [1, 2, 3] }] }).error).toContain('at most 3 series')
+    expect(checkShownView('', { type: 'chart', kind: 'radar', categories: ['A', 'B', 'C'], series: [{ values: [-1, 2, 3] }] }).error).toContain('from 0 up')
+    expect(checkShownView('', { type: 'chart', kind: 'heatmap', categories: ['A'], series: Array.from({ length: 9 }, () => ({ name: 'r', values: [1] })) }).error).toContain('at most 8 rows')
+    expect(checkShownView('', { type: 'chart', kind: 'heatmap', categories: Array.from({ length: 13 }, (_, index) => `c${index}`), series: [{ name: 'r', values: Array.from({ length: 13 }, () => 1) }] }).error).toContain('at most 12 columns')
+    expect(checkShownView('', { type: 'chart', kind: 'heatmap', categories: ['A'], series: [{ name: 'r', values: [-1] }] }).error).toContain('from 0 up')
+  })
+  it('accepts an entity card and refuses an untrusted picture or a broken score', () => {
+    const shown = checkShownView('Entity', { type: 'entity', label: 'DeepSeek-V3', subtitle: '模型', summary: '稀疏混合专家模型',
+      image: { src: 'https://example.com/a.png', alt: '标志' }, rating: { value: 4.5, max: 5 }, tags: ['开源'],
+      sources: [{ label: '官网', url: 'https://example.com' }] })
+    expect(shown).not.toHaveProperty('error')
+    // A picture is only fetched from an https address, and a card without one is fine.
+    expect(checkShownView('', { type: 'entity', label: 'A', image: { src: 'http://example.com/a.png', alt: 'x' } }).error).toContain('expected an https address')
+    expect(checkShownView('', { type: 'entity', label: 'A', image: { src: 'https://example.com/a.png' } }).error).toContain('expected a non-empty string')
+    expect(checkShownView('', { type: 'entity', label: 'A' })).not.toHaveProperty('error')
+    expect(checkShownView('', { type: 'entity', label: 'A', rating: { value: 6, max: 5 } }).error).toContain('from 0 to 5')
+    expect(checkShownView('', { type: 'entity', label: 'A', rating: { value: 1, max: 0 } }).error).toContain('from 1 to 10')
+    expect(checkShownView('', { type: 'entity', label: 'A', tags: Array.from({ length: 9 }, () => 't') }).error).toContain('at most 8 tags')
+    expect(checkShownView('', { type: 'entity', label: 'A', sources: [{ label: 'x', url: 'ftp://nope' }] }).error).toContain('expected an http(s) address')
+    expect(checkShownView('', { type: 'entity', label: '' }).error).toContain('expected a non-empty label')
+  })
+  it('accepts a bounded mermaid source and refuses an empty or oversized one', () => {
+    expect(checkShownView('', { type: 'mermaid', code: 'graph TD; A-->B', caption: '调用链' })).not.toHaveProperty('error')
+    expect(checkShownView('', { type: 'mermaid', code: '   ' }).error).toContain('non-empty Mermaid source')
+    expect(checkShownView('', { type: 'mermaid' }).error).toContain('non-empty Mermaid source')
+    expect(checkShownView('', { type: 'mermaid', code: 'x'.repeat(4001) }).error).toContain('exceeds the limit of 4000')
+  })
+  it('accepts sankey and gantt on their own data and bounds them', () => {
+    const shown = checkShownView('Charts', { type: 'stack', children: [
+      { type: 'chart', kind: 'sankey', links: [{ source: '访问', target: '注册', value: 120 }, { source: '注册', target: '付费', value: 40 }], unit: '人' },
+      { type: 'chart', kind: 'gantt', tasks: [{ label: '设计', start: '2026-01-01', end: '2026-01-10' }, { label: '开发', start: '2026-01-08', end: '2026-02-01', tone: 'warn' }] },
+    ] })
+    expect(shown).not.toHaveProperty('error')
+    // A sankey needs at least two flows, two distinct nodes and a positive value.
+    expect(checkShownView('', { type: 'chart', kind: 'sankey', links: [{ source: 'A', target: 'B', value: 1 }] }).error).toContain('2 to 24 links')
+    expect(checkShownView('', { type: 'chart', kind: 'sankey', links: [{ source: 'A', target: 'A', value: 1 }, { source: 'A', target: 'B', value: 1 }] }).error).toContain('two distinct nodes')
+    expect(checkShownView('', { type: 'chart', kind: 'sankey', links: [{ source: 'A', target: 'B', value: 0 }, { source: 'B', target: 'C', value: 1 }] }).error).toContain('above 0')
+    expect(checkShownView('', { type: 'chart', kind: 'sankey', links: [{ source: 'A', target: 'B', value: 1, label: 'x' }, { source: 'B', target: 'C', value: 1 }] }).error).toContain('unknown property')
+    // A gantt bar cannot end before it starts, and its dates must be real.
+    expect(checkShownView('', { type: 'chart', kind: 'gantt', tasks: [{ label: 'A', start: '2026-01-10', end: '2026-01-01' }] }).error).toContain('start on or before end')
+    expect(checkShownView('', { type: 'chart', kind: 'gantt', tasks: [{ label: 'A', start: '2026-13-01', end: '2026-01-01' }] }).error).toContain('expected an ISO date')
+    expect(checkShownView('', { type: 'chart', kind: 'gantt', tasks: [] }).error).toContain('1 to 20 tasks')
+  })
+  it('grades a quiz, walks a flashcard deck and steps a walkthrough', () => {
+    const quiz = checkShownView('小测验', { type: 'quiz', id: 'quiz', questions: [
+      { id: 'q1', label: '哪个更省', options: [{ label: 'A', value: 'a' }, { label: 'B', value: 'b' }], answer: 'b', explanation: 'B 的单位成本更低' },
+      { id: 'q2', label: '哪个更快', options: [{ label: '快' }, { label: '慢' }], answer: '快' },
+    ] })
+    if ('error' in quiz) throw new Error(quiz.error)
+    expect(quiz.interactive).toBe(true)
+    // A quiz answers with one picked value per answered question.
+    expect(validateViewAnswer(quiz.view, 'quiz', { answers: { q1: 'b', q2: '快' } })).toEqual({ answers: { q1: 'b', q2: '快' } })
+    expect(validateViewAnswer(quiz.view, 'quiz', { answers: { q1: 'zzz' } }).error).toContain('expected one of')
+    expect(validateViewAnswer(quiz.view, 'quiz', { answers: { q3: 'b' } }).error).toContain('unknown question')
+    expect(validateViewAnswer(quiz.view, 'quiz', {}).error).toContain('expected an object of question ids')
+    // The correct answer has to be one of the declared options.
+    expect(checkShownView('', { type: 'quiz', questions: [{ id: 'q', label: 'Q', options: [{ label: 'A' }, { label: 'B' }], answer: 'C' }] }).error).toContain("expected one of the options' values")
+    expect(checkShownView('', { type: 'quiz', questions: [{ id: 'q', label: 'Q', options: [{ label: 'A' }], answer: 'A' }] }).error).toContain('2 to 6 options')
+    // A hyphenated question id is made safe, and an omitted card id is supplied.
+    const loose = checkShownView('', { type: 'quiz', questions: [{ id: 'q-1', label: 'Q', options: [{ label: 'A' }, { label: 'B' }], answer: 'A' }] })
+    if ('error' in loose) throw new Error(loose.error)
+    expect(loose.view.questions[0].id).toBe('q_1')
+    expect(loose.view.id).toBe('quiz_1')
+
+    const deck = checkShownView('', { type: 'flashcard', id: 'deck', cards: [{ front: '术语', back: '解释', detail: '补充' }, { front: '二', back: '二释' }] })
+    if ('error' in deck) throw new Error(deck.error)
+    // A deck answers with how far the reader got.
+    expect(validateViewAnswer(deck.view, 'deck', { seen: 2 })).toEqual({ seen: 2 })
+    expect(validateViewAnswer(deck.view, 'deck', { seen: 3 }).error).toContain('from 1 to 2')
+    expect(validateViewAnswer(deck.view, 'deck', { seen: 0 }).error).toContain('from 1 to 2')
+    expect(checkShownView('', { type: 'flashcard', cards: [] }).error).toContain('1 to 12 cards')
+
+    const walk = checkShownView('', { type: 'stepper', id: 'walk', items: [{ label: '第一步', detail: '说明' }, { label: '第二步', tone: 'success' }] })
+    if ('error' in walk) throw new Error(walk.error)
+    // A walkthrough answers with the stage the reader stopped on.
+    expect(validateViewAnswer(walk.view, 'walk', { reached: 2 })).toEqual({ reached: 2 })
+    expect(validateViewAnswer(walk.view, 'walk', { reached: 3 }).error).toContain('from 1 to 2')
+    expect(checkShownView('', { type: 'stepper', items: [] }).error).toContain('1 to 12 steps')
   })
   it('validates answer values on the Host side', () => {
     const view = { type: 'stack', children: [

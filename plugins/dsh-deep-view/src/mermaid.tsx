@@ -1,0 +1,54 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import type { ViewNode } from './contracts.ts'
+import { english, type ViewT } from './ui.tsx'
+
+/** The part of the Mermaid API this node uses. */
+type MermaidApi = {
+  initialize(config: Record<string, unknown>): void
+  render(id: string, text: string): Promise<{ svg: string }>
+}
+
+/**
+ * Draw a Mermaid diagram from the card's own `code`.
+ *
+ * Mermaid is a large runtime, so it is imported dynamically and only evaluated
+ * when a card actually draws a diagram. The host requires one client module per
+ * package, so the code ships inside that module rather than as a separate
+ * request; what the dynamic import buys is that it is not evaluated until a
+ * diagram is on screen. A source Mermaid cannot parse, or a runtime that fails
+ * to load, stays inside this node and never takes the rest of the card down.
+ */
+export function MermaidView({ node, t = english }: { node: ViewNode; t?: ViewT }) {
+  const code = typeof node.code === 'string' ? node.code : ''
+  const box = useRef<HTMLDivElement>(null)
+  const id = useId().replace(/:/g, '')
+  const [state, setState] = useState<{ svg?: string; error?: string }>({})
+  useEffect(() => {
+    let cancelled = false
+    setState({})
+    void (async () => {
+      try {
+        const module = await import('mermaid')
+        const api = (module.default ?? module) as unknown as MermaidApi
+        // Follow the host scheme the card root already carries, so a diagram
+        // does not paint a light palette onto a dark card.
+        const scheme = box.current?.closest('.dvui-root')?.getAttribute('data-dvui-scheme')
+        // `strict` keeps Mermaid's own sanitising on, so model-written labels
+        // cannot smuggle markup into the rendered SVG.
+        api.initialize({ startOnLoad: false, securityLevel: 'strict', theme: scheme === 'dark' ? 'dark' : 'default' })
+        const { svg } = await api.render(`dvui-mermaid-${id}`, code)
+        if (!cancelled) setState({ svg })
+      } catch (error) {
+        if (!cancelled) setState({ error: error instanceof Error ? error.message : String(error) })
+      }
+    })()
+    return () => { cancelled = true }
+  }, [code, id])
+  return <div className="dvui-mermaid" ref={box}>
+    {state.error !== undefined
+      ? <p className="dvui-mermaid-error" role="alert">{t('The diagram could not be drawn: {reason}', { reason: state.error })}</p>
+      : state.svg === undefined
+        ? <div className="dvui-mermaid-loading" role="status">{t('Drawing the diagram…')}</div>
+        : <div className="dvui-mermaid-svg" role="img" aria-label={typeof node.caption === 'string' && node.caption !== '' ? node.caption : t('Diagram')} dangerouslySetInnerHTML={{ __html: state.svg }} />}
+  </div>
+}
