@@ -10,6 +10,8 @@ export function LineIcon({ paths }: { paths: string[] }) {
 }
 export const DotsIcon = () => <LineIcon paths={['M5 10h.01M10 10h.01M15 10h.01']} />
 export const CheckIcon = () => <LineIcon paths={['M4.5 10.5l3.5 3.5 7.5-8']} />
+export const PinIcon = () => <LineIcon paths={['M6.5 4h7', 'M8 4v5l-2 3h8l-2-3V4', 'M10 12v4.5']} />
+export const ImageIcon = () => <LineIcon paths={['M4 5.5A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 4 14.5z', 'M4.5 13.5l3.5-3.5 3 3 2-2 2.5 2.5', 'M7.5 7.5h.01']} />
 export const CopyIcon = () => <LineIcon paths={['M8.5 7h6A1.5 1.5 0 0 1 16 8.5v6a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 7 14.5v-6A1.5 1.5 0 0 1 8.5 7z', 'M4 12.5V5.5A1.5 1.5 0 0 1 5.5 4H13']} />
 export const TableIcon = () => <LineIcon paths={['M4.5 4h11A1.5 1.5 0 0 1 17 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5v-9A1.5 1.5 0 0 1 4.5 4z', 'M3 8.5h14M8 8.5V16']} />
 export const InfoIcon = () => <LineIcon paths={['M10 3.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13z', 'M10 9.25v4', 'M10 6.6h.01']} />

@@ -16,6 +16,7 @@ import { WidgetCard, settledCardSummary, type Answer, type ViewLabels } from './
 import { CheckIcon, type ViewT } from './ui.tsx'
 import { BATCH_TWO_VIEW_KEYS } from './view-keys.ts'
 import { createWorkspaceImageResolver, getWorkspaceImageReader } from './workspace-image.ts'
+import { fenceCardId, useBoard, type BoardClient } from './board-client.tsx'
 
 /** Standard props a session-scoped markdown fence layer receives, plus owner content. */
 export type DeepViewFenceProps = {
@@ -35,6 +36,8 @@ export type DeepViewFenceProps = {
   sessionId?: string
   /** RPC bridge for sandboxed cards; injected by the registration layer. */
   call?: DvCall
+  /** Session board mirror; without it the card offers no pin action. */
+  board?: BoardClient
 }
 
 type FillStatus = { state: 'filled' } | { state: 'fillFailed' } | { state: 'failed'; text: string }
@@ -61,6 +64,9 @@ const VIEW_KEYS: Record<string, string> = {
   Details: 'details', Trend: 'trend', 'Segmented bar': 'segmentedBar', '{percent}% of {target}': 'attainment',
   'About {label} in {title} ({detail}):': 'followupTitleDetail', 'About {label} in {title}:': 'followupTitle',
   'About {label} ({detail}):': 'followupDetail', 'About {label}:': 'followupPlain', 'Ask this': 'askThis', 'Ask about {label}': 'askAbout',
+  'Pin to board': 'pinToBoard', 'Unpin from board': 'unpinFromBoard', 'Export PNG': 'exportPng', 'Exported': 'exported',
+  'Export failed': 'exportFailed', 'Copy as Markdown table': 'copyMarkdown', 'Copy failed': 'copyFailed',
+  'This card has no table data to copy.': 'copyEmpty', 'Interactive view is not included in the image.': 'exportNote',
 }
 export const fenceViewT = (t: DeepViewFenceProps['t']): ViewT => (key, params) => {
   const mapped = VIEW_KEYS[key] ?? key
@@ -147,6 +153,20 @@ export function DeepViewFence(props: DeepViewFenceProps) {
   const [draftChoice, setDraftChoice] = useState<DraftChoice | null>(null)
   const [filledAnswer, setFilledAnswer] = useState<Answer | null>(null)
   const [collapsed, setCollapsed] = useState(false)
+  // A fence card has no host id, so its board entry is keyed by the body it shows.
+  const cardId = useMemo(() => fenceCardId(props.code), [props.code])
+  const boardCards = useBoard(props.board, props.sessionId)
+  const pinned = boardCards?.some(card => card.id === cardId) ?? false
+  const [boardStatus, setBoardStatus] = useState<string | undefined>()
+  const togglePin = useCallback(() => {
+    const board = props.board
+    const sessionId = props.sessionId
+    if (board === undefined || sessionId === undefined || !shown) return
+    const request = pinned
+      ? board.unpin(sessionId, cardId)
+      : board.pin(sessionId, { id: cardId, title: shown.title, view: shown.view, interactive: shown.interactive })
+    void request.then(result => { setBoardStatus(result.ok ? undefined : result.message) })
+  }, [props.board, props.sessionId, cardId, pinned, shown])
   const canFill = props.inputActions !== undefined
   const fill = useCallback((choice: DraftChoice, replace = false) => {
     if (!shown) return
@@ -202,7 +222,9 @@ export function DeepViewFence(props: DeepViewFenceProps) {
       onAsk={canFill ? onAsk : undefined}
       localOnly={!canFill || props.streaming}
       skeletons={skeletons} streaming={props.streaming}
-      t={viewT} labels={labels} Markdown={FenceMarkdown} resolveImage={resolveImage} />
+      t={viewT} labels={labels} Markdown={FenceMarkdown} resolveImage={resolveImage}
+      actions={{ ...(props.board && props.sessionId ? { pin: { pinned, onToggle: togglePin } } : {}), exportPng: true, copyMarkdown: true }} />
+    {boardStatus ? <p className="dvui-tool-error" role="alert">{boardStatus}</p> : null}
     {status ? <p className={status.state === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={status.state === 'filled' ? 'status' : 'alert'}>
       {status.state === 'filled' ? t('filled') : status.state === 'fillFailed' ? t('fillFailed') : status.text}
     </p> : null}

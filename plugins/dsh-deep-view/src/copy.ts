@@ -52,6 +52,14 @@ export const uiZh = {
   askThis: '问这个', askAbout: '问这个：{label}',
   followupActions: '追问操作', followupExplainLabel: '解释', followupDrawLabel: '画图', followupExampleLabel: '举例',
   followupExplain: '请解释这段内容：「{text}」', followupDraw: '请为这段内容画图说明：「{text}」', followupExample: '请举例说明这段内容：「{text}」',
+  boardTitle: 'Deep View 看板', boardGuide: '把卡片钉到看板，跨回合对比',
+  boardEmpty: '还没有钉住的卡片。在卡片标题栏点「钉到看板」开始。',
+  boardCount: '已钉住 {n} 张卡片', boardReadOnly: '这张卡片在看板里只读；请回到它出现的位置回答。',
+  boardMoveUp: '上移', boardMoveDown: '下移', boardUnavailable: '当前会话没有可用的看板。', boardLoading: '正在加载看板…',
+  pinToBoard: '钉到看板', unpinFromBoard: '取消钉住',
+  exportPng: '导出 PNG', exported: '已导出 PNG', exportFailed: '这张卡片没能导出 PNG。',
+  copyMarkdown: '复制为 Markdown 表格', copyFailed: '没能复制到剪贴板。', copyEmpty: '这张卡片没有可复制的表格数据。',
+  exportNote: '交互视图未包含在图片中',
 }
 
 export const uiEn: Record<keyof typeof uiZh, string> = {
@@ -106,4 +114,12 @@ export const uiEn: Record<keyof typeof uiZh, string> = {
   askThis: 'Ask this', askAbout: 'Ask about {label}',
   followupActions: 'Follow-up actions', followupExplainLabel: 'Explain', followupDrawLabel: 'Draw', followupExampleLabel: 'Example',
   followupExplain: 'Explain this passage: "{text}"', followupDraw: 'Draw a diagram for this passage: "{text}"', followupExample: 'Give an example of this passage: "{text}"',
+  boardTitle: 'Deep View board', boardGuide: 'Pin cards here to compare them across turns',
+  boardEmpty: 'No pinned cards yet. Use "Pin to board" in a card title bar to start.',
+  boardCount: '{n} pinned cards', boardReadOnly: 'This card is read-only on the board; answer it where it appeared.',
+  boardMoveUp: 'Move up', boardMoveDown: 'Move down', boardUnavailable: 'The board is unavailable in this session.', boardLoading: 'Loading the board…',
+  pinToBoard: 'Pin to board', unpinFromBoard: 'Unpin from board',
+  exportPng: 'Export PNG', exported: 'PNG exported', exportFailed: 'This card could not be exported as PNG.',
+  copyMarkdown: 'Copy as Markdown table', copyFailed: 'Could not copy to the clipboard.', copyEmpty: 'This card has no table data to copy.',
+  exportNote: 'Interactive view is not included in the image',
 }
