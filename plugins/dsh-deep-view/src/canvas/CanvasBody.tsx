@@ -12,6 +12,7 @@ import { fillComposerDraft, type ComposerActions, type InputSnapshot } from '../
 import { ComposerDraftChoice } from '../draft-fill.tsx'
 import { createHtmlDocument } from './bootstrap.ts'
 import { loadDvCardState, useDvBridge, type DvCall } from './dv-bridge.tsx'
+import { dvContentKey } from './dv-protocol.ts'
 import { packCanvasHtml, type CanvasFileBytes } from './pack.ts'
 import { createReadCanvasRelative, type ReadCanvasRelated, type RemoteResult } from './read-relative.ts'
 import { serializeHostThemeDeclarations } from './theme-bridge.ts'
@@ -83,6 +84,8 @@ export type CanvasBodyProps = {
   readonly cardKey?: string
   /** Opens this preview in the right sidebar; absent refuses \`dv.openSidebar()\`. */
   readonly openSidebar?: () => void
+  /** Focuses a resource in the right sidebar; the sidebar slot injects it. */
+  readonly openResource?: (address: string) => void
 }
 
 type CanvasFrame = {
@@ -240,7 +243,14 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
   const rootRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
-  const cardKey = props.cardKey ?? `canvas:${resourceAddress}`
+  // A hashed key keeps card state addressable when the resource address is
+  // long: `show_canvas` accepts paths of up to 1024 characters, while a state
+  // key is bounded.
+  const cardKey = props.cardKey ?? dvContentKey('canvas', resourceAddress)
+  // The sidebar slot renders inside the right sidebar, so it always has a
+  // target: it focuses the resource through the sidebar service.
+  const openSidebar = props.openSidebar
+    ?? (props.openResource !== undefined ? () => { props.openResource?.(resourceAddress) } : undefined)
   // Read by the frame builder without joining its dependency list: a new
   // callback identity must never rebuild the document.
   const dvFactsRef = useRef({ call: props.call, sessionId: props.sessionId, cardKey })
@@ -290,11 +300,11 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
           : serializeHostThemeDeclarations(document, rootRef.current)
         // The card's own scripts read \`dv.state\` while the document parses, so
         // the stored state is baked into the bootstrap instead of pushed later.
-        const state = await loadDvCardState(dvFactsRef.current.call, dvFactsRef.current.sessionId, dvFactsRef.current.cardKey)
+        const loaded = await loadDvCardState(dvFactsRef.current.call, dvFactsRef.current.sessionId, dvFactsRef.current.cardKey)
         controller.signal.throwIfAborted()
         const html = createHtmlDocument(
           bundle,
-          createCaptureScript(nonce, { sizing, themeDeclarations, state }),
+          createCaptureScript(nonce, { sizing, themeDeclarations, state: loaded.state }),
           {
             rootPath: displayPath(resourceAddress),
             ensureDoctype: sizing === 'content',
@@ -303,6 +313,8 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
         )
         url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
         setFrame({ data, reloadNonce, url, nonce })
+        // A refused read is never an empty state: the card says so.
+        if (!loaded.ok) dv.noteStateFailure(loaded.code)
       } catch (packError) {
         if (!controller.signal.aborted) {
           setFrame({ data, reloadNonce, url: undefined, nonce })
@@ -332,7 +344,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
     ...(props.call !== undefined ? { call: props.call } : {}),
     input,
     ...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {}),
-    ...(props.openSidebar !== undefined ? { openSidebar: props.openSidebar } : {}),
+    ...(openSidebar !== undefined ? { openSidebar } : {}),
     reportError: (report) => {
       const next = recordCanvasError(errorsRef.current, report)
       errorsRef.current = next

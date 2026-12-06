@@ -872,3 +872,116 @@ describe('inline sandboxed HTML/SVG card, dual sizing and theme bridge', () => {
     await act(async () => noBarRoot.unmount())
   })
 })
+
+describe('canvas card state key and sidebar opener', () => {
+  const bytes = (text: string) => new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>
+  const scopeFixture = () => {
+    const bodies: Record<string, unknown>[] = []
+    return {
+      bodies,
+      scope: {
+        locale: { bind: () => t },
+        documentPreviews: { register: () => () => {} },
+        slots: {
+          inject: (_key: string, fn: () => unknown) => { const inner = fn() as () => void; return () => inner() },
+          register: (spec: Record<string, unknown>) => { bodies.push(spec); return () => {} },
+        },
+        remote: { workspaceFiles: { readBytes: async () => ({ ok: true, value: { data: new Uint8Array() } }) } },
+        configForms: { developerTools: { enabled: { getSnapshot: () => true, subscribe: () => () => {} } } },
+      },
+    }
+  }
+
+  it('gives the sidebar slot an opener so dv.openSidebar() is never refused there', () => {
+    const { scope, bodies } = scopeFixture()
+    const opened: string[] = []
+    mountCanvasPreview({ ...scope, openResource: (address: string) => { opened.push(address) } } as never, 'deep-view')
+    const inject = bodies[0]!.inject as () => { openResource: (address: string) => void }
+    expect(typeof inject().openResource).toBe('function')
+    inject().openResource('dsh-resource://file/session/s1/demo.html')
+    expect(opened).toEqual(['dsh-resource://file/session/s1/demo.html'])
+    // The slot itself renders inside the right sidebar, so the opener exists even
+    // when the sidebar service is not injected.
+    const bare = scopeFixture()
+    mountCanvasPreview(bare.scope as never, 'deep-view')
+    const bareInject = bare.bodies[0]!.inject as () => { openResource: (address: string) => void }
+    expect(() => bareInject().openResource('dsh-resource://file/session/s1/demo.html')).not.toThrow()
+  })
+
+  it('keys canvas state by a bounded hash and says so when the host refuses the read', async () => {
+    const address = `dsh-resource://file/session/s1/${encodeURIComponent('图'.repeat(300))}.html`
+    expect(address.length).toBeGreaterThan(200)
+    const keys: string[] = []
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<CanvasBody
+      resourceAddress={address}
+      content={{ kind: 'bytes', data: bytes('<!doctype html><html><body>ok</body></html>') }}
+      addResource={() => {}}
+      setResources={() => {}}
+      readRelated={async () => ({ ok: true, value: { data: new Uint8Array() } })}
+      sessionId="s1"
+      t={t}
+      call={async (endpoint, payload) => {
+        if (endpoint === 'dv.state.get') {
+          keys.push(String((payload as { cardKey: string }).cardKey))
+          return { ok: false, error: { code: 'bad-request', message: 'A bounded cardKey is required' } }
+        }
+        return { ok: true, value: {} }
+      }}
+      useInput={sel => sel({ draft: '', phase: 'plain' })}
+    />))
+    await act(async () => { await new Promise<void>(r => setTimeout(r, 20)) })
+    expect(keys).toHaveLength(1)
+    expect(keys[0]!.length).toBeLessThanOrEqual(200)
+    expect(keys[0]).toMatch(/^canvas:/u)
+    // A refused read is not an empty state: the card explains it.
+    expect(document.body.textContent).toContain('dvStateUnavailable')
+    await act(async () => root.unmount())
+  })
+
+  it('resolves dv.openSidebar() in a sidebar preview through the injected opener', async () => {
+    const opened: string[] = []
+    let bootstrap = ''
+    const OrigBlob = globalThis.Blob
+    globalThis.Blob = class extends OrigBlob {
+      constructor(parts?: BlobPart[], opts?: BlobPropertyBag) {
+        super(parts, opts)
+        if (parts && typeof parts[0] === 'string') bootstrap = parts[0]
+      }
+    } as typeof Blob
+    const root = createRoot(document.getElementById('root')!)
+    try {
+      await act(async () => root.render(<CanvasBody
+        resourceAddress="dsh-resource://file/session/s1/demo.html"
+        content={{ kind: 'bytes', data: bytes('<!doctype html><html><body>ok</body></html>') }}
+        addResource={() => {}}
+        setResources={() => {}}
+        readRelated={async () => ({ ok: true, value: { data: new Uint8Array() } })}
+        sessionId="s1"
+        t={t}
+        openResource={(target: string) => { opened.push(target) }}
+        useInput={sel => sel({ draft: '', phase: 'plain' })}
+      />))
+      await act(async () => { await new Promise<void>(r => setTimeout(r, 20)) })
+    } finally {
+      globalThis.Blob = OrigBlob
+    }
+    const iframe = document.querySelector('iframe') as HTMLIFrameElement
+    expect(iframe).toBeTruthy()
+    const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(/JSON\.parse\(text\("([^"]+)"\)\)/.exec(bootstrap)![1]!), c => c.charCodeAt(0))))
+    const nonce = /\}\)\("([^"]+)"(?:,|\);<\/script>)/.exec(payload.html)![1]!
+    const sent: Record<string, unknown>[] = []
+    const target = iframe.contentWindow!
+    target.postMessage = ((message: unknown) => { sent.push(message as Record<string, unknown>) }) as typeof target.postMessage
+    await act(async () => {
+      window.dispatchEvent(new window.MessageEvent('message', {
+        data: { type: 'dvui-dv-request', nonce, id: 'side-1', method: 'openSidebar', params: {} },
+        source: iframe.contentWindow,
+      }))
+      await new Promise<void>(r => setTimeout(r, 10))
+    })
+    expect(opened).toEqual(['dsh-resource://file/session/s1/demo.html'])
+    expect(sent).toContainEqual(expect.objectContaining({ type: 'dvui-dv-response', id: 'side-1', ok: true, value: { opened: true } }))
+    await act(async () => root.unmount())
+  })
+})

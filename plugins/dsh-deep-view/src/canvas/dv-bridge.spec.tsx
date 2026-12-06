@@ -5,6 +5,7 @@ import { uiEn } from '../copy.ts'
 import type { ComposerActions, InputSnapshot } from '../draft.ts'
 import { CANVAS_HTML_EVENT, CANVAS_HTML_READY_EVENT } from './capture.ts'
 import { DV_REQUEST_EVENT, DV_RESPONSE_EVENT, DV_STATE_EVENT } from './dv-protocol.ts'
+import { DV_STATE_TIMEOUT_MS } from './dv-bridge.tsx'
 import { InlineHtmlCard, type InlineHtmlCardProps } from './InlineHtmlCard.tsx'
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
@@ -14,6 +15,7 @@ vi.stubGlobal('navigator', dom.window.navigator)
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 let createRoot: typeof import('react-dom/client').createRoot
 let lastShell = ''
+const shells: string[] = []
 
 beforeAll(async () => {
   createRoot = (await import('react-dom/client')).createRoot
@@ -27,7 +29,10 @@ beforeAll(async () => {
   globalThis.Blob = class extends OrigBlob {
     constructor(parts?: BlobPart[], opts?: BlobPropertyBag) {
       super(parts, opts)
-      if (parts && typeof parts[0] === 'string') lastShell = parts[0]
+      if (parts && typeof parts[0] === 'string') {
+        lastShell = parts[0]
+        shells.push(parts[0])
+      }
     }
   } as typeof Blob
 })
@@ -274,6 +279,121 @@ describe('sandbox SDK host bridge', () => {
     expect(responseOf(plain.sent, 'side-2')).toMatchObject({ ok: false, error: { code: 'unavailable' } })
     expect(document.body.textContent).toContain('cannot open in the sidebar')
     await act(async () => plain.root.unmount())
+  })
+
+  it('asks the host again before feeding a new document and shares a save with every frame of the card', async () => {
+    const gets: string[] = []
+    const stored: Record<string, unknown> = { count: 1 }
+    const call = async (endpoint: string, payload: unknown) => {
+      if (endpoint === 'dv.state.get') {
+        gets.push(String((payload as { cardKey: string }).cardKey))
+        return { ok: true, value: { state: { ...stored } } }
+      }
+      if (endpoint === 'dv.state.set') {
+        Object.assign(stored, (payload as { patch: Record<string, unknown> }).patch)
+        return { ok: true, value: { state: { ...stored } } }
+      }
+      return { ok: false, error: { code: 'not-found', message: endpoint } }
+    }
+    const card = (html: string) => <InlineHtmlCard html={html} streaming={false} t={t} sessionId="s1" cardKey="card-1" call={call} />
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => { root.render(<>{card('<p>same</p>')}{card('<p>same</p>')}</>) })
+    const frames = [...document.querySelectorAll('[data-deep-view-inline-html-frame]')] as HTMLIFrameElement[]
+    expect(frames).toHaveLength(2)
+    const sent = frames.map(frame => {
+      const messages: Sent[] = []
+      const target = frame.contentWindow!
+      target.postMessage = ((message: unknown) => { messages.push(message as Sent) }) as typeof target.postMessage
+      return { target, messages }
+    })
+    const nonces = shells.slice(-2).map(shell => /\}\)\("([^"]+)","content"/.exec(shell)![1]!)
+    await act(async () => {
+      sent.forEach((entry, index) => { post({ type: CANVAS_HTML_READY_EVENT, nonce: nonces[index] }, entry.target) })
+    })
+    await settle()
+    // Each frame asked the host for itself; nothing is served from a local cache.
+    expect(gets).toHaveLength(2)
+    await act(async () => { post(request(nonces[0], 'set-1', 'setState', { patch: { count: 2 } }), sent[0].target) })
+    expect(responseOf(sent[0].messages, 'set-1')).toMatchObject({ ok: true, value: { state: { count: 2 } } })
+    // The other frame of the same card follows the saved revision.
+    expect(sent[1].messages.some(message => message.type === DV_STATE_EVENT && JSON.stringify(message.state) === JSON.stringify({ count: 2 }))).toBe(true)
+    const before = gets.length
+    await act(async () => { root.render(<>{card('<p>same</p><p>more</p>')}{card('<p>same</p>')}</>) })
+    await settle()
+    // A re-fed document asks the host again instead of replaying its first snapshot.
+    expect(gets.length).toBeGreaterThan(before)
+    await act(async () => root.unmount())
+  })
+
+  it('submits one answer at a time and never downgrades a submitted answer to expired', async () => {
+    const replies: unknown[] = []
+    let release: (() => void) | undefined
+    const call = async (endpoint: string, payload: unknown) => {
+      if (endpoint === 'pending') return { ok: true, value: { id: 'v1', revision: 3, title: 'Pick', view: { type: 'options', id: 'pick' } } }
+      if (endpoint === 'reply') {
+        replies.push(payload)
+        if (replies.length === 1) {
+          await new Promise<void>(resolve => { release = resolve })
+          return { ok: true, value: { answered: true } }
+        }
+        return { ok: false, error: { code: 'stale', message: 'This view is no longer open' } }
+      }
+      return { ok: true, value: { state: {} } }
+    }
+    const { root, target, nonce, sent } = await mountCard({ sessionId: 's1', cardKey: 'card-1', call })
+    await act(async () => { post(request(nonce, 'ans-a', 'answer', { action: 'pick', values: { selected: ['One'] } }), target) })
+    // A second click while the first answer is in flight is refused, not raced.
+    await act(async () => { post(request(nonce, 'ans-b', 'answer', { action: 'pick', values: { selected: ['One'] } }), target) })
+    expect(responseOf(sent, 'ans-b')).toMatchObject({ ok: false, error: { code: 'busy' } })
+    expect(replies).toHaveLength(1)
+    await act(async () => { release?.() })
+    await settle()
+    expect(responseOf(sent, 'ans-a')).toMatchObject({ ok: true, value: { answered: true } })
+    expect(document.body.textContent).toContain('The answer was submitted.')
+    // A later stale answer must not turn the submitted card into an expired one.
+    await act(async () => { post(request(nonce, 'ans-c', 'answer', { action: 'pick', values: { selected: ['One'] } }), target) })
+    expect(responseOf(sent, 'ans-c')).toMatchObject({ ok: false, error: { code: 'stale' } })
+    expect(document.body.textContent).toContain('The answer was submitted.')
+    expect(document.body.textContent).not.toContain('This card has expired')
+    await act(async () => root.unmount())
+  })
+
+  it('feeds the final body and says so when the state request never settles', async () => {
+    vi.useFakeTimers()
+    try {
+      const call = () => new Promise<never>(() => {})
+      const root = createRoot(document.getElementById('root')!)
+      await act(async () => { root.render(<InlineHtmlCard html="<p>card</p>" streaming={false} t={t} sessionId="s1" cardKey="card-1" call={call} />) })
+      const frame = frameOf()
+      const sent: Sent[] = []
+      const target = frame.contentWindow!
+      target.postMessage = ((message: unknown) => { sent.push(message as Sent) }) as typeof target.postMessage
+      const nonce = shellNonce()
+      await act(async () => { post({ type: CANVAS_HTML_READY_EVENT, nonce }, target) })
+      // While the read hangs, the card keeps its last static prefix.
+      expect(sent.some(message => message.type === CANVAS_HTML_EVENT && message.final === true)).toBe(false)
+      await act(async () => { await vi.advanceTimersByTimeAsync(DV_STATE_TIMEOUT_MS + 10) })
+      // The scripts still have to run, and the card says its state is unavailable.
+      expect(sent.some(message => message.type === CANVAS_HTML_EVENT && message.final === true)).toBe(true)
+      expect(document.body.textContent).toContain('could not be read or written')
+      await act(async () => root.unmount())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('refuses a second dv.ask while a confirmation waits and keeps the confirmed text', async () => {
+    const actions = composer()
+    const { root, target, nonce, sent } = await mountCard({ inputActions: actions, useInput: useInput({ draft: 'keep me', phase: 'plain' }) })
+    await act(async () => { post(request(nonce, 'ask-1', 'ask', { text: '检查发布清单' }), target) })
+    expect(responseOf(sent, 'ask-1')).toMatchObject({ ok: true, value: { status: 'conflict' } })
+    await act(async () => { post(request(nonce, 'ask-2', 'ask', { text: '检查回滚' }), target) })
+    expect(responseOf(sent, 'ask-2')).toMatchObject({ ok: false, error: { code: 'busy' } })
+    const append = [...document.querySelectorAll('button')].find(button => button.textContent === 'Keep and append')!
+    await act(async () => { append.click() })
+    expect(actions.insertText).toHaveBeenCalledWith(expect.stringContaining('检查发布清单'), expect.anything())
+    expect(actions.insertText).not.toHaveBeenCalledWith(expect.stringContaining('检查回滚'), expect.anything())
+    await act(async () => root.unmount())
   })
 
   it('keys a fence card by its body when the host supplies no card id', async () => {

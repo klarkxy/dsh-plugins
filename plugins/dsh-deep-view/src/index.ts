@@ -52,6 +52,13 @@ declare module '@deepseek-ai/cordis' {
 const MAX_REDIRECTS = 256
 const MAX_PRECHECK_BYTES = 4 * 1024 * 1024
 export const CANVAS_PROBE_TIMEOUT_MS = 1200
+/**
+ * RPC body ceiling. One card's state is capped at `DV_STATE_MAX_CHARS`
+ * characters, which cost up to three UTF-8 bytes each, plus the
+ * client-request envelope; a lower ceiling answers 413 before the handler
+ * can validate the patch and return `too-large`.
+ */
+export const DV_STATE_RPC_MAX_BODY_BYTES = 32 * 1024
 
 export type PendingWaiter = {
   id: string
@@ -95,12 +102,16 @@ export function handoffPendingSession(
   toSessionId: string,
   waiters?: Map<string, PendingWaiter>,
   canvasProbes?: Map<string, CanvasProbeWaiter>,
+  cardStates?: DvStateStore,
 ): boolean {
   if (!short(fromSessionId, 200) || !short(toSessionId, 200) || fromSessionId === toSessionId) return false
   const source = resolveSessionId(redirects, fromSessionId)
   const target = resolveSessionId(redirects, toSessionId)
   if (source === target) return false
   redirects.set(source, target)
+  // Stored card state follows the session even when no pending card moves,
+  // so a card that saved state keeps it across the segment boundary.
+  cardStates?.migrate(source, target)
   if (fromSessionId !== source) redirects.set(fromSessionId, target)
   while (redirects.size > MAX_REDIRECTS) {
     const oldest = redirects.keys().next().value
@@ -979,14 +990,14 @@ export function createRpc(
     }
     // Card state of the sandbox runtime SDK: session-scoped, bounded per card
     // and evicted oldest-write-first, so a client reload restores what a card stored.
-    if (endpoint === 'dv.state.get') {
+    if (endpoint === 'dv.state.get' || endpoint === 'dv.state.set') {
       const cardKey = dvCardKeyOf(payload.cardKey)
       if (cardKey === undefined) return fail('bad-request', `A cardKey of at most ${DV_CARD_KEY_MAX_CHARS} characters is required`)
-      return ok({ state: cardStates.get(sessionId, cardKey) })
-    }
-    if (endpoint === 'dv.state.set') {
-      const cardKey = dvCardKeyOf(payload.cardKey)
-      if (cardKey === undefined) return fail('bad-request', `A cardKey of at most ${DV_CARD_KEY_MAX_CHARS} characters is required`)
+      // Card state is not a cross-session primitive: only the session that
+      // owns it may read or write it, exactly as an answer must come from a
+      // live root session.
+      if (!isLiveRoot(host, host.agents.get(sessionId))) return fail('stale', 'The session is not a live root session')
+      if (endpoint === 'dv.state.get') return ok({ state: cardStates.get(sessionId, cardKey) })
       const merged = cardStates.set(sessionId, cardKey, payload.patch)
       if ('error' in merged) {
         return merged.error === 'too-large'
@@ -1170,7 +1181,7 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
   }), 'deep-view.skill')
   ctx.provide(HOST_SERVICE, {
     handoffSession: (fromSessionId, toSessionId) => {
-      const moved = handoffPendingSession(pending, redirects, fromSessionId, toSessionId, waiters, canvasProbes)
+      const moved = handoffPendingSession(pending, redirects, fromSessionId, toSessionId, waiters, canvasProbes, cardStates)
       if (moved) {
         const current = pending.get(toSessionId)
         if (current) latest.set(current.id, current)
@@ -1298,5 +1309,5 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
     pending.delete(resolvedId)
     supersedeSessionWaiters(waiters, resolvedId, 'The question card was superseded by a new user message.')
   }), 'deep-view.close-pending')
-  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes, cardStates), { maxBodyBytes: 24 * 1024, logger }), 'deep-view.rpc')
+  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes, cardStates), { maxBodyBytes: DV_STATE_RPC_MAX_BODY_BYTES, logger }), 'deep-view.rpc')
 }

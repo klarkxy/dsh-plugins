@@ -961,7 +961,12 @@ export function apply(ctx: Context): void {
       hasWorkspaceFiles: readCanvasBytes !== undefined,
     })
     scope.effect(() => {
-      const dispose = mountCanvasPreview({ ...scope, reportFirstPaint, call }, LOCALE, mounted => {
+      const dispose = mountCanvasPreview({
+        ...scope,
+        reportFirstPaint,
+        call,
+        openResource: (address: string) => { canvasRuntime.getSnapshot().sidebarRight?.openResource(address) },
+      }, LOCALE, mounted => {
         canvasRuntime.update({
           hasWorkspaceFiles: typeof scope.remote?.workspaceFiles?.readBytes === 'function',
           previewMounted: mounted,

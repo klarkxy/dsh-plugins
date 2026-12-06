@@ -68,7 +68,7 @@ export function createDvRuntimeScript(nonce: string, options: DvRuntimeOptions):
     'addEventListener("message",function(ev){',
     'var d=ev&&ev.data;',
     'if(!d||typeof d!=="object"||d.nonce!==nonce)return;',
-    'if(ev.source&&ev.source!==host)return;',
+    'if(ev.source!==host)return;',
     'if(d.type===responseEvent){',
     'var entry=typeof d.id==="string"?pending[d.id]:undefined;',
     'if(!entry)return;',

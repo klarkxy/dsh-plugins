@@ -36,6 +36,18 @@ function openSandbox(state?: Record<string, unknown>) {
 }
 
 const tick = (page: JSDOM) => new Promise<void>(resolve => { page.window.setTimeout(resolve, 0) })
+
+/** Deliver one host message the way the parent window does: with itself as source. */
+function hostPost(page: JSDOM, data: unknown): void {
+  const event = new page.window.MessageEvent('message', { data })
+  Object.defineProperty(event, 'source', { value: page.window })
+  page.window.dispatchEvent(event)
+}
+
+/** A page script can read the nonce and dispatch an event of its own, without a source. */
+function forge(page: JSDOM, data: unknown): void {
+  page.window.dispatchEvent(new page.window.MessageEvent('message', { data }))
+}
 const requests = (posted: unknown[]) => posted.map(data => dvRequestOf(data, NONCE)).filter(request => request !== undefined)
 const lastRequest = (posted: unknown[]) => requests(posted).at(-1)!
 
@@ -64,7 +76,7 @@ describe('sandbox runtime SDK', () => {
     const request = lastRequest(posted)
     expect(request.method).toBe('ask')
     expect(request.params).toEqual({ text: 'why?' })
-    page.window.postMessage({ type: DV_RESPONSE_EVENT, nonce: NONCE, id: request.id, ok: true, value: { status: 'filled' } }, '*')
+    hostPost(page, { type: DV_RESPONSE_EVENT, nonce: NONCE, id: request.id, ok: true, value: { status: 'filled' } })
     await expect(pending).resolves.toEqual({ status: 'filled' })
     page.window.close()
   })
@@ -75,14 +87,14 @@ describe('sandbox runtime SDK', () => {
     await tick(page)
     const request = lastRequest(posted)
     expect(request.method).toBe('answer')
-    page.window.postMessage({ type: DV_RESPONSE_EVENT, nonce: NONCE, id: request.id, ok: false, error: { code: 'stale', message: 'no longer open' } }, '*')
+    hostPost(page, { type: DV_RESPONSE_EVENT, nonce: NONCE, id: request.id, ok: false, error: { code: 'stale', message: 'no longer open' } })
     await expect(refused).rejects.toMatchObject({ code: 'stale' })
 
     const waiting = dv.ask('still there?')
     await tick(page)
     const second = lastRequest(posted)
-    page.window.postMessage({ type: DV_RESPONSE_EVENT, nonce: 'other-nonce', id: second.id, ok: true, value: { status: 'filled' } }, '*')
-    page.window.postMessage({ type: 'something-else', nonce: NONCE, id: second.id, ok: true, value: {} }, '*')
+    hostPost(page, { type: DV_RESPONSE_EVENT, nonce: 'other-nonce', id: second.id, ok: true, value: { status: 'filled' } })
+    hostPost(page, { type: 'something-else', nonce: NONCE, id: second.id, ok: true, value: {} })
     await tick(page)
     const settled = await Promise.race([waiting.then(() => 'settled'), tick(page).then(() => 'pending')])
     expect(settled).toBe('pending')
@@ -101,15 +113,15 @@ describe('sandbox runtime SDK', () => {
     const request = lastRequest(posted)
     expect(request.method).toBe('setState')
     expect(request.params).toEqual({ patch: { count: 2, label: 'two' } })
-    page.window.postMessage({ type: DV_RESPONSE_EVENT, nonce: NONCE, id: request.id, ok: true, value: { state: { count: 2, label: 'two' } } }, '*')
+    hostPost(page, { type: DV_RESPONSE_EVENT, nonce: NONCE, id: request.id, ok: true, value: { state: { count: 2, label: 'two' } } })
     await expect(patched).resolves.toEqual({ count: 2, label: 'two' })
     expect(dv.state).toEqual({ count: 2, label: 'two' })
 
-    page.window.postMessage(dvStateMessage(NONCE, { count: 3 }), '*')
+    hostPost(page, dvStateMessage(NONCE, { count: 3 }))
     await tick(page)
     expect(dv.state).toEqual({ count: 3 })
     // A push for another frame never touches this card.
-    page.window.postMessage({ type: DV_STATE_EVENT, nonce: 'other-nonce', state: { count: 4 } }, '*')
+    hostPost(page, { type: DV_STATE_EVENT, nonce: 'other-nonce', state: { count: 4 } })
     await tick(page)
     expect(dv.state).toEqual({ count: 3 })
     page.window.close()
@@ -120,14 +132,34 @@ describe('sandbox runtime SDK', () => {
     expect(dv.theme).toEqual({ scheme: 'dark', tokens: { '--dsw-alias-bg-base': '#121418' } })
     const seen: string[] = []
     const stop = dv.onThemeChange(theme => seen.push(theme.scheme))
-    page.window.postMessage({ type: CANVAS_THEME_EVENT, nonce: NONCE, declarations: 'color-scheme:light;--dsw-alias-bg-base:#ffffff' }, '*')
+    hostPost(page, { type: CANVAS_THEME_EVENT, nonce: NONCE, declarations: 'color-scheme:light;--dsw-alias-bg-base:#ffffff' })
     await tick(page)
     expect(seen).toEqual(['light'])
     expect(dv.theme.scheme).toBe('light')
     stop()
-    page.window.postMessage({ type: CANVAS_THEME_EVENT, nonce: NONCE, declarations: 'color-scheme:dark' }, '*')
+    hostPost(page, { type: CANVAS_THEME_EVENT, nonce: NONCE, declarations: 'color-scheme:dark' })
     await tick(page)
     expect(seen).toEqual(['light'])
+    page.window.close()
+  })
+
+  it('ignores a forged reply, state push or theme message that carries no source', async () => {
+    const { page, posted, dv } = openSandbox({ count: 1 })
+    const waiting = dv.ask('why?')
+    await tick(page)
+    const request = lastRequest(posted)
+    // The nonce is readable in this document, so a page script can build its
+    // own event; only the parent window as source proves a host message.
+    forge(page, { type: DV_RESPONSE_EVENT, nonce: NONCE, id: request.id, ok: true, value: { status: 'filled' } })
+    forge(page, dvStateMessage(NONCE, { count: 999 }))
+    const seen: string[] = []
+    dv.onThemeChange(theme => seen.push(theme.scheme))
+    forge(page, { type: CANVAS_THEME_EVENT, nonce: NONCE, declarations: 'color-scheme:light' })
+    await tick(page)
+    expect(dv.state).toEqual({ count: 1 })
+    expect(seen).toEqual([])
+    const settled = await Promise.race([waiting.then(() => 'settled'), tick(page).then(() => 'pending')])
+    expect(settled).toBe('pending')
     page.window.close()
   })
 

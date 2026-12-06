@@ -13,6 +13,13 @@ export type DvStateStore = {
   get(sessionId: string, cardKey: string): Record<string, unknown>
   /** Shallow-merge one patch; a refused patch leaves the stored state untouched. */
   set(sessionId: string, cardKey: string, patch: unknown): DvStateMerge
+  /**
+   * Move every card record of one session to another, so a segment handoff
+   * keeps what the card stored. A record already present in the target
+   * session wins a collision, because the target is the newer segment.
+   * @returns how many records moved.
+   */
+  migrate(fromSessionId: string, toSessionId: string): number
   readonly size: number
 }
 
@@ -42,6 +49,21 @@ export function createDvStateStore(maxCards: number = DV_STATE_MAX_CARDS): DvSta
         cards.delete(oldest)
       }
       return merged
+    },
+    migrate(fromSessionId, toSessionId) {
+      if (fromSessionId === toSessionId) return 0
+      const moved: [string, Record<string, unknown>][] = []
+      for (const [key, state] of cards) {
+        if (key.startsWith(`${fromSessionId}\u0000`)) moved.push([key, state])
+      }
+      for (const [key, state] of moved) {
+        cards.delete(key)
+        const targetKey = `${toSessionId}${key.slice(fromSessionId.length)}`
+        const existing = cards.get(targetKey)
+        cards.delete(targetKey)
+        cards.set(targetKey, existing === undefined ? state : { ...state, ...existing })
+      }
+      return moved.length
     },
     get size() { return cards.size },
   }

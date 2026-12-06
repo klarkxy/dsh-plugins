@@ -7,8 +7,11 @@ import { useCallback, useState, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { fillComposerDraft, type ComposerActions, type InputSnapshot } from './draft.ts'
 
-/** What one fill request did: filled an empty draft, asked first, or was refused. */
-export type DraftFillOutcome = 'filled' | 'conflict' | 'rejected'
+/**
+ * What one fill request did: filled an empty draft, asked first, was refused,
+ * or found another confirmation still waiting for the user.
+ */
+export type DraftFillOutcome = 'filled' | 'conflict' | 'rejected' | 'pending'
 
 export type ComposerDraftFill = {
   /** Fill an empty composer, or ask before touching an existing draft. Never sends. */
@@ -31,12 +34,15 @@ export function useComposerDraftFill(input: InputSnapshot, actions: ComposerActi
   const [pending, setPending] = useState<string | undefined>()
   const request = useCallback((text: string): DraftFillOutcome => {
     if (!actions || input.phase !== 'plain') return 'rejected'
+    // The confirmation on screen still owns the composer: swapping its text
+    // would make replace / append write something the user never confirmed.
+    if (pending !== undefined) return 'pending'
     if (input.draft.trim() !== '') {
       setPending(text)
       return 'conflict'
     }
     return fillComposerDraft(input, actions, text, false) ? 'filled' : 'rejected'
-  }, [actions, input])
+  }, [actions, input, pending])
   const resolve = useCallback((replace: boolean): boolean => {
     if (pending === undefined) return false
     setPending(undefined)

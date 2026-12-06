@@ -45,19 +45,68 @@ export type DvBridgeOptions = {
   readonly reportError: (report: CanvasErrorReport) => void
 }
 
+/** One read of a card's stored state; a failed read is never an empty state. */
+export type DvStateLoad = {
+  readonly ok: boolean
+  readonly state: Record<string, unknown>
+  /** The host or transport code when `ok` is false. */
+  readonly code?: string
+}
+
 export type DvBridge = {
   readonly status: DvStatus | undefined
   readonly draft: ComposerDraftFill
-  /** Read the card's stored state once; resolves to `{}` when the card keeps none. */
-  readonly loadState: () => Promise<Record<string, unknown>>
+  /** Ask the host for the card's state; never served from a local cache. */
+  readonly loadState: () => Promise<DvStateLoad>
   /** Push a state revision into the frame. */
   readonly pushState: (state: Record<string, unknown>) => void
+  /** Tell the card that its state could not be read or written. */
+  readonly noteStateFailure: (code: string | undefined) => void
   readonly resolveDraft: (replace: boolean) => boolean
   readonly cancelDraft: () => void
 }
 
+/** How long a card waits for its stored state before its document is fed anyway. */
+export const DV_STATE_TIMEOUT_MS = 4000
+
 const refuse = (code: string, message: string): DvReply => ({ ok: false, error: { code, message } })
 const stateKey = (sessionId: string, cardKey: string): string => `${sessionId}\u0000${cardKey}`
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error('The card state request timed out')
+      error.name = 'TimeoutError'
+      reject(error)
+    }, ms)
+  })
+  return Promise.race([promise, timeout]).finally(() => { if (timer !== undefined) clearTimeout(timer) })
+}
+
+// Every live frame of one card key, so a save made in one frame reaches the
+// others instead of leaving them on the snapshot they were fed.
+const liveStateTargets = new Map<string, Set<(state: Record<string, unknown>) => void>>()
+
+function registerStateTarget(key: string, push: (state: Record<string, unknown>) => void): () => void {
+  const targets = liveStateTargets.get(key) ?? new Set<(state: Record<string, unknown>) => void>()
+  targets.add(push)
+  liveStateTargets.set(key, targets)
+  return () => {
+    targets.delete(push)
+    if (targets.size === 0) liveStateTargets.delete(key)
+  }
+}
+
+function broadcastState(key: string, state: Record<string, unknown>): void {
+  for (const push of [...(liveStateTargets.get(key) ?? [])]) {
+    try {
+      push(state)
+    } catch {
+      // Ignore transient detached frame states.
+    }
+  }
+}
 
 /**
  * Route the sandbox SDK of one frame.
@@ -73,8 +122,8 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
   const draft = useComposerDraftFill(options.input, options.inputActions)
   const optionsRef = useRef(options)
   const draftRef = useRef(draft)
-  const stateRef = useRef<Record<string, unknown> | undefined>(undefined)
-  const loadedKeyRef = useRef<string | undefined>(undefined)
+  const answeringRef = useRef(false)
+  const answeredRef = useRef(false)
   useEffect(() => { optionsRef.current = options })
   useEffect(() => { draftRef.current = draft })
 
@@ -89,19 +138,21 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
     }
   }, [])
 
-  const loadState = useCallback(async (): Promise<Record<string, unknown>> => {
+  const noteStateFailure = useCallback((code: string | undefined) => {
+    setStatus({ copyKey: code === 'too-large' ? 'dvStateTooLarge' : 'dvStateUnavailable', tone: 'alert' })
+  }, [])
+
+  // Always asked of the host: a frame that is fed again must see what another
+  // frame of the same card saved in the meantime.
+  const loadState = useCallback(async (): Promise<DvStateLoad> => {
     const { call, sessionId, cardKey } = optionsRef.current
-    if (!call || sessionId === undefined || cardKey === undefined) return {}
-    const key = stateKey(sessionId, cardKey)
-    if (loadedKeyRef.current === key && stateRef.current !== undefined) return stateRef.current
+    if (!call || sessionId === undefined || cardKey === undefined) return { ok: true, state: {} }
     try {
-      const envelope = await call('dv.state.get', { sessionId, cardKey }) as RpcResult<{ state?: unknown }> | undefined
-      const state = envelope?.ok && isRecord(envelope.value?.state) ? envelope.value.state : {}
-      stateRef.current = state
-      loadedKeyRef.current = key
-      return state
-    } catch {
-      return {}
+      const envelope = await withTimeout(call('dv.state.get', { sessionId, cardKey }), DV_STATE_TIMEOUT_MS) as RpcResult<{ state?: unknown }> | undefined
+      if (envelope?.ok && isRecord(envelope.value?.state)) return { ok: true, state: envelope.value.state }
+      return { ok: false, state: {}, code: envelope && !envelope.ok ? envelope.error.code : 'invalid' }
+    } catch (error) {
+      return { ok: false, state: {}, code: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'internal' }
     }
   }, [])
 
@@ -121,6 +172,7 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
         setStatus(undefined)
         return { ok: true, value: { status: 'conflict' } }
       }
+      if (outcome === 'pending') return refuse('busy', 'A draft confirmation is already waiting for the user')
       setStatus({ copyKey: 'fillFailed', tone: 'alert' })
       return refuse('unavailable', 'The composer cannot take a draft right now')
     }
@@ -142,37 +194,52 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
       const envelope = await call('dv.state.set', { sessionId, cardKey, patch: request.params.patch }) as RpcResult<{ state?: unknown }> | undefined
       if (!envelope?.ok) {
         const code = envelope && !envelope.ok ? envelope.error.code : 'internal'
-        if (code === 'too-large') setStatus({ copyKey: 'dvStateTooLarge', tone: 'alert' })
+        noteStateFailure(code)
         return refuse(code, envelope && !envelope.ok ? envelope.error.message : 'The card state could not be stored')
       }
       const state = isRecord(envelope.value?.state) ? envelope.value.state : {}
-      stateRef.current = state
-      loadedKeyRef.current = stateKey(sessionId, cardKey)
-      pushState(state)
+      // Every live frame of this card follows the saved revision, not only the
+      // one that wrote it.
+      broadcastState(stateKey(sessionId, cardKey), state)
       return { ok: true, value: { state } }
     }
     if (!call || sessionId === undefined) return refuse('unavailable', 'This card cannot answer')
     const action = dvTextOf(request.params.action, DV_ACTION_MAX_CHARS)
     if (action === undefined || !isRecord(request.params.values)) return refuse('invalid', 'answer: expected an action and a values object')
-    setStatus({ copyKey: 'sending', tone: 'status' })
-    const pendingEnvelope = await call('pending', { sessionId }) as RpcResult<PendingView | null> | undefined
-    const record = pendingEnvelope?.ok ? pendingEnvelope.value : null
-    if (!record) {
-      setStatus({ copyKey: 'dvRefused', tone: 'alert' })
-      return refuse('not-answerable', 'No open answer card in this session')
+    // One submission at a time: a second answer would race the first one to
+    // the Host and come back stale after the first one already settled the card.
+    if (answeringRef.current) return refuse('busy', 'An answer is already being submitted')
+    answeringRef.current = true
+    try {
+      setStatus({ copyKey: 'sending', tone: 'status' })
+      const pendingEnvelope = await call('pending', { sessionId }) as RpcResult<PendingView | null> | undefined
+      const record = pendingEnvelope?.ok ? pendingEnvelope.value : null
+      if (!record) {
+        setStatus({ copyKey: 'dvRefused', tone: 'alert' })
+        return refuse('not-answerable', 'No open answer card in this session')
+      }
+      const viewId = dvTextOf(request.params.viewId, DV_VIEW_ID_MAX_CHARS) ?? record.id
+      const rawRevision = request.params.revision
+      const revision = typeof rawRevision === 'number' && Number.isSafeInteger(rawRevision) && rawRevision > 0 ? rawRevision : record.revision
+      const reply = await call('reply', { sessionId, viewId, revision, action, values: request.params.values }) as RpcResult | undefined
+      if (reply?.ok) {
+        answeredRef.current = true
+        setStatus({ copyKey: 'dvAnswered', tone: 'status' })
+        return { ok: true, value: { answered: true, viewId, revision } }
+      }
+      const code = reply && !reply.ok ? reply.error.code : 'internal'
+      // A late stale or busy answer after an accepted one must never turn the
+      // card from submitted into expired, so the submitted status comes back.
+      if (answeredRef.current && (code === 'stale' || code === 'busy')) {
+        setStatus({ copyKey: 'dvAnswered', tone: 'status' })
+      } else {
+        setStatus({ copyKey: code === 'stale' ? 'expired' : 'dvRefused', tone: 'alert' })
+      }
+      return refuse(code, reply && !reply.ok ? reply.error.message : 'The answer could not be submitted')
+    } finally {
+      answeringRef.current = false
     }
-    const viewId = dvTextOf(request.params.viewId, DV_VIEW_ID_MAX_CHARS) ?? record.id
-    const rawRevision = request.params.revision
-    const revision = typeof rawRevision === 'number' && Number.isSafeInteger(rawRevision) && rawRevision > 0 ? rawRevision : record.revision
-    const reply = await call('reply', { sessionId, viewId, revision, action, values: request.params.values }) as RpcResult | undefined
-    if (reply?.ok) {
-      setStatus({ copyKey: 'dvAnswered', tone: 'status' })
-      return { ok: true, value: { answered: true, viewId, revision } }
-    }
-    const code = reply && !reply.ok ? reply.error.code : 'internal'
-    setStatus({ copyKey: code === 'stale' ? 'expired' : 'dvRefused', tone: 'alert' })
-    return refuse(code, reply && !reply.ok ? reply.error.message : 'The answer could not be submitted')
-  }, [pushState])
+  }, [noteStateFailure])
 
   const { live, nonce } = options
   useEffect(() => {
@@ -203,6 +270,15 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
     return () => window.removeEventListener('message', listener)
   }, [live, nonce, handle])
 
+  // Join the card's live frames so a save made anywhere reaches every one.
+  const stateTargetKey = options.sessionId !== undefined && options.cardKey !== undefined
+    ? stateKey(options.sessionId, options.cardKey)
+    : undefined
+  useEffect(() => {
+    if (!live || stateTargetKey === undefined) return
+    return registerStateTarget(stateTargetKey, pushState)
+  }, [live, stateTargetKey, pushState])
+
   const resolveDraft = useCallback((replace: boolean): boolean => {
     const accepted = draftRef.current.resolve(replace)
     setStatus({ copyKey: accepted ? 'filled' : 'fillFailed', tone: accepted ? 'status' : 'alert' })
@@ -213,16 +289,17 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
     setStatus(undefined)
   }, [])
 
-  return { status, draft, loadState, pushState, resolveDraft, cancelDraft }
+  return { status, draft, loadState, pushState, noteStateFailure, resolveDraft, cancelDraft }
 }
 
 /** Load one card's stored state without mounting a bridge. */
-export async function loadDvCardState(call: DvCall | undefined, sessionId: string | undefined, cardKey: string | undefined): Promise<Record<string, unknown>> {
-  if (!call || sessionId === undefined || cardKey === undefined) return {}
+export async function loadDvCardState(call: DvCall | undefined, sessionId: string | undefined, cardKey: string | undefined): Promise<DvStateLoad> {
+  if (!call || sessionId === undefined || cardKey === undefined) return { ok: true, state: {} }
   try {
-    const envelope = await call('dv.state.get', { sessionId, cardKey }) as RpcResult<{ state?: unknown }> | undefined
-    return envelope?.ok && isRecord(envelope.value?.state) ? envelope.value.state : {}
-  } catch {
-    return {}
+    const envelope = await withTimeout(call('dv.state.get', { sessionId, cardKey }), DV_STATE_TIMEOUT_MS) as RpcResult<{ state?: unknown }> | undefined
+    if (envelope?.ok && isRecord(envelope.value?.state)) return { ok: true, state: envelope.value.state }
+    return { ok: false, state: {}, code: envelope && !envelope.ok ? envelope.error.code : 'invalid' }
+  } catch (error) {
+    return { ok: false, state: {}, code: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'internal' }
   }
 }

@@ -52,6 +52,8 @@ export type CanvasScope = {
   readonly reportFirstPaint?: (address: string, report: CanvasFirstPaintReport) => void
   /** RPC bridge for the sandbox \`window.dv\` runtime of the sidebar preview. */
   readonly call?: DvCall
+  /** Right-sidebar opener, so `dv.openSidebar()` can focus the previewed resource. */
+  readonly openResource?: (address: string) => void
 }
 
 /**
@@ -82,6 +84,9 @@ export function registerCanvasPreview(scope: CanvasScope, locale: string): () =>
         readRelated,
         ...(reportFirstPaint !== undefined ? { reportFirstPaint } : {}),
         ...(scope.call !== undefined ? { call: scope.call } : {}),
+        // This slot renders inside the right sidebar, so `dv.openSidebar()` has a
+        // target even without the sidebar service: it only focuses the resource.
+        openResource: (address: string) => { scope.openResource?.(address) },
       }),
     },
     CanvasBody,

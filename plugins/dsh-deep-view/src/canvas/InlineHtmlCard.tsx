@@ -179,7 +179,7 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
       setErrors(next)
     },
   })
-  const { loadState, pushState } = dv
+  const { loadState, pushState, noteStateFailure } = dv
 
   // Feed the prefix that has arrived; the sandbox coalesces patches per frame
   // and runs scripts only for the final body.
@@ -203,13 +203,17 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
     // The card's scripts read `dv.state` the moment the final body lands, so
     // the stored state has to reach the frame first.
     let cancelled = false
-    void loadState().then(state => {
+    void loadState().then(result => {
+      // A newer delivery owns this frame now, so this one must not feed it.
       if (cancelled) return
-      pushState(state)
+      // A failed or timed-out read still feeds the body: the card's scripts have
+      // to run, and the card says its state could not be loaded.
+      if (result.ok) pushState(result.state)
+      else noteStateFailure(result.code)
       feed(body, true)
     })
     return () => { cancelled = true }
-  }, [frame, ready, html, streaming, oversized, loadState, pushState])
+  }, [frame, ready, html, streaming, oversized, loadState, pushState, noteStateFailure])
 
   useEffect(() => {
     if (!oversized) return
