@@ -52,6 +52,7 @@ const viewT = (t: UiT): ((key: string, params?: Record<string, unknown>) => stri
     'Data: {n} rows': 'dataRows', 'Showing {shown} of {n} rows': 'dataTruncated', Map: 'map', 'Map marker': 'mapMarker',
     'Zoom in': 'zoomIn', 'Zoom out': 'zoomOut', 'Reset bearing to north': 'resetBearing', 'Map is unavailable in this environment.': 'mapUnavailable',
     'Map failed to load.': 'mapFailed', 'You can still pick a location below.': 'mapFallback', Locations: 'locations',
+    Details: 'details', Trend: 'trend', 'Segmented bar': 'segmentedBar', '{percent}% of {target}': 'attainment',
   }
   return keys[key] ? t(keys[key], params) : key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
 }

@@ -111,6 +111,9 @@ export function flowGraph(node: ViewNode, selectedId?: unknown): { nodes: FlowGr
       return {
         id: `group:${box.id}`,
         type: FLOW_GROUP_TYPE,
+        // The stylesheet lifts the 216px node cap through this class; the node
+        // type alone does not produce it.
+        className: 'dvui-flow-group',
         position: { x: box.x, y: box.y },
         style: { width: box.width, height: box.height },
         data: { label: asText(box.label) },

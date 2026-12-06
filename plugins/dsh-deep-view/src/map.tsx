@@ -177,13 +177,23 @@ export function MapView({ node, lookup, setInput, t = english, editable = true }
   }
 
   // The basemap follows the host theme: rebuild the map when the scheme changes.
+  // `.dvui-root` pins the card's colour scheme, so the host signals
+  // `watchDvuiColorScheme` reads have to be watched as well as the system
+  // preference — switching the theme inside the app never moves that preference.
   const [themeTick, setThemeTick] = useState(0)
   useEffect(() => {
-    const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
-    if (query?.addEventListener === undefined) return undefined
     const onChange = () => setThemeTick(tick => tick + 1)
-    query.addEventListener('change', onChange)
-    return () => query.removeEventListener('change', onChange)
+    const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
+    query?.addEventListener?.('change', onChange)
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(onChange) : undefined
+    const root = typeof document === 'undefined' ? null : document.documentElement
+    const card = hostRef.current?.closest?.('.dvui-root') ?? null
+    if (root !== null) observer?.observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'] })
+    if (card !== null) observer?.observe(card, { attributes: true, attributeFilter: ['data-dvui-scheme', 'style'] })
+    return () => {
+      query?.removeEventListener?.('change', onChange)
+      observer?.disconnect()
+    }
   }, [])
 
   useEffect(() => {

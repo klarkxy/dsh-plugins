@@ -90,6 +90,116 @@ describe('chart upgrades', () => {
       { type: 'chart', kind: 'bar', categories: ['A'], series: [{ values: [1] }], annotations: [{ label: '' }] },
       { type: 'chart', kind: 'bar', categories: ['A'], series: [{ values: [1] }], annotations: [{ label: 'x', category: 'Z' }] },
       { type: 'chart', kind: 'bar', categories: ['A'], series: [{ values: [1] }], annotations: Array.from({ length: 9 }, () => ({ label: 'x' })) },
+      // A kind with no value axis cannot place a target line or an annotation.
+      { type: 'chart', kind: 'donut', categories: ['A'], series: [{ values: [1] }], target: 1 },
+      { type: 'chart', kind: 'funnel', categories: ['A'], series: [{ values: [1] }], annotations: [{ label: 'x', value: 1 }] },
     ]) expect(accepted(view), JSON.stringify(view).slice(0, 60)).toBe(false)
+  })
+})
+
+describe('chart review fixes', () => {
+  it('keeps a line series out of a stacked bar and draws it over the bars', async () => {
+    const node = { type: 'chart', kind: 'bar', categories: ['A', 'B'], series: [
+      { name: 'One', values: [10, 20] }, { name: 'Two', values: [5, 8] }, { name: 'Trend', values: [12, 15], type: 'line' },
+    ], stacked: true }
+    expect(accepted(node)).toBe(true)
+    const root = await render(node)
+    // Two categories x two stacked bar series: the line series adds no segment.
+    expect(marks()).toHaveLength(4)
+    expect(document.querySelectorAll('.dvui-chart-line')).toHaveLength(1)
+    await act(async () => root.unmount())
+  })
+
+  it('fills each stacked area layer between its own line and the layer below', async () => {
+    const node = { type: 'chart', kind: 'area', categories: ['A', 'B'], series: [{ name: 'One', values: [2, 4] }, { name: 'Two', values: [3, 1] }], stacked: true }
+    const root = await render(node)
+    const areas = [...document.querySelectorAll('.dvui-chart-area')].map(item => item.getAttribute('d')!)
+    expect(areas).toHaveLength(2)
+    const ys = (d: string) => d.replace('z', '').split('L').map(part => part.replace('M', '')).filter(part => part.includes(',')).map(part => Number(part.split(',')[1]))
+    const closing = (d: string) => ys(d).slice(-2)
+    // The first layer closes on the flat zero baseline; the second closes on the
+    // first layer's line, which is not flat.
+    expect(new Set(closing(areas[0]!)).size).toBe(1)
+    expect(new Set(closing(areas[1]!)).size).toBe(2)
+    await act(async () => root.unmount())
+  })
+
+  it('keeps a mixed-sign stack inside the value axis', async () => {
+    const node = { type: 'chart', kind: 'bar', categories: ['A'], series: [
+      { name: 'One', values: [6] }, { name: 'Two', values: [6] }, { name: 'Three', values: [-2] },
+    ], stacked: true }
+    const root = await render(node)
+    // The positive stack reaches 12, past the algebraic total of 10.
+    const gridTop = Math.min(...[...document.querySelectorAll('.dvui-chart-grid')].map(line => Number(line.getAttribute('y1'))))
+    const markTop = Math.min(...[...marks()].map(mark => Number(mark.getAttribute('y'))))
+    expect(markTop).toBeGreaterThanOrEqual(gridTop)
+    await act(async () => root.unmount())
+  })
+
+  it('anchors the tooltip on the top of a stack', async () => {
+    const node = { type: 'chart', kind: 'bar', categories: ['A'], series: [{ name: 'One', values: [10] }, { name: 'Two', values: [10] }], stacked: true }
+    const root = await render(node)
+    const svg = document.querySelector('.dvui-chart-svg')!
+    await act(async () => { svg.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
+    const tip = document.querySelector('.dvui-chart-tip')!
+    const top = Number((tip as HTMLElement).style.top.replace('px', ''))
+    const markTop = Math.min(...[...marks()].map(mark => Number(mark.getAttribute('y'))))
+    // The stack reaches 20, so the tip sits on the bar top rather than on 10.
+    expect(top).toBeCloseTo(markTop, 3)
+    await act(async () => root.unmount())
+  })
+
+  it('draws a horizontal line series as a line and stacks the two signs apart', async () => {
+    const node = { type: 'chart', kind: 'hbar', categories: ['A'], series: [
+      { name: 'One', values: [-2] }, { name: 'Two', values: [3] }, { name: 'Trend', values: [1], type: 'line' },
+    ], stacked: true }
+    const root = await render(node)
+    expect(marks()).toHaveLength(2)
+    expect(document.querySelectorAll('.dvui-chart-line')).toHaveLength(1)
+    // The second segment starts where the first one ends instead of running back over it.
+    const rects = [...marks()].map(mark => ({ x: Number(mark.getAttribute('x')), w: Number(mark.getAttribute('width')) }))
+    expect(rects[0]!.x + rects[0]!.w).toBeLessThanOrEqual(rects[1]!.x + 1e-6)
+    const total = document.querySelector('.dvui-chart-value')!
+    expect(total.textContent).toBe('1')
+    expect(total.getAttribute('text-anchor')).toBeNull()
+    await act(async () => root.unmount())
+  })
+
+  it('puts a negative stacked total outside the bar instead of on top of it', async () => {
+    const root = await render({ type: 'chart', kind: 'hbar', categories: ['A'], series: [{ values: [-2] }, { values: [-3] }], stacked: true })
+    const total = document.querySelector('.dvui-chart-value')!
+    expect(total.textContent).toBe('-5')
+    expect(total.getAttribute('text-anchor')).toBe('end')
+    await act(async () => root.unmount())
+  })
+
+  it('draws the target line and the annotations on a horizontal bar and a waterfall', async () => {
+    const root = await render({ type: 'chart', kind: 'hbar', categories: ['A'], series: [{ values: [2] }], target: 5, annotations: [{ label: 'Goal', value: 5, category: 'A' }] })
+    expect(document.querySelectorAll('.dvui-chart-target')).toHaveLength(1)
+    expect(document.querySelectorAll('.dvui-chart-annotation-dot')).toHaveLength(1)
+    expect([...document.querySelectorAll('.dvui-chart-annotation')].map(item => item.textContent)).toContain('Goal')
+    await act(async () => root.unmount())
+
+    const fall = await render({ type: 'chart', kind: 'waterfall', categories: ['A'], series: [{ values: [2] }], target: 1, annotations: [{ label: 'Goal', value: 1 }] })
+    expect(document.querySelectorAll('.dvui-chart-target')).toHaveLength(1)
+    expect(document.querySelectorAll('.dvui-chart-annotation-dot')).toHaveLength(1)
+    await act(async () => fall.unmount())
+  })
+
+  it('lets a sparkline follow its data instead of always starting at zero', async () => {
+    const root = await render({ type: 'chart', kind: 'sparkline', categories: ['A', 'B', 'C', 'D', 'E'], series: [{ values: [980, 990, 1000, 1010, 1020] }] })
+    const path = document.querySelector('.dvui-chart-line')!.getAttribute('d')!
+    const ys = [...path.matchAll(/,(-?[\d.]+)/g)].map(match => Number(match[1]))
+    // The 40-unit rise now fills the plot instead of about 4% of it.
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(20)
+    await act(async () => root.unmount())
+  })
+
+  it('flips an annotation label away from the right edge', async () => {
+    const node = { type: 'chart', kind: 'line', categories: Array.from({ length: 8 }, (_, at) => `C${at}`),
+      series: [{ values: Array.from({ length: 8 }, () => 1) }], annotations: [{ label: '正式发布', value: 1, category: 'C7' }] }
+    const root = await render(node)
+    expect(document.querySelector('.dvui-chart-annotation')!.getAttribute('text-anchor')).toBe('end')
+    await act(async () => root.unmount())
   })
 })

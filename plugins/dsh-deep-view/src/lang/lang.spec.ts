@@ -610,6 +610,33 @@ describe('deepui-lang statement patches', () => {
   })
 })
 
+describe('deepui-lang chart ids', () => {
+  it('binds a scatter chart statement name to its id and leaves other charts alone', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([plot, bars])',
+      'plot = Chart("scatter", { data: [{ day: 1, cost: 2 }], xKey: "day", yKey: "cost" })',
+      'bars = Chart("bar", ["A"], [Series("收入", [1])])',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const [plot, bars] = viewOf(compiled).children ?? []
+    expect(plot?.type).toBe('explore')
+    expect(plot?.id).toBe('plot')
+    // A bar chart publishes no selection, so its statement name is not an id.
+    expect(bars?.type).toBe('chart')
+    expect(bars?.id).toBeUndefined()
+  })
+
+  it('refuses a non-scatter chart statement in a value position', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([bars, total])',
+      'bars = Chart("bar", ["A"], [Series("收入", [1])])',
+      'total = Metric("合计", bars)',
+    ), true)
+    expect(compiled.state).toBe('invalid')
+    expect(compiled.state === 'invalid' && compiled.error).toContain('cannot be used as a value')
+  })
+})
+
 describe('deepui-lang vendoring', () => {
   const langDir = fileURLToPath(new URL('.', import.meta.url))
   const read = (name: string) => readFileSync(`${langDir}${name}`, 'utf8')

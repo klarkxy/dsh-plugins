@@ -57,6 +57,7 @@ const VIEW_KEYS: Record<string, string> = {
   'Zoom in': 'zoomIn', 'Zoom out': 'zoomOut', 'Reset bearing to north': 'resetBearing',
   'Map is unavailable in this environment.': 'mapUnavailable', 'Map failed to load.': 'mapFailed',
   'You can still pick a location below.': 'mapFallback', Locations: 'locations',
+  Details: 'details', Trend: 'trend', 'Segmented bar': 'segmentedBar', '{percent}% of {target}': 'attainment',
 }
 export const fenceViewT = (t: DeepViewFenceProps['t']): ViewT => (key, params) => {
   const mapped = VIEW_KEYS[key] ?? key

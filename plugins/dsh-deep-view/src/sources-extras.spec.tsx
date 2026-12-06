@@ -74,4 +74,14 @@ describe('sources upgrades', () => {
     expect(accepted({ type: 'sources', numbered: true, items: [{ label: 'x', url: 'ftp://nope' }] })).toBe(false)
     expect(accepted({ type: 'sources', numbered: true, items: [] })).toBe(false)
   })
+
+  it('emits no anchor without a declared id, and strips whitespace and # from one', async () => {
+    const bare = await render({ type: 'sources', numbered: true, items: ITEMS })
+    expect([...document.querySelectorAll('.dvui-source')].map(link => link.id)).toEqual(['', ''])
+    await act(async () => bare.unmount())
+
+    const odd = await render({ type: 'sources', id: 'my refs#1', numbered: true, items: ITEMS })
+    expect([...document.querySelectorAll('.dvui-source')].map(link => link.id)).toEqual(['dvui-source-myrefs1-1', 'dvui-source-myrefs1-2'])
+    await act(async () => odd.unmount())
+  })
 })

@@ -25,7 +25,7 @@ ${DEEP_VIEW_PROMPT}
   - \`vectors: [{from: [x, y], to: [x, y], label?}]\` draws arrows, \`intervals: [{from, to, label?}]\` shades x bands, and \`panZoom: true\` lets the reader pan and zoom the plane.
 - **Linked scatter (\`chart\` with \`kind: "scatter"\`)**: \`plot = Chart("scatter", {id: "plot", data: [{day: 1, cost: 12, team: "A"}], xKey: "day", yKey: "cost", colorKey: "team", select: "point"})\`.
   - Accepts 1–200 flat scalar rows with \`[A-Za-z_][A-Za-z0-9_]*\` field keys; \`xKey\` and \`yKey\` must hold finite numbers.
-  - \`"point"\` (default) exposes an array of selected category values (\`colorKey ?? xKey\`), usable with \`count(id)\` or \`join(id)\`; \`"interval"\` exposes \`{xKey: [low, high], yKey: [low, high]}\`. Use a plain \`chart\` when static bars or lines suffice.
+  - \`"point"\` (default) exposes an array of selected category values (\`colorKey ?? xKey\`), usable with \`count(id)\` or \`join(id)\`; \`"interval"\` exposes an object keyed by the field names \`xKey\` and \`yKey\` point at, each holding \`[low, high]\`: with the example above that is \`{day: [1, 3], cost: [10, 40]}\`, never the literal keys \`xKey\` / \`yKey\`. Use a plain \`chart\` when static bars or lines suffice.
 - **Places and routes (\`map\`)**: \`route = Map({id: "route", locations: [{id: "beijing", label: "北京", detail: "起点", coordinates: [116.4, 39.9]}], routes: [{label: "高铁", coordinates: [[116.4, 39.9], [117.2, 39.1]]}], center: [lng, lat], zoom: 0..22, caption: "..."})\`.
   - Coordinates are \`[longitude, latitude]\` (1–60 public, non-sensitive locations, up to 8 routes). Exposes the selected location \`id\` (or \`""\` when unselected), with an accessible location list rendered below the world basemap.
 

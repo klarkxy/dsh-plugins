@@ -113,6 +113,22 @@ describe('math upgrades', () => {
     await act(async () => root.unmount())
   })
 
+  it('labels a vector and an interval when they declare one', async () => {
+    const root = await render({ type: 'math', id: 'plot', mathPoints: points(1), domain: [-5, 5], range: [-4, 4],
+      vectors: [{ from: [0, 0], to: [2, 1], label: 'v' }], intervals: [{ from: -1, to: 1, label: '解集' }] })
+    const labels = [...document.querySelectorAll('text')].map(item => item.textContent)
+    expect(labels).toContain('v')
+    expect(labels).toContain('解集')
+    await act(async () => root.unmount())
+  })
+
+  it('leaves an unlabelled vector and interval without text', async () => {
+    const root = await render({ type: 'math', id: 'plot', mathPoints: points(1), domain: [-5, 5], range: [-4, 4],
+      vectors: [{ from: [0, 0], to: [2, 1] }], intervals: [{ from: -1, to: 1 }] })
+    expect(document.querySelectorAll('text')).toHaveLength(0)
+    await act(async () => root.unmount())
+  })
+
   it('rejects the mistakes a model makes', () => {
     for (const view of [
       { type: 'math', id: 'plot', mathPoints: points(1), curves: [{ expression: 'x', parametric: { x: 't', y: 't' } }] },

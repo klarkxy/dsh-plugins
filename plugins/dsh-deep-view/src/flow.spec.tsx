@@ -84,7 +84,7 @@ describe('flowGraph mapping', () => {
     expect(graph.edges[0].data?.width).toBe(6)
     expect(graph.edges[1].data?.width).toBe(1)
     expect(graph.groups).toHaveLength(1)
-    expect(graph.groups[0]).toMatchObject({ id: 'group:core', type: 'dvui-flow-group', position: { x: -20, y: -20 }, selectable: false, draggable: false, zIndex: -1 })
+    expect(graph.groups[0]).toMatchObject({ id: 'group:core', type: 'dvui-flow-group', className: 'dvui-flow-group', position: { x: -20, y: -20 }, selectable: false, draggable: false, zIndex: -1 })
     expect(graph.groups[0].data).toEqual({ label: 'Core' })
   })
 

@@ -47,6 +47,10 @@ export const viewStyles = `
 .dvui-root .dvui-table-sort:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 .dvui-root .dvui-table tr[data-highlight] { background: var(--dsw-alias-bg-layer-2); }
 .dvui-root .dvui-table-frozen .dvui-table th.dvui-table-sticky, .dvui-root .dvui-table-frozen .dvui-table td.dvui-table-sticky { position: sticky; left: 0; z-index: 2; background: var(--dsw-alias-bg-base); }
+/* A sticky cell paints over the row it belongs to, so it has to take that row's background: the header's for a header cell, and the hover or highlight colour for a body cell. */
+.dvui-root .dvui-table-frozen .dvui-table th.dvui-table-sticky { background: var(--dsw-alias-bg-layer-2); }
+.dvui-root .dvui-table-frozen .dvui-table tbody tr:hover td.dvui-table-sticky { background: var(--dsw-alias-interactive-bg-hover); }
+.dvui-root .dvui-table-frozen .dvui-table tr[data-highlight] td.dvui-table-sticky { background: var(--dsw-alias-bg-layer-2); }
 .dvui-root .dvui-table-bar { display: block; width: 72px; height: 6px; border-radius: 3px; background: var(--dsw-alias-border-l2); overflow: hidden; }
 .dvui-root .dvui-table-bar i { display: block; height: 100%; background: var(--dsw-alias-state-business-primary); }
 .dvui-root .dvui-table-spark { display: block; width: 72px; height: 24px; }
@@ -81,10 +85,13 @@ export const viewStyles = `
 .dvui-root .dvui-source { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 26px; padding: 2px 8px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dvui-root .dvui-source:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .dvui-root .dvui-sources-numbered { flex-direction: column; align-items: flex-start; gap: 4px; }
-.dvui-root .dvui-sources-numbered .dvui-source { position: relative; overflow: visible; }
+.dvui-root .dvui-sources-numbered .dvui-source { position: relative; overflow: visible; min-width: 0; max-width: 100%; }
+/* The anchor stays overflow: visible so the hover preview is not clipped, so the ellipsis moves onto the spans that hold the text. */
+.dvui-root .dvui-sources-numbered .dvui-source-number { flex: none; }
+.dvui-root .dvui-sources-numbered .dvui-source-label, .dvui-root .dvui-sources-numbered .dvui-source-domain { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dvui-root .dvui-source-number { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .dvui-root .dvui-source-domain { color: var(--dsw-alias-label-tertiary); }
-.dvui-root .dvui-source-preview { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 3; display: none; flex-direction: column; gap: 2px; max-width: 320px; padding: 8px 10px; border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-base); box-shadow: var(--dsw-elevation-panel); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; white-space: normal; overflow-wrap: anywhere; }
+.dvui-root .dvui-source-preview { position: absolute; left: 0; top: calc(100% + 6px); z-index: 3; display: none; flex-direction: column; gap: 2px; max-width: 320px; padding: 8px 10px; border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-base); box-shadow: var(--dsw-elevation-panel); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; white-space: normal; overflow-wrap: anywhere; }
 .dvui-root .dvui-source:hover .dvui-source-preview, .dvui-root .dvui-source:focus-visible .dvui-source-preview { display: flex; }
 .dvui-root .dvui-input-row { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .dvui-root .dvui-input-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -430,7 +437,8 @@ export const viewStyles = `
 .dvui-root .dvui-ba-labels { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
 
 .dvui-root .dvui-progress-segments { display: flex; gap: 2px; }
-.dvui-root .dvui-progress-segments .dvui-progress-fill { flex: none; }
+/* Each segment takes its share of what the gaps leave, so the last one is never clipped and no glow bleeds into the gap next to it. */
+.dvui-root .dvui-progress-segments .dvui-progress-fill { min-width: 2px; box-shadow: none; }
 .dvui-root .dvui-progress-segments .dvui-progress-fill[data-tone=neutral] { background: var(--dsw-alias-label-tertiary); }
 .dvui-root .dvui-progress-segments .dvui-progress-fill[data-tone=good] { background: var(--dsw-alias-state-success-primary); }
 .dvui-root .dvui-progress-segments .dvui-progress-fill[data-tone=warn] { background: var(--dsw-alias-state-warn-primary); }
@@ -442,7 +450,9 @@ export const viewStyles = `
 .dvui-root .dvui-progress-legend i[data-tone=warn] { background: var(--dsw-alias-state-warn-primary); }
 .dvui-root .dvui-progress-legend i[data-tone=bad] { background: var(--dsw-alias-state-error-primary); }
 .dvui-root .dvui-progress-legend i[data-tone=neutral] { background: var(--dsw-alias-label-tertiary); }
-.dvui-root .dvui-progress-ring { position: relative; align-items: center; justify-content: center; }
+.dvui-root .dvui-progress-ring { align-items: center; justify-content: center; }
+/* The percentage is positioned against the ring itself, so the label below it cannot drag it off centre. */
+.dvui-root .dvui-progress-ring-figure { position: relative; display: flex; }
 .dvui-root .dvui-progress-ring-track { stroke: var(--dsw-alias-bg-layer-3); }
 .dvui-root .dvui-progress-ring-fill { stroke: var(--dsw-alias-state-business-primary); transition: stroke-dasharray .15s ease; }
 .dvui-root .dvui-progress[data-tone=good] .dvui-progress-ring-fill { stroke: var(--dsw-alias-state-success-primary); }

@@ -37,9 +37,12 @@ describe('progress upgrades', () => {
     ] })
     const fills = [...document.querySelectorAll('.dvui-progress-segments .dvui-progress-fill')]
     expect(fills).toHaveLength(3)
-    expect(fills.map(fill => fill.getAttribute('style'))).toEqual(['width: 20%;', 'width: 30%;', 'width: 50%;'])
+    // Each segment grows by its value, so the gaps come out of the track width
+    // instead of clipping the last segment.
+    expect(fills.map(fill => fill.getAttribute('style'))).toEqual(['flex-grow: 2; flex-basis: 0px;', 'flex-grow: 3; flex-basis: 0px;', 'flex-grow: 5; flex-basis: 0px;'])
     expect(fills[0]!.getAttribute('data-tone')).toBe('bad')
-    expect(document.querySelector('.dvui-progress-segments')!.getAttribute('aria-label')).toBe('Budget')
+    expect(document.querySelector('.dvui-progress-segments')!.getAttribute('aria-label')).toBe('Budget: Used 20%, Committed 30%, 50%')
+    expect(document.querySelector('.dvui-progress-segments')!.getAttribute('aria-roledescription')).toBe('Segmented bar')
     expect([...document.querySelectorAll('.dvui-progress-legend span')].map(item => item.textContent)).toEqual(['Used 20%', 'Committed 30%'])
     await act(async () => root.unmount())
   })
@@ -72,6 +75,20 @@ describe('progress upgrades', () => {
       { type: 'progress', segments: [{ value: 1, extra: true }] },
       { type: 'progress', percent: 50, variant: 'dial' },
       { type: 'progress' },
+      // The shape declares value as required, so a segment without one is refused.
+      { type: 'progress', segments: [{ label: 'Used' }, { label: 'Left', value: 5 }] },
     ]) expect(accepted(view), JSON.stringify(view).slice(0, 60)).toBe(false)
+  })
+
+  it('centres the ring value on the ring itself, not on the ring plus its label', async () => {
+    const root = await render({ type: 'progress', label: 'Rollout', percent: 42, variant: 'ring' })
+    const figure = document.querySelector('.dvui-progress-ring-figure')!
+    expect(figure).not.toBeNull()
+    // The value, the ring and nothing else share the positioned figure.
+    expect(figure.querySelector('svg')).not.toBeNull()
+    expect(figure.querySelector('.dvui-progress-ring-value')!.textContent).toBe('42%')
+    expect(figure.querySelector('.dvui-progress-label')).toBeNull()
+    expect(document.querySelector('.dvui-progress-ring > .dvui-progress-label')).not.toBeNull()
+    await act(async () => root.unmount())
   })
 })

@@ -100,4 +100,23 @@ describe('table upgrades', () => {
       { type: 'table', columns: [{ key: 'a', label: 'A' }], rows: [[1]], sortable: 'yes' },
     ]) expect(accepted(view), JSON.stringify(view).slice(0, 60)).toBe(false)
   })
+
+  it('sorts a numeric column by value, not by dictionary order', async () => {
+    const root = await render({ type: 'table', sortable: true,
+      columns: [{ key: 'n', label: 'N' }], rows: [['10'], ['2'], ['3']] })
+    const header = document.querySelector('.dvui-table-sort') as HTMLButtonElement
+    await act(async () => { header.click() })
+    expect(firstColumn()).toEqual(['2', '3', '10'])
+    await act(async () => { header.click() })
+    expect(firstColumn()).toEqual(['10', '3', '2'])
+    await act(async () => root.unmount())
+  })
+
+  it('announces the series a sparkline cell draws', async () => {
+    const root = await render({ type: 'table', columns: [{ key: 's', label: 'S', format: 'sparkline' }], rows: [[[1, 4, 2]]] })
+    const spark = document.querySelector('svg.dvui-table-spark')!
+    expect(spark.getAttribute('role')).toBe('img')
+    expect(spark.getAttribute('aria-label')).toBe('1, 4, 2')
+    await act(async () => root.unmount())
+  })
 })

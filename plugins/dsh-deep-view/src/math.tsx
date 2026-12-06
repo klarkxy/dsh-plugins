@@ -222,7 +222,10 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
     <div className="dvui-math-plot">
       <Mafs height={320} pan={node.panZoom === true} zoom={node.panZoom === true} viewBox={{ x: bounds.x, y: bounds.y, padding: 0 }}>
         <Coordinates.Cartesian />
-        {intervals.map((interval, index) => <Polygon key={`interval-${index}`} points={[[interval.from, bounds.y[0]], [interval.to, bounds.y[0]], [interval.to, bounds.y[1]], [interval.from, bounds.y[1]]]} color={curveColor(index)} fillOpacity={0.16} />)}
+        {intervals.map((interval, index) => <g key={`interval-${index}`}>
+          <Polygon points={[[interval.from, bounds.y[0]], [interval.to, bounds.y[0]], [interval.to, bounds.y[1]], [interval.from, bounds.y[1]]]} color={curveColor(index)} fillOpacity={0.16} />
+          {typeof interval.label === 'string' && interval.label !== '' ? <Text x={(interval.from + interval.to) / 2} y={bounds.y[1]} attach="s" attachDistance={8} color={curveColor(index)}>{interval.label}</Text> : null}
+        </g>)}
         {shown.map((curve, index) => {
           const color = curveColor(index)
           if (curve.parametric !== undefined) {
@@ -239,7 +242,10 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
             {label ? <Text x={label.at[0]} y={label.at[1]} attach="ne" attachDistance={8} color={color}>{label.text}</Text> : null}
           </g>
         })}
-        {vectors.map((vector, index) => <Vector key={`vector-${index}`} tail={vector.from} tip={vector.to} color={curveColor(index)} />)}
+        {vectors.map((vector, index) => <g key={`vector-${index}`}>
+          <Vector tail={vector.from} tip={vector.to} color={curveColor(index)} />
+          {typeof vector.label === 'string' && vector.label !== '' ? <Text x={(vector.from[0] + vector.to[0]) / 2} y={(vector.from[1] + vector.to[1]) / 2} attach="ne" attachDistance={8} color={curveColor(index)}>{vector.label}</Text> : null}
+        </g>)}
         {points.map(item => editable
           ? <EditableMathPoint key={item.spec.id} point={item.spec} lookup={safe} setInput={setInput} />
           : <Point key={item.spec.id} x={item.x} y={item.y} color={POINT_COLOR} />)}

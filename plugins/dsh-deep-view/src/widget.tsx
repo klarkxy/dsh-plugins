@@ -89,6 +89,15 @@ const sourcesOf = (node: ViewNode) => (Array.isArray(node.items) ? node.items : 
 const stepsOf = (node: ViewNode) => (Array.isArray(node.items) ? node.items : []).filter(isStepItem)
 const cellText = (value: unknown) => value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : asText(value)
 const NUMERIC_CELL = /^[-+]?[\d.,]+\s?(%|[a-zA-Z]{1,4})?$/
+// The number a numeric-looking cell stands for, or null when it holds none.
+const parseNumericCell = (value: unknown) => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value !== 'string') return null
+  const leading = /^[-+]?[\d.,]+/.exec(value.trim())
+  if (leading === null) return null
+  const parsed = Number(leading[0].replace(/,/g, ''))
+  return Number.isFinite(parsed) ? parsed : null
+}
 // Declared defaults are JSON values (numbers, strings, booleans, lists, point maps).
 const sameDefault = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right)
 const RICH_MARKDOWN_CELL = /[*`\[_~]/
@@ -347,6 +356,15 @@ function WidgetTable({ node, lookup, Markdown, labels }: { node: ViewNode; looku
     order.sort((left, right) => {
       const a = rawRows[left][sort.index]
       const b = rawRows[right][sort.index]
+      // A column the header already right-aligns as numeric sorts numerically,
+      // so "10" follows "2" and a mixed column keeps a transitive order.
+      if (numeric[sort.index]) {
+        const left = parseNumericCell(a)
+        const right = parseNumericCell(b)
+        if (left !== null && right !== null) return (left - right) * direction
+        // A cell with no number always sorts last, whichever way the column runs.
+        return left === null && right === null ? 0 : left === null ? 1 : -1
+      }
       if (typeof a === 'number' && typeof b === 'number') return (a - b) * direction
       return String(cellText(a)).localeCompare(String(cellText(b))) * direction
     })
@@ -363,7 +381,8 @@ function WidgetTable({ node, lookup, Markdown, labels }: { node: ViewNode; looku
           series: [{ name: '', color: PALETTE[0], values, type: 'bar' }],
           unit: '', boxes: [], stacked: false, annotations: [],
         }, 72).parts
-        return <svg className="dvui-table-spark" viewBox="0 0 72 44" aria-hidden="true">{parts}</svg>
+        // The series only exists in the curve, so the cell announces it.
+        return <svg className="dvui-table-spark" viewBox="0 0 72 44" role="img" aria-label={values.map(item => formatNumber(item)).join(', ')}>{parts}</svg>
       }
     }
     if (format === 'bar' && typeof raw === 'number' && Number.isFinite(raw)) {
@@ -411,8 +430,8 @@ function WidgetProgress({ node, lookup, t }: { node: ViewNode; lookup: (name: st
     const summary = parts.map(part => `${part.label !== '' ? `${part.label} ` : ''}${Math.round((part.value / total) * 100)}%`).join(', ')
     return <div className="dvui-progress dvui-progress-segmented" data-tone={toneAttr}>
       {node.label !== undefined || right !== undefined ? <span className="dvui-progress-label"><span>{node.label}</span>{right !== undefined ? <span>{right}</span> : null}</span> : null}
-      <div className="dvui-progress-track dvui-progress-segments" role="img" aria-label={node.label ?? t('Progress')} aria-roledescription="segmented bar" aria-label-summary={summary}>
-        {parts.map((part, index) => <div key={index} className="dvui-progress-fill" data-tone={part.tone} style={{ width: `${(part.value / total) * 100}%` }} />)}
+      <div className="dvui-progress-track dvui-progress-segments" role="img" aria-label={`${node.label ?? t('Progress')}: ${summary}`} aria-roledescription={t('Segmented bar')}>
+        {parts.map((part, index) => <div key={index} className="dvui-progress-fill" data-tone={part.tone} style={{ flexGrow: part.value, flexBasis: 0 }} />)}
       </div>
       {parts.some(part => part.label !== '') ? <div className="dvui-progress-legend">{parts.filter(part => part.label !== '').map((part, index) => <span key={index}><i data-tone={part.tone} />{part.label} {Math.round((part.value / total) * 100)}%</span>)}</div> : null}
     </div>
@@ -431,11 +450,13 @@ function WidgetProgress({ node, lookup, t }: { node: ViewNode; lookup: (name: st
     const radius = (size - stroke) / 2
     const circumference = 2 * Math.PI * radius
     return <div className="dvui-progress dvui-progress-ring" data-tone={toneAttr}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={node.label ?? t('Progress')} aria-valuetext={text}>
-        <circle className="dvui-progress-ring-track" cx={size / 2} cy={size / 2} r={radius} fill="none" strokeWidth={stroke} />
-        <circle className="dvui-progress-ring-fill" cx={size / 2} cy={size / 2} r={radius} fill="none" strokeWidth={stroke} strokeLinecap="round" strokeDasharray={`${(circumference * percent) / 100} ${circumference}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
-      </svg>
-      <span className="dvui-progress-ring-value">{text}</span>
+      <div className="dvui-progress-ring-figure">
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={node.label ?? t('Progress')} aria-valuetext={text}>
+          <circle className="dvui-progress-ring-track" cx={size / 2} cy={size / 2} r={radius} fill="none" strokeWidth={stroke} />
+          <circle className="dvui-progress-ring-fill" cx={size / 2} cy={size / 2} r={radius} fill="none" strokeWidth={stroke} strokeLinecap="round" strokeDasharray={`${(circumference * percent) / 100} ${circumference}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+        </svg>
+        <span className="dvui-progress-ring-value">{text}</span>
+      </div>
       {node.label !== undefined ? <span className="dvui-progress-label"><span>{node.label}</span></span> : null}
     </div>
   }
@@ -480,8 +501,12 @@ function WidgetMetric({ node, lookup, t = english }: { node: ViewNode; lookup: (
   // direction unless the card names the tone it wants.
   const deltaValue = node.delta === undefined ? undefined : resolve(node.delta, lookup, undefined)
   const delta = typeof deltaValue === 'number' && Number.isFinite(deltaValue) ? deltaValue : undefined
-  const deltaTone = node.deltaTone === 'good' || node.deltaTone === 'bad' || node.deltaTone === 'neutral'
-    ? node.deltaTone
+  // A deltaTone may be a formula, so it goes through resolve like tone does;
+  // only the three tones the validator allows are used, anything else falls
+  // back to the sign of the delta.
+  const deltaToneValue = resolve(node.deltaTone, lookup, undefined)
+  const deltaTone = deltaToneValue === 'good' || deltaToneValue === 'bad' || deltaToneValue === 'neutral'
+    ? deltaToneValue
     : delta === undefined ? undefined : delta > 0 ? 'good' : delta < 0 ? 'bad' : 'neutral'
   const deltaLabel = node.deltaLabel === undefined ? '' : asText(resolve(node.deltaLabel, lookup, ''))
   const trend = Array.isArray(node.trend) ? node.trend.map(item => Number(resolve(item, lookup, 0))).filter(item => Number.isFinite(item)) : []
@@ -502,7 +527,7 @@ function WidgetMetric({ node, lookup, t = english }: { node: ViewNode; lookup: (
     {trendParts !== null ? <span className="dvui-metric-trend"><svg viewBox="0 0 120 44" role="img" aria-label={t('Trend')}>{trendParts}</svg></span> : null}
     {target !== undefined ? <span className="dvui-metric-target">
       <span className="dvui-metric-target-bar"><i style={{ width: `${Math.max(0, Math.min(100, attainment ?? 0))}%` }} /></span>
-      <span>{attainment === undefined ? `${formatNumber(target)}${unit ? ` ${unit}` : ''}` : `${attainment}% of ${formatNumber(target)}${unit ? ` ${unit}` : ''}`}</span>
+      <span>{attainment === undefined ? `${formatNumber(target)}${unit ? ` ${unit}` : ''}` : t('{percent}% of {target}', { percent: attainment, target: `${formatNumber(target)}${unit ? ` ${unit}` : ''}` })}</span>
     </span> : null}
     {caption !== '' ? <span className="dvui-caption">{caption}</span> : null}
   </div>
@@ -523,10 +548,13 @@ function WidgetSources({ node, t }: { node: ViewNode; t: ViewT }) {
   }
   // A numbered card cites in order: each item carries its number, its domain,
   // a hover/focus preview and the anchor a body citation links to.
-  const anchor = typeof node.id === 'string' && node.id !== '' ? node.id : 'card'
+  // A body citation links to `#dvui-source-<id>-n`, so an item only carries an
+  // anchor when the card declares an id, and the id has to survive as a
+  // fragment target: whitespace and `#` would not.
+  const anchor = typeof node.id === 'string' ? node.id.replace(/[\s#]/g, '') : ''
   return <div className="dvui-sources dvui-sources-numbered" role="list" aria-label={t('Sources')}>{items.map((item, index) => {
     const host = sourceHost(item.url)
-    return <a key={`${item.url}-${index}`} id={`dvui-source-${anchor}-${index + 1}`} role="listitem" className="dvui-source" href={item.url} target="_blank" rel="noopener noreferrer">
+    return <a key={`${item.url}-${index}`} id={anchor !== '' ? `dvui-source-${anchor}-${index + 1}` : undefined} role="listitem" className="dvui-source" href={item.url} target="_blank" rel="noopener noreferrer">
       <span className="dvui-source-number">{index + 1}</span>
       <span className="dvui-source-label">{item.label}</span>
       {host !== '' ? <span className="dvui-source-domain">{host}</span> : null}

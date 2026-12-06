@@ -18,7 +18,8 @@ beforeAll(async () => {
 })
 afterEach(() => { document.body.innerHTML = '<div id="root"></div>' })
 
-const t = (key: string) => key
+// English keys, with the same placeholder substitution the real translator does.
+const t = (key: string, params?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
 const labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }
 const accepted = (view: unknown) => !('error' in checkShownView(undefined, view))
 
@@ -84,5 +85,12 @@ describe('metric upgrades', () => {
       { type: 'metric', label: 'A', value: 1, trend: [1, 'x'] },
       { type: 'metric', label: 'A', value: 1, trend: Array.from({ length: 41 }, () => 1) },
     ]) expect(accepted(view), JSON.stringify(view).slice(0, 60)).toBe(false)
+  })
+
+  it('takes a deltaTone a formula resolves to instead of colouring by sign', async () => {
+    // Cost rising is bad news, so the formula says bad while the sign says good.
+    const root = await render({ type: 'metric', label: 'Cost', value: 40, delta: 5, deltaTone: { '=': '"bad"' } })
+    expect(document.querySelector('.dvui-metric-delta')!.getAttribute('data-tone')).toBe('bad')
+    await act(async () => root.unmount())
   })
 })

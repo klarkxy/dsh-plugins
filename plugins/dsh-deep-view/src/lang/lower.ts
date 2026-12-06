@@ -113,9 +113,30 @@ const ID_ITEMS = new Set(['Node', 'Field', 'RankItem', 'Question', 'Alternative'
 
 /** Components whose `id` a formula or an answer can read. */
 const ID_TYPES = new Set([
-  'slider', 'number', 'choice', 'toggle', 'input', 'rank', 'range', 'rating', 'date', 'likert', 'math', 'flow', 'explore', 'map', 'calendar', 'chart',
+  'slider', 'number', 'choice', 'toggle', 'input', 'rank', 'range', 'rating', 'date', 'likert', 'math', 'flow', 'explore', 'map', 'calendar',
   'options', 'confirm', 'form', 'submit', 'actions', 'wizard',
 ])
+
+/** The `kind` a chart call declares, positionally or in its trailing props. */
+function chartKindOf(parse: LangParse, call: CompNode): string | undefined {
+  const { positional, named } = splitArgs(parse, call.args)
+  const entry = named.find(([key]) => key === 'kind')
+  const literal = literalOf(parse, entry === undefined ? positional[0] : entry[1])
+  return typeof literal?.v === 'string' ? literal.v.trim().toLowerCase() : undefined
+}
+
+/**
+ * A chart publishes its selection only when it is a scatter plot, so only a
+ * scatter chart takes its id from the statement name. Naming every chart would
+ * collide with another component's id and let a formula read a bar chart as a
+ * value instead of rejecting the reference.
+ */
+function isIdComponent(parse: LangParse, call: CompNode): boolean {
+  const type = COMPONENTS[call.name]?.type
+  if (type === undefined) return false
+  if (ID_TYPES.has(type)) return true
+  return type === 'chart' && chartKindOf(parse, call) === 'scatter'
+}
 
 /** Keys that must never reach an object literal the validator reads. */
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -312,7 +333,7 @@ function collectBindings(parse: LangParse): Set<string> {
       const signature = COMPONENTS[node.name]
       if (signature === undefined) return
       const explicit = explicitIdOf(parse, node)
-      if (ID_TYPES.has(signature.type)) {
+      if (isIdComponent(parse, node)) {
         if (explicit !== undefined) names.add(explicit)
         if (node === stmt.expr) names.add(stmt.id)
       }
@@ -360,8 +381,7 @@ function substituteRef(ctx: Ctx, node: ASTNode, line: number): ASTNode {
       return { k: 'Ref', n: terminal.id }
     case 'component': {
       const call = terminal.expr as CompNode
-      const type = COMPONENTS[call.name]?.type
-      if (type !== undefined && ID_TYPES.has(type)) return { k: 'Ref', n: explicitIdOf(ctx.parse, call) ?? terminal.id }
+      if (isIdComponent(ctx.parse, call)) return { k: 'Ref', n: explicitIdOf(ctx.parse, call) ?? terminal.id }
       return { k: 'Ref', n: terminal.id }
     }
     default:
@@ -463,7 +483,7 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false, i
         case 'component': {
           const call = terminal.expr as CompNode
           const type = COMPONENTS[call.name]?.type
-          if (type !== undefined && ID_TYPES.has(type)) {
+          if (isIdComponent(ctx.parse, call)) {
             return scalarOnly ? notScalar(ctx, line) : OK({ '=': explicitIdOf(ctx.parse, call) ?? terminal.id })
           }
           // A badge may stand in a value position (a table cell), so a named
@@ -613,7 +633,7 @@ function lowerComponent(ctx: Ctx, call: CompNode, line: number, self: string | u
     ctx.skeletons.length = mark
     return { ok: false, placeholder: pending }
   }
-  if (self !== undefined && ID_TYPES.has(signature.type) && node.id === undefined) node.id = self
+  if (self !== undefined && isIdComponent(ctx.parse, call) && node.id === undefined) node.id = self
   return OK(node)
 }
 

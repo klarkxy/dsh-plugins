@@ -23,6 +23,9 @@ export const CHART_KINDS = ['bar', 'hbar', 'line', 'area', 'donut', 'funnel', 'w
 // One series describes the whole shape, and a stage or a bin count cannot be negative.
 const SINGLE_SERIES_KINDS = new Set(['donut', 'funnel', 'waterfall', 'histogram'])
 const NON_NEGATIVE_KINDS = new Set(['funnel', 'histogram'])
+// Only these kinds draw a value axis, so only they can place a target line or
+// an annotation; the others would drop them silently.
+const VALUE_AXIS_KINDS = new Set(['bar', 'hbar', 'line', 'area', 'histogram', 'waterfall'])
 const BOX_FIELDS = ['min', 'q1', 'median', 'q3', 'max']
 // Model casing varies (`Text`, `TEXT`); a camelCase name such as beforeAfter
 // has to survive the lower-casing, so every known type maps back to its own.
@@ -178,6 +181,14 @@ const FORBIDDEN_PROPS = new Set(['__proto__', 'constructor', 'prototype'])
 const asArray = value => isRecord(value) ? [value] : value
 const boolean = value => typeof value === 'string' && /^(true|false)$/i.test(value.trim()) ? value.trim().toLowerCase() === 'true' : value
 const coordinatePair = value => Array.isArray(value) && value.length === 2 ? value.map(numeric) : value
+// Rewrite the named fields of a nested item through `fields`, leaving every
+// other key (and any item that is not a plain object) exactly as declared.
+const mapProps = (item, fields) => {
+  if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
+  const next = {}
+  for (const key of Object.keys(item)) setOwn(next, key, Object.hasOwn(fields, key) ? fields[key](item[key]) : item[key])
+  return next
+}
 
 // Shared readers for the batch-two components: normalization, validation, the
 // summaries and the answer checks all read the same declared lists.
@@ -257,7 +268,9 @@ function flowGroupsOf(nodes, declared) {
   }
   const member = new Set()
   for (const group of declared) {
-    if (!isRecord(group) || typeof group.id !== 'string') continue
+    // Same skip as the pass above: a group the Map never took has no target,
+    // and an empty id must reach the validator instead of throwing here.
+    if (!isRecord(group) || typeof group.id !== 'string' || group.id === '') continue
     const target = groups.get(group.id)
     for (const nodeId of Array.isArray(group.nodes) ? group.nodes : []) {
       if (typeof nodeId !== 'string' || nodeId === '') continue
@@ -379,7 +392,11 @@ function autoLayoutFlow(nodes, edges, direction, groups) {
 // rendering stay identical for both names.
 function scatterChartAsExplore(node) {
   const type = typeof node.type === 'string' ? node.type.trim().toLowerCase() : node.type
-  if (type !== 'chart' || node.kind !== 'scatter') return node
+  // The kind is compared before normalizeComponent folds it, so it has to be
+  // folded here too: a "Scatter" chart must keep its scatter payload rather than
+  // lose data/xKey/yKey to the chart prop table and fail validation.
+  const kind = typeof node.kind === 'string' ? node.kind.trim().toLowerCase() : node.kind
+  if (type !== 'chart' || kind !== 'scatter') return node
   const next = {}
   for (const key of Object.keys(node)) {
     if (key === 'kind' || key === 'categories' || key === 'series' || key === 'boxes' || key === 'unit') continue
@@ -417,10 +434,11 @@ function normalizeComponent(out, depth, state) {
   // Providers and models often omit brackets around a one-item collection.
   const collections = CONTAINER_TYPES.has(type) ? ['children']
     : type === 'table' ? ['columns', 'rows']
-      : type === 'chart' ? ['categories', 'series', 'boxes']
+      : type === 'chart' ? ['categories', 'series', 'boxes', 'annotations']
         : type === 'steps' || type === 'sources' ? ['items']
-          : type === 'flow' ? ['nodes', 'edges']
-            : type === 'math' ? ['mathPoints', 'curves']
+          : type === 'flow' ? ['nodes', 'edges', 'groups']
+            : type === 'math' ? ['mathPoints', 'curves', 'vectors', 'intervals']
+              : type === 'progress' ? ['segments']
               : type === 'map' ? ['locations', 'routes']
               : type === 'calendar' ? ['events']
                 : type === 'compare' ? ['columns']
@@ -432,6 +450,16 @@ function normalizeComponent(out, depth, state) {
                           : type === 'actions' ? ['actions']
                             : type === 'choice' || type === 'options' ? ['options'] : []
   for (const key of collections) if (Object.hasOwn(out, key)) setOwn(out, key, asArray(out[key]))
+
+  // Providers that serialize numbers and booleans as strings already got
+  // `value`/`percent` coerced; the props this batch added take the same route,
+  // so a card whose only fault is the provider's encoding still validates.
+  for (const key of ['delta', 'target']) if (Object.hasOwn(out, key)) setOwn(out, key, numeric(out[key]))
+  for (const key of ['stacked', 'sortable', 'freezeFirstColumn', 'numbered', 'collapsible', 'panZoom']) {
+    if (Object.hasOwn(out, key)) setOwn(out, key, boolean(out[key]))
+  }
+  if (Array.isArray(out.trend)) setOwn(out, 'trend', out.trend.map(numeric))
+  if (Array.isArray(out.highlightRows)) setOwn(out, 'highlightRows', out.highlightRows.map(numeric))
 
   // Models frequently attach `title` directly on a ViewNode instead of the outer
   // { title, view } envelope, or on nested chart/table/flow blocks.
@@ -524,7 +552,9 @@ function normalizeComponent(out, depth, state) {
         if (typeof col === 'string') return { key: `col_${idx}`, label: col }
         if (!isRecord(col) || Object.hasOwn(col, '__proto__')) return col
         const keys = Object.keys(col)
-        if (keys.some(k => !['key', 'id', 'label', 'title', 'name'].includes(k))) return col
+        // format and currency are legitimate column props, so a column that
+        // declares one still gets its key filled and its title folded to label.
+        if (keys.some(k => !['key', 'id', 'label', 'title', 'name', 'format', 'currency'].includes(k))) return col
         const label = typeof col.label === 'string' ? col.label
           : typeof col.title === 'string' ? col.title
             : typeof col.name === 'string' ? col.name : col.label
@@ -534,6 +564,8 @@ function normalizeComponent(out, depth, state) {
         const nextCol = {}
         if (key !== undefined) setOwn(nextCol, 'key', key)
         if (label !== undefined) setOwn(nextCol, 'label', label)
+        if (col.format !== undefined) setOwn(nextCol, 'format', col.format)
+        if (col.currency !== undefined) setOwn(nextCol, 'currency', col.currency)
         return nextCol
       })
       setOwn(out, 'columns', cols)
@@ -546,8 +578,16 @@ function normalizeComponent(out, depth, state) {
         }))
       }
     }
-    // A cell that holds a badge gets the same folding a badge node gets.
-    if (Array.isArray(out.rows)) setOwn(out, 'rows', out.rows.map(row => Array.isArray(row) ? row.map(normalizeBadgeCell) : row))
+    // A cell that holds a badge gets the same folding a badge node gets, and a
+    // sparkline cell's numeric strings become the numbers the validator wants.
+    if (Array.isArray(out.rows)) {
+      const sparklineColumns = new Set((Array.isArray(out.columns) ? out.columns : [])
+        .map((col, index) => (isRecord(col) && col.format === 'sparkline' ? index : -1))
+        .filter(index => index >= 0))
+      setOwn(out, 'rows', out.rows.map(row => Array.isArray(row)
+        ? row.map((cell, index) => (sparklineColumns.has(index) && Array.isArray(cell) ? cell.map(numeric) : normalizeBadgeCell(cell)))
+        : row))
+    }
   } else if (type === 'chart') {
     if (typeof out.kind === 'string') setOwn(out, 'kind', out.kind.trim().toLowerCase())
     if (typeof out.kind === 'string' && Object.hasOwn(CHART_KIND_ALIASES, out.kind)) setOwn(out, 'kind', CHART_KIND_ALIASES[out.kind])
@@ -567,6 +607,7 @@ function normalizeComponent(out, depth, state) {
         return next
       }))
     }
+    if (Array.isArray(out.annotations)) setOwn(out, 'annotations', out.annotations.map(annotation => mapProps(annotation, { value: numeric })))
     if (Array.isArray(out.series)) {
       setOwn(out, 'series', out.series.map(item => {
         if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
@@ -579,6 +620,8 @@ function normalizeComponent(out, depth, state) {
         return nextSeries
       }))
     }
+  } else if (type === 'progress' && Array.isArray(out.segments)) {
+    setOwn(out, 'segments', out.segments.map(segment => mapProps(segment, { value: numeric })))
   } else if (type === 'steps' && Array.isArray(out.items)) {
     setOwn(out, 'items', out.items.map(item => {
       if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
@@ -593,6 +636,13 @@ function normalizeComponent(out, depth, state) {
     }))
   } else if (type === 'math') {
     for (const key of ['domain', 'range']) if (Object.hasOwn(out, key)) setOwn(out, key, coordinatePair(out[key]))
+    if (Array.isArray(out.vectors)) setOwn(out, 'vectors', out.vectors.map(vector => mapProps(vector, { from: coordinatePair, to: coordinatePair })))
+    if (Array.isArray(out.intervals)) setOwn(out, 'intervals', out.intervals.map(interval => mapProps(interval, { from: numeric, to: numeric })))
+    if (Array.isArray(out.curves)) {
+      setOwn(out, 'curves', out.curves.map(curve => mapProps(curve, {
+        parametric: value => (isRecord(value) ? mapProps(value, { t: coordinatePair }) : value),
+      })))
+    }
     if (Array.isArray(out.mathPoints)) {
       setOwn(out, 'mathPoints', out.mathPoints.map(point => {
         if (!isRecord(point) || Object.hasOwn(point, '__proto__')) return point
@@ -645,6 +695,7 @@ function normalizeComponent(out, depth, state) {
             if (k === 'from' && edge.source === undefined) setOwn(nextEdge, 'source', edge.from)
             else if (k === 'to' && edge.target === undefined) setOwn(nextEdge, 'target', edge.to)
             else if (k === 'tone' && typeof edge.tone === 'string' && Object.hasOwn(FLOW_TONE_ALIASES, edge.tone)) setOwn(nextEdge, 'tone', FLOW_TONE_ALIASES[edge.tone])
+            else if (k === 'width') setOwn(nextEdge, 'width', numeric(edge[k]))
             else setOwn(nextEdge, k, edge[k])
           }
           if (typeof nextEdge.source === 'string' && remap.has(nextEdge.source)) setOwn(nextEdge, 'source', remap.get(nextEdge.source))
@@ -658,9 +709,24 @@ function normalizeComponent(out, depth, state) {
         })
         : out.edges
       if (normalizedEdges !== undefined) setOwn(out, 'edges', normalizedEdges)
-      const laid = autoLayoutFlow(normalizedNodes, normalizedEdges, out.direction, flowGroupsOf(normalizedNodes, out.groups))
+      // A member id follows the same rewrite its node and edges took, so a
+      // hyphenated node id does not leave the group pointing at the old name.
+      const normalizedGroups = Array.isArray(out.groups)
+        ? out.groups.map(group => mapProps(group, {
+          nodes: value => (Array.isArray(value) ? value.map(id => (typeof id === 'string' && remap.has(id) ? remap.get(id) : id)) : value),
+        }))
+        : out.groups
+      const laid = autoLayoutFlow(normalizedNodes, normalizedEdges, out.direction, flowGroupsOf(normalizedNodes, normalizedGroups))
       setOwn(out, 'nodes', laid.nodes)
-      if (laid.groups.length > 0) setOwn(out, 'groups', laid.groups)
+      // The layout only boxes groups it could place. When every declared id is
+      // usable the boxes replace the declarations; otherwise the declarations
+      // stay, so an empty, duplicate or unsafe group id reaches the validator
+      // instead of being merged away or dropped.
+      const declaredGroups = Array.isArray(normalizedGroups) ? normalizedGroups : []
+      const safeGroupIds = declaredGroups.filter(group => isRecord(group) && isSafeId(group.id)).map(group => group.id)
+      const groupsUsable = safeGroupIds.length === declaredGroups.length && new Set(safeGroupIds).size === safeGroupIds.length
+      if (groupsUsable && laid.groups.length > 0) setOwn(out, 'groups', laid.groups)
+      else if (!groupsUsable && normalizedGroups !== undefined) setOwn(out, 'groups', normalizedGroups)
     }
   } else if (type === 'map') {
     if (out.center !== undefined) setOwn(out, 'center', coordinatePair(out.center))
@@ -1116,6 +1182,11 @@ function checkChart(node, path, ctx) {
   // validated without normalisation.
   if (node.kind === 'scatter') return checkRichNode({ ...node, type: 'explore' }, path, ctx)
   if (node.kind !== undefined && !CHART_KINDS.includes(node.kind)) return `${path}.kind: unknown chart ${quoted(node.kind)}; allowed: ${allowed(CHART_KINDS)}`
+  // Refusing beats dropping: a donut, funnel, box plot or sparkline has no
+  // value axis to draw a target line or an annotation on.
+  if (node.kind !== undefined && !VALUE_AXIS_KINDS.has(node.kind) && (node.target !== undefined || node.annotations !== undefined)) {
+    return `${path}: a ${node.kind} chart takes no target or annotations; allowed: ${allowed([...VALUE_AXIS_KINDS])}`
+  }
   // A box plot carries its own five-number summaries instead of categories and series.
   if (node.kind === 'boxplot') return checkBoxplot(node, path, ctx)
   if (!Array.isArray(node.categories) || node.categories.length === 0) return `${path}.categories: expected a non-empty array of labels`
@@ -1196,7 +1267,8 @@ function checkProgress(node, path, ctx) {
       const segment = node.segments[index], at = `${path}.segments[${index}]`
       if (!isRecord(segment) || Object.keys(segment).some(key => !['label', 'value', 'tone'].includes(key))) return `${at}: expected { label?, value, tone? }`
       if (segment.label !== undefined && typeof segment.label !== 'string') return `${at}.label: expected a string`
-      const valueError = checkValue(segment, 'value', at, ctx, 'number')
+      // The shape above declares value as required, so the check has to require it.
+      const valueError = checkValue(segment, 'value', at, ctx, 'number', { required: true })
       if (valueError !== undefined) return valueError
       if (!isFormula(segment.value) && segment.value < 0) return `${at}.value: expected a number from 0 up`
       if (segment.tone !== undefined && !['neutral', ...TONES].includes(segment.tone)) return `${at}.tone: unknown tone ${quoted(segment.tone)}; allowed: ${allowed(['neutral', ...TONES])}`

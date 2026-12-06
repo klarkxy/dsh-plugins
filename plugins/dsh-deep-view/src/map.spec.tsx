@@ -286,4 +286,17 @@ describe('MapView', () => {
     expect(map.listeners.get('load')).toEqual([])
     expect(document.querySelector('.maplibregl-marker')).toBeNull()
   })
+
+  it('rebuilds the basemap when the host theme changes without touching the system preference', async () => {
+    vi.stubGlobal('MutationObserver', dom.window.MutationObserver)
+    const { root } = await render({ node: mapNode() })
+    expect(fake.state.maps).toHaveLength(1)
+    await act(async () => {
+      document.documentElement.setAttribute('data-theme', 'dark')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(fake.state.maps.length).toBeGreaterThan(1)
+    document.documentElement.removeAttribute('data-theme')
+    await act(async () => root.unmount())
+  })
 })
