@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { resolve, viewScope } from '../core/index.js'
-import { T, compileDeepUiLang, parseDeepUiLang, tokenize } from './index.ts'
+import { T, compileDeepUiLang, mergePatch, mergeStatements, parseDeepUiLang, patchRewritesTitle, tokenize, withTitleStatement } from './index.ts'
 import type { ViewNode } from '../contracts.ts'
 
 const lines = (...rows: string[]) => rows.join('\n')
@@ -346,6 +346,96 @@ describe('deepui-lang lowering', () => {
   })
 })
 
+describe('deepui-lang statement patches', () => {
+  const card = lines(
+    'title = "部署进度"',
+    'root = Steps([step1, step2, step3])',
+    'step1 = Step("构建", "done")',
+    'step2 = Step("测试", "active")',
+    'step3 = Step("部署", "pending")',
+  )
+  it('replaces a statement by name and keeps the rest, title included', () => {
+    const compiled = compileDeepUiLang(mergeStatements(card, 'step3 = Step("部署", "done")'), true)
+    expect(compiled.state).toBe('complete')
+    expect(compiled.state === 'complete' && compiled.shown.title).toBe('部署进度')
+    expect(viewOf(compiled).items).toEqual([
+      { label: '构建', status: 'done' },
+      { label: '测试', status: 'active' },
+      { label: '部署', status: 'done' },
+    ])
+  })
+  it('adds a statement the card does not have and deletes one sent as null', () => {
+    const added = compileDeepUiLang(mergeStatements(card, lines(
+      'root = Steps([step1, step2, step3, step4])',
+      'step4 = Step("验收", "pending")',
+    )), true)
+    expect(added.state).toBe('complete')
+    expect(viewOf(added).items).toHaveLength(4)
+
+    const removed = compileDeepUiLang(mergeStatements(card, lines('root = Steps([step1, step2])', 'step3 = null')), true)
+    expect(removed.state).toBe('complete')
+    expect(viewOf(removed).items?.map(item => item.label)).toEqual(['构建', '测试'])
+  })
+  it('drops what nothing reaches but keeps title and what it reads', () => {
+    expect(mergeStatements(lines(card, 'orphan = Metric("无人引用", 1)'), 'step2 = Step("测试", "done")')).not.toContain('orphan')
+
+    const aliased = lines('title = heading', 'heading = "部署进度"', 'root = Steps([step1])', 'step1 = Step("构建", "pending")')
+    const compiled = compileDeepUiLang(mergeStatements(aliased, 'step1 = Step("构建", "done")'), true)
+    expect(compiled.state).toBe('complete')
+    expect(compiled.state === 'complete' && compiled.shown.title).toBe('部署进度')
+  })
+  it('keeps an unreadable patch line instead of deleting its name', () => {
+    const merged = mergeStatements(card, 'step3 = ???')
+    expect(merged).toContain('step3 = ???')
+    const compiled = compileDeepUiLang(merged, true)
+    expect(compiled.state).toBe('invalid')
+    expect(compiled.state === 'invalid' && compiled.error).toContain('unknown name step3')
+  })
+  it('refuses a patch that yields no statement and one that drops a line beside its statements', () => {
+    // A line `split` drops never reaches the statement table, so its name would
+    // keep its old definition behind a successful update.
+    for (const patch of [
+      '- step3 = Step("部署", "done")',
+      'step3 Step("部署", "done")',
+      'step3 =',
+      '# step3 = Step("部署", "done")',
+    ]) {
+      expect(mergePatch(card, patch), patch).toEqual({ error: expect.stringContaining('(line 1)') })
+    }
+    expect(mergePatch(card, lines('step2 = Step("测试", "done")', 'step3 Step("部署", "done")')))
+      .toEqual({ error: expect.stringContaining('(line 2)') })
+    expect(mergePatch(card, lines('step2 = Step("测试", "done")', 'step3 =')))
+      .toEqual({ error: expect.stringContaining('(line 2)') })
+  })
+  it('still merges a readable patch, an unreadable expression and a fenced patch', () => {
+    expect(mergePatch(card, 'step3 = Step("部署", "done")'))
+      .toEqual({ source: mergeStatements(card, 'step3 = Step("部署", "done")') })
+    // `name = ???` is a statement, so it stays in the program and the compile reports it.
+    expect(mergePatch(card, 'step3 = ???')).toEqual({ source: expect.stringContaining('step3 = ???') })
+    // The fence around a patch that does parse stays ignorable.
+    expect(mergePatch(card, lines('```deepui', 'step3 = Step("部署", "done")', '```')))
+      .toEqual({ source: expect.stringContaining('step3 = Step("部署", "done")') })
+  })
+  it('reports whether a patch touches the title and writes the shown title back into the source', () => {
+    expect(patchRewritesTitle('title = "新标题"')).toBe(true)
+    expect(patchRewritesTitle('title = null')).toBe(true)
+    expect(patchRewritesTitle('step3 = Step("部署", "done")')).toBe(false)
+
+    // A source that already says the shown title is left exactly as it is.
+    expect(withTitleStatement(card, '部署进度')).toBe(card)
+    const untitled = lines('root = Steps([step1])', 'step1 = Step("构建", "done")')
+    const titled = withTitleStatement(untitled, '部署进度')
+    expect(titled.startsWith('title = "部署进度"')).toBe(true)
+    const compiled = compileDeepUiLang(titled, true)
+    expect(compiled.state).toBe('complete')
+    expect(compiled.state === 'complete' && compiled.shown.title).toBe('部署进度')
+
+    const inner = withTitleStatement(lines('title = "内部标题"', 'root = Steps([step1])', 'step1 = Step("构建", "done")'), '部署进度')
+    expect(inner).not.toContain('内部标题')
+    expect(inner).toContain('title = "部署进度"')
+  })
+})
+
 describe('deepui-lang vendoring', () => {
   const langDir = fileURLToPath(new URL('.', import.meta.url))
   const read = (name: string) => readFileSync(`${langDir}${name}`, 'utf8')
@@ -357,6 +447,7 @@ describe('deepui-lang vendoring', () => {
       'expressions.ts': 'packages/lang-core/src/parser/expressions.ts',
       'ast.ts': 'packages/lang-core/src/parser/ast.ts',
       'parser.ts': 'packages/lang-core/src/parser/parser.ts',
+      'merge.ts': 'packages/lang-core/src/parser/merge.ts',
     }
     for (const [file, path] of Object.entries(upstream)) {
       const text = read(file)

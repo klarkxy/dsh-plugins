@@ -118,9 +118,10 @@ THE SOFTWARE.
 ## OpenUI Lang (MIT License)
 
 The deepui-lang token set, lexer, statement splitter, Pratt expression parser,
-AST subset and streaming statement parser in src/lang/tokens.ts,
-src/lang/lexer.ts, src/lang/statements.ts, src/lang/expressions.ts,
-src/lang/ast.ts and src/lang/parser.ts are vendored from OpenUI Lang,
+AST subset, streaming statement parser and statement merge in
+src/lang/tokens.ts, src/lang/lexer.ts, src/lang/statements.ts,
+src/lang/expressions.ts, src/lang/ast.ts, src/lang/parser.ts and
+src/lang/merge.ts are vendored from OpenUI Lang,
 https://github.com/thesysdev/openui (packages/lang-core, @openuidev/lang-core
 1.2.1, commit 7802a6b2500f41f900fc60b530e7c9112227bf14).
 
@@ -152,8 +153,12 @@ Changes for this package: the `$state` and `@Builtin` syntax, member and index
 access, and the query, mutation, state, runtime, store, library, MCP,
 cloud-config, data-source and telemetry code are all omitted; `**`, `^` and
 lowercase formula calls are added; a line the parser cannot read is reported
-instead of only skipped; and src/lang/lower.ts, src/lang/formula-print.ts and
-src/lang/index.ts are new code written for this package.
+instead of only skipped; src/lang/merge.ts keeps the upstream merge by
+statement name and its garbage collection while omitting fence stripping and
+the `$state` and `RuntimeRef` handling, keeping `title` next to `root`, and
+deleting a name only for a statement that parses cleanly to `null`; and
+src/lang/lower.ts, src/lang/formula-print.ts and src/lang/index.ts are new code
+written for this package.
 
 ## OpenAI Apps SDK UI (MIT License)
 

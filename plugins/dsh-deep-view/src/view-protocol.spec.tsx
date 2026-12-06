@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { checkShownView, normalizeView, validateView, validateViewAnswer, viewSummary } from './core/index.js'
 import { answerText, legacyAnswer } from './answer-text.ts'
+import { compileDeepUiLang, mergeStatements } from './lang/index.ts'
 import { WidgetCard } from './widget.tsx'
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
@@ -201,6 +202,33 @@ describe('widget rendering for steps and forms', () => {
     expect(onFillDraft).toHaveBeenCalledWith('f', { fields: { a: '' } })
     await act(async () => fills[3].click())
     expect(onFillDraft).toHaveBeenCalledWith('send', {})
+    await act(async () => root.unmount())
+  })
+})
+
+describe('deepui-lang tool payloads', () => {
+  it('renders the card a Deep View Lang string compiles to, and its statement patch', async () => {
+    const source = [
+      'title = "部署进度"',
+      'root = Steps([step1, step2, step3])',
+      'step1 = Step("构建", "done")',
+      'step2 = Step("测试", "active")',
+      'step3 = Step("部署", "pending")',
+    ].join('\n')
+    const created = compileDeepUiLang(source, true)
+    expect(created.state).toBe('complete')
+    const patched = compileDeepUiLang(mergeStatements(source, 'step3 = Step("部署", "done")'), true)
+    expect(patched.state).toBe('complete')
+    if (patched.state !== 'complete') throw new Error('the statement patch did not compile')
+    const view = patched.shown.view
+    expect(validateView(view)).toEqual({ ok: true, interactive: false })
+    expect(viewSummary(view)).toContain('部署')
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard title={patched.shown.title} view={view} t={t} labels={labels} />))
+    const items = document.querySelectorAll('li.dvui-step')
+    expect(items).toHaveLength(3)
+    expect(items[1].getAttribute('aria-current')).toBe('step')
+    expect(items[2].getAttribute('data-status')).toBe('done')
     await act(async () => root.unmount())
   })
 })

@@ -93,7 +93,8 @@ export type ViewNode = {
 }
 export type ShownView = { title: string; view: ViewNode; interactive: boolean; revision?: number }
 export type ViewFailure = { error: string }
-export type ViewSnapshot = ShownView & { id: string; sessionId: string; callId?: string; revision: number; blocking?: boolean }
+/** `source` keeps the deepui-lang statements a card was created from, so an update can patch single statements. */
+export type ViewSnapshot = ShownView & { id: string; sessionId: string; callId?: string; revision: number; blocking?: boolean; source?: string }
 export type PendingView = ViewSnapshot
 export type ViewAnswer = { id: string; action: string; values: Record<string, unknown>; revision?: number }
 /** Stored on the same user message as its readable answer, outside model text. */
