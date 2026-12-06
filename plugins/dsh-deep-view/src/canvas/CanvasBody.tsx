@@ -5,7 +5,7 @@
 // @deepseek-ai/dsh-client-ui-sidebar-documentpreview 0.2.2-rc.5 (MIT License);
 // dual sizing (`data-card-sizing="content|viewport"`) is inspired by
 // liliMozi/showcard (Agent Showcard 1.0 Specification §1.4, §1.7).
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { sessionFileAddress, sessionFileOf } from '../file-address.ts'
 import { fillComposerDraft, type ComposerActions, type InputSnapshot } from '../draft.ts'
@@ -106,6 +106,106 @@ function displayPath(resourceAddress: string): string {
   return sessionFileOf(resourceAddress)?.path ?? resourceAddress
 }
 
+export type CanvasErrorBarProps = {
+  readonly errors: readonly CanvasError[]
+  readonly path: string
+  readonly t: (key: string, params?: Record<string, unknown>) => string
+  readonly input: InputSnapshot
+  readonly inputActions?: ComposerActions
+  /** Locale key of the fill-composer report template; defaults to the file-preview one. */
+  readonly reportKey?: string
+}
+
+/**
+ * Aggregated sandbox errors under a preview, with the fill-composer repair
+ * chain: a non-empty draft asks before it is replaced, nothing is ever sent,
+ * and the same list can be copied instead.
+ */
+export function CanvasErrorBar(props: CanvasErrorBarProps): ReactNode {
+  const { errors, path, t, input } = props
+  const [copied, setCopied] = useState(false)
+  const [draftChoice, setDraftChoice] = useState(false)
+  const [filled, setFilled] = useState<boolean | undefined>()
+  const reportText = errors.map((error, index) =>
+    `${index + 1}. ${formatCanvasError(error)}${error.count > 1 ? ` (x${error.count})` : ''}`).join('\n')
+  const reportKey = props.reportKey ?? 'canvasReport'
+  const fillText = () => t(reportKey, { path, list: reportText })
+  const fill = useCallback((replace: boolean) => {
+    const accepted = fillComposerDraft(input, props.inputActions, fillText(), replace)
+    setFilled(accepted)
+    setDraftChoice(false)
+  }, [input, props.inputActions, reportText, reportKey, path, t])
+  const copy = useCallback(() => {
+    try {
+      void navigator.clipboard.writeText(fillText()).then(() => setCopied(true), () => setCopied(false))
+    } catch { setCopied(false) }
+  }, [reportText, reportKey, path, t])
+  if (errors.length === 0) return null
+  return <div className="dvui-canvas-errors" role="group" aria-label={t('canvasErrors')}>
+    <ul className="dvui-canvas-errors-list">
+      {errors.map((error, index) => <li key={index}>
+        {formatCanvasError(error)}{error.count > 1 ? ` ×${error.count}` : ''}
+      </li>)}
+    </ul>
+    <div className="dvui-canvas-actions dvui-actions">
+      {props.inputActions ? <Button variant="primary" onClick={() => input.draft.trim() === '' ? fill(false) : setDraftChoice(true)}>{t('fillDraft')}</Button> : null}
+      <Button onClick={copy}>{copied ? t('copied') : t('copy')}</Button>
+    </div>
+    {filled === true ? <p className="dvui-status" role="status">{t('filled')}</p> : null}
+    {filled === false ? <p className="dvui-tool-error" role="alert">{t('fillFailed')}</p> : null}
+    {draftChoice ? <div className="dvui-draft-choice" role="group" aria-label={t('draftConflict')}>
+      <p>{t('draftConflict')}</p><div className="dvui-actions">
+        <Button variant="primary" onClick={() => fill(true)}>{t('replaceDraft')}</Button>
+        <Button onClick={() => fill(false)}>{t('appendDraft')}</Button>
+        <Button onClick={() => setDraftChoice(false)}>{t('cancel')}</Button>
+      </div>
+    </div> : null}
+  </div>
+}
+
+/**
+ * Push bridged `--dsw-*` tokens and `color-scheme` into a live sandbox frame,
+ * and keep pushing when the host or OS toggles light/dark so the card follows
+ * the theme without reloading. Returns the push for on-demand refreshes.
+ */
+export function useCanvasThemeBridge(
+  iframeRef: RefObject<HTMLIFrameElement | null>,
+  rootRef: RefObject<HTMLElement | null>,
+  nonce: string | undefined,
+  live: boolean,
+): () => void {
+  const push = useCallback(() => {
+    if (typeof document === 'undefined' || nonce === undefined) return
+    const target = iframeRef.current?.contentWindow
+    if (!target) return
+    const declarations = serializeHostThemeDeclarations(document, rootRef.current)
+    try {
+      target.postMessage({ type: CANVAS_THEME_EVENT, nonce, declarations }, '*')
+    } catch {
+      // Ignore transient detached frame states.
+    }
+  }, [iframeRef, rootRef, nonce])
+
+  useEffect(() => {
+    if (!live || nonce === undefined || typeof document === 'undefined') return
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(push) : undefined
+    observer?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'],
+    })
+    const mql = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : undefined
+    mql?.addEventListener?.('change', push)
+    return () => {
+      observer?.disconnect()
+      mql?.removeEventListener?.('change', push)
+    }
+  }, [live, nonce, push])
+
+  return push
+}
+
 export function CanvasBody(props: CanvasBodyProps): ReactNode {
   const { resourceAddress, readRelated, addResource, setResources, reportFirstPaint, t } = props
   const sizing: CanvasSizingMode = props.sizing === 'content' ? 'content' : 'viewport'
@@ -118,24 +218,9 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
   const [errors, setErrors] = useState<readonly CanvasError[]>([])
   const errorsRef = useRef<readonly CanvasError[]>([])
   const settledRef = useRef<{ data: Uint8Array<ArrayBuffer>; collapsed: boolean; height: number } | undefined>(undefined)
-  const [copied, setCopied] = useState(false)
-  const [draftChoice, setDraftChoice] = useState(false)
-  const [filled, setFilled] = useState<boolean | undefined>()
   const rootRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
-
-  const pushThemeToFrame = useCallback((nonce: string) => {
-    if (typeof document === 'undefined') return
-    const target = iframeRef.current?.contentWindow
-    if (!target) return
-    const declarations = serializeHostThemeDeclarations(document, rootRef.current)
-    try {
-      target.postMessage({ type: CANVAS_THEME_EVENT, nonce, declarations }, '*')
-    } catch {
-      // Ignore transient detached frame states.
-    }
-  }, [])
 
   useEffect(() => {
     const getter = (expectedByteLength?: number): CanvasFirstPaintReport | undefined => {
@@ -164,9 +249,6 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
     settledRef.current = undefined
     setErrors([])
     setInlineOverflow(false)
-    setCopied(false)
-    setFilled(undefined)
-    setDraftChoice(false)
     const controller = new AbortController()
     const resources = new Set<string>()
     const readRelative = createReadCanvasRelative(readRelated, resourceAddress, signal, (address) => {
@@ -212,6 +294,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
   }, [data, reloadNonce, resourceAddress, readRelated, addResource, setResources, reportFirstPaint, sizing, signal])
 
   const live = frame !== undefined && frame.data === data && frame.reloadNonce === reloadNonce
+  const pushTheme = useCanvasThemeBridge(iframeRef, rootRef, frame?.nonce, live)
   useEffect(() => {
     if (!live || data === undefined) return
     const nonce = frame.nonce
@@ -239,7 +322,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
         if (ready !== undefined) {
           readyReported = true
           settledRef.current = { data, collapsed: ready.collapsed, height: ready.height }
-          pushThemeToFrame(nonce)
+          pushTheme()
           reportFirstPaint?.(resourceAddress, {
             collapsed: ready.collapsed,
             height: ready.height,
@@ -250,42 +333,9 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
     }
     window.addEventListener('message', listener)
     return () => window.removeEventListener('message', listener)
-  }, [live, frame, data, sizing, resourceAddress, reportFirstPaint, pushThemeToFrame])
-
-  // Refresh bridged `--dsw-*` tokens and `color-scheme` smoothly when the host or OS toggles light/dark theme.
-  useEffect(() => {
-    if (!live || typeof document === 'undefined') return
-    const nonce = frame.nonce
-    const pushTheme = () => pushThemeToFrame(nonce)
-    const observer = typeof MutationObserver === 'function' ? new MutationObserver(pushTheme) : undefined
-    observer?.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'],
-    })
-    const mql = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-color-scheme: dark)')
-      : undefined
-    mql?.addEventListener?.('change', pushTheme)
-    return () => {
-      observer?.disconnect()
-      mql?.removeEventListener?.('change', pushTheme)
-    }
-  }, [live, frame, pushThemeToFrame])
+  }, [live, frame, data, sizing, resourceAddress, reportFirstPaint, pushTheme])
 
   const path = displayPath(resourceAddress)
-  const reportText = errors.map((error, index) =>
-    `${index + 1}. ${formatCanvasError(error)}${error.count > 1 ? ` (x${error.count})` : ''}`).join('\n')
-  const fillText = () => t('canvasReport', { path, list: reportText })
-  const fill = useCallback((replace: boolean) => {
-    const accepted = fillComposerDraft(input, props.inputActions, fillText(), replace)
-    setFilled(accepted)
-    setDraftChoice(false)
-  }, [input, props.inputActions, reportText, path, t])
-  const copy = useCallback(() => {
-    try {
-      void navigator.clipboard.writeText(fillText()).then(() => setCopied(true), () => setCopied(false))
-    } catch { setCopied(false) }
-  }, [reportText, path, t])
 
   if (data === undefined) return null
   const frameStyle: CSSProperties | undefined = sizing === 'content'
@@ -305,26 +355,8 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
           data-deep-view-canvas
           data-card-sizing={sizing}
         />}
-    {errors.length > 0 ? <div className="dvui-canvas-errors" role="group" aria-label={t('canvasErrors')}>
-      <ul className="dvui-canvas-errors-list">
-        {errors.map((error, index) => <li key={index}>
-          {formatCanvasError(error)}{error.count > 1 ? ` ×${error.count}` : ''}
-        </li>)}
-      </ul>
-      <div className="dvui-canvas-actions dvui-actions">
-        {props.inputActions ? <Button variant="primary" onClick={() => input.draft.trim() === '' ? fill(false) : setDraftChoice(true)}>{t('fillDraft')}</Button> : null}
-        <Button onClick={copy}>{copied ? t('copied') : t('copy')}</Button>
-      </div>
-      {filled === true ? <p className="dvui-status" role="status">{t('filled')}</p> : null}
-      {filled === false ? <p className="dvui-tool-error" role="alert">{t('fillFailed')}</p> : null}
-      {draftChoice ? <div className="dvui-draft-choice" role="group" aria-label={t('draftConflict')}>
-        <p>{t('draftConflict')}</p><div className="dvui-actions">
-          <Button variant="primary" onClick={() => fill(true)}>{t('replaceDraft')}</Button>
-          <Button onClick={() => fill(false)}>{t('appendDraft')}</Button>
-          <Button onClick={() => setDraftChoice(false)}>{t('cancel')}</Button>
-        </div>
-      </div> : null}
-    </div> : null}
+    <CanvasErrorBar errors={errors} path={path} t={t} input={input}
+      {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})} />
   </div>
 }
 

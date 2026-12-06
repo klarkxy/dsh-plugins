@@ -4,6 +4,9 @@ export const PLUGIN_NAME = '@klarkxy/dsh-deep-view'
 export const RPC_CHANNEL = '/dsh-deep-view'
 export const VIEW_OWNER = 'dsh-deep-view'
 export const CANVAS_OWNER = 'deep-view/canvas'
+export const WIDGET_OWNER = 'deep-view/widget'
+/** Upper bound for one inline HTML card body (a `deepui-html` fence prefix or a `show_widget` argument). */
+export const INLINE_HTML_MAX_CHARS = 128 * 1024
 export const HOST_SERVICE = 'dshDeepView'
 export type DeepViewConfig = {
   /** Restrict native `ask_user_question` in user-facing sessions so questions route through Deep View. */
@@ -128,6 +131,12 @@ export type CanvasPresentation = {
   title?: string
   surface?: CanvasSurface
   preferredWidth?: number
+}
+/** Persisted `show_widget` result metadata the client tool card renders. */
+export type WidgetPresentation = {
+  owner: typeof WIDGET_OWNER
+  title?: string
+  html: string
 }
 /** Active first-paint probe descriptor queried by a live client during `show_canvas`. */
 export type CanvasProbeDescriptor = {

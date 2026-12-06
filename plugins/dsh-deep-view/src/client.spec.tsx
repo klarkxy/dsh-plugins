@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { apply, inject, readToolCall } from './client.tsx'
-import { DEEP_VIEW_FENCE_LANGUAGES } from './parser.ts'
+import { DEEP_VIEW_FENCE_LANGUAGES, DEEP_VIEW_HTML_FENCE_LANGUAGES } from './parser.ts'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Button: (props: Record<string, unknown>) => <button {...props} />,
@@ -65,17 +65,20 @@ describe('tool.call.toolview contract', () => {
       'tool.call.toolview',
       'tool.call.toolview',
       'tool.call.toolview',
-      ...DEEP_VIEW_FENCE_LANGUAGES.map(() => 'conversation.chat.markdown.fence'),
+      'tool.call.toolview',
+      ...[...DEEP_VIEW_FENCE_LANGUAGES, ...DEEP_VIEW_HTML_FENCE_LANGUAGES].map(() => 'conversation.chat.markdown.fence'),
       'conversation.input.dock',
       'conversation.chat.turnTail',
     ])
     expect(registrations[0]).toMatchObject({ name: 'tool.call.toolview', key: 'show_view', locale: 'deep-view' })
     expect(registrations[1]).toMatchObject({ name: 'tool.call.toolview', key: 'ask_view', locale: 'deep-view' })
     expect(registrations[2]).toMatchObject({ name: 'tool.call.toolview', key: 'show_canvas', locale: 'deep-view' })
+    expect(registrations[3]).toMatchObject({ name: 'tool.call.toolview', key: 'show_widget', locale: 'deep-view' })
     const fenceKeys = registrations
       .filter(spec => spec.name === 'conversation.chat.markdown.fence')
       .map(spec => spec.key)
-    expect(fenceKeys).toEqual([...DEEP_VIEW_FENCE_LANGUAGES])
+    expect(fenceKeys).toEqual([...DEEP_VIEW_FENCE_LANGUAGES, ...DEEP_VIEW_HTML_FENCE_LANGUAGES])
+    expect(fenceKeys).toContain('deepui-html')
     for (const alias of ['deepui', 'deep-ui', 'deep_ui', 'deepview', 'deep-view', 'deep_view']) {
       expect(fenceKeys).toContain(alias)
     }

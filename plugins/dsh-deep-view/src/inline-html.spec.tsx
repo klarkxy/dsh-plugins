@@ -1,0 +1,358 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { act } from 'react'
+import { JSDOM, VirtualConsole } from 'jsdom'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { INLINE_HTML_MAX_CHARS } from './contracts.ts'
+import { uiEn } from './copy.ts'
+import type { ComposerActions, InputSnapshot } from './draft.ts'
+import {
+  CANVAS_ERROR_EVENT,
+  CANVAS_HTML_EVENT,
+  CANVAS_HTML_READY_EVENT,
+  CANVAS_RESIZE_EVENT,
+  canvasErrorReportOf,
+  canvasHtmlReadyReportOf,
+  canvasResizeReportOf,
+} from './canvas/capture.ts'
+import { createStreamingHtmlDocument, INLINE_HTML_ROOT_ID } from './canvas/stream-bootstrap.ts'
+import { MORPHDOM_SOURCE } from './canvas/vendor-morphdom.ts'
+
+const NONCE = 'nonce-stream'
+
+// --- sandbox side: the real shell document running its own scripts ---------
+
+function openSandbox(nonce = NONCE, themeDeclarations?: string) {
+  const page = new JSDOM(createStreamingHtmlDocument({ nonce, ...(themeDeclarations !== undefined ? { themeDeclarations } : {}) }), {
+    url: 'https://canvas.test/stream',
+    runScripts: 'dangerously',
+    virtualConsole: new VirtualConsole(),
+    beforeParse(window) {
+      // JSDOM has no visual loop; keep the frame loop deterministic.
+      window.requestAnimationFrame = (callback: (time: number) => void) => window.setTimeout(() => callback(0), 0)
+      window.cancelAnimationFrame = (handle: number) => window.clearTimeout(handle)
+    },
+  })
+  const posted: unknown[] = []
+  page.window.addEventListener('message', event => posted.push(event.data))
+  return { page, posted }
+}
+
+const pause = (page: JSDOM, ms = 40) => new Promise<void>(resolve => { page.window.setTimeout(resolve, ms) })
+
+/** Poll until the sandbox reaches the expected state; fixed sleeps flake under load. */
+async function waitFor(page: JSDOM, check: () => boolean, ms = 4000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (!check() && Date.now() < deadline) await pause(page, 5)
+}
+
+const feed = (page: JSDOM, html: string, final: boolean, nonce = NONCE) =>
+  page.window.postMessage({ type: CANVAS_HTML_EVENT, nonce, html, final }, '*')
+const rootOf = (page: JSDOM) => page.window.document.getElementById(INLINE_HTML_ROOT_ID)!
+const counters = (page: JSDOM) => page.window as unknown as { __ran?: number }
+
+describe('inline HTML card sandbox shell', () => {
+  it('builds one stable document with the strict CSP, the vendored diff and the stream runtime', () => {
+    const html = createStreamingHtmlDocument({ nonce: 'n-shell', themeDeclarations: 'color-scheme:dark' })
+    expect(html.startsWith('<!doctype html><meta charset="utf-8">')).toBe(true)
+    // Opaque origin with no network, no framing, no base URL and no plugins.
+    expect(html).toContain("default-src 'none'")
+    expect(html).toContain("connect-src 'none'")
+    expect(html).toContain("frame-src 'none'")
+    expect(html).toContain("object-src 'none'")
+    expect(html).toContain("base-uri 'none'")
+    expect(html).toContain("script-src 'unsafe-inline' blob:")
+    expect(html).toContain('morphdom')
+    expect(html).toContain('dvui-canvas-html')
+    expect(html).toContain('dvui-canvas-html-ready')
+    expect(html).toContain(`id="${INLINE_HTML_ROOT_ID}"`)
+    expect(html).not.toContain('allow-same-origin')
+    // The CSP meta precedes every script, so it governs the whole document.
+    expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.indexOf('<script>'))
+  })
+
+  it('stamps content sizing, bridges theme tokens and announces stream readiness', async () => {
+    const { page, posted } = openSandbox(NONCE, 'color-scheme:dark;--dsw-alias-bg-base:#121418')
+    await waitFor(page, () => posted.some(data => canvasHtmlReadyReportOf(data, NONCE)))
+    expect(page.window.document.documentElement.getAttribute('data-card-sizing')).toBe('content')
+    expect(page.window.document.getElementById('dvui-theme-bridge')?.textContent).toContain('--dsw-alias-bg-base:#121418')
+    expect(posted.some(data => canvasHtmlReadyReportOf(data, 'other-nonce'))).toBe(false)
+    page.window.close()
+  })
+
+  it('grows in place while the body streams and runs every script once after it ends', async () => {
+    const { page } = openSandbox()
+    await waitFor(page, () => rootOf(page).querySelectorAll('p').length === 1 || true)
+    feed(page, '<div id="card"><p>one</p></div>', false)
+    await waitFor(page, () => rootOf(page).querySelectorAll('p').length === 1)
+    const card = rootOf(page).querySelector('#card')
+
+    const streaming = '<div id="card"><p>one</p><p>two</p><script>window.__ran=(window.__ran||0)+1</script></div>'
+    feed(page, streaming, false)
+    await waitFor(page, () => rootOf(page).querySelectorAll('p').length === 2)
+    // Patched in place: the same element survives, so nothing flashes or scrolls back.
+    expect(rootOf(page).querySelector('#card')).toBe(card)
+    expect(counters(page).__ran).toBeUndefined()
+    expect(rootOf(page).querySelectorAll('script')).toHaveLength(0)
+    expect(rootOf(page).querySelectorAll('dvui-script')).toHaveLength(1)
+
+    feed(page, streaming, true)
+    await waitFor(page, () => counters(page).__ran === 1)
+    expect(rootOf(page).querySelectorAll('dvui-script')).toHaveLength(0)
+    expect(rootOf(page).querySelectorAll('script')).toHaveLength(1)
+    expect(rootOf(page).querySelector('#card')).toBe(card)
+
+    // A later host repaint of the same card must never run the scripts again.
+    feed(page, streaming, true)
+    await pause(page)
+    expect(counters(page).__ran).toBe(1)
+    page.window.close()
+  })
+
+  it('ignores a foreign nonce and never morphs for an unrelated message', async () => {
+    const { page } = openSandbox()
+    await pause(page)
+    feed(page, '<p>injected</p>', true, 'other-nonce')
+    page.window.postMessage({ type: 'something-else', nonce: NONCE, html: '<p>injected</p>', final: true }, '*')
+    await pause(page)
+    expect(rootOf(page).childNodes).toHaveLength(0)
+    page.window.close()
+  })
+
+  it('keeps a control the user already edited while later prefixes arrive', async () => {
+    const { page } = openSandbox()
+    feed(page, '<label>Amount <input id="amount" value="1"></label>', false)
+    await waitFor(page, () => page.window.document.getElementById('amount') !== null)
+    const input = page.window.document.getElementById('amount') as HTMLInputElement
+    input.value = '42'
+    input.dispatchEvent(new page.window.Event('input', { bubbles: true }))
+    feed(page, '<label>Amount <input id="amount" value="1"></label><p>more</p>', false)
+    await waitFor(page, () => rootOf(page).querySelectorAll('p').length === 1)
+    expect(page.window.document.getElementById('amount')).toBe(input)
+    expect(input.value).toBe('42')
+    page.window.close()
+  })
+
+  it('accepts a full document body and reports a script failure through the shared error channel', async () => {
+    const { page, posted } = openSandbox()
+    feed(page, '<!doctype html><html><head><style>p{color:red}</style></head><body><p>x</p><script>throw new Error("boom")</script></body></html>', true)
+    await waitFor(page, () => posted.some(data => canvasErrorReportOf(data, NONCE)?.kind === 'error'))
+    const root = rootOf(page)
+    expect(root.querySelectorAll('style')).toHaveLength(1)
+    expect(root.querySelectorAll('p')).toHaveLength(1)
+    expect(root.querySelectorAll('html,body,head')).toHaveLength(0)
+    const reports = posted.map(data => canvasErrorReportOf(data, NONCE)).filter(Boolean)
+    expect(reports.some(report => report?.kind === 'error' && report.message.includes('boom'))).toBe(true)
+    page.window.close()
+  })
+
+  it('keeps the vendored diff under its MIT notice and registers it in NOTICE', () => {
+    expect(MORPHDOM_SOURCE).toContain('morphdom 2.7.8')
+    expect(MORPHDOM_SOURCE).toContain('MIT License')
+    expect(MORPHDOM_SOURCE).toContain('Copyright (c) Patrick Steele-Idem')
+    const packageDir = fileURLToPath(new URL('../', import.meta.url))
+    const notice = readFileSync(`${packageDir}NOTICE`, 'utf8')
+    expect(notice).toContain('## morphdom (MIT License)')
+    expect(notice).toContain('dist/morphdom-umd.js')
+    expect(notice).toContain('Copyright (c) Patrick Steele-Idem')
+    const vendored = readFileSync(`${packageDir}src/canvas/vendor-morphdom.ts`, 'utf8')
+    expect(vendored).toContain('The MIT License (MIT)')
+    expect(vendored).toContain('Copyright (c) Patrick Steele-Idem')
+    expect(vendored).toContain('https://github.com/patrick-steele-idem/morphdom')
+  })
+
+  it('rejects a height report that carries another nonce', () => {
+    expect(canvasResizeReportOf({ type: CANVAS_RESIZE_EVENT, nonce: NONCE, height: 240 }, NONCE)).toEqual({ height: 240 })
+    expect(canvasResizeReportOf({ type: CANVAS_RESIZE_EVENT, nonce: 'other', height: 240 }, NONCE)).toBeUndefined()
+  })
+})
+
+// --- host side: the fence slot and the show_widget card -------------------
+
+const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
+vi.stubGlobal('window', dom.window)
+vi.stubGlobal('document', dom.window.document)
+vi.stubGlobal('navigator', dom.window.navigator)
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+let createRoot: typeof import('react-dom/client').createRoot
+let DeepViewHtmlFenceSlot: typeof import('./client.tsx').DeepViewHtmlFenceSlot
+let WidgetToolCall: typeof import('./client.tsx').WidgetToolCall
+let readWidgetCall: typeof import('./client.tsx').readWidgetCall
+let lastShell = ''
+
+beforeAll(async () => {
+  createRoot = (await import('react-dom/client')).createRoot
+  ;({ DeepViewHtmlFenceSlot, WidgetToolCall, readWidgetCall } = await import('./client.tsx'))
+  const w = dom.window as { URL: typeof URL }
+  let count = 0
+  w.URL.createObjectURL = () => `blob:inline-${count++}`
+  w.URL.revokeObjectURL = () => {}
+  URL.createObjectURL = w.URL.createObjectURL
+  URL.revokeObjectURL = w.URL.revokeObjectURL
+  const OrigBlob = globalThis.Blob
+  globalThis.Blob = class extends OrigBlob {
+    constructor(parts?: BlobPart[], opts?: BlobPropertyBag) {
+      super(parts, opts)
+      if (parts && typeof parts[0] === 'string') lastShell = parts[0]
+    }
+  } as typeof Blob
+})
+afterEach(() => { document.body.innerHTML = '<div id="root"></div>' })
+
+// The real plugin dictionary, so the report template and its placeholders are exercised.
+const t = (key: string, params?: Record<string, unknown>) =>
+  (uiEn[key as keyof typeof uiEn] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+const useInput = (snapshot: InputSnapshot) => <T,>(selector: (value: InputSnapshot) => T): T => selector(snapshot)
+const composer = (overrides: Partial<ComposerActions> = {}): ComposerActions => ({
+  captureInsertion: () => ({ start: 0, end: 0 }),
+  insertText: vi.fn(() => true),
+  setDraft: vi.fn(),
+  persistDraft: vi.fn(),
+  ...overrides,
+})
+const argsView = (fields: Record<string, unknown>) => ({
+  has: (key: string) => key in fields,
+  complete: (key: string) => key in fields,
+  text: (key: string) => typeof fields[key] === 'string' ? fields[key] as string : undefined,
+  value: (key: string) => fields[key],
+})
+const frameOf = () => document.querySelector('[data-deep-view-inline-html-frame]') as HTMLIFrameElement
+
+/** Deliver one sandbox message to the card, exactly as the frame would. */
+function post(data: unknown, source: Window): void {
+  const event = new dom.window.Event('message') as MessageEvent
+  Object.defineProperty(event, 'data', { value: data })
+  Object.defineProperty(event, 'source', { value: source })
+  window.dispatchEvent(event)
+}
+
+/** The nonce the card minted for its frame, read back from the shell document. */
+function shellNonce(): string {
+  const match = /\}\)\("([^"]+)","content"/.exec(lastShell)
+  if (!match) throw new Error('The shell document was not built')
+  return match[1]!
+}
+
+/** Let the sandbox announce readiness, then record everything the card feeds it. */
+async function handshake(): Promise<{ nonce: string; fed: { html: string; final: boolean }[] }> {
+  const frame = frameOf()
+  const fed: { html: string; final: boolean }[] = []
+  const target = frame.contentWindow!
+  target.postMessage = ((message: unknown) => {
+    const data = message as { type?: string; html: string; final: boolean }
+    if (data.type === CANVAS_HTML_EVENT) fed.push(data)
+  }) as typeof target.postMessage
+  const nonce = shellNonce()
+  await act(async () => { post({ type: CANVAS_HTML_READY_EVENT, nonce }, target) })
+  return { nonce, fed }
+}
+
+describe('inline HTML card in the reply stream', () => {
+  it('feeds growing prefixes into one stable frame and finalizes once the fence closes', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="<p>a</p>" streaming t={t} />))
+    const frame = frameOf()
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame.getAttribute('data-card-sizing')).toBe('content')
+    expect(frame.getAttribute('src')).toMatch(/^blob:/)
+    const { nonce, fed } = await handshake()
+    expect(fed).toEqual([{ type: CANVAS_HTML_EVENT, nonce, html: '<p>a</p>', final: false }])
+
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="<p>a</p><p>b</p>" streaming t={t} />))
+    expect(fed.at(-1)).toMatchObject({ html: '<p>a</p><p>b</p>', final: false })
+    // The same frame stays mounted, so the card never flashes or loses its scroll position.
+    expect(frameOf()).toBe(frame)
+
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="<p>a</p><p>b</p>" streaming={false} t={t} />))
+    expect(fed.at(-1)).toMatchObject({ html: '<p>a</p><p>b</p>', final: true })
+    expect(frameOf()).toBe(frame)
+    await act(async () => root.unmount())
+  })
+
+  it('keeps a quiet placeholder until the fence has content', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="" streaming t={t} />))
+    expect(document.querySelector('.dvui-fence-pending')).toBeTruthy()
+    expect(frameOf()).toBeNull()
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="<p>a</p>" streaming t={t} />))
+    expect(document.querySelector('.dvui-fence-pending')).toBeNull()
+    expect(frameOf()).toBeTruthy()
+    await act(async () => root.unmount())
+  })
+
+  it('auto-sizes to the reported height and offers the fill-composer repair chain', async () => {
+    const actions = composer()
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="<p>x</p>" streaming={false} t={t}
+      inputActions={actions} useInput={useInput({ draft: '', phase: 'plain' })} />))
+    const { nonce } = await handshake()
+    const target = frameOf().contentWindow!
+    await act(async () => { post({ type: CANVAS_RESIZE_EVENT, nonce, height: 340 }, target) })
+    expect(frameOf().style.height).toBe('340px')
+
+    await act(async () => { post({ type: CANVAS_ERROR_EVENT, nonce, kind: 'error', message: 'TypeError: boom' }, target) })
+    expect(document.querySelector('.dvui-canvas-errors-list')?.textContent).toContain('TypeError: boom')
+    const fill = [...document.querySelectorAll('button')].find(button => button.textContent === 'Fill composer')!
+    await act(async () => { fill.click() })
+    expect(actions.setDraft).toHaveBeenCalledOnce()
+    expect(String(vi.mocked(actions.setDraft).mock.calls[0]![0])).toContain('The inline HTML card failed at runtime')
+    expect(String(vi.mocked(actions.setDraft).mock.calls[0]![0])).toContain('1. TypeError: boom')
+    expect(document.body.textContent).toContain('Added to the composer')
+    await act(async () => root.unmount())
+
+    // A non-empty draft asks first; appending keeps the user's text.
+    const appending = composer()
+    const second = createRoot(document.getElementById('root')!)
+    await act(async () => second.render(<DeepViewHtmlFenceSlot code="<p>x</p>" streaming={false} t={t}
+      inputActions={appending} useInput={useInput({ draft: 'keep me', phase: 'plain' })} />))
+    const again = await handshake()
+    await act(async () => { post({ type: CANVAS_ERROR_EVENT, nonce: again.nonce, kind: 'error', message: 'TypeError: boom' }, frameOf().contentWindow!) })
+    const conflict = [...document.querySelectorAll('button')].find(button => button.textContent === 'Fill composer')!
+    await act(async () => { conflict.click() })
+    expect(appending.setDraft).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('already has a draft')
+    const append = [...document.querySelectorAll('button')].find(button => button.textContent === 'Keep and append')!
+    await act(async () => { append.click() })
+    expect(appending.insertText).toHaveBeenCalledWith(expect.stringContaining('TypeError: boom'), expect.anything())
+    await act(async () => second.unmount())
+  })
+
+  it('truncates an oversized body, keeps its scripts inert and says why', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const huge = '<p>' + 'x'.repeat(INLINE_HTML_MAX_CHARS) + '</p>'
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code={huge} streaming={false} t={t} />))
+    const { fed } = await handshake()
+    expect(fed.at(-1)?.final).toBe(false)
+    expect(fed.at(-1)?.html).toHaveLength(INLINE_HTML_MAX_CHARS)
+    expect(document.querySelector('.dvui-canvas-errors-list')?.textContent).toContain(`exceeds its ${INLINE_HTML_MAX_CHARS}-character limit`)
+    await act(async () => root.unmount())
+  })
+
+  it('mounts without the coding-view switch, the workspace reader or the canvas runtime', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<div>
+      <DeepViewHtmlFenceSlot code="<p>fence</p>" streaming={false} t={t} />
+      <WidgetToolCall sessionId="s1" callId="c1" phase="result" t={t}
+        block={{ callId: 'c1', kind: 'tool-result', meta: { owner: 'deep-view/widget', title: 'Demo', html: '<p>widget</p>' } }} />
+    </div>))
+    expect(document.querySelectorAll('[data-deep-view-inline-html-frame]')).toHaveLength(2)
+    expect(document.querySelector('.dvui-canvas-card-notice')).toBeNull()
+    expect(document.querySelector('.dvui-canvas-card-title')?.textContent).toBe('Demo')
+    await act(async () => root.unmount())
+  })
+
+  it('draws a show_widget card only from its settled result', async () => {
+    expect(readWidgetCall({ phase: 'result', block: { callId: 'c', kind: 'tool-result', meta: { owner: 'deep-view/widget', html: '<p>x</p>' } } }))
+      .toMatchObject({ shown: true, html: '<p>x</p>' })
+    // A streaming tool argument cannot be drawn before the result arrives.
+    expect(readWidgetCall({ phase: 'start', block: { callId: 'c', args: argsView({ html: '<p>x</p>' }) } })).toMatchObject({ shown: false })
+    expect(readWidgetCall({ phase: 'result', block: { callId: 'c', kind: 'tool-result', content: [{ type: 'text', text: 'html: expected a non-empty HTML fragment' }] } }))
+      .toMatchObject({ shown: false, failure: 'html: expected a non-empty HTML fragment' })
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetToolCall sessionId="s1" callId="c2" phase="start" t={t}
+      block={{ callId: 'c2', args: argsView({ html: '<p>x</p>' }) }} />))
+    expect(frameOf()).toBeNull()
+    expect(document.querySelector('[role=status]')?.textContent).toBe('Composing interface…')
+    await act(async () => root.unmount())
+  })
+})

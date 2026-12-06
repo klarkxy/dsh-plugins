@@ -18,6 +18,17 @@ export const DEEP_VIEW_FENCE_LANGUAGES = [
 export type DeepViewFenceLanguage = (typeof DEEP_VIEW_FENCE_LANGUAGES)[number]
 
 /**
+ * Markdown fence language tags routed to the inline sandboxed HTML card. They
+ * are deliberately not Deep View fences: `isDeepViewFenceLanguage` and
+ * `parseDeepUi` leave them verbatim, and only the Host fence Slot renders them.
+ */
+export const DEEP_VIEW_HTML_FENCE_LANGUAGES = [
+  'deepui-html',
+] as const
+
+export type DeepViewHtmlFenceLanguage = (typeof DEEP_VIEW_HTML_FENCE_LANGUAGES)[number]
+
+/**
  * Check whether a raw Markdown fence info string names a Deep View fence in
  * standalone `parseDeepUi` text scanning. Host Markdown fence slots split on
  * the first whitespace token and strictly route the single-token aliases in

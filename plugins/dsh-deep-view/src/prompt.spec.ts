@@ -30,10 +30,22 @@ describe('model-facing Deep View protocols', () => {
     for (const expected of ['Canvas visual and motion discipline', 'prefers-reduced-motion: reduce', 'tabular-nums', '140–240ms', '`transition: all`', 'WCAG AA', 'segmented toggle']) {
       expect(DEEP_VIEW_SKILL).toContain(expected)
     }
-    expect(DEEP_VIEW_PROMPT).toContain('before writing a Tier 2 or Tier 3 page, load the `deep-view` skill')
+    expect(DEEP_VIEW_PROMPT).toContain('before writing a Tier 2, Tier 3 or Tier 4 card, load the `deep-view` skill')
     for (const unexpected of ['tabular-nums', 'prefers-reduced-motion', 'Canvas visual and motion discipline']) {
       expect(DEEP_VIEW_PROMPT).not.toContain(unexpected)
     }
+  })
+
+  it('routes the inline HTML card tier between the zero-script cards and show_canvas', () => {
+    for (const text of [DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]) {
+      expect(text).toContain('deepui-html')
+      expect(text).toContain('show_widget')
+    }
+    expect([...DEEP_VIEW_PROMPT.matchAll(/\*\*[^*]*\([^)]*Tier (\d)/g)].map(match => Number(match[1]))).toEqual([1, 2, 3, 4])
+    expect(DEEP_VIEW_PROMPT).toContain('runs once after the fence closes')
+    // The fence streams; a tool argument cannot be drawn before its result arrives.
+    expect(DEEP_VIEW_PROMPT).toContain('a tool argument cannot be drawn before its result arrives')
+    expect(DEEP_VIEW_SKILL).toContain('Inline HTML card rules')
   })
 
   it('provides comparison and architecture examples without loading a skill', () => {

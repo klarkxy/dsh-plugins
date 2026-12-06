@@ -15,6 +15,10 @@ export const CANVAS_READY_EVENT = 'dvui-canvas-ready'
 export const CANVAS_RESIZE_EVENT = 'dvui-canvas-resize'
 /** Message type posted from the host to refresh bridged theme tokens without reloading the iframe. */
 export const CANVAS_THEME_EVENT = 'dvui-canvas-theme'
+/** Message type posted from the host to feed an inline card's HTML prefix, or its final body. */
+export const CANVAS_HTML_EVENT = 'dvui-canvas-html'
+/** Message type posted once from an inline card when its stream runtime can accept HTML. */
+export const CANVAS_HTML_READY_EVENT = 'dvui-canvas-html-ready'
 
 export const CANVAS_ERROR_MESSAGE_LIMIT = 1000
 export const CANVAS_ERROR_LIMIT = 20
@@ -234,6 +238,11 @@ export function canvasReadyReportOf(data: unknown, nonce: string): CanvasReadyRe
     collapsed: data.collapsed === true,
     height,
   }
+}
+
+/** Read one postMessage payload as an inline card's stream-ready receipt. */
+export function canvasHtmlReadyReportOf(data: unknown, nonce: string): boolean {
+  return isRecord(data) && data.type === CANVAS_HTML_READY_EVENT && data.nonce === nonce
 }
 
 /** Read one postMessage payload as an inline content-sizing height update. */
