@@ -79,6 +79,7 @@ Inside a \`\`\`deepui fence, write one \`name = expression\` per line instead of
 | \`Sources(items)\` / \`Source(label, url)\` | |
 | \`Table(columns, rows, caption?)\` | columns are \`Col(key, label)\` or strings (auto key \`c0\`, \`c1\`, …) |
 | \`Chart(kind, categories, series, unit?, caption?)\` / \`Series(name, values)\` | |
+| \`Chart("boxplot", { boxes })\` / \`Box(label, min, q1, median, q3, max)\` | a box plot takes boxes as named props instead of categories and series |
 | \`Flow(nodes, edges, caption?)\` / \`Node(label, detail?, tone?)\` / \`Edge(source, target, label?)\` | \`Node\` ids are statement names; \`Edge\` references resolve to those ids |
 | \`Slider(label, min, max, value, step?, unit?)\` | |
 | \`Number(label, value, min?, max?, step?, unit?)\` | |
@@ -86,6 +87,21 @@ Inside a \`\`\`deepui fence, write one \`name = expression\` per line instead of
 | \`Toggle(label, value)\` | |
 | \`Options(options, multi?)\` / \`Confirm(confirmLabel?, cancelLabel?)\` / \`Submit(label?)\` | |
 | \`Form(fields, submitLabel?)\` / \`Field(label, placeholder?)\` | \`Field\` ids are statement names |
+| \`Input(label, placeholder?, value?)\` | |
+| \`Rank(label, items)\` / \`RankItem(label, detail?)\` | \`RankItem\` ids are statement names |
+| \`Range(label, min, max, value, step?, unit?)\` | value is \`[low, high]\` |
+| \`Rating(label, max?, value)\` | |
+| \`Date(label, value)\` | value is an ISO date or \`[start, end]\` |
+| \`Likert(label, scale, questions)\` / \`Point(label, value?)\` / \`Question(label)\` | \`Question\` ids are statement names |
+| \`Actions(actions)\` / \`Action(label, value?, tone?)\` | |
+| \`Badge(text, tone?)\` | |
+| \`Gauge(label?, value, max?, tone?)\` | |
+| \`Compare(columns, caption?)\` / \`Candidate(label, highlight?, pros?, cons?, fit?, recommended?)\` | |
+| \`Decision(label?, options, criteria, { scores })\` / \`Alternative(label)\` / \`Criterion(label, weight)\` | \`Alternative\` and \`Criterion\` ids are statement names; \`scores\` is a named prop because a trailing object literal holds named props |
+| \`Image(src, alt, caption?)\` / \`Gallery(images, caption?)\` / \`Photo(src, alt, caption?)\` | |
+| \`BeforeAfter({...})\` | object form only |
+| \`Calendar({...})\` / \`Event(label, date, time?, tone?)\` | object form only; \`Event\` ids are statement names |
+| \`Wizard(label?, children)\` / \`Carousel(label?, children)\` | children are component names or calls, one page per child in a wizard |
 | \`Math({...})\` / \`Explore({...})\` / \`Map({...})\` | object form only |
 
 ### Tool arguments: a Deep View Lang string and statement patches
@@ -98,7 +114,7 @@ When \`show_view\` updates a card it created from deepui-lang (\`view_id\` + \`b
 
 This is the JSON form: use it for a fence body, or for an \`ask_view\` / \`show_view\` \`view\` argument, when you prefer JSON to deepui-lang.
 
-Every node is an object with \`"type"\` (trailing \`?\` below marks optional fields in this guide; write plain key names in JSON). Formula values use \`{"=":"expression"}\` with operators \`+ - * / % ** ^ == != < <= > >= && || ? :\`, constants \`PI\` and \`E\`, and built-in functions \`min, max, abs, round, floor, ceil, sqrt, pow, clamp, fixed, format, percent, sum, mean, avg, count, join, contains, sin, cos, tan, exp, ln, log, log2\`.
+Every node is an object with \`"type"\` (trailing \`?\` below marks optional fields in this guide; write plain key names in JSON). Formula values use \`{"=":"expression"}\` with operators \`+ - * / % ** ^ == != < <= > >= && || ? :\`, constants \`PI\` and \`E\`, and built-in functions \`min, max, abs, round, floor, ceil, sqrt, pow, clamp, fixed, format, percent, sum, mean, avg, count, length, join, contains, sin, cos, tan, exp, ln, log, log2\`.
 
 - **Layout**: \`{"type":"stack"|"row","let"?:{"varName":"expr"},"children":[ViewNode,...]}\` (\`let\` is allowed on the outermost layout).
 - **Display**:
@@ -107,17 +123,34 @@ Every node is an object with \`"type"\` (trailing \`?\` below marks optional fie
   - \`{"type":"progress","label"?:string,"percent":0..100|formula,"tone"?:"good"|"warn"|"bad"|"accent"}\` (or \`"value"\` + \`"max"\`)
   - \`{"type":"steps","items":[{"label":string,"detail"?:scalar|formula,"status"?:"done"|"active"|"pending"|"blocked"},...]}\` (1–8 items)
   - \`{"type":"sources","items":[{"label":string,"url":"https://..."},...]}\`
+  - \`{"type":"badge","text":string|formula,"tone"?:"neutral"|"good"|"warn"|"bad"|"accent"}\` (an inline status tag; a table cell may also hold one)
+  - \`{"type":"gauge","label"?:string,"value":number|formula,"max"?:number|formula,"unit"?:string,"tone"?:string,"shape"?:"ring"|"arc","caption"?:string}\`
+  - \`{"type":"compare","columns":[{"label":string,"highlight"?:string,"pros"?:string[],"cons"?:string[],"fit"?:string,"recommended"?:boolean},...],"caption"?:string}\` (2 to 3 columns)
+  - \`{"type":"wizard","id"?:string,"label"?:string,"children":[ViewNode,...]}\` (2 to 8 pages shown one at a time with previous/next and a progress row; the last page submits every input on the card, so use it in \`ask_view\` for a multi-page questionnaire)
+  - \`{"type":"carousel","id"?:string,"label"?:string,"children":[ViewNode,...]}\` (a horizontally scrollable row of cards)
+  - \`{"type":"calendar","id":string,"label"?:string,"view"?:"week"|"month","start"?:"YYYY-MM-DD","events":[{"id":string,"label":string,"date":"YYYY-MM-DD","time"?:"HH:MM","tone"?:string,"detail"?:string},...],"caption"?:string}\` (a read-only schedule; the id holds the picked event id, or an empty selection, so a formula on the card can read it)
+  - \`{"type":"decision","label"?:string,"options":[{"id":string,"label":string},...],"criteria":[{"id":string,"label":string,"weight":0..100},...],"scores":{"<optionId>":{"<criterionId>":number}},"caption"?:string}\` (a weighted matrix: each criterion weight is a slider, the weighted totals re-rank live and the leader is highlighted)
+  - \`{"type":"image","src":"https://...","alt":string,"caption"?:string}\` and \`{"type":"gallery","images":[{"src":"https://...","alt":string,"caption"?:string},...],"caption"?:string}\` (https sources only; a picture that fails to load shows its alt text)
+  - \`{"type":"beforeAfter","before":{"src"|"text":...,"alt"?:string,"label"?:string},"after":{...},"caption"?:string}\` (both sides pictures, or both sides text)
 - **Table**: \`{"type":"table","columns":[{"key":string,"label":string},...],"rows":[[cell,...],...],"caption"?:string}\` (up to 8 columns, 50 rows; cells accept strings with inline Markdown, numbers, booleans, or formulas).
-- **Chart**: \`{"type":"chart","kind":"bar"|"hbar"|"line"|"area"|"donut","categories":[string,...],"series":[{"name"?:string,"values":[number|formula,...]},...],"unit"?:string,"caption"?:string}\` (\`donut\` takes 1 series; \`values.length\` must match \`categories.length\`).
+- **Chart**: \`{"type":"chart","kind":"bar"|"hbar"|"line"|"area"|"donut"|"funnel"|"waterfall"|"histogram","categories":[string,...],"series":[{"name"?:string,"values":[number|formula,...]},...],"unit"?:string,"caption"?:string}\` (\`donut\`, \`funnel\`, \`waterfall\` and \`histogram\` take 1 series; \`values.length\` must match \`categories.length\`; \`funnel\` and \`histogram\` take values from 0 up, and a \`waterfall\` series holds deltas whose bars carry the running total).
+  - **Box plot**: \`{"type":"chart","kind":"boxplot","boxes":[{"label":string,"min":number,"q1":number,"median":number,"q3":number,"max":number},...],"unit"?:string,"caption"?:string}\` (takes \`boxes\` instead of \`categories\` and \`series\`; \`min <= q1 <= median <= q3 <= max\`).
 - **Flow graph**: \`{"type":"flow","id"?:string,"nodes":[{"id":string,"label":string,"detail"?:string,"tone"?:"neutral"|"accent"|"success"|"warn"|"bad","emphasis"?:boolean,"x"?:number,"y"?:number},...],"edges":[{"source":string,"target":string,"label"?:string,"id"?:string,"tone"?:"neutral"|"accent"|"success"|"warn"|"bad","style"?:"solid"|"dashed"|"dotted","flow"?:"forward"|"reverse"|"none"},...],"caption"?:string}\` (omit \`x\`/\`y\` to use automatic topological layout).
 - **Local inputs** (recompute formulas live on the card and submit together with \`form\` or \`submit\`; give every input a stable \`id\` matching \`[A-Za-z_][A-Za-z0-9_]*\`):
   - \`{"type":"slider","id":string,"label":string,"min":number,"max":number,"step"?:number,"value":number,"unit"?:string}\`
   - \`{"type":"number","id":string,"label":string,"min"?:number,"max"?:number,"step"?:number,"value":number,"unit"?:string}\`
   - \`{"type":"choice","id":string,"label":string,"options":[{"label":string,"value"?:scalar},...],"multi"?:boolean,"allowCustom"?:boolean,"customPlaceholder"?:string,"value"?:scalar|scalar[]}\` (when \`"multi":true\`, \`id\` binds to an array usable with \`count(id)\`, \`join(id, ", ")\`, and \`contains(id, v)\`)
   - \`{"type":"toggle","id":string,"label":string,"value":boolean}\`
+  - \`{"type":"input","id":string,"label":string,"placeholder"?:string,"value"?:string,"multiline"?:boolean,"readOnly"?:boolean,"maxLength"?:number}\` (a local text field; formulas read it as text, e.g. \`length(note)\` and \`contains(note, "ship")\`)
+  - \`{"type":"rank","id":string,"label":string,"items":[{"id":string,"label":string,"detail"?:string},...],"value"?:[string,...]}\` (drag a row or use its arrow buttons; the value is the ordered item ids)
+  - \`{"type":"range","id":string,"label":string,"min":number,"max":number,"step"?:number,"value":[low,high],"unit"?:string}\`
+  - \`{"type":"rating","id":string,"label":string,"max"?:2..10,"value":number}\` (stars up to 5, otherwise a 0–max scale)
+  - \`{"type":"date","id":string,"label":string,"value":"YYYY-MM-DD"|["YYYY-MM-DD","YYYY-MM-DD"],"min"?:string,"max"?:string}\`
+  - \`{"type":"likert","id":string,"label":string,"scale":[{"label":string,"value"?:number},...],"questions":[{"id":string,"label":string},...],"value"?:{"questionId":number}}\` (the value is one scale value per answered question)
 - **Answer controls** (submit directly in \`ask_view\`/\`show_view\`, fill composer in \`deepui\`):
   - \`{"type":"options","id"?:string,"options":[{"label":string,"description"?:string},...],"multi"?:boolean,"allowCustom"?:boolean,"customPlaceholder"?:string}\`
   - \`{"type":"confirm","id"?:string,"confirmLabel"?:string,"cancelLabel"?:string}\` (place any prompt sentence in a sibling \`text\` node)
+  - \`{"type":"actions","id"?:string,"actions":[{"label":string,"value"?:scalar,"tone"?:"primary"|"secondary"|"danger"},...]}\` (one button per action; the answer is the clicked button's value, so it replaces a two-button \`confirm\` with any number of choices)
   - \`{"type":"submit","id"?:string,"label"?:string}\` (submits all local input values on the card in one click)
 
 For interactive coordinate plots (\`math\`), linked scatter brushing (\`explore\`), geographic maps (\`map\`), or multi-field text forms (\`form\`), load the \`deep-view\` skill first when available. Use Deep View forms strictly for non-sensitive inputs; collect credentials only through dedicated secret dialogs.

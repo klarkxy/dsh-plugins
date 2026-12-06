@@ -311,7 +311,7 @@ export function createShowViewTool(
 ): Record<string, unknown> {
   return {
     name: 'show_view',
-    description: 'Display or update a live native progress/status card during multi-step work, or present a non-blocking interactive card (options, confirm, form, submit) left open for an optional user answer after the turn ends. Use ask_view instead when execution must pause for the user\'s answer first; for charts, architecture flows, tables and local estimates inside the reply text itself, emit a ```deepui block directly.',
+    description: 'Display or update a live native progress/status card during multi-step work, or present a non-blocking interactive card (options, confirm, actions, form, submit) left open for an optional user answer after the turn ends. Use ask_view instead when execution must pause for the user\'s answer first; for charts, architecture flows, tables and local estimates inside the reply text itself, emit a ```deepui block directly.',
     // tools.register() takes raw JSON Schema; the per-field DSL is only for defineTool().
     parameters: {
       type: 'object',
@@ -319,12 +319,12 @@ export function createShowViewTool(
         title: { type: 'string', description: 'Optional short card heading; include when the surrounding prose leaves the subject unnamed.' },
         view: {
           oneOf: [
-            { type: 'object', additionalProperties: true, description: 'One ViewNode object following the Deep View protocol (e.g. steps, progress, options, confirm, form, stack, flow, chart).' },
+            { type: 'object', additionalProperties: true, description: 'One ViewNode object following the Deep View protocol (e.g. steps, progress, options, confirm, actions, form, stack, flow, chart).' },
             { type: 'string', description: 'The same card as Deep View Lang lines (title = "...", root = ..., one statement per line); with view_id, only the statements that changed.' },
           ],
           description: 'One ViewNode object following the Deep View protocol, or the same card written as a Deep View Lang string.',
         },
-        await_reply: { type: 'boolean', description: 'Optional boolean; automatically inferred from whether the view contains answer controls (options, confirm, form, submit).' },
+        await_reply: { type: 'boolean', description: 'Optional boolean; automatically inferred from whether the view contains answer controls (options, confirm, actions, form, submit).' },
         view_id: { type: 'string', description: 'Existing viewId to update in place within this session; omit to create a new card.' },
         base_revision: { type: 'integer', description: 'Latest positive revision being replaced; required when view_id is set.' },
       },
@@ -427,7 +427,7 @@ export function createAskViewTool(
         title: { type: 'string', description: 'Optional short card heading summarizing the question or form.' },
         view: {
           oneOf: [
-            { type: 'object', additionalProperties: true, description: 'Interactive ViewNode containing at least one answer control (options, confirm, form, or submit).' },
+            { type: 'object', additionalProperties: true, description: 'Interactive ViewNode containing at least one answer control (options, confirm, actions, form, or submit).' },
             { type: 'string', description: 'The same interactive card as Deep View Lang lines (title = "...", root = ..., one statement per line).' },
           ],
           description: 'Interactive ViewNode containing at least one answer control, or the same card written as a Deep View Lang string.',
@@ -472,7 +472,7 @@ export function createAskViewTool(
           owner: VIEW_OWNER,
           status: 'invalid',
           awaitReply: false,
-          summary: 'ask_view requires at least one interactive answer control (options, confirm, form, or submit). Use show_view or a ```deepui fence for display-only cards.',
+          summary: 'ask_view requires at least one interactive answer control (options, confirm, actions, form, or submit). Use show_view or a ```deepui fence for display-only cards.',
         }
       }
       const id = exec.agent?.id

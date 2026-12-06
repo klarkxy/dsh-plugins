@@ -13,6 +13,8 @@ import { fillComposerDraft, type ComposerActions, type InputSnapshot } from './d
 import type { DvCall } from './canvas/dv-bridge.tsx'
 import { WidgetCard, settledCardSummary, type Answer, type ViewLabels } from './widget.tsx'
 import { CheckIcon, type ViewT } from './ui.tsx'
+import { BATCH_TWO_VIEW_KEYS } from './view-keys.ts'
+import { createWorkspaceImageResolver, getWorkspaceImageReader } from './workspace-image.ts'
 
 /** Standard props a session-scoped markdown fence layer receives, plus owner content. */
 export type DeepViewFenceProps = {
@@ -40,6 +42,7 @@ type DraftChoice = { action: string; values: Record<string, unknown> }
 // Mirrors client.tsx viewT: maps the widget layer's English keys onto the
 // plugin locale ids the registration's `t` speaks.
 const VIEW_KEYS: Record<string, string> = {
+  ...BATCH_TWO_VIEW_KEYS,
   Copy: 'copy', Copied: 'copied', Footnotes: 'footnotes', Chart: 'chart', 'Chart options': 'chartOptions',
   'View as chart': 'viewAsChart', 'View as table': 'viewAsTable', 'Copy data': 'copyData', 'Chart {n}': 'chartNumber',
   Value: 'value', Series: 'series', View: 'view', Sources: 'sources', Progress: 'progress', 'Your answer': 'yourAnswer',
@@ -119,6 +122,9 @@ export function DeepViewFence(props: DeepViewFenceProps) {
   const skeletons = current !== undefined ? currentSkeletons : props.streaming ? lastGood.current?.skeletons ?? [] : []
   const t = props.t
   const viewT = useMemo(() => fenceViewT(t), [t])
+  // A fence that carries its session resolves a workspace image path as well;
+  // without one the card keeps its alt fallback.
+  const resolveImage = useMemo(() => props.sessionId === undefined ? undefined : createWorkspaceImageResolver(getWorkspaceImageReader, props.sessionId), [props.sessionId])
   const labels = useMemo<ViewLabels>(() => ({
     code: { copyLabel: t('copy'), copiedLabel: t('copied') },
     footnotes: t('footnotes'),
@@ -182,7 +188,7 @@ export function DeepViewFence(props: DeepViewFenceProps) {
       onFillDraft={canFill && !props.streaming ? onFillDraft : undefined}
       localOnly={!canFill || props.streaming}
       skeletons={skeletons} streaming={props.streaming}
-      t={viewT} labels={labels} Markdown={FenceMarkdown} />
+      t={viewT} labels={labels} Markdown={FenceMarkdown} resolveImage={resolveImage} />
     {status ? <p className={status.state === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={status.state === 'filled' ? 'status' : 'alert'}>
       {status.state === 'filled' ? t('filled') : status.state === 'fillFailed' ? t('fillFailed') : status.text}
     </p> : null}

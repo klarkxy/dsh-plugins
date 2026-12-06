@@ -26,6 +26,20 @@ export type SourceItem = { label: string; url: string }
 export type StepItem = { label: string; detail?: Value; status?: Value }
 export type FormField = { id: string; label: string; placeholder?: string; value?: string; multiline?: boolean; readOnly?: boolean }
 export type MathPoint = { id: string; label?: string; x: number; y: number; constrain?: 'free' | 'horizontal' | 'vertical' }
+/** One entry of a `rank` list; the answer is the ordered array of these ids. */
+export type RankItem = { id: string; label: string; detail?: string }
+/** One point of a `likert` scale, shared by every question of that matrix. */
+export type LikertPoint = { label: string; value?: number }
+export type LikertQuestion = { id: string; label: string }
+/** One button of an `actions` group; the answer is the clicked button's value. */
+export type ActionItem = { label: string; value?: Scalar; tone?: 'primary' | 'secondary' | 'danger' }
+/** One column of a `compare` card. */
+export type CompareColumn = { label: string; highlight?: string; pros?: string[]; cons?: string[]; fit?: string; recommended?: boolean }
+export type GalleryImage = { src: string; alt: string; caption?: string }
+/** One side of a `beforeAfter` slider: a picture with its alt text, or a block of text. */
+export type BeforeAfterSide = { src?: string; alt?: string; text?: string; label?: string }
+/** One entry of a `calendar` schedule; picking it answers with its id. */
+export type CalendarEvent = { id: string; label: string; date: string; time?: string; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad'; detail?: string }
 export type MathCurve = { label?: string; expression: string }
 export type FlowNode = { id: string; label: string; detail?: string; x?: number; y?: number; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad'; emphasis?: boolean }
 export type FlowEdge = { id?: string; source: string; target: string; label?: string; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad'; style?: 'solid' | 'dashed' | 'dotted'; flow?: 'forward' | 'reverse' | 'none' }
@@ -42,19 +56,26 @@ export function isSourceItem(item: SourceItem | StepItem): item is SourceItem {
 export function isStepItem(item: SourceItem | StepItem): item is StepItem {
   return item !== null && typeof item === 'object' && !('url' in item)
 }
+/** `rank` shares the `items` key with sources and steps; its entries carry an `id`. */
+export function isRankItem(item: SourceItem | StepItem | RankItem): item is RankItem {
+  return item !== null && typeof item === 'object' && 'id' in item && 'label' in item
+}
 export type ViewNode = {
   type: 'stack' | 'row' | 'text' | 'metric' | 'table' | 'chart' | 'progress' | 'callout' | 'sources' | 'steps'
     | 'slider' | 'number' | 'choice' | 'toggle' | 'options' | 'confirm' | 'form' | 'submit'
-    | 'math' | 'flow' | 'explore' | 'map'
+    | 'input' | 'rank' | 'range' | 'rating' | 'date' | 'likert' | 'actions'
+    | 'badge' | 'gauge' | 'compare' | 'decision' | 'image' | 'gallery' | 'beforeAfter'
+    | 'wizard' | 'carousel'
+    | 'math' | 'flow' | 'explore' | 'map' | 'calendar'
   id?: string
   children?: ViewNode[]
   let?: Record<string, string>
   text?: Value
   label?: string
-  value?: Value | Scalar[]
+  value?: Value | Scalar[] | Record<string, Scalar>
   tone?: Value
   caption?: Value
-  columns?: { key: string; label: string }[]
+  columns?: { key: string; label: string }[] | CompareColumn[]
   rows?: Value[][]
   kind?: 'bar' | 'hbar' | 'line' | 'area' | 'donut'
   categories?: Scalar[]
@@ -63,8 +84,9 @@ export type ViewNode = {
   percent?: Value
   max?: Value
   valueLabel?: Value
-  items?: SourceItem[] | StepItem[]
-  min?: number
+  items?: SourceItem[] | StepItem[] | RankItem[]
+  /** `slider`/`number`/`range` bounds are numbers; `date` bounds are ISO date strings. */
+  min?: number | string
   step?: number
   options?: ChoiceOption[] | { label: string; description?: string }[]
   multi?: boolean
@@ -74,6 +96,33 @@ export type ViewNode = {
   cancelLabel?: string
   fields?: FormField[]
   submitLabel?: string
+  /** `input`: single-line or multiline local text bound to the node id. */
+  placeholder?: string
+  multiline?: boolean
+  readOnly?: boolean
+  maxLength?: number
+  /** `actions`: one button per entry; the clicked value answers the card. */
+  actions?: ActionItem[]
+  /** `likert`: one shared scale and the questions rated against it. */
+  scale?: LikertPoint[]
+  questions?: LikertQuestion[]
+  /** `chart` boxplot: the five-number summary of each box, in place of categories and series. */
+  boxes?: { label: string; min: number; q1: number; median: number; q3: number; max: number }[]
+  /** `calendar`: the week or month view, the first day shown and the declared events. */
+  view?: 'week' | 'month'
+  start?: string
+  events?: CalendarEvent[]
+  /** `decision`: the weighted criteria and the option × criterion scores. */
+  criteria?: { id: string; label: string; weight?: number }[]
+  scores?: Record<string, Record<string, number>>
+  /** `gauge`: a full ring or a half ring. */
+  shape?: 'ring' | 'arc'
+  /** `image` / `gallery` / `beforeAfter`: an https source and the alt text its fallback shows. */
+  src?: string
+  alt?: string
+  images?: GalleryImage[]
+  before?: BeforeAfterSide
+  after?: BeforeAfterSide
   /** Interactive math: point ids expose `<id>X` and `<id>Y` bindings. */
   mathPoints?: MathPoint[]
   curves?: MathCurve[]

@@ -186,6 +186,125 @@ describe('deepui-lang lowering', () => {
     expect(view.edges?.[0]).toMatchObject({ source: 'client', target: 'gw', label: 'HTTPS' })
     expect(compiled.state === 'complete' && compiled.shown.title).toBe('调用链')
   })
+  it('lowers the batch-two input and action components with their item ids', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([note, order, budget, score, when, survey, go])',
+      'note = Input("备注", "写点什么", "ship it")',
+      'order = Rank("优先级", [a, b])',
+      'a = RankItem("Alpha")',
+      'b = RankItem("Beta", "第二")',
+      'budget = Range("预算", 0, 100, [20, 60], 5, "元")',
+      'score = Rating("评分", 10, 7)',
+      'when = Date("时间", ["2026-01-01", "2026-01-31"])',
+      'survey = Likert("满意度", [low, high], [q1, q2])',
+      'low = Point("低", 1)',
+      'high = Point("高", 5)',
+      'q1 = Question("响应速度")',
+      'q2 = Question("易用性")',
+      'go = Actions([yes, no])',
+      'yes = Action("继续", "yes", "primary")',
+      'no = Action("取消", "no", "danger")',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const [note, order, budget, score, when, survey, go] = viewOf(compiled).children ?? []
+    expect(note).toMatchObject({ type: 'input', id: 'note', label: '备注', placeholder: '写点什么', value: 'ship it' })
+    expect(order?.items).toEqual([{ id: 'a', label: 'Alpha' }, { id: 'b', label: 'Beta', detail: '第二' }])
+    expect(budget).toMatchObject({ type: 'range', id: 'budget', min: 0, max: 100, value: [20, 60], step: 5, unit: '元' })
+    expect(score).toMatchObject({ type: 'rating', id: 'score', max: 10, value: 7 })
+    expect(when).toMatchObject({ type: 'date', id: 'when', value: ['2026-01-01', '2026-01-31'] })
+    expect(survey?.scale).toEqual([{ label: '低', value: 1 }, { label: '高', value: 5 }])
+    expect(survey?.questions).toEqual([{ id: 'q1', label: '响应速度' }, { id: 'q2', label: '易用性' }])
+    expect(go).toMatchObject({ type: 'actions', id: 'go', actions: [{ label: '继续', value: 'yes', tone: 'primary' }, { label: '取消', value: 'no', tone: 'danger' }] })
+  })
+  it('lowers the batch-two display components and their items', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([tag, ring, cards, shot, album, slider])',
+      'tag = Badge("Live", "good")',
+      'ring = Gauge("达成率", 72, 100, "accent")',
+      'cards = Compare([a, b])',
+      'a = Candidate("方案 A", "最快", ["部署简单"], ["成本高"], "小团队", true)',
+      'b = Candidate("方案 B")',
+      'shot = Image("https://example.com/a.png", "架构图")',
+      'album = Gallery([p1])',
+      'p1 = Photo("https://example.com/b.png", "B")',
+      'slider = BeforeAfter({ before: { text: "旧版" }, after: { text: "新版" } })',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const [tag, ring, cards, shot, album, slider] = viewOf(compiled).children ?? []
+    expect(tag).toMatchObject({ type: 'badge', text: 'Live', tone: 'good' })
+    expect(ring).toMatchObject({ type: 'gauge', label: '达成率', value: 72, max: 100, tone: 'accent' })
+    expect(cards?.columns?.[0]).toEqual({ label: '方案 A', highlight: '最快', pros: ['部署简单'], cons: ['成本高'], fit: '小团队', recommended: true })
+    expect(shot).toMatchObject({ type: 'image', src: 'https://example.com/a.png', alt: '架构图' })
+    expect(album?.images).toEqual([{ src: 'https://example.com/b.png', alt: 'B' }])
+    expect(slider).toMatchObject({ type: 'beforeAfter', before: { text: '旧版' }, after: { text: '新版' } })
+  })
+  it('lowers a decision matrix with named alternatives and criteria', () => {
+    const compiled = compileDeepUiLang(lines(
+      // A trailing object literal holds named props, so scores is written as one.
+      'root = Decision("选型", [planA, planB], [cost, speed], { scores: { planA: { cost: 4, speed: 9 }, planB: { cost: 9, speed: 4 } } })',
+      'planA = Alternative("方案 A")',
+      'planB = Alternative("方案 B")',
+      'cost = Criterion("成本", 60)',
+      'speed = Criterion("速度", 40)',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    expect(view.type).toBe('decision')
+    expect(view.options).toEqual([{ id: 'planA', label: '方案 A' }, { id: 'planB', label: '方案 B' }])
+    expect(view.criteria).toEqual([{ id: 'cost', label: '成本', weight: 60 }, { id: 'speed', label: '速度', weight: 40 }])
+    expect(view.scores).toEqual({ planA: { cost: 4, speed: 9 }, planB: { cost: 9, speed: 4 } })
+  })
+  it('lowers a calendar with named events', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Calendar({ id: "plan", label: "日程", view: "week", start: "2026-01-05", events: [standup, review] })',
+      'standup = Event("站会", "2026-01-05", "09:30", "accent")',
+      'review = Event("评审", "2026-01-07")',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    expect(view.type).toBe('calendar')
+    expect(view.id).toBe('plan')
+    expect(view.events).toEqual([
+      { id: 'standup', label: '站会', date: '2026-01-05', time: '09:30', tone: 'accent' },
+      { id: 'review', label: '评审', date: '2026-01-07' },
+    ])
+  })
+  it('lowers a wizard and a carousel with their nested components', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([survey, shelf])',
+      'survey = Wizard("问卷", [page1, page2])',
+      'page1 = Stack([name])',
+      'name = Input("姓名")',
+      'page2 = Stack([fast])',
+      'fast = Toggle("加急", false)',
+      'shelf = Carousel("方案", [cardA, cardB])',
+      'cardA = Metric("A", 1)',
+      'cardB = Metric("B", 2)',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const [wizard, carousel] = viewOf(compiled).children ?? []
+    expect(wizard).toMatchObject({ type: 'wizard', id: 'survey', label: '问卷' })
+    expect(wizard?.children?.[0]?.children?.[0]).toMatchObject({ type: 'input', id: 'name', label: '姓名' })
+    expect(wizard?.children?.[1]?.children?.[0]).toMatchObject({ type: 'toggle', id: 'fast', value: false })
+    // A display container is neither an input nor an answer control, so it takes no statement id.
+    expect(carousel).toMatchObject({ type: 'carousel', label: '方案' })
+    expect(carousel?.id).toBeUndefined()
+    expect(carousel?.children?.map(child => child.type)).toEqual(['metric', 'metric'])
+  })
+  it('lowers a boxplot chart with Box items', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Chart("boxplot", { boxes: [a, b], caption: "分布" })',
+      'a = Box("A", 1, 3, 5, 7, 9)',
+      'b = Box("B", 2, 4, 6, 8, 10)',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    expect(view.kind).toBe('boxplot')
+    expect(view.boxes).toEqual([
+      { label: 'A', min: 1, q1: 3, median: 5, q3: 7, max: 9 },
+      { label: 'B', min: 2, q1: 4, median: 6, q3: 8, max: 10 },
+    ])
+  })
   it('refuses to inline one component twice or around a cycle', () => {
     const twice = compileDeepUiLang(lines('root = Stack([a, a])', 'a = Text("A")'), true)
     expect(twice.state).toBe('invalid')

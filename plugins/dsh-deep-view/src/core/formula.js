@@ -21,7 +21,10 @@ const FUNCTIONS = {
   mean: { args: [1, 1], run: value => { const values = numbers(value); if (!values.length) return 0; return values.reduce((sum, current) => sum + current, 0) / values.length } },
   avg: { args: [1, 1], run: value => { const values = numbers(value); if (!values.length) return 0; return values.reduce((sum, current) => sum + current, 0) / values.length } },
   join: { args: [1, 2], run: (value, separator = ', ') => Array.isArray(value) ? value.map(String).join(String(separator)) : String(value ?? '') },
-  contains: { args: [2, 2], run: (values, expected) => Array.isArray(values) && values.some(value => value === expected) },
+  // A list holds the value; text holds it as a substring, so a local text
+  // input can drive a formula the same way a multi-select choice does.
+  contains: { args: [2, 2], run: (values, expected) => Array.isArray(values) ? values.some(value => value === expected) : typeof values === 'string' && typeof expected === 'string' ? values.includes(expected) : false },
+  length: { args: [1, 1], run: value => typeof value === 'string' ? [...value].length : Array.isArray(value) ? value.length : value !== null && typeof value === 'object' ? Object.keys(value).length : value == null ? 0 : fail('expected text, a list or an object') },
   sin: { args: [1, 1], run: value => Math.sin(num(value)) },
   cos: { args: [1, 1], run: value => Math.cos(num(value)) },
   tan: { args: [1, 1], run: value => Math.tan(num(value)) },
