@@ -439,7 +439,7 @@ function setProp(ctx: Ctx, target: Record<string, unknown>, key: string, value: 
 }
 
 /** Lower a value in a property position: a literal, or a formula. */
-function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): Maybe {
+function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false, itemIds = false): Maybe {
   const literal = literalValue(expr)
   if (literal !== undefined) return checkLiteralKeys(ctx, expr, line) ? OK(literal.v) : SKIP
   switch (expr.k) {
@@ -466,15 +466,26 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): 
           if (type !== undefined && ID_TYPES.has(type)) {
             return scalarOnly ? notScalar(ctx, line) : OK({ '=': explicitIdOf(ctx.parse, call) ?? terminal.id })
           }
+          // A badge may stand in a value position (a table cell), so a named
+          // badge statement is inlined exactly like an inline call.
+          if (type === 'badge') {
+            if (scalarOnly) return notScalar(ctx, line)
+            if (!claim(ctx, terminal.id, line)) return SKIP
+            const lowered = lowerComponent(ctx, call, terminal.line, terminal.id, [])
+            release(ctx, terminal.id)
+            return lowered
+          }
           problem(ctx, line, `"${expr.n}" is a component; it cannot be used as a value`)
           return SKIP
         }
         case 'item':
+          // A flow group names its member nodes the way an `Edge` does.
+          if (itemIds) return lowerNodeId(ctx, expr, line)
           problem(ctx, line, `"${expr.n}" is an item; it belongs in a list`)
           return SKIP
         default: {
           if (!enter(ctx, terminal.id, line)) return SKIP
-          const lowered = lowerValue(ctx, terminal.expr, terminal.line, scalarOnly)
+          const lowered = lowerValue(ctx, terminal.expr, terminal.line, scalarOnly, itemIds)
           release(ctx, terminal.id)
           return lowered
         }
@@ -483,7 +494,7 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): 
     case 'Arr': {
       const out: unknown[] = []
       for (const element of expr.els) {
-        const lowered = lowerValue(ctx, element, line, scalarOnly)
+        const lowered = lowerValue(ctx, element, line, scalarOnly, itemIds)
         if (lowered.ok) out.push(lowered.value)
       }
       return OK(out)
@@ -491,12 +502,18 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): 
     case 'Obj': {
       const out: Record<string, unknown> = {}
       for (const [key, value] of expr.entries) {
-        const lowered = lowerValue(ctx, value, line, scalarOnly)
+        const lowered = lowerValue(ctx, value, line, scalarOnly, itemIds)
         if (lowered.ok) setProp(ctx, out, key, lowered.value, line)
       }
       return OK(out)
     }
     case 'Comp':
+      // A badge may stand in a value position (a table cell); every other
+      // component exists only as a node of its own.
+      if (COMPONENTS[expr.name]?.type === 'badge') {
+        if (scalarOnly) return notScalar(ctx, line)
+        return lowerComponent(ctx, expr, line, undefined, [])
+      }
       problem(ctx, line, 'a component cannot be used as a value')
       return SKIP
     case 'Call':
@@ -616,6 +633,10 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
       return lowerItems(ctx, 'Action', expr, line)
     case 'nodes':
       return lowerItems(ctx, 'Node', expr, line)
+    case 'groups':
+      // A flow group names its member nodes the way an `Edge` does, so a
+      // reference to a node statement lowers to that node's id.
+      return type === 'flow' ? lowerValue(ctx, expr, line, false, true) : lowerValue(ctx, expr, line)
     case 'edges':
       return lowerItems(ctx, 'Edge', expr, line)
     case 'fields':
