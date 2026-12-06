@@ -51,7 +51,7 @@ An inline HTML card is a fragment, not a page: it runs in a sandboxed frame that
 - **Fragment only**: write the body content (\`<div>\`, \`<svg>\`, \`<style>\`, \`<script>\`) without \`<html>\`, \`<head>\` or \`<body>\`; a full document is accepted, but its wrapper tags are dropped.
 - **Self-contained**: inline \`<style>\` and \`<script>\` only. External scripts and stylesheets, \`fetch\` / \`XMLHttpRequest\`, remote images and \`@import\` are blocked by the card's Content-Security-Policy and surface in its error bar; inline SVG and \`data:\` images are fine.
 - **Static first, script last**: the card renders the HTML that has arrived while you write and runs every \`<script>\` once, after the fence closes. Build the DOM statically, give scripted elements stable \`id\`s, and keep all behaviour in one script at the end.
-- **Theme tokens**: take colours from the bridged official \`--dsw-*\` tokens with \`color-scheme\`-aware fallbacks (for example \`var(--dsw-alias-label-primary, #1c1e21)\`), so the card follows the host light and dark theme.
+- **Theme tokens**: take colours from the bridged official \`--dsw-*\` tokens with \`color-scheme\`-aware fallbacks (for example \`var(--dsw-alias-label-primary)\`), so the card follows the host light and dark theme.
 - **Intrinsic height**: the frame sizes itself to its content (\`data-card-sizing="content"\`), so use intrinsic heights and \`max-width: 100%\`; avoid \`100vh\` / \`100dvh\` and other viewport units.
 - **Motion and accessibility**: keep transitions in the 140–240ms ease-out range with explicit properties, stop non-essential motion under \`@media (prefers-reduced-motion: reduce)\`, keep body text at 13px or larger with WCAG AA contrast, label interactive controls, and never trap focus.
 

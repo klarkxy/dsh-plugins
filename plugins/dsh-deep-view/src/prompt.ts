@@ -41,7 +41,7 @@ Choose the lightest tier that fits:
 Inline card example (the card grows while the fence streams; the script runs once at the end):
 
 \`\`\`deepui-html
-<style>.bar{display:block;height:10px;border-radius:5px;background:var(--dsw-alias-state-business-primary,#2f6fed)}</style>
+<style>.bar{display:block;height:10px;border-radius:5px;background:var(--dsw-alias-state-business-primary)}</style>
 <div id="bars" role="img" aria-label="季度营收对比"></div>
 <script>
 var rows=[["Q1",42],["Q2",58],["Q3",71]],max=71;
