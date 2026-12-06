@@ -55,3 +55,30 @@ describe('model-facing Deep View protocols', () => {
     expect(compiled.shown.interactive).toBe(false)
   })
 })
+
+const JSON_EXAMPLES = [
+  '{"title":"执行架构对比","view":{"type":"table","columns":[{"key":"option","label":"方案"},{"key":"execution","label":"执行位置"},{"key":"needs","label":"运行条件"}],"rows":[["本地进程","宿主机工作区","Node.js 运行时"],["远程服务","独立容器集群","网络连通与鉴权凭据"]]}}',
+  // The flow node carries "id":"root" because the deepui-lang form names it after its statement.
+  '{"title":"请求调用链","view":{"type":"flow","id":"root","nodes":[{"id":"client","label":"客户端","detail":"发起请求","tone":"accent"},{"id":"gateway","label":"API 网关","detail":"鉴权与限流"},{"id":"worker","label":"执行节点","detail":"异步任务","tone":"success","emphasis":true}],"edges":[{"source":"client","target":"gateway","label":"HTTPS"},{"source":"gateway","target":"worker","label":"RPC 调度","tone":"accent","flow":"forward"}]}}',
+  '{"title":"资源估算","view":{"type":"stack","children":[{"type":"row","children":[{"type":"slider","id":"quantity","label":"实例数量","min":1,"max":100,"step":1,"value":2,"unit":"台"},{"type":"number","id":"price","label":"单台月费","min":0,"max":10000,"step":1,"value":10,"unit":"元"}]},{"type":"metric","label":"预计月度总计","value":{"=":"quantity * price"},"tone":"accent"}]}}',
+]
+
+describe('deepui-lang prompt examples', () => {
+  it('compiles every deepui-lang example to a complete card', () => {
+    const bodies = [...examples(DEEP_VIEW_PROMPT), ...examples(DEEP_VIEW_SKILL)].filter(body => /^[A-Za-z_]\w*\s*=/.test(body.trim()))
+    expect(bodies.length).toBeGreaterThanOrEqual(7)
+    for (const body of bodies) expect(compileDeepUi(body), body).toMatchObject({ state: 'complete' })
+  })
+
+  it('compiles the three prompt examples to the same cards as their JSON versions', () => {
+    const bodies = examples(DEEP_VIEW_PROMPT)
+    expect(bodies).toHaveLength(3)
+    bodies.forEach((body, index) => {
+      const fromLang = compileDeepUi(body)
+      const fromJson = compileDeepUi(JSON_EXAMPLES[index]!)
+      expect(fromLang.state, body).toBe('complete')
+      expect(fromJson.state).toBe('complete')
+      expect(fromLang.state === 'complete' && fromLang.shown).toEqual(fromJson.state === 'complete' && fromJson.shown)
+    })
+  })
+})

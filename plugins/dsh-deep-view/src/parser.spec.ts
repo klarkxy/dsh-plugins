@@ -110,3 +110,33 @@ Line 2",
     expect(parts.map(part => part.kind)).toEqual(['markdown', 'view', 'markdown'])
   })
 })
+
+describe('deepui-lang fence bodies', () => {
+  it('detects JSON and deepui-lang, with or without a leading comment', () => {
+    const lang = 'title = "T"\nroot = Text("hi")'
+    expect(compileDeepUi(lang).state).toBe('complete')
+    expect(compileDeepUi(card).state).toBe('complete')
+    expect(compileDeepUi(`# note\n${lang}`).state).toBe('complete')
+    expect(compileDeepUi(`// note\n${card}`, true).state).toBe('complete')
+    expect(compileDeepUi('not a statement {').state).toBe('partial')
+  })
+
+  it('routes the deepui-lang alias to a live card', () => {
+    expect(isDeepViewFenceLanguage('deepui-lang')).toBe(true)
+    const parts = parseDeepUi('```deepui-lang\nroot = Text("hi")\n```')
+    expect(parts.map(part => part.kind)).toEqual(['view'])
+    expect(parts[0]!.shown?.view.type).toBe('text')
+  })
+
+  it('does not render a deepui-lang sample nested in an ordinary fence', () => {
+    const source = 'Before\n```md\n```deepui\nroot = Text("hi")\n```\n```\nAfter'
+    const parts = parseDeepUi(source)
+    expect(parts.every(part => part.kind === 'markdown')).toBe(true)
+    expect(parts.map(part => part.text).join('')).toBe(source)
+  })
+
+  it('keeps a closed deepui-lang fence with an unknown name as Markdown', () => {
+    const parts = parseDeepUi('```deepui\nroot = Stack([missing])\n```')
+    expect(parts.every(part => part.kind === 'markdown')).toBe(true)
+  })
+})

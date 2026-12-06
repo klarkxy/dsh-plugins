@@ -115,6 +115,46 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
+## OpenUI Lang (MIT License)
+
+The deepui-lang token set, lexer, statement splitter, Pratt expression parser,
+AST subset and streaming statement parser in src/lang/tokens.ts,
+src/lang/lexer.ts, src/lang/statements.ts, src/lang/expressions.ts,
+src/lang/ast.ts and src/lang/parser.ts are vendored from OpenUI Lang,
+https://github.com/thesysdev/openui (packages/lang-core, @openuidev/lang-core
+1.2.1, commit 7802a6b2500f41f900fc60b530e7c9112227bf14).
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2011-2024 Thesys Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Changes for this package: the `$state` and `@Builtin` syntax, member and index
+access, and the query, mutation, state, runtime, store, library, MCP,
+cloud-config, data-source and telemetry code are all omitted; `**`, `^` and
+lowercase formula calls are added; a line the parser cannot read is reported
+instead of only skipped; and src/lang/lower.ts, src/lang/formula-print.ts and
+src/lang/index.ts are new code written for this package.
+
 ## OpenAI Apps SDK UI (MIT License)
 
 Segmented control, switch, radius, shadow and motion treatment in

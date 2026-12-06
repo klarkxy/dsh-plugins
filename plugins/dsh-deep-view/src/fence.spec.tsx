@@ -174,6 +174,39 @@ describe('deepui fence layer', () => {
     expect(document.querySelector('.dvui-fence-collapsed')).toBeNull()
     await act(async () => root.unmount())
   })
+  it('renders the part of a deepui-lang fence that already resolves while streaming', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewFence code={'root = Stack([a, b])\na = Text("A")\n'} streaming t={t} />))
+    expect(document.querySelector('.dvui-view')).toBeTruthy()
+    expect(document.querySelector('.dvui-fence-pending')).toBeNull()
+    expect(document.body.textContent).toContain('A')
+    await act(async () => root.render(<DeepViewFence code={'root = Stack([a, b])\na = Text("A")\nb = Text("B")\n'} streaming t={t} />))
+    expect(document.body.textContent).toContain('B')
+    await act(async () => root.unmount())
+  })
+  it('keeps the last good card when a streaming re-compile fails', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewFence code={'root = Stack([a, m])\na = Text("A")\n'} streaming t={t} />))
+    expect(document.body.textContent).toContain('A')
+    // The next line cannot compile yet, so the tree stops validating: the card must stay.
+    await act(async () => root.render(<DeepViewFence code={'root = Stack([a, m])\na = Text("A")\nm = Metric("M", nope(1))\n'} streaming t={t} />))
+    expect(document.querySelector('.dvui-view')).toBeTruthy()
+    expect(document.querySelector('.dvui-fence-pending')).toBeNull()
+    expect(document.body.textContent).toContain('A')
+    await act(async () => root.unmount())
+  })
+  it('keeps a streaming card local-only and restores interactivity once final', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const composer = actions()
+    const input = useInput({ draft: '', phase: 'plain' })
+    await act(async () => root.render(<DeepViewFence code={ask} streaming t={t} inputActions={composer} useInput={input}/>))
+    expect(document.body.textContent).toContain('Local preview only; this card does not send an answer.')
+    expect(document.querySelector('button.dvui-option')).toBeNull()
+    await act(async () => root.render(<DeepViewFence code={ask} streaming={false} t={t} inputActions={composer} useInput={input}/>))
+    expect(document.body.textContent).not.toContain('Local preview only; this card does not send an answer.')
+    expect(document.querySelector('button.dvui-option')).toBeTruthy()
+    await act(async () => root.unmount())
+  })
 })
 describe('streamTitle', () => {
   it('reads a complete title and stays silent otherwise', () => {
@@ -181,6 +214,12 @@ describe('streamTitle', () => {
     expect(streamTitle('{"title":"Report","view":{}')).toBe('Report')
     expect(streamTitle('{"view":{}')).toBeUndefined()
     expect(streamTitle('{"title":"A \\"quote\\"","view":{}')).toBe('A "quote"')
+  })
+  it('reads a deepui-lang title as well', () => {
+    expect(streamTitle('title = "资源估算"\nroot = Stack(')).toBe('资源估算')
+    expect(streamTitle('title = "资源')).toBeUndefined()
+    expect(streamTitle("title = '单引号'\nroot = Text(\"x\")")).toBe('单引号')
+    expect(streamTitle('root = Stack([a])')).toBeUndefined()
   })
   it('maps rich view copy onto the fence locale', () => {
     const zh: Record<string, string> = {
