@@ -52,7 +52,7 @@ export interface CreateHtmlDocumentOptions {
 }
 
 /** Strict self-contained CSP for inline chat-stream cards: no network, no framing, no base URL. */
-export const INLINE_SELF_CONTAINED_CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' blob:; style-src \'unsafe-inline\' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src \'none\'; object-src \'none\'; frame-src \'none\'; base-uri \'none\'">'
+export const INLINE_SELF_CONTAINED_CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' blob:; style-src \'unsafe-inline\' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src \'none\'; object-src \'none\'; frame-src \'none\'; base-uri \'none\'; navigate-to \'none\'">'
 
 /** Normalize an author relative asset reference (decoding one percent-encoding layer) for display and `sourceURL`. */
 export function cleanCanvasSourceUrl(reference: string): string {

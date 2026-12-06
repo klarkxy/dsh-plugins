@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { apply, inject, readToolCall } from './client.tsx'
+import { apply, inject, readToolCall, readWidgetCall } from './client.tsx'
 import { DEEP_VIEW_FENCE_LANGUAGES, DEEP_VIEW_HTML_FENCE_LANGUAGES } from './parser.ts'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
@@ -48,6 +48,15 @@ describe('tool.call.toolview contract', () => {
     const open = argsView({ title: 'Pick' })
     expect(readToolCall({ phase: 'preparing', block: { callId: 'c', args: { ...open, complete: () => false } } }).viewReady).toBe(false)
     expect(readToolCall({ phase: 'start', block: { callId: 'c', args: argsView({ title: 'Pick', view: interactiveView }) } }).view).toEqual(interactiveView)
+  })
+  it('marks a settled show_widget result without a card and without text as failed', () => {
+    expect(readWidgetCall({ phase: 'result', block: { callId: 'c', kind: 'tool-result', isError: true, error: { name: 'Error', code: 'boom' } } }))
+      .toMatchObject({ shown: false, failed: true })
+    expect(readWidgetCall({ phase: 'result', block: { callId: 'c', kind: 'tool-result', meta: { owner: 'deep-view/widget', html: '<p>x</p>' } } }))
+      .toMatchObject({ shown: true, failed: false })
+    // A call still in flight is not a failure yet.
+    expect(readWidgetCall({ phase: 'start', block: { callId: 'c', args: argsView({ html: '<p>x</p>' }) } }))
+      .toMatchObject({ shown: false, failed: false })
   })
   it('registers live tool cards, all Deep View markdown fence aliases, an activity dock and the settled-reply surface', () => {
     const registrations: Record<string, unknown>[] = []

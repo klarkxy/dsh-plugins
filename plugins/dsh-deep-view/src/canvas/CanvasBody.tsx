@@ -129,6 +129,17 @@ export function CanvasErrorBar(props: CanvasErrorBarProps): ReactNode {
   const reportText = errors.map((error, index) =>
     `${index + 1}. ${formatCanvasError(error)}${error.count > 1 ? ` (x${error.count})` : ''}`).join('\n')
   const reportKey = props.reportKey ?? 'canvasReport'
+  // A different file, report template or error list is a different report: the
+  // previous fill, copy and draft-conflict state must not survive into it.
+  const stateKey = `${path}\u0000${reportKey}\u0000${reportText}`
+  const lastStateKey = useRef(stateKey)
+  useEffect(() => {
+    if (lastStateKey.current === stateKey) return
+    lastStateKey.current = stateKey
+    setCopied(false)
+    setFilled(undefined)
+    setDraftChoice(false)
+  }, [stateKey])
   const fillText = () => t(reportKey, { path, list: reportText })
   const fill = useCallback((replace: boolean) => {
     const accepted = fillComposerDraft(input, props.inputActions, fillText(), replace)

@@ -5,9 +5,14 @@
 // input state survive. Author <script> elements are held inert as
 // <script type="text/plain" data-dvui-held> placeholders while the body streams,
 // so their source never renders as text in the card, and run once, in document
-// order, after the final body arrives. Nothing here reads a workspace file.
+// order, after the final body arrives. Before anything reaches the live document
+// every prefix is also stripped of inline event handlers, `javascript:` URLs and
+// refresh `<meta>` tags, so a half-written body cannot navigate the frame, and
+// unfinished `img` / stylesheet sources are held so they cannot fail and leave a
+// permanent error or a placeholder on the finished card. Nothing here reads a
+// workspace file.
 import { INLINE_SELF_CONTAINED_CSP } from './bootstrap.ts'
-import { CANVAS_HTML_EVENT, CANVAS_HTML_READY_EVENT, createCaptureScript } from './capture.ts'
+import { CANVAS_HTML_EVENT, CANVAS_HTML_PING_EVENT, CANVAS_HTML_READY_EVENT, createCaptureScript } from './capture.ts'
 import { MORPHDOM_SOURCE } from './vendor-morphdom.ts'
 
 /** Element id of the live container the author HTML is morphed into. */
@@ -46,7 +51,7 @@ export function createStreamingHtmlDocument(options: StreamDocumentOptions): str
  */
 function streamRuntime(nonce: string): string {
   return [
-    '(function(nonce,rootId,htmlEvent,readyEvent){',
+    '(function(nonce,rootId,htmlEvent,readyEvent,pingEvent){',
     'var root=document.getElementById(rootId);',
     'if(!root)return;',
     'var touched=[];',
@@ -54,6 +59,31 @@ function streamRuntime(nonce: string): string {
     'function mark(ev){var t=ev&&ev.target;if(isControl(t)&&touched.indexOf(t)===-1)touched.push(t);}',
     "root.addEventListener('input',mark,true);",
     "root.addEventListener('change',mark,true);",
+    'var URL_ATTRS=["href","src","srcset","action","formaction","data","poster","background","cite","longdesc","ping","xlink:href"];',
+    'function isScriptUrl(name,value){',
+    'if(URL_ATTRS.indexOf(name)===-1)return false;',
+    'return /^javascript:/i.test(String(value).replace(/[\\u0000-\\u0020]+/g,""));',
+    '}',
+    'function scrub(node){',
+    'var all=node.querySelectorAll("*");',
+    'for(var i=0;i<all.length;i++){',
+    'var el=all[i];',
+    'if(el.nodeName==="META"&&/^\\s*refresh\\s*$/i.test(el.getAttribute("http-equiv")||"")){if(el.parentNode)el.parentNode.removeChild(el);continue;}',
+    'var attrs=el.attributes;',
+    'for(var a=attrs.length-1;a>=0;a--){',
+    'var at=attrs[a];',
+    'var name=(at.name||"").toLowerCase();',
+    'if(name.indexOf("on")===0||isScriptUrl(name,at.value))el.removeAttribute(at.name);',
+    '}',
+    '}',
+    '}',
+    'function hold(node,attr,held){if(node.hasAttribute(attr)){node.setAttribute(held,node.getAttribute(attr));node.removeAttribute(attr);}}',
+    'function deferLoads(node){',
+    'var imgs=node.querySelectorAll("img");',
+    'for(var i=0;i<imgs.length;i++){hold(imgs[i],"src","data-dvui-src");hold(imgs[i],"srcset","data-dvui-srcset");}',
+    'var links=node.querySelectorAll("link[rel]");',
+    'for(var j=0;j<links.length;j++){var l=links[j];if(/(?:^|\\s)stylesheet(?:\\s|$)/i.test(l.getAttribute("rel")||""))hold(l,"href","data-dvui-href");}',
+    '}',
     'function neutralize(node){',
     'var scripts=node.querySelectorAll("script");',
     'for(var i=0;i<scripts.length;i++){',
@@ -90,6 +120,8 @@ function streamRuntime(nonce: string): string {
     'function apply(html,final){',
     'var holder=parse(html);',
     'neutralize(holder);',
+    'scrub(holder);',
+    'if(!final)deferLoads(holder);',
     'morphdom(root,holder,{childrenOnly:true,onBeforeElUpdated:function(fromEl){',
     'if(isControl(fromEl)&&(touched.indexOf(fromEl)!==-1||fromEl===document.activeElement))return false;',
     'return true;',
@@ -107,8 +139,10 @@ function streamRuntime(nonce: string): string {
     '}',
     "addEventListener('message',function(ev){",
     'var d=ev&&ev.data;',
-    'if(!d||d.type!==htmlEvent||d.nonce!==nonce||typeof d.html!=="string")return;',
+    'if(!d||d.nonce!==nonce)return;',
     'if(ev.source&&ev.source!==parent)return;',
+    'if(d.type===pingEvent){try{parent.postMessage({type:readyEvent,nonce:nonce},"*")}catch(e){}return;}',
+    'if(d.type!==htmlEvent||typeof d.html!=="string")return;',
     'schedule(d.html,d.final===true);',
     '});',
     "try{parent.postMessage({type:readyEvent,nonce:nonce},'*')}catch(e){}",
@@ -116,7 +150,8 @@ function streamRuntime(nonce: string): string {
     JSON.stringify(nonce), ',',
     JSON.stringify(INLINE_HTML_ROOT_ID), ',',
     JSON.stringify(CANVAS_HTML_EVENT), ',',
-    JSON.stringify(CANVAS_HTML_READY_EVENT),
+    JSON.stringify(CANVAS_HTML_READY_EVENT), ',',
+    JSON.stringify(CANVAS_HTML_PING_EVENT),
     ');',
   ].join('')
 }

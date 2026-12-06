@@ -9,12 +9,14 @@ import type { ComposerActions, InputSnapshot } from './draft.ts'
 import {
   CANVAS_ERROR_EVENT,
   CANVAS_HTML_EVENT,
+  CANVAS_HTML_PING_EVENT,
   CANVAS_HTML_READY_EVENT,
   CANVAS_RESIZE_EVENT,
   canvasErrorReportOf,
   canvasHtmlReadyReportOf,
   canvasResizeReportOf,
 } from './canvas/capture.ts'
+import { INLINE_HTML_RESTORE_GRACE_MS } from './canvas/InlineHtmlCard.tsx'
 import { createStreamingHtmlDocument, INLINE_HTML_ROOT_ID } from './canvas/stream-bootstrap.ts'
 import { MORPHDOM_SOURCE } from './canvas/vendor-morphdom.ts'
 
@@ -49,7 +51,7 @@ async function waitFor(page: JSDOM, check: () => boolean, ms = 4000): Promise<vo
 const feed = (page: JSDOM, html: string, final: boolean, nonce = NONCE) =>
   page.window.postMessage({ type: CANVAS_HTML_EVENT, nonce, html, final }, '*')
 const rootOf = (page: JSDOM) => page.window.document.getElementById(INLINE_HTML_ROOT_ID)!
-const counters = (page: JSDOM) => page.window as unknown as { __ran?: number }
+const counters = (page: JSDOM) => page.window as unknown as { __ran?: number; __clicked?: number; __nav?: number; __err?: number }
 
 describe('inline HTML card sandbox shell', () => {
   it('builds one stable document with the strict CSP, the vendored diff and the stream runtime', () => {
@@ -175,6 +177,74 @@ describe('inline HTML card sandbox shell', () => {
     page.window.close()
   })
 
+  it('strips inline handlers, javascript: URLs and refresh meta before anything reaches the document', async () => {
+    const { page } = openSandbox()
+    const body = '<div id="card" onclick="window.__clicked=1">'
+      + '<a id="link" href="javascript:window.__nav=1">go</a>'
+      + '<a id="spaced" href="java&#10;script:window.__nav=2">x</a>'
+      + '<img id="pic" src="x" onerror="window.__err=1">'
+      + '<form id="form" action="javascript:window.__nav=3"><button id="go" formaction="javascript:window.__nav=4">go</button></form>'
+      + '<meta http-equiv="refresh" content="0;url=https://evil.example/">'
+      + '</div>'
+    feed(page, body, false)
+    await waitFor(page, () => rootOf(page).querySelector('#card') !== null)
+    const root = rootOf(page)
+    expect(root.querySelector('#card')?.hasAttribute('onclick')).toBe(false)
+    expect(root.querySelector('#link')?.hasAttribute('href')).toBe(false)
+    expect(root.querySelector('#spaced')?.hasAttribute('href')).toBe(false)
+    expect(root.querySelector('#pic')?.hasAttribute('onerror')).toBe(false)
+    expect(root.querySelector('#form')?.hasAttribute('action')).toBe(false)
+    expect(root.querySelector('#go')?.hasAttribute('formaction')).toBe(false)
+    expect(root.querySelectorAll('meta')).toHaveLength(0)
+    // Nothing survives to run: the handlers are gone, so a click navigates nowhere.
+    root.querySelector('#link')?.dispatchEvent(new page.window.Event('click', { bubbles: true }))
+    await pause(page)
+    expect(counters(page).__nav).toBeUndefined()
+    expect(counters(page).__clicked).toBeUndefined()
+
+    // The same rules hold for the final body, where the author's scripts do run.
+    feed(page, body, true)
+    await pause(page)
+    expect(rootOf(page).querySelector('#card')?.hasAttribute('onclick')).toBe(false)
+    expect(rootOf(page).querySelector('#link')?.hasAttribute('href')).toBe(false)
+    expect(rootOf(page).querySelectorAll('meta')).toHaveLength(0)
+    page.window.close()
+  })
+
+  it('holds an unfinished image or stylesheet source until the body is final', async () => {
+    const { page } = openSandbox()
+    const body = '<img id="pic" src="data:image/png;base64,iVBOR" alt="Chart">'
+      + '<link id="css" rel="stylesheet" href="data:text/css,body{color:red}">'
+    feed(page, body, false)
+    await waitFor(page, () => rootOf(page).querySelector('#pic') !== null)
+    const held = rootOf(page).querySelector('#pic')!
+    expect(held.hasAttribute('src')).toBe(false)
+    expect(held.getAttribute('data-dvui-src')).toContain('data:image/png;base64,iVBOR')
+    const link = rootOf(page).querySelector('#css')!
+    expect(link.hasAttribute('href')).toBe(false)
+    expect(link.getAttribute('data-dvui-href')).toContain('data:text/css')
+
+    feed(page, `${body}<p>done</p>`, true)
+    await waitFor(page, () => rootOf(page).querySelector('#pic')?.hasAttribute('src') === true)
+    expect(rootOf(page).querySelector('#pic')?.getAttribute('src')).toContain('data:image/png;base64,iVBOR')
+    expect(rootOf(page).querySelector('#pic')?.hasAttribute('data-dvui-src')).toBe(false)
+    expect(rootOf(page).querySelector('#css')?.getAttribute('href')).toContain('data:text/css')
+    expect(rootOf(page).querySelector('#css')?.hasAttribute('data-dvui-href')).toBe(false)
+    page.window.close()
+  })
+
+  it('answers the host ping so a frame that left its own document is detectable', async () => {
+    const { page, posted } = openSandbox()
+    await waitFor(page, () => posted.some(data => canvasHtmlReadyReportOf(data, NONCE)))
+    const answers = () => posted.filter(data => canvasHtmlReadyReportOf(data, NONCE)).length
+    const before = answers()
+    page.window.postMessage({ type: CANVAS_HTML_PING_EVENT, nonce: NONCE }, '*')
+    await waitFor(page, () => answers() === before + 1)
+    page.window.postMessage({ type: CANVAS_HTML_PING_EVENT, nonce: 'other-nonce' }, '*')
+    await pause(page)
+    expect(answers()).toBe(before + 1)
+    page.window.close()
+  })
   it('keeps the vendored diff under its MIT notice and registers it in NOTICE', () => {
     expect(MORPHDOM_SOURCE).toContain('morphdom 2.7.8')
     expect(MORPHDOM_SOURCE).toContain('MIT License')
@@ -357,6 +427,64 @@ describe('inline HTML card in the reply stream', () => {
     await act(async () => root.unmount())
   })
 
+  it('puts the original document back when the frame stops answering', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="<p>a</p>" streaming t={t} />))
+    const frame = frameOf()
+    await handshake()
+    const src = frame.getAttribute('src')
+    // A navigation fires load on the frame; nothing answers the ping afterwards.
+    await act(async () => { frame.dispatchEvent(new dom.window.Event('load')) })
+    await act(async () => { await new Promise<void>(resolve => setTimeout(resolve, INLINE_HTML_RESTORE_GRACE_MS + 150)) })
+    expect(frameOf()).not.toBe(frame)
+    expect(frameOf().getAttribute('src')).toBe(src)
+    await act(async () => root.unmount())
+  })
+
+  it('keeps the frame when the new document answers the ping', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="<p>a</p>" streaming t={t} />))
+    const frame = frameOf()
+    const { nonce } = await handshake()
+    await act(async () => { frame.dispatchEvent(new dom.window.Event('load')) })
+    await act(async () => { post({ type: CANVAS_HTML_READY_EVENT, nonce }, frame.contentWindow!) })
+    await act(async () => { await new Promise<void>(resolve => setTimeout(resolve, INLINE_HTML_RESTORE_GRACE_MS + 150)) })
+    expect(frameOf()).toBe(frame)
+    await act(async () => root.unmount())
+  })
+
+  it('drops a resource error raised while the fence streamed once it closes', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="<p>a</p>" streaming t={t} />))
+    const { nonce } = await handshake()
+    const target = frameOf().contentWindow!
+    await act(async () => { post({ type: CANVAS_ERROR_EVENT, nonce, kind: 'resource', message: 'Failed to load <img>: data:image/png;base64,iVBOR' }, target) })
+    expect(document.querySelector('.dvui-canvas-errors-list')?.textContent).toContain('Failed to load <img>')
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="<p>a</p>" streaming={false} t={t} />))
+    expect(document.querySelector('.dvui-canvas-errors-list')).toBeNull()
+    await act(async () => root.unmount())
+  })
+
+  it('renders nothing for a closed empty fence and keeps the placeholder while it streams', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="   " streaming t={t} />))
+    expect(document.querySelector('.dvui-fence-pending')).toBeTruthy()
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="   " streaming={false} t={t} />))
+    expect(document.querySelector('.dvui-fence-pending')).toBeNull()
+    expect(frameOf()).toBeNull()
+    expect(document.body.textContent).not.toContain('Composing interface')
+    await act(async () => root.unmount())
+  })
+
+  it('shows a failure instead of composing when a settled show_widget result is an error without text', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetToolCall sessionId="s1" callId="c3" phase="result" t={t}
+      block={{ callId: 'c3', kind: 'tool-result', isError: true, error: { name: 'Error', code: 'boom' } }} />))
+    expect(frameOf()).toBeNull()
+    expect(document.querySelector('[role=alert]')?.textContent).toBe('The interface could not be shown')
+    expect(document.body.textContent).not.toContain('Composing interface')
+    await act(async () => root.unmount())
+  })
   it('mounts without the coding-view switch, the workspace reader or the canvas runtime', async () => {
     const root = createRoot(document.getElementById('root')!)
     await act(async () => root.render(<div>

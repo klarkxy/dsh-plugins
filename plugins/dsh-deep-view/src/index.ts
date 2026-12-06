@@ -686,7 +686,7 @@ export function createShowWidgetTool(host: Host, logger?: PluginLogger): Record<
       const hasErrors = findings.some(item => item.severity === 'error')
       const hasWarnings = findings.some(item => item.severity === 'warn')
       const sections: string[] = [
-        'Inline sandboxed HTML card mounted in the reply stream. Its scripts already ran; later runtime errors stay in the card error bar.',
+        'Inline sandboxed HTML card queued for the reply stream. Its scripts run when the client mounts the card, so a runtime error appears only in the card error bar and not in this result.',
       ]
       if (findings.length > 0) {
         sections.push(`Static precheck diagnostics:\n${findings.map((item, idx) => `${idx + 1}. [${item.severity}] ${item.message}`).join('\n')}`)

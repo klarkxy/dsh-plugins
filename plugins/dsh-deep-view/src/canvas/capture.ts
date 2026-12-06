@@ -19,6 +19,8 @@ export const CANVAS_THEME_EVENT = 'dvui-canvas-theme'
 export const CANVAS_HTML_EVENT = 'dvui-canvas-html'
 /** Message type posted once from an inline card when its stream runtime can accept HTML. */
 export const CANVAS_HTML_READY_EVENT = 'dvui-canvas-html-ready'
+/** Message type posted from the host after a frame load, to prove the frame still holds its own document. */
+export const CANVAS_HTML_PING_EVENT = 'dvui-canvas-html-ping'
 
 export const CANVAS_ERROR_MESSAGE_LIMIT = 1000
 export const CANVAS_ERROR_LIMIT = 20

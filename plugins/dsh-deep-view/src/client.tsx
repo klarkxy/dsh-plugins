@@ -500,6 +500,8 @@ export function readWidgetCall(props: Pick<ToolViewProps, 'phase' | 'block'>): {
   html?: string
   title?: string
   failure?: string
+  /** A settled result that carries no card and was marked as an error. */
+  failed: boolean
   shown: boolean
   phase: string
 } {
@@ -507,21 +509,24 @@ export function readWidgetCall(props: Pick<ToolViewProps, 'phase' | 'block'>): {
   const meta = phase === 'result' || props.block.kind === 'tool-result' ? props.block.meta : undefined
   if (isRecord(meta) && meta.owner === WIDGET_OWNER && typeof meta.html === 'string' && meta.html !== '') {
     return {
-      shown: true, phase, html: meta.html,
+      shown: true, phase, html: meta.html, failed: false,
       title: typeof meta.title === 'string' ? meta.title : undefined,
     }
   }
   const failure = phase === 'result'
     ? props.block.content?.map(item => isRecord(item) && item.type === 'text' && typeof item.text === 'string' ? item.text : '').filter(Boolean).join('\n') || props.block.error?.reason
     : undefined
-  return { shown: false, phase, ...(failure ? { failure } : {}) }
+  // A settled result without a card is a failure, even when the host set only
+  // `isError` and no text: it must never read as a card still being composed.
+  return { shown: false, phase, failed: phase === 'result' && props.block.isError === true, ...(failure ? { failure } : {}) }
 }
 
 /** `show_widget` card: a self-contained HTML fragment in the chat stream, no workspace file and no coding-view switch. */
 export function WidgetToolCall(props: ToolViewProps) {
   const t = props.t
   const read = useMemo(() => readWidgetCall(props), [props.block, props.phase])
-  if (read.phase === 'preparing' || (!read.shown && !read.failure)) {
+  const failure = read.failure ?? (read.failed ? t('error') : undefined)
+  if (read.phase === 'preparing' || (!read.shown && failure === undefined)) {
     return <div className="dvui-root dvui-tool-loading" role="status">{t('preparing')}</div>
   }
   return <div className="dvui-root">
@@ -529,7 +534,7 @@ export function WidgetToolCall(props: ToolViewProps) {
       <div className="dvui-canvas-card-head">
         <span className="dvui-canvas-card-title">{read.title ?? t('canvasFrame')}</span>
       </div>
-      {read.failure ? <p className="dvui-tool-error" role="alert">{read.failure}</p> : null}
+      {failure ? <p className="dvui-tool-error" role="alert">{failure}</p> : null}
       {read.shown && read.html !== undefined ? <InlineHtmlCard
         html={read.html}
         streaming={false}

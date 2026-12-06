@@ -23,6 +23,7 @@ let canvasErrorReportOf: typeof import('./canvas/capture.ts').canvasErrorReportO
 let createCaptureScript: typeof import('./canvas/capture.ts').createCaptureScript
 let formatCanvasError: typeof import('./canvas/capture.ts').formatCanvasError
 let CanvasBody: typeof import('./canvas/CanvasBody.tsx').CanvasBody
+let CanvasErrorBar: typeof import('./canvas/CanvasBody.tsx').CanvasErrorBar
 let packCanvasHtml: typeof import('./canvas/pack.ts').packCanvasHtml
 let createHtmlDocument: typeof import('./canvas/bootstrap.ts').createHtmlDocument
 let insertCaptureScript: typeof import('./canvas/bootstrap.ts').insertCaptureScript
@@ -37,7 +38,7 @@ beforeAll(async () => {
   ;({ CanvasToolCall, readCanvasCall, apply, mountCanvasPreview, createCanvasRuntimeStore } = await import('./client.tsx'))
   ;({ recordCanvasError, canvasErrorReportOf, createCaptureScript, formatCanvasError, canvasReadyReportOf, canvasResizeReportOf } = await import('./canvas/capture.ts'))
   ;({ serializeHostThemeDeclarations, applyDvuiColorScheme } = await import('./canvas/theme-bridge.ts'))
-  ;({ CanvasBody } = await import('./canvas/CanvasBody.tsx'))
+  ;({ CanvasBody, CanvasErrorBar } = await import('./canvas/CanvasBody.tsx'))
   ;({ packCanvasHtml } = await import('./canvas/pack.ts'))
   ;({ createHtmlDocument, insertCaptureScript, prepareCanvasSource } = await import('./canvas/bootstrap.ts'))
   ;({ createReadCanvasRelative } = await import('./canvas/read-relative.ts'))
@@ -172,6 +173,41 @@ describe('show_canvas tool card', () => {
     await act(async () => root.render(<CanvasToolCall sessionId="s1" callId="call-missing" t={t} openCanvas={() => {}} phase="result" block={block} />))
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(summary)
     expect(document.querySelector('button')).toBeNull()
+    await act(async () => root.unmount())
+  })
+})
+
+describe('canvas error bar state', () => {
+  it('resets the fill, copy and conflict state when the error report changes', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const inputActions = { captureInsertion: () => ({ start: 0, end: 0 }), insertText: () => false, setDraft: vi.fn(), persistDraft: () => {} }
+    const input = { draft: '', phase: 'plain' as const }
+    const first = [{ message: 'first failure', count: 1 }]
+    await act(async () => root.render(<CanvasErrorBar errors={first} path="a.html" t={t} input={input} inputActions={inputActions} />))
+    const fill = [...document.querySelectorAll('button')].find(button => button.textContent === 'fillDraft')!
+    await act(async () => { fill.click() })
+    expect(document.body.textContent).toContain('filled')
+
+    // A new error list for the same file must not keep the old receipt.
+    await act(async () => root.render(<CanvasErrorBar errors={[{ message: 'second failure', count: 1 }]} path="a.html" t={t} input={input} inputActions={inputActions} />))
+    expect(document.body.textContent).toContain('second failure')
+    expect(document.body.textContent).not.toContain('filled')
+
+    // A different file resets it as well.
+    const second = [...document.querySelectorAll('button')].find(button => button.textContent === 'fillDraft')!
+    await act(async () => { second.click() })
+    expect(document.body.textContent).toContain('filled')
+    await act(async () => root.render(<CanvasErrorBar errors={[{ message: 'second failure', count: 1 }]} path="b.html" t={t} input={input} inputActions={inputActions} />))
+    expect(document.body.textContent).not.toContain('filled')
+
+    // An open draft-conflict dialog closes when the report changes.
+    const busy = { draft: 'keep me', phase: 'plain' as const }
+    await act(async () => root.render(<CanvasErrorBar errors={[{ message: 'third failure', count: 1 }]} path="b.html" t={t} input={busy} inputActions={inputActions} />))
+    const conflict = [...document.querySelectorAll('button')].find(button => button.textContent === 'fillDraft')!
+    await act(async () => { conflict.click() })
+    expect(document.body.textContent).toContain('draftConflict')
+    await act(async () => root.render(<CanvasErrorBar errors={[{ message: 'fourth failure', count: 1 }]} path="b.html" t={t} input={busy} inputActions={inputActions} />))
+    expect(document.body.textContent).not.toContain('draftConflict')
     await act(async () => root.unmount())
   })
 })

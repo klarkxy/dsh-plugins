@@ -73,13 +73,22 @@ describe('show_widget Host boundary', () => {
     const tool = createShowWidgetTool(host) as unknown as Tool
     const value = await tool.execute({ title: 'Demo', html: '<div id="card">hi</div>' }, exec)
     expect(value).toMatchObject({ owner: WIDGET_OWNER, status: 'shown', title: 'Demo', html: '<div id="card">hi</div>' })
-    expect(String(value.summary)).toContain('Inline sandboxed HTML card mounted')
+    expect(String(value.summary)).toContain('Inline sandboxed HTML card queued')
     expect(String(value.summary)).not.toContain('Static precheck diagnostics')
     expect(tool.output.presentationMeta({}, value)).toEqual({ owner: WIDGET_OWNER, title: 'Demo', html: '<div id="card">hi</div>' })
     expect(tool.output.presentationMeta({}, { owner: WIDGET_OWNER, status: 'invalid' })).toBeNull()
     expect(tool.output.presentationMeta({}, { owner: 'other', status: 'shown', html: '<p>x</p>' })).toBeNull()
   })
 
+  it('does not claim the card scripts already ran', async () => {
+    const { host, exec } = hostFixture()
+    const tool = createShowWidgetTool(host) as unknown as Tool
+    const value = await tool.execute({ html: '<div id="x"></div><script>document.getElementById("y").textContent="ok"</script>' }, exec)
+    expect(value).toMatchObject({ status: 'shown' })
+    expect(String(value.summary)).not.toContain('already ran')
+    expect(String(value.summary)).toContain('Its scripts run when the client mounts the card')
+    expect(String(value.summary)).toContain('only in the card error bar and not in this result')
+  })
   it('reuses the static precheck and never echoes a redacted credential', async () => {
     const { host, exec } = hostFixture()
     const tool = createShowWidgetTool(host) as unknown as Tool

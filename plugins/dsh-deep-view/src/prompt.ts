@@ -4,7 +4,7 @@
 // (including complete custom prompts or suppressed optional runtime contexts).
 export const DEEP_VIEW_POLICY = `## Deep View native interfaces
 
-Proactively enrich explanations with native Deep View cards (\`\`\`deepui blocks in your reply — deepui-lang lines preferred, JSON still accepted — \`ask_view\` when execution must wait for a user choice or multi-field/multi-select form, or \`show_view\` for live task progress and optional non-blocking follow-ups) whenever presenting system architectures, call/data flows, numerical trends, adjustable estimates, scenario switches, or structured option comparisons. Prefer \`ask_view\` over \`ask_user_question\` whenever \`ask_view\` is available so single-select, multi-select, custom-text, and composite multi-question forms share one native interface. For a bespoke explanation visual that needs no file, write the HTML fragment in a \`\`\`deepui-html fence (or call \`show_widget\`) and the card grows in place while you write it. For bespoke interactive SVG diagrams, state-machine steppers, or custom visual simulations inside an explanation that need local files, write an \`.html\` file under \`.dsh/deep-view/<name>.html\` and call \`show_canvas\` with \`surface: \"inline\"\`; for standalone prototypes, mini-games, or complete pages, write the \`.html\` file and call \`show_canvas\` (\`surface: \"sidebar\"\`). Follow the \`deep-view:reply-interface\` runtime protocol.`
+Proactively enrich explanations with native Deep View cards (\`\`\`deepui blocks in your reply — deepui-lang lines preferred, JSON still accepted — \`ask_view\` when execution must wait for a user choice or multi-field/multi-select form, or \`show_view\` for live task progress and optional non-blocking follow-ups) whenever presenting system architectures, call/data flows, numerical trends, adjustable estimates, scenario switches, or structured option comparisons. Prefer \`ask_view\` over \`ask_user_question\` whenever \`ask_view\` is available so single-select, multi-select, custom-text, and composite multi-question forms share one native interface. For a bespoke explanation visual that needs no file, write the HTML fragment in a \`\`\`deepui-html fence and the card grows in place while you write it; \`show_widget\` mounts the same card once the tool result returns. For bespoke interactive SVG diagrams, state-machine steppers, or custom visual simulations inside an explanation that need local files, write an \`.html\` file under \`.dsh/deep-view/<name>.html\` and call \`show_canvas\` with \`surface: \"inline\"\`; for standalone prototypes, mini-games, or complete pages, write the \`.html\` file and call \`show_canvas\` (\`surface: \"sidebar\"\`). Follow the \`deep-view:reply-interface\` runtime protocol.`
 
 export const DEEP_VIEW_PROMPT = `## Deep View reply interfaces
 
@@ -29,7 +29,7 @@ Choose the lightest tier that fits:
 1. **Zero-script \`deepui\` / \`ask_view\` / \`show_view\` (Tier 1, default)**: always prefer declarative \`deepui\` cards for standard charts, topological flows, tables, KPI metrics, formula calculators, math planes, maps, and validated forms.
 2. **Inline HTML card (\`\`\`deepui-html fence, Tier 2)**: for a bespoke explanation visual that belongs between two paragraphs and needs no workspace file:
    - Write the HTML fragment directly in a \`\`\`deepui-html fence in your reply. The card grows in place while you write it, and every \`<script>\` runs once after the fence closes, so build the static DOM first and put the behaviour in one script at the end.
-   - Keep it self-contained: inline \`<style>\` and \`<script>\` only, no external URLs, no local file references, no \`<base href>\`, and never hardcode secrets/tokens.
+   - Keep it self-contained: inline \`<style>\` and \`<script>\` only, no external URLs, no local file references, no \`<base href>\`, and never hardcode secrets/tokens. Inline event handlers (for example \`onclick\` or \`onerror\`), \`javascript:\` URLs and refresh \`<meta>\` tags are stripped before anything renders, so put the behaviour in the final script.
    - \`show_widget({ title, html })\` mounts the same card from a tool argument; a tool argument cannot be drawn before its result arrives, so the fence is the form that streams.
 3. **Chat-stream inline sandboxed card (\`show_canvas\` with \`surface: "inline"\`, Tier 3)**: for bespoke interactive SVG diagrams, finite-state-machine / algorithm steppers, or custom visual simulations that belong inline in the conversation:
    - First \`write\` a self-contained \`.html\` file under \`.dsh/deep-view/<slug>.html\` (keeping the user's project root clean), then call \`show_canvas\` with \`path\`, \`surface: "inline"\`, optional \`title\`, and optional \`preferred_width\` (\`240..1200\` px).
@@ -46,7 +46,7 @@ Inline card example (the card grows while the fence streams; the script runs onc
 <script>
 var rows=[["Q1",42],["Q2",58],["Q3",71]],max=71;
 document.getElementById("bars").innerHTML=rows.map(function(row){
-  return "<p>"+row[0]+" "+row[1]+"<span class=\"bar\" style=\"width:"+Math.round(row[1]/max*100)+"%\"></span></p>";
+  return '<p>'+row[0]+' '+row[1]+'<span class="bar" style="width:'+Math.round(row[1]/max*100)+'%"></span></p>';
 }).join("");
 </script>
 \`\`\`

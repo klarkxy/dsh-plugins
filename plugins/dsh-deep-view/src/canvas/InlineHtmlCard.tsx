@@ -5,12 +5,13 @@
 // strict self-contained CSP (no network), reads no workspace file and never
 // gets `allow-same-origin`, so it does not depend on the host's
 // "Show coding view" switch.
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { INLINE_HTML_MAX_CHARS } from '../contracts.ts'
 import type { ComposerActions, InputSnapshot } from '../draft.ts'
 import { CanvasErrorBar, useCanvasThemeBridge } from './CanvasBody.tsx'
 import {
   CANVAS_HTML_EVENT,
+  CANVAS_HTML_PING_EVENT,
   canvasErrorReportOf,
   canvasHtmlReadyReportOf,
   canvasResizeReportOf,
@@ -21,6 +22,12 @@ import { createStreamingHtmlDocument } from './stream-bootstrap.ts'
 import { serializeHostThemeDeclarations } from './theme-bridge.ts'
 
 const DEFAULT_INLINE_HEIGHT = 220
+
+/**
+ * How long a freshly loaded frame has to answer the nonce ping before the card
+ * treats it as having navigated away from its own blob document.
+ */
+export const INLINE_HTML_RESTORE_GRACE_MS = 400
 
 function makeNonce(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
@@ -48,6 +55,12 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
   const errorsRef = useRef<readonly CanvasError[]>([])
   const rootRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const readyCountRef = useRef(0)
+  const restoreTimerRef = useRef<ReturnType<typeof setTimeout>>()
+  const streamResourceRef = useRef<Set<string>>(new Set())
+  const streamingRef = useRef(streaming)
+  streamingRef.current = streaming
+  const [restoreSeq, setRestoreSeq] = useState(0)
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
   const oversized = html.length > INLINE_HTML_MAX_CHARS
 
@@ -70,11 +83,19 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
       const sourceWindow = iframeRef.current?.contentWindow
       if (!sourceWindow || event.source !== sourceWindow) return
       if (canvasHtmlReadyReportOf(event.data, nonce)) {
+        // The frame still holds its own document: it answers the load ping.
+        readyCountRef.current += 1
+        if (restoreTimerRef.current !== undefined) {
+          clearTimeout(restoreTimerRef.current)
+          restoreTimerRef.current = undefined
+        }
         setReady(true)
         return
       }
       const report = canvasErrorReportOf(event.data, nonce)
       if (report !== undefined) {
+        // A resource failure while the body still streams is not final.
+        if (report.kind === 'resource' && streamingRef.current) streamResourceRef.current.add(report.message)
         const next = recordCanvasError(errorsRef.current, report)
         errorsRef.current = next
         setErrors(next)
@@ -89,6 +110,41 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
     window.addEventListener('message', listener)
     return () => window.removeEventListener('message', listener)
   }, [frame])
+
+  // A frame that answers the nonce ping still holds its own blob document. One
+  // that does not has navigated away, so the original document is put back and
+  // the card is fed again.
+  const onFrameLoad = useCallback(() => {
+    if (frame === undefined) return
+    const seen = readyCountRef.current
+    if (restoreTimerRef.current !== undefined) clearTimeout(restoreTimerRef.current)
+    try {
+      iframeRef.current?.contentWindow?.postMessage({ type: CANVAS_HTML_PING_EVENT, nonce: frame.nonce }, '*')
+    } catch {
+      // Ignore transient detached frame states.
+    }
+    restoreTimerRef.current = setTimeout(() => {
+      restoreTimerRef.current = undefined
+      if (readyCountRef.current !== seen) return
+      setReady(false)
+      setRestoreSeq(value => value + 1)
+    }, INLINE_HTML_RESTORE_GRACE_MS)
+  }, [frame])
+
+  useEffect(() => () => {
+    if (restoreTimerRef.current !== undefined) clearTimeout(restoreTimerRef.current)
+  }, [])
+
+  // Resource failures raised while the fence still streamed are dropped once it
+  // closes: the final body may complete the very source that failed.
+  useEffect(() => {
+    if (streaming || streamResourceRef.current.size === 0) return
+    const dropped = streamResourceRef.current
+    streamResourceRef.current = new Set()
+    const next = errorsRef.current.filter(error => !dropped.has(error.message))
+    errorsRef.current = next
+    setErrors(next)
+  }, [streaming])
 
   // Feed the prefix that has arrived; the sandbox coalesces patches per frame
   // and runs scripts only for the final body.
@@ -134,8 +190,9 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
       {frame === undefined
         ? <p className="dvui-canvas-status" role="status">{t('canvasLoading')}</p>
         : <iframe
-            key={frame.url}
+            key={`${frame.url}:${restoreSeq}`}
             ref={iframeRef}
+            onLoad={onFrameLoad}
             className="dvui-canvas-frame dvui-canvas-frame-inline"
             style={frameStyle}
             src={frame.url}
