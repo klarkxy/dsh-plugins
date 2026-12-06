@@ -107,16 +107,16 @@ export function tokenize(src: string): Token[] {
     }
 
     // ── And (&&) ──────────────────────────────────────────────────────
+    // A lone `&` is not an operator: the formula lexer rejects it, so it is
+    // skipped like any other unknown character and the line fails to parse.
     if (c === '&') {
-      tokens.push({ t: T.And, start: i })
-      i += i + 1 < n && src[i + 1] === '&' ? 2 : 1
+      if (i + 1 < n && src[i + 1] === '&') { tokens.push({ t: T.And, start: i }); i += 2 } else i++
       continue
     }
 
     // ── Or (||) ───────────────────────────────────────────────────────
     if (c === '|') {
-      tokens.push({ t: T.Or, start: i })
-      i += i + 1 < n && src[i + 1] === '|' ? 2 : 1
+      if (i + 1 < n && src[i + 1] === '|') { tokens.push({ t: T.Or, start: i }); i += 2 } else i++
       continue
     }
 

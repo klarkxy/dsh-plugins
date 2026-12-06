@@ -117,6 +117,17 @@ describe('deepui-lang formulas', () => {
     expect(compiled.state === 'invalid' && compiled.error).toContain('unknown function "nope"')
     expect(compiled.state === 'invalid' && compiled.error).toContain('line 2')
   })
+  it('refuses a lone & or | that the formula lexer rejects', () => {
+    const single = lines('root = Text(2 & 1 ? "a" : "b")')
+    expect(compileDeepUiLang(single, true).state).toBe('invalid')
+    expect(parseDeepUiLang(single, true).dropped).toEqual([
+      { line: 1, id: 'root', reason: expect.stringContaining('unexpected') },
+    ])
+    // Two characters still lower to the logical operators.
+    const both = compileDeepUiLang(lines('root = Text(2 && 1 ? "a" : "b")'), true)
+    expect(both.state).toBe('complete')
+    expect(resolve(viewOf(both).text, viewScope(viewOf(both)))).toBe('a')
+  })
   it('keeps a parenthesised negative base and a bare leading minus apart', () => {
     const compiled = compileDeepUiLang(lines(
       'root = Stack([n, sign, squared, bare])',
@@ -264,6 +275,42 @@ describe('deepui-lang lowering', () => {
     const tables = viewOf(shared).children?.filter(node => node.type === 'table') ?? []
     expect(tables).toHaveLength(2)
     expect(tables[0]?.rows).toEqual(tables[1]?.rows)
+  })
+  it('refuses a forbidden key inside a literal object', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Explore({id: "plot", data: [{__proto__: {admin: true}, day: 1, cost: 2}], xKey: "day", yKey: "cost"})',
+    ), true)
+    expect(compiled.state).toBe('invalid')
+    expect(compiled.state === 'invalid' && compiled.error).toContain('"__proto__" cannot be a property name')
+    expect(({} as Record<string, unknown>).admin).toBeUndefined()
+  })
+  it('takes a single child written as a reference, like the inline call', () => {
+    const compiled = compileDeepUiLang(lines('root = Stack(body)', 'body = Text("你好")'), true)
+    expect(compiled.state).toBe('complete')
+    expect(viewOf(compiled).children?.map(child => child.text)).toEqual(['你好'])
+
+    const steps = compileDeepUiLang(lines('root = Steps(first)', 'first = Step("一")'), true)
+    expect(steps.state).toBe('complete')
+    expect(viewOf(steps).items).toEqual([{ label: '一' }])
+
+    // A value that is neither a list nor a node is still refused.
+    const refused = compileDeepUiLang(lines('root = Stack(body)', 'body = 1 + 1'), true)
+    expect(refused.state).toBe('invalid')
+    expect(refused.state === 'invalid' && refused.error).toContain('"body" is not a list')
+  })
+  it('renames a named value inside an options node, like the positional one', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Options([Option({label: "生成脚本", value: "输出用例"})])',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    expect(viewOf(compiled).options).toEqual([{ label: '生成脚本', description: '输出用例' }])
+
+    // Choice keeps `value`: that is already the field the validator reads.
+    const choice = compileDeepUiLang(lines(
+      'root = Choice("方案", [Option({label: "A", value: "a"})], "a")',
+    ), true)
+    expect(choice.state).toBe('complete')
+    expect(viewOf(choice).options).toEqual([{ label: 'A', value: 'a' }])
   })
   it('expands a literal statement used as props, id and math points', () => {
     const props = compileDeepUiLang(lines(

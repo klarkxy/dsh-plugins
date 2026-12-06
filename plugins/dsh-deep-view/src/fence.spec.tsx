@@ -212,6 +212,26 @@ describe('deepui fence layer', () => {
     expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('8')
     await act(async () => root.unmount())
   })
+  it('drops the kept card when the streaming body is replaced', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewFence code={'root = Text("A")\n'} streaming t={t} />))
+    expect(document.body.textContent).toContain('A')
+    // A body that is not an extension of the one that produced the card cannot
+    // keep showing it.
+    await act(async () => root.render(<DeepViewFence code={'root = Text("B'} streaming t={t} />))
+    expect(document.querySelector('.dvui-view')).toBeNull()
+    expect(document.querySelector('.dvui-fence-pending')).toBeTruthy()
+    expect(document.body.textContent).not.toContain('A')
+    await act(async () => root.unmount())
+  })
+  it('shows the compiled title on the placeholder, not a title key inside the body', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const code = 'title = "资源估算"\nnote = Text(\'{"title": "内部"}\')\nroot = Stack('
+    await act(async () => root.render(<DeepViewFence code={code} streaming t={t} />))
+    expect(document.querySelector('.dvui-fence-pending')).toBeTruthy()
+    expect(document.querySelector('.dvui-fence-title')!.textContent).toBe('资源估算')
+    await act(async () => root.unmount())
+  })
   it('keeps a streaming card local-only and restores interactivity once final', async () => {
     const root = createRoot(document.getElementById('root')!)
     const composer = actions()
@@ -237,6 +257,10 @@ describe('streamTitle', () => {
     expect(streamTitle('title = "资源')).toBeUndefined()
     expect(streamTitle("title = '单引号'\nroot = Text(\"x\")")).toBe('单引号')
     expect(streamTitle('root = Stack([a])')).toBeUndefined()
+  })
+  it('prefers a line-leading title statement over a title key inside the body', () => {
+    expect(streamTitle('title = "资源估算"\nnote = Text(\'{"title": "内部"}\')')).toBe('资源估算')
+    expect(streamTitle('note = Text(\'{"title": "内部"}\')')).toBe('内部')
   })
   it('maps rich view copy onto the fence locale', () => {
     const zh: Record<string, string> = {

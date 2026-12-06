@@ -344,6 +344,24 @@ function notScalar(ctx: Ctx, line: number): Maybe {
   return SKIP
 }
 
+/**
+ * A literal value must not carry a forbidden key: the literal fast path never
+ * reaches `setProp`, and `__proto__` would hit the prototype setter instead of
+ * becoming a property the validator can see.
+ */
+function checkLiteralKeys(ctx: Ctx, node: ASTNode, line: number): boolean {
+  let ok = true
+  walkAST(node, current => {
+    if (current.k !== 'Obj') return
+    for (const [key] of current.entries) {
+      if (!FORBIDDEN_KEYS.has(key)) continue
+      problem(ctx, line, `"${key}" cannot be a property name`)
+      ok = false
+    }
+  })
+  return ok
+}
+
 function setProp(ctx: Ctx, target: Record<string, unknown>, key: string, value: unknown, line: number): void {
   if (FORBIDDEN_KEYS.has(key)) {
     problem(ctx, line, `"${key}" cannot be a property name`)
@@ -355,7 +373,7 @@ function setProp(ctx: Ctx, target: Record<string, unknown>, key: string, value: 
 /** Lower a value in a property position: a literal, or a formula. */
 function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): Maybe {
   const literal = literalValue(expr)
-  if (literal !== undefined) return OK(literal.v)
+  if (literal !== undefined) return checkLiteralKeys(ctx, expr, line) ? OK(literal.v) : SKIP
   switch (expr.k) {
     case 'Ref': {
       const terminal = resolveTerminal(ctx, expr.n, line)
@@ -370,7 +388,7 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): 
       }
       switch (classify(terminal.expr)) {
         case 'literal':
-          return OK(literalValue(terminal.expr)!.v)
+          return checkLiteralKeys(ctx, terminal.expr, line) ? OK(literalValue(terminal.expr)!.v) : SKIP
         case 'formula':
           ctx.referenced.add(terminal.id)
           return scalarOnly ? notScalar(ctx, line) : OK({ '=': terminal.id })
@@ -434,6 +452,9 @@ function arraySource(ctx: Ctx, expr: ASTNode, line: number): { ok: true; els: AS
     const terminal = resolveTerminal(ctx, expr.n, line)
     if (terminal === undefined) return unresolvedRef(ctx, expr.n, line)
     const kind = classify(terminal.expr)
+    // A reference to a component or an item is one element, exactly like the
+    // inline call it stands for.
+    if (kind === 'component' || kind === 'item') return { ok: true, els: [expr] }
     if (kind !== 'literal' && kind !== 'collection') {
       problem(ctx, line, `"${expr.n}" is not a list`)
       return { ok: false }
@@ -572,7 +593,7 @@ function lowerItemElement(ctx: Ctx, itemName: string, element: ASTNode, line: nu
     const terminal = resolveTerminal(ctx, element.n, line)
     if (terminal === undefined) return unresolvedRef(ctx, element.n, line)
     const kind = classify(terminal.expr)
-    if (kind === 'literal') return OK(literalValue(terminal.expr)!.v)
+    if (kind === 'literal') return checkLiteralKeys(ctx, terminal.expr, line) ? OK(literalValue(terminal.expr)!.v) : SKIP
     if (kind === 'item') {
       const call = terminal.expr as CompNode
       if (call.name !== itemName) {
@@ -615,8 +636,10 @@ function lowerItem(ctx: Ctx, itemName: string, call: CompNode, line: number, sel
     if (lowered.ok) setProp(ctx, item, mapped, lowered.value, line)
   })
   for (const [key, arg] of named) {
+    // A named `value` follows the same rename the positional one gets.
+    const mapped = key === 'value' && valueKey !== undefined ? valueKey : key
     const lowered = read(key, arg)
-    if (lowered.ok) setProp(ctx, item, key, lowered.value, line)
+    if (lowered.ok) setProp(ctx, item, mapped, lowered.value, line)
   }
   if (item.id === undefined && self !== undefined && (itemName === 'Node' || itemName === 'Field')) item.id = self
   if (itemName === 'Field' && item.id === undefined) {
@@ -666,6 +689,7 @@ function lowerRows(ctx: Ctx, expr: ASTNode, line: number): Maybe {
       }
       const kind = classify(terminal.expr)
       if (kind === 'literal') {
+        if (!checkLiteralKeys(ctx, terminal.expr, line)) continue
         const value = literalValue(terminal.expr)!.v
         if (Array.isArray(value)) rows.push(value)
         else problem(ctx, line, `"${row.n}" is not a row`)
