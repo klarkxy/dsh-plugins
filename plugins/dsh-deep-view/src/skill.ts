@@ -8,7 +8,7 @@ import { DEEP_VIEW_PROMPT } from './prompt.ts'
 // tokens; model-specific palette corrections, image generation, and dev-server
 // screenshot review are omitted.
 
-export const DEEP_VIEW_SKILL_DESCRIPTION = 'Deep View reference for interactive math planes (math), linked scatter data exploration (explore), geographic maps (map), composite multi-select/multi-field forms (choice/form/submit), blocking ask_view vs non-blocking show_view, view revisions, inline HTML cards (deepui-html / show_widget) and visual/motion rules for show_canvas pages. 中文：交互数学图、联动散点探索、地图、多选复合表单、内联 HTML 卡片与 show_canvas 页面排版动效规范参考。'
+export const DEEP_VIEW_SKILL_DESCRIPTION = 'Deep View reference for interactive math planes (math), linked scatter data exploration (explore), geographic maps (map), composite multi-select/multi-field forms (choice/form/submit), blocking ask_view vs non-blocking show_view, view revisions, inline HTML cards (deepui-html / show_widget), the sandbox runtime SDK (window.dv) with its preset design system, and visual/motion rules for show_canvas pages. 中文：交互数学图、联动散点探索、地图、多选复合表单、内联 HTML 卡片、沙箱运行时 SDK（window.dv）与预置设计系统、show_canvas 页面排版动效规范参考。'
 
 export const DEEP_VIEW_SKILL = `# Deep View reference
 
@@ -55,6 +55,19 @@ An inline HTML card is a fragment, not a page: it runs in a sandboxed frame that
 - **Theme tokens**: take colours from the bridged official \`--dsw-*\` tokens with \`color-scheme\`-aware fallbacks (for example \`var(--dsw-alias-label-primary)\`), so the card follows the host light and dark theme.
 - **Intrinsic height**: the frame sizes itself to its content (\`data-card-sizing="content"\`), so use intrinsic heights and \`max-width: 100%\`; avoid \`100vh\` / \`100dvh\` and other viewport units.
 - **Motion and accessibility**: keep transitions in the 140–240ms ease-out range with explicit properties, stop non-essential motion under \`@media (prefers-reduced-motion: reduce)\`, keep body text at 13px or larger with WCAG AA contrast, label interactive controls, and never trap focus.
+
+## Sandbox runtime SDK (\`window.dv\`) and preset design system
+
+Every sandboxed page — a \`show_canvas\` file, a \`deepui-html\` fence body and a \`show_widget\` fragment — already has \`window.dv\` and a preset stylesheet. Both are bundled into the frame: nothing is fetched, so a card works offline and no CDN is ever needed. Use them instead of hand-rolling host plumbing or palettes.
+
+- **\`dv.ask(text)\`** → \`Promise<{status: "filled" | "conflict"}>\`: puts a follow-up into the composer draft and never sends it. An empty draft is filled directly; a draft that already exists shows the shared replace / append choice under the card so the user decides. Rejects when the composer cannot take a draft.
+- **\`dv.answer(action, values, options?)\`** → \`Promise<{answered: true, viewId, revision}>\`: submits an answer to the session's open Deep View card through the same Host validation the native cards use. It rejects with \`not-answerable\` when no card is open, \`stale\` when the revision is outdated, and \`invalid\` when the values do not match the card's controls. Pass \`options.viewId\` / \`options.revision\` to target one specific revision.
+- **\`dv.state\` / \`dv.setState(patch)\`**: card-level state, shallow-merged and kept per session on the Host, so it survives a reload. \`dv.state\` is a copy; \`dv.setState\` resolves to the merged state and rejects with \`too-large\` above 8 KiB. Keep it to UI state (selected tab, filter, draft input), never to content.
+- **\`dv.theme\` / \`dv.onThemeChange(cb)\`**: \`{scheme: "light" | "dark", tokens: {"--dsw-alias-bg-base": "…"}}\` read from the bridged host theme. The callback fires on every host theme change and returns an unsubscribe function.
+- **\`dv.openSidebar()\`** → \`Promise<{opened: true}>\`: asks the Host to expand this card in the right sidebar. It rejects with \`unavailable\` when the card has no sidebar target, which is the case for an inline fence or \`show_widget\` card.
+- **\`dv.reportError(error)\`**: adds a message to the card's error bar; it never throws. Uncaught errors and \`console.error\` already arrive there.
+
+Preset stylesheet: wrap the card content in \`<div class="dvui-root">\` to opt in. Available classes: layout \`dv-stack\`, \`dv-row\`, \`dv-grid\`; surface \`dv-card\` (+ \`dv-card-flat\`); text \`dv-title\`, \`dv-heading\`, \`dv-meta\`, \`dv-muted\`, \`dv-num\`; \`dv-badge\` (+ \`-info\`, \`-success\`, \`-warn\`, \`-error\`); \`dv-btn\` (+ \`-primary\`, \`-ghost\`); \`dv-tabs\` with \`dv-tab\` (set \`aria-selected="true"\` on the active tab); \`dv-table\`; \`dv-metric\` with \`dv-metric-value\`; \`dv-callout\` (+ \`-success\`, \`-warn\`, \`-error\`); \`dv-progress\` with \`dv-progress-bar\`. Every colour comes from the bridged official \`--dsw-*\` tokens, so light and dark both work without writing a palette. Prefer these classes over hand-written CSS and keep bespoke styles for what they do not cover; label interactive controls and never trap focus.
 
 ## Worked examples
 

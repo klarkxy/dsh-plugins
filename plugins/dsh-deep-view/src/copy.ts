@@ -29,6 +29,11 @@ export const uiZh = {
   canvasShowInline: '内联展开',
   canvasHideInline: '收起内联',
   canvasReload: '重新加载',
+  dvAnswered: '回答已提交。',
+  dvRefused: '这次操作被宿主拒绝。',
+  dvStateTooLarge: '卡片状态超过上限，未保存。',
+  dvStateUnavailable: '卡片状态暂时无法读写。',
+  dvSidebarUnavailable: '这张卡片不能在右侧栏展开。',
 }
 
 export const uiEn: Record<keyof typeof uiZh, string> = {
@@ -62,4 +67,9 @@ export const uiEn: Record<keyof typeof uiZh, string> = {
   canvasShowInline: 'Show inline',
   canvasHideInline: 'Hide inline',
   canvasReload: 'Reload',
+  dvAnswered: 'The answer was submitted.',
+  dvRefused: 'The host refused this action.',
+  dvStateTooLarge: 'The card state exceeded its limit and was not saved.',
+  dvStateUnavailable: 'The card state could not be read or written right now.',
+  dvSidebarUnavailable: 'This card cannot open in the sidebar.',
 }

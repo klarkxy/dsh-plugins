@@ -10,6 +10,7 @@ import { compileDeepUi } from './parser.ts'
 import type { LangSkeleton } from './lang/skeleton.ts'
 import { answerText } from './answer-text.ts'
 import { fillComposerDraft, type ComposerActions, type InputSnapshot } from './draft.ts'
+import type { DvCall } from './canvas/dv-bridge.tsx'
 import { WidgetCard, settledCardSummary, type Answer, type ViewLabels } from './widget.tsx'
 import { CheckIcon, type ViewT } from './ui.tsx'
 
@@ -27,6 +28,10 @@ export type DeepViewFenceProps = {
   t(key: string, params?: Record<string, unknown>): string
   inputActions?: ComposerActions
   useInput?<T>(selector: (snapshot: InputSnapshot) => T, equal?: (left: T, right: T) => boolean): T
+  /** Session the fence belongs to; standard session-scope slot prop. */
+  sessionId?: string
+  /** RPC bridge for sandboxed cards; injected by the registration layer. */
+  call?: DvCall
 }
 
 type FillStatus = { state: 'filled' } | { state: 'fillFailed' } | { state: 'failed'; text: string }

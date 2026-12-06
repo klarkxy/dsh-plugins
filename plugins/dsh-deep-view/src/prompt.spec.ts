@@ -47,6 +47,12 @@ describe('model-facing Deep View protocols', () => {
     // The fence streams; a tool argument cannot be drawn before its result arrives.
     expect(DEEP_VIEW_PROMPT).toContain('a tool argument cannot be drawn before its result arrives')
     expect(DEEP_VIEW_SKILL).toContain('Inline HTML card rules')
+    // The sandbox runtime SDK and the preset stylesheet are announced where the
+    // card is written, while their reference stays in the on-demand skill.
+    expect(DEEP_VIEW_PROMPT).toContain('The sandboxed page already carries `window.dv` and a preset stylesheet')
+    expect(DEEP_VIEW_PROMPT).toContain('load the `deep-view` skill for the SDK and component reference')
+    expect(DEEP_VIEW_SKILL).toContain('Sandbox runtime SDK')
+    expect(DEEP_VIEW_SKILL).toContain('dv-btn')
   })
 
   it('keeps the inline card example script parseable', () => {

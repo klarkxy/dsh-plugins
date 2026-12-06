@@ -39,6 +39,8 @@ import {
 } from './contracts.ts'
 import { fileAddressFor, isAbsoluteWorkspacePath, sessionFileAddress, sessionFileOf } from './file-address.ts'
 import { precheckCanvasHtml, type CanvasPrecheckFinding } from './canvas/precheck.ts'
+import { DV_CARD_KEY_MAX_CHARS, DV_STATE_MAX_CHARS, dvCardKeyOf } from './canvas/dv-protocol.ts'
+import { createDvStateStore, type DvStateStore } from './dv-state.ts'
 
 export const name = 'deep-view'
 export const inject = ['tools', 'systemPrompt', 'skills', 'sessionController', 'sessions', 'agents', 'connection', 'webServer'] as const
@@ -50,6 +52,13 @@ declare module '@deepseek-ai/cordis' {
 const MAX_REDIRECTS = 256
 const MAX_PRECHECK_BYTES = 4 * 1024 * 1024
 export const CANVAS_PROBE_TIMEOUT_MS = 1200
+/**
+ * RPC body ceiling. One card's state is capped at `DV_STATE_MAX_CHARS`
+ * characters, which cost up to three UTF-8 bytes each, plus the
+ * client-request envelope; a lower ceiling answers 413 before the handler
+ * can validate the patch and return `too-large`.
+ */
+export const DV_STATE_RPC_MAX_BODY_BYTES = 32 * 1024
 
 export type PendingWaiter = {
   id: string
@@ -93,12 +102,16 @@ export function handoffPendingSession(
   toSessionId: string,
   waiters?: Map<string, PendingWaiter>,
   canvasProbes?: Map<string, CanvasProbeWaiter>,
+  cardStates?: DvStateStore,
 ): boolean {
   if (!short(fromSessionId, 200) || !short(toSessionId, 200) || fromSessionId === toSessionId) return false
   const source = resolveSessionId(redirects, fromSessionId)
   const target = resolveSessionId(redirects, toSessionId)
   if (source === target) return false
   redirects.set(source, target)
+  // Stored card state follows the session even when no pending card moves,
+  // so a card that saved state keeps it across the segment boundary.
+  cardStates?.migrate(source, target)
   if (fromSessionId !== source) redirects.set(fromSessionId, target)
   while (redirects.size > MAX_REDIRECTS) {
     const oldest = redirects.keys().next().value
@@ -921,6 +934,7 @@ export function createRpc(
   waiters: Map<string, PendingWaiter> = new Map(),
   latest: Map<string, ViewSnapshot> = new Map(),
   canvasProbes: Map<string, CanvasProbeWaiter> = new Map(),
+  cardStates: DvStateStore = createDvStateStore(),
 ) {
   const claims = new Set<string>()
   return async (endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult> => {
@@ -973,6 +987,24 @@ export function createRpc(
         errorCount: errors.length,
       })
       return ok({ accepted: true })
+    }
+    // Card state of the sandbox runtime SDK: session-scoped, bounded per card
+    // and evicted oldest-write-first, so a client reload restores what a card stored.
+    if (endpoint === 'dv.state.get' || endpoint === 'dv.state.set') {
+      const cardKey = dvCardKeyOf(payload.cardKey)
+      if (cardKey === undefined) return fail('bad-request', `A cardKey of at most ${DV_CARD_KEY_MAX_CHARS} characters is required`)
+      // Card state is not a cross-session primitive: only the session that
+      // owns it may read or write it, exactly as an answer must come from a
+      // live root session.
+      if (!isLiveRoot(host, host.agents.get(sessionId))) return fail('stale', 'The session is not a live root session')
+      if (endpoint === 'dv.state.get') return ok({ state: cardStates.get(sessionId, cardKey) })
+      const merged = cardStates.set(sessionId, cardKey, payload.patch)
+      if ('error' in merged) {
+        return merged.error === 'too-large'
+          ? fail('too-large', `The card state exceeds its ${DV_STATE_MAX_CHARS}-character limit`)
+          : fail('invalid', 'A JSON object patch is required')
+      }
+      return ok({ state: merged.state })
     }
     const record = pending.get(sessionId)
     if (endpoint === 'pending') return ok(record?.callId === payload.callId || payload.callId === undefined ? record ?? null : null)
@@ -1125,6 +1157,7 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
   const latest = new Map<string, ViewSnapshot>()
   const waiters = new Map<string, PendingWaiter>()
   const canvasProbes = new Map<string, CanvasProbeWaiter>()
+  const cardStates = createDvStateStore()
   const canvasServices: { current: CanvasServices } = { current: {} }
   // Optional host services arrive through their own inject scopes so a missing
   // workspace file service or sandbox policy never blocks this bundle loading.
@@ -1148,7 +1181,7 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
   }), 'deep-view.skill')
   ctx.provide(HOST_SERVICE, {
     handoffSession: (fromSessionId, toSessionId) => {
-      const moved = handoffPendingSession(pending, redirects, fromSessionId, toSessionId, waiters, canvasProbes)
+      const moved = handoffPendingSession(pending, redirects, fromSessionId, toSessionId, waiters, canvasProbes, cardStates)
       if (moved) {
         const current = pending.get(toSessionId)
         if (current) latest.set(current.id, current)
@@ -1276,5 +1309,5 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
     pending.delete(resolvedId)
     supersedeSessionWaiters(waiters, resolvedId, 'The question card was superseded by a new user message.')
   }), 'deep-view.close-pending')
-  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes), { maxBodyBytes: 24 * 1024, logger }), 'deep-view.rpc')
+  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes, cardStates), { maxBodyBytes: DV_STATE_RPC_MAX_BODY_BYTES, logger }), 'deep-view.rpc')
 }
