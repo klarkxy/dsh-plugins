@@ -2,7 +2,7 @@
 // hoc layer. Streaming keeps a quiet placeholder, a complete body mounts the
 // live WidgetCard even mid-stream, and a final invalid body keeps the raw code
 // reachable alongside its concrete validation diagnostic.
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
 import { validateViewAnswer } from './core/index.js'
 import type { ShownView } from './contracts.ts'
@@ -57,6 +57,7 @@ const VIEW_KEYS: Record<string, string> = {
   'Zoom in': 'zoomIn', 'Zoom out': 'zoomOut', 'Reset bearing to north': 'resetBearing',
   'Map is unavailable in this environment.': 'mapUnavailable', 'Map failed to load.': 'mapFailed',
   'You can still pick a location below.': 'mapFallback', Locations: 'locations',
+  Details: 'details', Trend: 'trend', 'Segmented bar': 'segmentedBar', '{percent}% of {target}': 'attainment',
 }
 export const fenceViewT = (t: DeepViewFenceProps['t']): ViewT => (key, params) => {
   const mapped = VIEW_KEYS[key] ?? key
@@ -125,6 +126,7 @@ export function DeepViewFence(props: DeepViewFenceProps) {
   // A fence that carries its session resolves a workspace image path as well;
   // without one the card keeps its alt fallback.
   const resolveImage = useMemo(() => props.sessionId === undefined ? undefined : createWorkspaceImageResolver(getWorkspaceImageReader, props.sessionId), [props.sessionId])
+  useEffect(() => () => resolveImage?.dispose(), [resolveImage])
   const labels = useMemo<ViewLabels>(() => ({
     code: { copyLabel: t('copy'), copiedLabel: t('copied') },
     footnotes: t('footnotes'),

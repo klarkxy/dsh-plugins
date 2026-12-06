@@ -71,8 +71,13 @@ describe('normalizeView', () => {
     })
     expect(shownFlow).not.toHaveProperty('error')
     if ('view' in shownFlow) {
-      expect(shownFlow.view.nodes?.[0]).toMatchObject({ id: 'api_gw', tone: 'success', x: 0, y: 0 })
-      expect(shownFlow.view.nodes?.[1]).toMatchObject({ id: 'db_main', tone: 'bad', x: 236, y: 0 })
+      const [gateway, database] = shownFlow.view.nodes ?? []
+      expect(gateway).toMatchObject({ id: 'api_gw', tone: 'success' })
+      expect(database).toMatchObject({ id: 'db_main', tone: 'bad' })
+      // The layered layout places a two-node chain left to right.
+      expect(typeof gateway?.x).toBe('number')
+      expect(typeof gateway?.y).toBe('number')
+      expect(database!.x!).toBeGreaterThan(gateway!.x!)
       expect(shownFlow.view.edges?.[0]).toMatchObject({ source: 'api_gw', target: 'db_main', label: 'SQL' })
     }
     const shownConfirm = checkShownView('', { type: 'confirm', label: 'Proceed with deployment?' })
@@ -212,10 +217,12 @@ describe('validateView / checkShownView: math', () => {
     if ('view' in shown) expect(shown.view).toEqual(stack(mathNode))
     expect(validateView(stack(mathNode))).toEqual({ ok: true, interactive: false })
   })
-  it('rejects missing mathPoints, more than 4 points and unsafe point ids', () => {
-    expect(validateView({ type: 'math', id: 'm' }).error).toContain('mathPoints: expected 1 to 4 points')
+  it('rejects missing mathPoints, more than 8 points and unsafe point ids', () => {
+    expect(validateView({ type: 'math', id: 'm' }).error).toContain('mathPoints: expected 1 to 8 points')
     expect(validateView({ type: 'math', id: 'm', mathPoints: [] }).error).toContain('mathPoints')
-    expect(validateView({ type: 'math', id: 'm', mathPoints: Array.from({ length: 5 }, (_, i) => ({ id: `p${i}`, x: 0, y: 0 })) }).error).toContain('1 to 4 points')
+    expect(validateView({ type: 'math', id: 'm', mathPoints: Array.from({ length: 9 }, (_, i) => ({ id: `p${i}`, x: 0, y: 0 })) }).error).toContain('1 to 8 points')
+    // Eight points are the documented maximum and still validate.
+    expect(validateView({ type: 'math', id: 'm', mathPoints: Array.from({ length: 8 }, (_, i) => ({ id: `p${i}`, x: 0, y: 0 })) }).ok).toBe(true)
     expect(validateView({ type: 'math', id: 'm', mathPoints: [{ id: 'true', x: 0, y: 0 }] }).error).toContain('safe point id')
     expect(validateView({ type: 'math', id: 'm', mathPoints: [{ id: 'p', x: 0, y: 0 }, { id: 'p', x: 1, y: 1 }] }).error).toContain('unique safe point id')
     expect(validateView({ type: 'math', id: 'm', mathPoints: [{ id: 'p', x: 0, y: 0, hidden: 1 }] }).error).toContain('unknown point property')

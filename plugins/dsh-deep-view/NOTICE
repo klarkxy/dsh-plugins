@@ -59,6 +59,8 @@ Bundled third-party components retain their original license notices and metadat
   Copyright React Flow contributors.
 - MapLibre GL JS and its bundled worker: BSD 3-Clause.
   Copyright MapLibre contributors.
+- @dagrejs/dagre (flow layout) and its transitive graphlib: MIT License.
+  Copyright (c) 2012-2014 Chris Pettitt.
 - jsonrepair: ISC License. Copyright (c) 2020-2026 by Jos de Jong.
 - parse5: MIT License. Copyright (c) 2013-2019 Ivan Nikulin
   (ifaaan@gmail.com, https://github.com/inikulin); its transitive browser
@@ -267,6 +269,17 @@ preset design system injected into sandboxed pages
 stylesheet uses only the host's official `--dsw-*` theme tokens and bundles no
 third-party styles or scripts; the vendored morphdom above remains the only
 third-party library inside a sandboxed card.
+## OpenFreeMap basemap styles (public service, no code bundled)
+
+src/map.tsx requests the public OpenFreeMap style URLs
+https://tiles.openfreemap.org/styles/liberty (light) and
+https://tiles.openfreemap.org/styles/dark (dark). No OpenFreeMap code is copied
+into this package; only the two style URLs are used, and the card always shows
+the required attribution "© OpenStreetMap contributors" (linked to
+https://www.openstreetmap.org/copyright). The map data is OpenStreetMap data,
+licensed under the Open Database License (ODbL); see
+https://www.openstreetmap.org/copyright. OpenFreeMap itself is MIT licensed
+(https://github.com/hyperknot/openfreemap).
 
 ## Magic UI (MIT License)
 

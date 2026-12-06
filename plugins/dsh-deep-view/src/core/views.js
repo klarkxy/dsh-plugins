@@ -4,6 +4,7 @@
 // while normalizeView absorbs common model authoring habits (inline titles,
 // object table rows, tone aliases, hyphenated ids and auto-laid-out graphs).
 
+import * as dagre from '@dagrejs/dagre'
 import { compileFormula, createScope, evaluate, isName, MATH_CONSTANTS, show } from './formula.js'
 
 const LAYOUT = ['stack', 'row']
@@ -18,10 +19,13 @@ const CONTAINER_TYPES = new Set([...LAYOUT, ...CONTAINERS])
 const TONES = ['good', 'warn', 'bad', 'accent']
 const TEXT_TONES = ['muted']
 const CALLOUT_TONES = ['info', 'good', 'warn', 'bad']
-export const CHART_KINDS = ['bar', 'hbar', 'line', 'area', 'donut', 'funnel', 'waterfall', 'histogram', 'boxplot']
+export const CHART_KINDS = ['bar', 'hbar', 'line', 'area', 'donut', 'funnel', 'waterfall', 'histogram', 'boxplot', 'scatter', 'sparkline']
 // One series describes the whole shape, and a stage or a bin count cannot be negative.
 const SINGLE_SERIES_KINDS = new Set(['donut', 'funnel', 'waterfall', 'histogram'])
 const NON_NEGATIVE_KINDS = new Set(['funnel', 'histogram'])
+// Only these kinds draw a value axis, so only they can place a target line or
+// an annotation; the others would drop them silently.
+const VALUE_AXIS_KINDS = new Set(['bar', 'hbar', 'line', 'area', 'histogram', 'waterfall'])
 const BOX_FIELDS = ['min', 'q1', 'median', 'q3', 'max']
 // Model casing varies (`Text`, `TEXT`); a camelCase name such as beforeAfter
 // has to survive the lower-casing, so every known type maps back to its own.
@@ -32,19 +36,19 @@ const PROPS = {
   stack: ['id', 'children', 'let'],
   row: ['id', 'children', 'let'],
   text: ['id', 'text', 'tone'],
-  metric: ['id', 'label', 'value', 'unit', 'tone', 'caption'],
-  table: ['id', 'columns', 'rows', 'caption'],
-  chart: ['id', 'kind', 'categories', 'series', 'unit', 'caption', 'boxes'],
-  progress: ['id', 'label', 'percent', 'value', 'max', 'valueLabel', 'tone'],
+  metric: ['id', 'label', 'value', 'unit', 'tone', 'caption', 'delta', 'deltaLabel', 'deltaTone', 'trend', 'target'],
+  table: ['id', 'columns', 'rows', 'caption', 'sortable', 'highlightRows', 'freezeFirstColumn'],
+  chart: ['id', 'kind', 'categories', 'series', 'unit', 'caption', 'boxes', 'stacked', 'target', 'annotations'],
+  progress: ['id', 'label', 'percent', 'value', 'max', 'valueLabel', 'tone', 'segments', 'variant'],
   callout: ['id', 'text', 'tone'],
-  sources: ['id', 'items'],
-  steps: ['id', 'items'],
+  sources: ['id', 'items', 'numbered'],
+  steps: ['id', 'items', 'collapsible'],
   slider: ['id', 'label', 'min', 'max', 'step', 'value', 'unit'],
   choice: ['id', 'label', 'options', 'value', 'multi', 'allowCustom', 'customPlaceholder'],
   toggle: ['id', 'label', 'value'],
   number: ['id', 'label', 'min', 'max', 'step', 'value', 'unit'],
-  math: ['id', 'mathPoints', 'curves', 'domain', 'range', 'caption'],
-  flow: ['id', 'nodes', 'edges', 'caption'],
+  math: ['id', 'mathPoints', 'curves', 'domain', 'range', 'caption', 'panZoom', 'vectors', 'intervals'],
+  flow: ['id', 'nodes', 'edges', 'caption', 'direction', 'groups'],
   explore: ['id', 'data', 'xKey', 'yKey', 'colorKey', 'select', 'caption'],
   map: ['id', 'center', 'zoom', 'locations', 'routes', 'caption'],
   options: ['id', 'options', 'multi', 'allowCustom', 'customPlaceholder'],
@@ -69,6 +73,7 @@ const PROPS = {
   gallery: ['id', 'images', 'caption'],
   beforeAfter: ['id', 'before', 'after', 'caption'],
 }
+const TABLE_FORMATS = ['number', 'currency', 'percent', 'badge', 'bar', 'sparkline']
 const FIELD_PROPS = ['id', 'label', 'placeholder', 'value', 'multiline', 'readOnly']
 const STEP_STATUSES = ['done', 'active', 'pending', 'blocked']
 const MAX_DEPTH = 8
@@ -111,7 +116,7 @@ const isWorkspaceImage = value => typeof value === 'string' && value.length <= 2
 // image and gallery take an https address or a workspace image path; the
 // beforeAfter slider keeps https only, because it draws its own pictures.
 const isImageSource = value => isTrustedImage(value) || isWorkspaceImage(value)
-const MAX_STEPS = 8
+const MAX_STEPS = 12
 const SUMMARY_PART = 40
 const SUMMARY_COUNT = 8
 const RESERVED = new Set(['true', 'false'])
@@ -176,6 +181,14 @@ const FORBIDDEN_PROPS = new Set(['__proto__', 'constructor', 'prototype'])
 const asArray = value => isRecord(value) ? [value] : value
 const boolean = value => typeof value === 'string' && /^(true|false)$/i.test(value.trim()) ? value.trim().toLowerCase() === 'true' : value
 const coordinatePair = value => Array.isArray(value) && value.length === 2 ? value.map(numeric) : value
+// Rewrite the named fields of a nested item through `fields`, leaving every
+// other key (and any item that is not a plain object) exactly as declared.
+const mapProps = (item, fields) => {
+  if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
+  const next = {}
+  for (const key of Object.keys(item)) setOwn(next, key, Object.hasOwn(fields, key) ? fields[key](item[key]) : item[key])
+  return next
+}
 
 // Shared readers for the batch-two components: normalization, validation, the
 // summaries and the answer checks all read the same declared lists.
@@ -235,21 +248,81 @@ function safeIdentifier(raw, fallbackPrefix, used) {
   return candidate
 }
 
-// Compute clean topological layered coordinates when the model omits node (x, y)
-// or leaves every node stacked at (0, 0). Keeps explicit non-overlapping coords intact.
-function autoLayoutFlowNodes(nodes, edges) {
-  if (!Array.isArray(nodes) || nodes.length === 0) return nodes
-  const validRecords = nodes.every(item => isRecord(item))
-  if (!validRecords) return nodes
+// Compute clean layered coordinates when the model omits node (x, y) or leaves
+// every node stacked at (0, 0). Explicit non-overlapping coords stay intact.
+// The layout is dagre's layered layout (MIT); `direction` picks LR or TB, and
+// `groups` cluster their member nodes through dagre's compound graph.
+const FLOW_NODE_WIDTH = 180
+const FLOW_NODE_HEIGHT = 64
+const FLOW_GROUP_PADDING = 26
+const FLOW_GROUP_LABEL = 20
+
+// Declared groups plus the `group` a node names, one owner per node, and only
+// the groups that actually hold a node.
+function flowGroupsOf(nodes, declared) {
+  if (!Array.isArray(declared) || declared.length === 0) return []
+  const groups = new Map()
+  for (const group of declared) {
+    if (!isRecord(group) || typeof group.id !== 'string' || group.id === '') continue
+    groups.set(group.id, { id: group.id, label: typeof group.label === 'string' ? group.label : group.id, nodes: [] })
+  }
+  const member = new Set()
+  for (const group of declared) {
+    // Same skip as the pass above: a group the Map never took has no target,
+    // and an empty id must reach the validator instead of throwing here.
+    if (!isRecord(group) || typeof group.id !== 'string' || group.id === '') continue
+    const target = groups.get(group.id)
+    for (const nodeId of Array.isArray(group.nodes) ? group.nodes : []) {
+      if (typeof nodeId !== 'string' || nodeId === '') continue
+      // A node listed twice stays listed twice, so the validator can reject it.
+      target.nodes.push(nodeId)
+      member.add(nodeId)
+    }
+  }
+  // A node's own `group` only fills a gap: a declared membership wins.
+  for (const item of Array.isArray(nodes) ? nodes : []) {
+    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.group !== 'string' || member.has(item.id)) continue
+    const target = groups.get(item.group)
+    if (target === undefined) continue
+    target.nodes.push(item.id)
+    member.add(item.id)
+  }
+  return [...groups.values()].filter(group => group.nodes.length > 0)
+}
+
+// A group box wraps its members with room for the label, in the coordinates
+// the nodes ended up with.
+function flowGroupBoxes(groups, nodes) {
+  if (groups.length === 0) return groups
+  const byId = new Map((Array.isArray(nodes) ? nodes : []).filter(isRecord).map(item => [item.id, item]))
+  return groups.map(group => {
+    const members = group.nodes.map(id => byId.get(id)).filter(item => item !== undefined && isNumber(item.x) && isNumber(item.y))
+    if (members.length === 0) return group
+    const xs = members.map(item => item.x)
+    const ys = members.map(item => item.y)
+    const x = Math.min(...xs) - FLOW_GROUP_PADDING
+    const y = Math.min(...ys) - FLOW_GROUP_PADDING - FLOW_GROUP_LABEL
+    const width = Math.max(...xs) + FLOW_NODE_WIDTH + FLOW_GROUP_PADDING - x
+    const height = Math.max(...ys) + FLOW_NODE_HEIGHT + FLOW_GROUP_PADDING - y
+    return { ...group, x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }
+  })
+}
+
+function autoLayoutFlow(nodes, edges, direction, groups) {
+  const list = Array.isArray(groups) ? groups : []
+  if (!Array.isArray(nodes) || nodes.length === 0 || !nodes.every(item => isRecord(item))) {
+    return { nodes, groups: flowGroupBoxes(list, nodes) }
+  }
   const allMissing = nodes.every(item => item.x === undefined && item.y === undefined)
   const allZero = nodes.length > 1 && nodes.every(item => item.x === 0 && item.y === 0)
   const anyBothMissing = nodes.some(item => item.x === undefined && item.y === undefined)
-  if (!allMissing && !allZero && !anyBothMissing) return nodes
+  if (!allMissing && !allZero && !anyBothMissing) return { nodes, groups: flowGroupBoxes(list, nodes) }
 
   const ids = nodes.map(item => (typeof item.id === 'string' ? item.id : ''))
   const indexById = new Map(ids.map((id, index) => [id, index]))
   const outgoing = Array.from({ length: nodes.length }, () => [])
   const indegree = new Array(nodes.length).fill(0)
+  const links = []
   for (const edge of Array.isArray(edges) ? edges : []) {
     if (!isRecord(edge)) continue
     const u = indexById.get(edge.source)
@@ -257,35 +330,22 @@ function autoLayoutFlowNodes(nodes, edges) {
     if (u === undefined || v === undefined || u === v) continue
     outgoing[u].push(v)
     indegree[v] += 1
+    links.push([edge.source, edge.target])
   }
 
-  const hasEdges = outgoing.some(list => list.length > 0)
+  // Longest-path ranks only pick the default direction: a wide pipeline reads
+  // better top-to-bottom in a narrow chat column.
   const rank = new Array(nodes.length).fill(0)
-  if (!hasEdges) {
-    const perRow = nodes.length <= 4 ? nodes.length : 3
-    return nodes.map((item, index) => {
-      if (!allMissing && !allZero && !(item.x === undefined && item.y === undefined)) return item
-      const col = index % perRow
-      const row = Math.floor(index / perRow)
-      const next = {}
-      for (const k of Object.keys(item)) setOwn(next, k, item[k])
-      setOwn(next, 'x', col * 228)
-      setOwn(next, 'y', row * 108)
-      return next
-    })
-  }
-
-  // Kahn's topological longest-path rank assignment with deterministic cycle breaking.
   const remaining = [...indegree]
   const settled = new Array(nodes.length).fill(false)
   let processed = 0
   while (processed < nodes.length) {
-    let queue = []
-    for (let i = 0; i < nodes.length; i++) if (!settled[i] && remaining[i] <= 0) queue.push(i)
+    const queue = []
+    for (let index = 0; index < nodes.length; index += 1) if (!settled[index] && remaining[index] <= 0) queue.push(index)
+    // A cycle leaves no zero-indegree node: settle one node to break it.
     if (queue.length === 0) {
-      // Break cycle at the earliest unsettled node.
-      const pick = settled.findIndex(done => !done)
-      queue = [pick]
+      const next = settled.findIndex(value => !value)
+      if (next >= 0) queue.push(next)
     }
     for (const u of queue) {
       settled[u] = true
@@ -296,34 +356,54 @@ function autoLayoutFlowNodes(nodes, edges) {
       }
     }
   }
+  const rankdir = direction === 'LR' || direction === 'TB' ? direction : Math.max(...rank, 0) >= 4 ? 'TB' : 'LR'
 
-  const maxRank = Math.max(...rank, 0)
-  const groups = new Map()
-  for (let i = 0; i < nodes.length; i++) {
-    const r = rank[i]
-    if (!groups.has(r)) groups.set(r, [])
-    groups.get(r).push(i)
+  let graph
+  try {
+    graph = new dagre.graphlib.Graph({ directed: true, multigraph: false, compound: list.length > 0 })
+    graph.setGraph({ rankdir, nodesep: 44, ranksep: 76, marginx: 0, marginy: 0 })
+    graph.setDefaultEdgeLabel(() => ({}))
+    for (const id of ids) if (id !== '') graph.setNode(id, { width: FLOW_NODE_WIDTH, height: FLOW_NODE_HEIGHT })
+    for (const group of list) graph.setNode(`group:${group.id}`, {})
+    for (const group of list) for (const nodeId of group.nodes) if (graph.hasNode(nodeId)) graph.setParent(nodeId, `group:${group.id}`)
+    for (const [source, target] of links) if (graph.hasNode(source) && graph.hasNode(target)) graph.setEdge(source, target)
+    dagre.layout(graph)
+  } catch {
+    // A layout failure must never reject a card the model declared: keep the
+    // coordinates it sent and let the canvas stack what it has.
+    return { nodes, groups: flowGroupBoxes(list, nodes) }
   }
-  // Wide multi-hop pipelines (> 4 stages) read cleaner top-to-bottom in narrow chat columns.
-  const vertical = maxRank >= 4
-  const coords = new Array(nodes.length)
-  for (const [r, members] of groups) {
-    const count = members.length
-    members.forEach((nodeIndex, slot) => {
-      const offset = (slot - (count - 1) / 2)
-      coords[nodeIndex] = vertical
-        ? { x: Math.round(offset * 224), y: r * 116 }
-        : { x: r * 236, y: Math.round(offset * 108) }
-    })
-  }
-  return nodes.map((item, index) => {
-    if (!allMissing && !allZero && !(item.x === undefined && item.y === undefined)) return item
+
+  const placed = nodes.map((item, index) => {
+    const needs = allMissing || allZero || (item.x === undefined && item.y === undefined)
+    const position = graph.node(ids[index])
+    if (!needs || position === undefined || !isNumber(position.x) || !isNumber(position.y)) return item
     const next = {}
-    for (const k of Object.keys(item)) setOwn(next, k, item[k])
-    setOwn(next, 'x', coords[index].x)
-    setOwn(next, 'y', coords[index].y)
+    for (const key of Object.keys(item)) setOwn(next, key, item[key])
+    setOwn(next, 'x', Math.round(position.x - FLOW_NODE_WIDTH / 2))
+    setOwn(next, 'y', Math.round(position.y - FLOW_NODE_HEIGHT / 2))
     return next
   })
+  return { nodes: placed, groups: flowGroupBoxes(list, placed) }
+}
+
+// `chart` with kind "scatter" is the same card as `explore`: normalise it here,
+// before the per-type prop rules run, so validation, bindings, answers and
+// rendering stay identical for both names.
+function scatterChartAsExplore(node) {
+  const type = typeof node.type === 'string' ? node.type.trim().toLowerCase() : node.type
+  // The kind is compared before normalizeComponent folds it, so it has to be
+  // folded here too: a "Scatter" chart must keep its scatter payload rather than
+  // lose data/xKey/yKey to the chart prop table and fail validation.
+  const kind = typeof node.kind === 'string' ? node.kind.trim().toLowerCase() : node.kind
+  if (type !== 'chart' || kind !== 'scatter') return node
+  const next = {}
+  for (const key of Object.keys(node)) {
+    if (key === 'kind' || key === 'categories' || key === 'series' || key === 'boxes' || key === 'unit') continue
+    setOwn(next, key, node[key])
+  }
+  setOwn(next, 'type', 'explore')
+  return next
 }
 
 // A table cell may hold an inline badge. Cells are not components, so they miss
@@ -354,10 +434,11 @@ function normalizeComponent(out, depth, state) {
   // Providers and models often omit brackets around a one-item collection.
   const collections = CONTAINER_TYPES.has(type) ? ['children']
     : type === 'table' ? ['columns', 'rows']
-      : type === 'chart' ? ['categories', 'series', 'boxes']
+      : type === 'chart' ? ['categories', 'series', 'boxes', 'annotations']
         : type === 'steps' || type === 'sources' ? ['items']
-          : type === 'flow' ? ['nodes', 'edges']
-            : type === 'math' ? ['mathPoints', 'curves']
+          : type === 'flow' ? ['nodes', 'edges', 'groups']
+            : type === 'math' ? ['mathPoints', 'curves', 'vectors', 'intervals']
+              : type === 'progress' ? ['segments']
               : type === 'map' ? ['locations', 'routes']
               : type === 'calendar' ? ['events']
                 : type === 'compare' ? ['columns']
@@ -369,6 +450,16 @@ function normalizeComponent(out, depth, state) {
                           : type === 'actions' ? ['actions']
                             : type === 'choice' || type === 'options' ? ['options'] : []
   for (const key of collections) if (Object.hasOwn(out, key)) setOwn(out, key, asArray(out[key]))
+
+  // Providers that serialize numbers and booleans as strings already got
+  // `value`/`percent` coerced; the props this batch added take the same route,
+  // so a card whose only fault is the provider's encoding still validates.
+  for (const key of ['delta', 'target']) if (Object.hasOwn(out, key)) setOwn(out, key, numeric(out[key]))
+  for (const key of ['stacked', 'sortable', 'freezeFirstColumn', 'numbered', 'collapsible', 'panZoom']) {
+    if (Object.hasOwn(out, key)) setOwn(out, key, boolean(out[key]))
+  }
+  if (Array.isArray(out.trend)) setOwn(out, 'trend', out.trend.map(numeric))
+  if (Array.isArray(out.highlightRows)) setOwn(out, 'highlightRows', out.highlightRows.map(numeric))
 
   // Models frequently attach `title` directly on a ViewNode instead of the outer
   // { title, view } envelope, or on nested chart/table/flow blocks.
@@ -461,7 +552,9 @@ function normalizeComponent(out, depth, state) {
         if (typeof col === 'string') return { key: `col_${idx}`, label: col }
         if (!isRecord(col) || Object.hasOwn(col, '__proto__')) return col
         const keys = Object.keys(col)
-        if (keys.some(k => !['key', 'id', 'label', 'title', 'name'].includes(k))) return col
+        // format and currency are legitimate column props, so a column that
+        // declares one still gets its key filled and its title folded to label.
+        if (keys.some(k => !['key', 'id', 'label', 'title', 'name', 'format', 'currency'].includes(k))) return col
         const label = typeof col.label === 'string' ? col.label
           : typeof col.title === 'string' ? col.title
             : typeof col.name === 'string' ? col.name : col.label
@@ -471,6 +564,8 @@ function normalizeComponent(out, depth, state) {
         const nextCol = {}
         if (key !== undefined) setOwn(nextCol, 'key', key)
         if (label !== undefined) setOwn(nextCol, 'label', label)
+        if (col.format !== undefined) setOwn(nextCol, 'format', col.format)
+        if (col.currency !== undefined) setOwn(nextCol, 'currency', col.currency)
         return nextCol
       })
       setOwn(out, 'columns', cols)
@@ -483,8 +578,16 @@ function normalizeComponent(out, depth, state) {
         }))
       }
     }
-    // A cell that holds a badge gets the same folding a badge node gets.
-    if (Array.isArray(out.rows)) setOwn(out, 'rows', out.rows.map(row => Array.isArray(row) ? row.map(normalizeBadgeCell) : row))
+    // A cell that holds a badge gets the same folding a badge node gets, and a
+    // sparkline cell's numeric strings become the numbers the validator wants.
+    if (Array.isArray(out.rows)) {
+      const sparklineColumns = new Set((Array.isArray(out.columns) ? out.columns : [])
+        .map((col, index) => (isRecord(col) && col.format === 'sparkline' ? index : -1))
+        .filter(index => index >= 0))
+      setOwn(out, 'rows', out.rows.map(row => Array.isArray(row)
+        ? row.map((cell, index) => (sparklineColumns.has(index) && Array.isArray(cell) ? cell.map(numeric) : normalizeBadgeCell(cell)))
+        : row))
+    }
   } else if (type === 'chart') {
     if (typeof out.kind === 'string') setOwn(out, 'kind', out.kind.trim().toLowerCase())
     if (typeof out.kind === 'string' && Object.hasOwn(CHART_KIND_ALIASES, out.kind)) setOwn(out, 'kind', CHART_KIND_ALIASES[out.kind])
@@ -504,6 +607,7 @@ function normalizeComponent(out, depth, state) {
         return next
       }))
     }
+    if (Array.isArray(out.annotations)) setOwn(out, 'annotations', out.annotations.map(annotation => mapProps(annotation, { value: numeric })))
     if (Array.isArray(out.series)) {
       setOwn(out, 'series', out.series.map(item => {
         if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
@@ -516,6 +620,8 @@ function normalizeComponent(out, depth, state) {
         return nextSeries
       }))
     }
+  } else if (type === 'progress' && Array.isArray(out.segments)) {
+    setOwn(out, 'segments', out.segments.map(segment => mapProps(segment, { value: numeric })))
   } else if (type === 'steps' && Array.isArray(out.items)) {
     setOwn(out, 'items', out.items.map(item => {
       if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
@@ -530,6 +636,13 @@ function normalizeComponent(out, depth, state) {
     }))
   } else if (type === 'math') {
     for (const key of ['domain', 'range']) if (Object.hasOwn(out, key)) setOwn(out, key, coordinatePair(out[key]))
+    if (Array.isArray(out.vectors)) setOwn(out, 'vectors', out.vectors.map(vector => mapProps(vector, { from: coordinatePair, to: coordinatePair })))
+    if (Array.isArray(out.intervals)) setOwn(out, 'intervals', out.intervals.map(interval => mapProps(interval, { from: numeric, to: numeric })))
+    if (Array.isArray(out.curves)) {
+      setOwn(out, 'curves', out.curves.map(curve => mapProps(curve, {
+        parametric: value => (isRecord(value) ? mapProps(value, { t: coordinatePair }) : value),
+      })))
+    }
     if (Array.isArray(out.mathPoints)) {
       setOwn(out, 'mathPoints', out.mathPoints.map(point => {
         if (!isRecord(point) || Object.hasOwn(point, '__proto__')) return point
@@ -582,6 +695,7 @@ function normalizeComponent(out, depth, state) {
             if (k === 'from' && edge.source === undefined) setOwn(nextEdge, 'source', edge.from)
             else if (k === 'to' && edge.target === undefined) setOwn(nextEdge, 'target', edge.to)
             else if (k === 'tone' && typeof edge.tone === 'string' && Object.hasOwn(FLOW_TONE_ALIASES, edge.tone)) setOwn(nextEdge, 'tone', FLOW_TONE_ALIASES[edge.tone])
+            else if (k === 'width') setOwn(nextEdge, 'width', numeric(edge[k]))
             else setOwn(nextEdge, k, edge[k])
           }
           if (typeof nextEdge.source === 'string' && remap.has(nextEdge.source)) setOwn(nextEdge, 'source', remap.get(nextEdge.source))
@@ -595,7 +709,24 @@ function normalizeComponent(out, depth, state) {
         })
         : out.edges
       if (normalizedEdges !== undefined) setOwn(out, 'edges', normalizedEdges)
-      setOwn(out, 'nodes', autoLayoutFlowNodes(normalizedNodes, normalizedEdges))
+      // A member id follows the same rewrite its node and edges took, so a
+      // hyphenated node id does not leave the group pointing at the old name.
+      const normalizedGroups = Array.isArray(out.groups)
+        ? out.groups.map(group => mapProps(group, {
+          nodes: value => (Array.isArray(value) ? value.map(id => (typeof id === 'string' && remap.has(id) ? remap.get(id) : id)) : value),
+        }))
+        : out.groups
+      const laid = autoLayoutFlow(normalizedNodes, normalizedEdges, out.direction, flowGroupsOf(normalizedNodes, normalizedGroups))
+      setOwn(out, 'nodes', laid.nodes)
+      // The layout only boxes groups it could place. When every declared id is
+      // usable the boxes replace the declarations; otherwise the declarations
+      // stay, so an empty, duplicate or unsafe group id reaches the validator
+      // instead of being merged away or dropped.
+      const declaredGroups = Array.isArray(normalizedGroups) ? normalizedGroups : []
+      const safeGroupIds = declaredGroups.filter(group => isRecord(group) && isSafeId(group.id)).map(group => group.id)
+      const groupsUsable = safeGroupIds.length === declaredGroups.length && new Set(safeGroupIds).size === safeGroupIds.length
+      if (groupsUsable && laid.groups.length > 0) setOwn(out, 'groups', laid.groups)
+      else if (!groupsUsable && normalizedGroups !== undefined) setOwn(out, 'groups', normalizedGroups)
     }
   } else if (type === 'map') {
     if (out.center !== undefined) setOwn(out, 'center', coordinatePair(out.center))
@@ -815,7 +946,7 @@ function normalizeNode(value, inFormFields, depth, state, asComponent) {
     const textValue = inFormFields || (typeof out.type === 'string' && out.type.trim().toLowerCase() === 'input')
     for (const field of NUMERIC) if ((field !== 'value' || !textValue) && Object.hasOwn(out, field)) out[field] = numeric(out[field])
     if (Array.isArray(out.values)) out.values = out.values.map(numeric)
-    return asComponent ? normalizeComponent(out, depth, state) : out
+    return asComponent ? normalizeComponent(scatterChartAsExplore(out), depth, state) : out
   } finally {
     state.nesting -= 1
   }
@@ -977,6 +1108,22 @@ function checkMetric(node, path, ctx) {
     ?? checkValue(node, 'unit', path, ctx, 'string')
     ?? checkValue(node, 'tone', path, ctx, TONES)
     ?? checkValue(node, 'caption', path, ctx, 'string')
+    ?? checkValue(node, 'delta', path, ctx, 'number')
+    ?? checkValue(node, 'deltaLabel', path, ctx, 'string')
+    ?? checkValue(node, 'deltaTone', path, ctx, ['good', 'bad', 'neutral'])
+    ?? checkValue(node, 'target', path, ctx, 'number')
+    ?? checkMetricTrend(node, path)
+}
+
+// A metric's mini trend is a short series of plain numbers: no formulas, so a
+// card can carry one without declaring an input.
+function checkMetricTrend(node, path) {
+  if (node.trend === undefined) return undefined
+  if (!Array.isArray(node.trend) || node.trend.length < 2 || node.trend.length > 40) return `${path}.trend: expected 2 to 40 numbers`
+  for (let index = 0; index < node.trend.length; index += 1) {
+    if (!isNumber(node.trend[index])) return `${path}.trend[${index}]: expected a number`
+  }
+  return undefined
 }
 
 function checkTable(node, path, ctx) {
@@ -987,10 +1134,12 @@ function checkTable(node, path, ctx) {
     const at = `${path}.columns[${index}]`
     if (!isRecord(column)) return `${at}: expected a column object`
     for (const key of Object.keys(column)) {
-      if (key !== 'key' && key !== 'label') return `${at}.${key}: unknown property ${quoted(key)}; allowed: key, label`
+      if (key !== 'key' && key !== 'label' && key !== 'format' && key !== 'currency') return `${at}.${key}: unknown property ${quoted(key)}; allowed: key, label, format, currency`
     }
     if (typeof column.key !== 'string' || column.key === '') return `${at}.key: expected a non-empty string`
     if (typeof column.label !== 'string') return `${at}.label: expected a string`
+    if (column.format !== undefined && !TABLE_FORMATS.includes(column.format)) return `${at}.format: unknown format ${quoted(column.format)}; allowed: ${allowed(TABLE_FORMATS)}`
+    if (column.currency !== undefined && (typeof column.currency !== 'string' || !/^[A-Z]{3}$/.test(column.currency))) return `${at}.currency: expected a three-letter ISO code`
   }
   if (!Array.isArray(node.rows)) return `${path}.rows: expected an array of at most ${MAX_ROWS} rows`
   if (node.rows.length > MAX_ROWS) return `${path}.rows: ${node.rows.length} rows exceeds the limit of ${MAX_ROWS}`
@@ -1000,6 +1149,12 @@ function checkTable(node, path, ctx) {
     for (let column = 0; column < cells.length; column += 1) {
       const at = `${path}.rows[${row}][${column}]`
       if (isFormula(cells[column])) { ctx.formulas.push({ source: cells[column]['='], path: at, kind: 'scalar' }); continue }
+      // A sparkline column holds a short series of numbers in each cell; every
+      // other column keeps the cell shapes it always accepted.
+      if (node.columns[column]?.format === 'sparkline') {
+        if (!Array.isArray(cells[column]) || cells[column].length < 2 || cells[column].length > 40 || cells[column].some(item => !isNumber(item))) return `${at}: expected 2 to 40 numbers`
+        continue
+      }
       // A cell may hold an inline badge; every other cell is text or a number.
       if (isRecord(cells[column]) && cells[column].type === 'badge') {
         const badgeError = checkBadge(cells[column], at, ctx)
@@ -1010,12 +1165,28 @@ function checkTable(node, path, ctx) {
       if (text.length > MAX_CELL) return `${at}: ${text.length} characters exceeds the limit of ${MAX_CELL}`
     }
   }
+  if (node.sortable !== undefined && typeof node.sortable !== 'boolean') return `${path}.sortable: expected a boolean`
+  if (node.freezeFirstColumn !== undefined && typeof node.freezeFirstColumn !== 'boolean') return `${path}.freezeFirstColumn: expected a boolean`
+  if (node.highlightRows !== undefined) {
+    if (!Array.isArray(node.highlightRows) || node.highlightRows.length > MAX_ROWS) return `${path}.highlightRows: expected at most ${MAX_ROWS} row indexes`
+    for (const row of node.highlightRows) {
+      if (!Number.isInteger(row) || row < 0 || row >= node.rows.length) return `${path}.highlightRows: expected row indexes within the table`
+    }
+  }
   if (node.caption !== undefined) return checkValue(node, 'caption', path, ctx, 'string')
   return undefined
 }
 
 function checkChart(node, path, ctx) {
+  // The normaliser usually converts a scatter chart first; this covers a view
+  // validated without normalisation.
+  if (node.kind === 'scatter') return checkRichNode({ ...node, type: 'explore' }, path, ctx)
   if (node.kind !== undefined && !CHART_KINDS.includes(node.kind)) return `${path}.kind: unknown chart ${quoted(node.kind)}; allowed: ${allowed(CHART_KINDS)}`
+  // Refusing beats dropping: a donut, funnel, box plot or sparkline has no
+  // value axis to draw a target line or an annotation on.
+  if (node.kind !== undefined && !VALUE_AXIS_KINDS.has(node.kind) && (node.target !== undefined || node.annotations !== undefined)) {
+    return `${path}: a ${node.kind} chart takes no target or annotations; allowed: ${allowed([...VALUE_AXIS_KINDS])}`
+  }
   // A box plot carries its own five-number summaries instead of categories and series.
   if (node.kind === 'boxplot') return checkBoxplot(node, path, ctx)
   if (!Array.isArray(node.categories) || node.categories.length === 0) return `${path}.categories: expected a non-empty array of labels`
@@ -1030,9 +1201,11 @@ function checkChart(node, path, ctx) {
     const at = `${path}.series[${index}]`
     if (!isRecord(series)) return `${at}: expected a series object`
     for (const key of Object.keys(series)) {
-      if (key !== 'name' && key !== 'values') return `${at}.${key}: unknown property ${quoted(key)}; allowed: name, values`
+      if (key !== 'name' && key !== 'values' && key !== 'type') return `${at}.${key}: unknown property ${quoted(key)}; allowed: name, values, type`
     }
     if (series.name !== undefined && typeof series.name !== 'string') return `${at}.name: expected a string`
+    // A series drawn as a line over the bars makes a combo chart.
+    if (series.type !== undefined && !['bar', 'line'].includes(series.type)) return `${at}.type: expected bar or line`
     if (!Array.isArray(series.values)) return `${at}.values: expected an array of numbers`
     if (series.values.length !== node.categories.length) return `${at}.values: ${series.values.length} values for ${node.categories.length} categories`
     for (let item = 0; item < series.values.length; item += 1) {
@@ -1040,6 +1213,19 @@ function checkChart(node, path, ctx) {
       if (isFormula(value)) ctx.formulas.push({ source: value['='], path: `${at}.values[${item}]`, kind: 'number', ...(NON_NEGATIVE_KINDS.has(node.kind) ? { nonNegative: true } : {}) })
       else if (!isNumber(value)) return `${at}.values[${item}]: expected a number`
       else if (NON_NEGATIVE_KINDS.has(node.kind) && value < 0) return `${at}.values[${item}]: a ${node.kind} takes values from 0 up`
+    }
+  }
+  if (node.stacked !== undefined && typeof node.stacked !== 'boolean') return `${path}.stacked: expected a boolean`
+  if (node.target !== undefined && !isNumber(node.target)) return `${path}.target: expected a number`
+  if (node.annotations !== undefined) {
+    if (!Array.isArray(node.annotations) || node.annotations.length > 8) return `${path}.annotations: expected at most 8 annotations`
+    const labels = node.categories.map(label => String(label))
+    for (let index = 0; index < node.annotations.length; index += 1) {
+      const annotation = node.annotations[index], at = `${path}.annotations[${index}]`
+      if (!isRecord(annotation) || Object.keys(annotation).some(key => !['label', 'value', 'category'].includes(key))) return `${at}: expected { label, value?, category? }`
+      if (typeof annotation.label !== 'string' || annotation.label.trim() === '') return `${at}.label: expected a non-empty string`
+      if (annotation.value !== undefined && !isNumber(annotation.value)) return `${at}.value: expected a number`
+      if (annotation.category !== undefined && !labels.includes(String(annotation.category))) return `${at}.category: expected a declared category`
     }
   }
   if (node.unit !== undefined && typeof node.unit !== 'string') return `${path}.unit: expected a string`
@@ -1073,7 +1259,23 @@ function checkBoxplot(node, path, ctx) {
 
 function checkProgress(node, path, ctx) {
   if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
-  if ((node.percent === undefined) === (node.value === undefined)) return `${path}: give percent (0 to 100), or value with max`
+  if (node.variant !== undefined && !['bar', 'ring'].includes(node.variant)) return `${path}.variant: expected bar or ring`
+  // A segmented bar carries its own parts, so it needs neither percent nor value.
+  if (node.segments !== undefined) {
+    if (!Array.isArray(node.segments) || node.segments.length === 0 || node.segments.length > 8) return `${path}.segments: expected 1 to 8 segments`
+    for (let index = 0; index < node.segments.length; index += 1) {
+      const segment = node.segments[index], at = `${path}.segments[${index}]`
+      if (!isRecord(segment) || Object.keys(segment).some(key => !['label', 'value', 'tone'].includes(key))) return `${at}: expected { label?, value, tone? }`
+      if (segment.label !== undefined && typeof segment.label !== 'string') return `${at}.label: expected a string`
+      // The shape above declares value as required, so the check has to require it.
+      const valueError = checkValue(segment, 'value', at, ctx, 'number', { required: true })
+      if (valueError !== undefined) return valueError
+      if (!isFormula(segment.value) && segment.value < 0) return `${at}.value: expected a number from 0 up`
+      if (segment.tone !== undefined && !['neutral', ...TONES].includes(segment.tone)) return `${at}.tone: unknown tone ${quoted(segment.tone)}; allowed: ${allowed(['neutral', ...TONES])}`
+    }
+  } else if ((node.percent === undefined) === (node.value === undefined)) {
+    return `${path}: give percent (0 to 100), or value with max`
+  }
   if (node.percent !== undefined && !isFormula(node.percent)) {
     if (typeof node.percent !== 'number' || !Number.isFinite(node.percent) || node.percent < 0 || node.percent > 100) return `${path}.percent: expected a number from 0 to 100`
   }
@@ -1092,6 +1294,7 @@ function checkCallout(node, path, ctx) {
 }
 
 function checkSources(node, path) {
+  if (node.numbered !== undefined && typeof node.numbered !== 'boolean') return `${path}.numbered: expected a boolean`
   if (!Array.isArray(node.items) || node.items.length === 0) return `${path}.items: expected a non-empty array of { label, url }`
   for (let index = 0; index < node.items.length; index += 1) {
     const item = node.items[index]
@@ -1116,13 +1319,15 @@ function checkSteps(node, path, ctx) {
     const at = `${path}.items[${index}]`
     if (!isRecord(item)) return `${at}: expected a { label, detail?, status? } object`
     for (const key of Object.keys(item)) {
-      if (key !== 'label' && key !== 'detail' && key !== 'status') return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, detail, status`
+      if (key !== 'label' && key !== 'detail' && key !== 'status' && key !== 'time') return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, detail, status, time`
     }
     if (typeof item.label !== 'string' || item.label.trim() === '') return `${at}.label: expected a non-empty string`
     const error = checkValue(item, 'detail', at, ctx, 'scalar')
       ?? checkValue(item, 'status', at, ctx, STEP_STATUSES)
+      ?? checkValue(item, 'time', at, ctx, 'string')
     if (error !== undefined) return error
   }
+  if (node.collapsible !== undefined && typeof node.collapsible !== 'boolean') return `${path}.collapsible: expected a boolean`
   return undefined
 }
 
@@ -1544,7 +1749,7 @@ function checkRichNode(node, path, ctx) {
   if (idError !== undefined) return idError
   if (node.caption !== undefined && typeof node.caption !== 'string') return `${path}.caption: expected a string`
   if (node.type === 'math') {
-    if (!Array.isArray(node.mathPoints) || node.mathPoints.length < 1 || node.mathPoints.length > 4) return `${path}.mathPoints: expected 1 to 4 points`
+    if (!Array.isArray(node.mathPoints) || node.mathPoints.length < 1 || node.mathPoints.length > 8) return `${path}.mathPoints: expected 1 to 8 points`
     const ids = new Set()
     for (let index = 0; index < node.mathPoints.length; index++) {
       const point = node.mathPoints[index], at = `${path}.mathPoints[${index}]`
@@ -1565,16 +1770,50 @@ function checkRichNode(node, path, ctx) {
     if (node.curves !== undefined && (!Array.isArray(node.curves) || node.curves.length > 4)) return `${path}.curves: expected at most 4 curves`
     for (let index = 0; index < (node.curves ?? []).length; index++) {
       const curve = node.curves[index], at = `${path}.curves[${index}]`
-      if (!isRecord(curve) || Object.keys(curve).some(key => !['label', 'expression'].includes(key))) return `${at}: unknown curve property`
+      if (!isRecord(curve) || Object.keys(curve).some(key => !['label', 'expression', 'parametric'].includes(key))) return `${at}: unknown curve property`
       if (curve.label !== undefined && typeof curve.label !== 'string') return `${at}.label: expected a string`
-      if (typeof curve.expression !== 'string' || curve.expression.length > 300) return `${at}.expression: expected a bounded formula`
-      const compiled = compileFormula(curve.expression)
-      if (compiled.error !== undefined) return `${at}.expression: ${compiled.error}`
-      // Defer identifier resolution to checkFormulas so curves can read sliders
-      // placed below the plot as well as outermost `let` bindings.
-      ctx.formulas.push({ source: curve.expression, path: `${at}.expression`, kind: 'curve' })
+      // A curve is either y = f(x) or a parametric pair; never both, never neither.
+      const hasExpression = typeof curve.expression === 'string'
+      if (hasExpression === (curve.parametric !== undefined)) return `${at}: give expression, or parametric { x, y, t? }`
+      if (hasExpression) {
+        if (curve.expression.length > 300) return `${at}.expression: expected a bounded formula`
+        const compiled = compileFormula(curve.expression)
+        if (compiled.error !== undefined) return `${at}.expression: ${compiled.error}`
+        // Defer identifier resolution to checkFormulas so curves can read sliders
+        // placed below the plot as well as outermost `let` bindings.
+        ctx.formulas.push({ source: curve.expression, path: `${at}.expression`, kind: 'curve' })
+      } else {
+        const parametric = curve.parametric
+        if (!isRecord(parametric) || Object.keys(parametric).some(key => !['x', 'y', 't'].includes(key))) return `${at}.parametric: expected { x, y, t? }`
+        for (const key of ['x', 'y']) {
+          if (typeof parametric[key] !== 'string' || parametric[key].length > 300) return `${at}.parametric.${key}: expected a bounded formula`
+          const compiled = compileFormula(parametric[key])
+          if (compiled.error !== undefined) return `${at}.parametric.${key}: ${compiled.error}`
+          ctx.formulas.push({ source: parametric[key], path: `${at}.parametric.${key}`, kind: 'parametric' })
+        }
+        if (parametric.t !== undefined && (!pair(parametric.t) || parametric.t[0] === parametric.t[1])) return `${at}.parametric.t: expected two distinct finite numbers`
+      }
     }
     for (const key of ['domain', 'range']) if (node[key] !== undefined && (!pair(node[key]) || node[key][0] === node[key][1])) return `${path}.${key}: expected two distinct finite numbers`
+    if (node.panZoom !== undefined && typeof node.panZoom !== 'boolean') return `${path}.panZoom: expected a boolean`
+    if (node.vectors !== undefined) {
+      if (!Array.isArray(node.vectors) || node.vectors.length > 8) return `${path}.vectors: expected at most 8 vectors`
+      for (let index = 0; index < node.vectors.length; index += 1) {
+        const vector = node.vectors[index], at = `${path}.vectors[${index}]`
+        if (!isRecord(vector) || Object.keys(vector).some(key => !['from', 'to', 'label'].includes(key))) return `${at}: expected { from, to, label? }`
+        if (!pair(vector.from) || !pair(vector.to)) return `${at}: expected [x, y] for from and to`
+        if (vector.label !== undefined && typeof vector.label !== 'string') return `${at}.label: expected a string`
+      }
+    }
+    if (node.intervals !== undefined) {
+      if (!Array.isArray(node.intervals) || node.intervals.length > 8) return `${path}.intervals: expected at most 8 intervals`
+      for (let index = 0; index < node.intervals.length; index += 1) {
+        const interval = node.intervals[index], at = `${path}.intervals[${index}]`
+        if (!isRecord(interval) || Object.keys(interval).some(key => !['from', 'to', 'label'].includes(key))) return `${at}: expected { from, to, label? }`
+        if (!isNumber(interval.from) || !isNumber(interval.to) || interval.from === interval.to) return `${at}: expected two distinct finite numbers`
+        if (interval.label !== undefined && typeof interval.label !== 'string') return `${at}.label: expected a string`
+      }
+    }
     ctx.inputs.set(node.id, mathDefaults(node))
     return undefined
   }
@@ -1609,7 +1848,7 @@ function checkRichNode(node, path, ctx) {
     for (let index = 0; index < node.nodes.length; index++) {
       const item = node.nodes[index], at = `${path}.nodes[${index}]`
       if (!isRecord(item) || !isName(item.id) || ids.has(item.id)) return `${at}.id: expected a unique safe node id`
-      if (Object.keys(item).some(key => !['id', 'label', 'detail', 'x', 'y', 'tone', 'emphasis'].includes(key))) return `${at}: unknown node property`
+      if (Object.keys(item).some(key => !['id', 'label', 'detail', 'x', 'y', 'tone', 'emphasis', 'group'].includes(key))) return `${at}: unknown node property`
       const error = richLabel(item.label, `${at}.label`) ?? (item.detail !== undefined && typeof item.detail !== 'string' ? `${at}.detail: expected a string` : undefined) ?? (!isNumber(item.x) || !isNumber(item.y) ? `${at}: expected finite x/y` : undefined)
       if (error) return error
       if (item.tone !== undefined && !['neutral', 'accent', 'success', 'warn', 'bad'].includes(item.tone)) return `${at}.tone: unsupported tone`
@@ -1619,12 +1858,36 @@ function checkRichNode(node, path, ctx) {
     if (node.edges !== undefined && (!Array.isArray(node.edges) || node.edges.length > 80)) return `${path}.edges: expected at most 80 edges`
     for (let index = 0; index < (node.edges ?? []).length; index++) {
       const edge = node.edges[index], at = `${path}.edges[${index}]`
-      if (!isRecord(edge) || !isName(edge.id) || Object.keys(edge).some(key => !['id', 'source', 'target', 'label', 'tone', 'style', 'flow'].includes(key))) return `${at}: expected a safe edge object`
+      if (!isRecord(edge) || !isName(edge.id) || Object.keys(edge).some(key => !['id', 'source', 'target', 'label', 'tone', 'style', 'flow', 'width'].includes(key))) return `${at}: expected a safe edge object`
+      if (edge.width !== undefined && (!isNumber(edge.width) || edge.width < 1 || edge.width > 6)) return `${at}.width: expected a number from 1 to 6`
       if (!ids.has(edge.source) || !ids.has(edge.target) || edge.source === edge.target) return `${at}: source and target must be distinct declared nodes`
       if (edge.label !== undefined && typeof edge.label !== 'string') return `${at}.label: expected a string`
       if (edge.tone !== undefined && !['neutral', 'accent', 'success', 'warn', 'bad'].includes(edge.tone)) return `${at}.tone: unsupported tone`
       if (edge.style !== undefined && !['solid', 'dashed', 'dotted'].includes(edge.style)) return `${at}.style: expected solid, dashed or dotted`
       if (edge.flow !== undefined && !['forward', 'reverse', 'none'].includes(edge.flow)) return `${at}.flow: expected forward, reverse or none`
+    }
+    if (node.direction !== undefined && !['LR', 'TB'].includes(node.direction)) return `${path}.direction: expected LR or TB`
+    if (node.groups !== undefined) {
+      if (!Array.isArray(node.groups) || node.groups.length > 8) return `${path}.groups: expected at most 8 groups`
+      const groupIds = new Set()
+      const owned = new Set()
+      for (let index = 0; index < node.groups.length; index += 1) {
+        const group = node.groups[index], at = `${path}.groups[${index}]`
+        if (!isRecord(group) || !isName(group.id) || RESERVED.has(group.id) || groupIds.has(group.id) || ids.has(group.id)) return `${at}.id: expected a unique safe group id that is not a node id`
+        if (Object.keys(group).some(key => !['id', 'label', 'nodes', 'x', 'y', 'width', 'height'].includes(key))) return `${at}: unknown group property`
+        if (group.label !== undefined && typeof group.label !== 'string') return `${at}.label: expected a string`
+        if (group.nodes !== undefined && (!Array.isArray(group.nodes) || group.nodes.some(id => typeof id !== 'string' || !ids.has(id)))) return `${at}.nodes: expected declared node ids`
+        for (const id of group.nodes ?? []) {
+          if (owned.has(id)) return `${at}.nodes: ${quoted(id)} is already in another group`
+          owned.add(id)
+        }
+        groupIds.add(group.id)
+      }
+      for (const item of node.nodes) {
+        if (item.group !== undefined && (typeof item.group !== 'string' || !groupIds.has(item.group))) return `${path}.nodes: ${quoted(item.group)} is not a declared group`
+      }
+    } else {
+      for (const item of node.nodes) if (item.group !== undefined) return `${path}.nodes: declare groups before assigning a node to one`
     }
     ctx.inputs.set(node.id, '')
     return undefined
@@ -1774,9 +2037,11 @@ function checkFormulas(ctx) {
   for (const formula of ctx.formulas) {
     const compiled = compileFormula(formula.source)
     if (compiled.error !== undefined) return `${formula.path}: ${compiled.error}`
-    if (formula.kind === 'curve') {
-      const unknown = compiled.names.find(item => item !== 'x' && !known.has(item))
-      if (unknown !== undefined) return `${formula.path}: unknown name ${quoted(unknown)}; known: ${allowed(['x', ...userNames])}`
+    if (formula.kind === 'curve' || formula.kind === 'parametric') {
+      // A curve reads the running variable and nothing else it did not declare.
+      const free = formula.kind === 'curve' ? 'x' : 't'
+      const unknown = compiled.names.find(item => item !== free && !known.has(item))
+      if (unknown !== undefined) return `${formula.path}: unknown name ${quoted(unknown)}; known: ${allowed([free, ...userNames])}`
       continue
     }
     const unknown = compiled.names.find(item => !known.has(item))

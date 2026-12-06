@@ -1,7 +1,7 @@
 import { act, useState } from 'react'
 import { JSDOM } from 'jsdom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_MAP_STYLE, MAP_ROUTE_LAYER, MAP_ROUTE_SOURCE, MapView, mapData, routesToGeoJSON } from './map.tsx'
+import { DEFAULT_MAP_STYLE, MAP_ATTRIBUTION, MAP_ATTRIBUTION_URL, MAP_ROUTE_LAYER, MAP_ROUTE_SOURCE, MAP_STYLE_DARK, MAP_STYLE_LIGHT, MapView, mapData, mapStyleFor, routesToGeoJSON } from './map.tsx'
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
 vi.stubGlobal('window', dom.window)
@@ -129,6 +129,13 @@ describe('map helpers', () => {
     expect(geo.features[0].geometry).toEqual({ type: 'LineString', coordinates: [[116.39, 39.9], [121.47, 31.23]] })
     expect(geo.features[0].properties.label).toBe('leg')
   })
+  it('picks the OpenFreeMap style for the theme', () => {
+    expect(mapStyleFor('light')).toBe(MAP_STYLE_LIGHT)
+    expect(mapStyleFor('dark')).toBe(MAP_STYLE_DARK)
+    expect(MAP_STYLE_LIGHT).toContain('tiles.openfreemap.org')
+    expect(MAP_STYLE_DARK).toContain('tiles.openfreemap.org')
+    expect(DEFAULT_MAP_STYLE).toBe(MAP_STYLE_LIGHT)
+  })
   it('mapData filters malformed entries and derives a sane default camera', () => {
     const data = mapData({ locations: [...locations, { id: 'x', label: 'bad', coordinates: ['x', 1] }, { id: '', label: 'empty' }], routes })
     expect(data.locations).toHaveLength(2)
@@ -148,6 +155,36 @@ describe('MapView', () => {
     expect(map.options.style).toBe(DEFAULT_MAP_STYLE)
     expect(map.options.center).toEqual([1, 2])
     expect(map.options.zoom).toBe(9)
+    await act(async () => root.unmount())
+  })
+
+  it('follows a dark host theme and always shows the OpenStreetMap attribution', async () => {
+    const original = dom.window.matchMedia
+    ;(dom.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => ({
+      matches: query.includes('dark'), addEventListener: () => {}, removeEventListener: () => {},
+    })
+    try {
+      const { root } = await render({ node: mapNode() })
+      const map = latestMap()
+      expect(map.options.style).toBe(MAP_STYLE_DARK)
+      expect(map.options.attributionControl).toMatchObject({ customAttribution: MAP_ATTRIBUTION })
+      const attribution = document.querySelector('.dvui-map-attribution')
+      expect(attribution?.textContent).toContain('OpenStreetMap')
+      expect(attribution?.querySelector('a')?.getAttribute('href')).toBe(MAP_ATTRIBUTION_URL)
+      await act(async () => root.unmount())
+    } finally {
+      ;(dom.window as unknown as { matchMedia: unknown }).matchMedia = original
+    }
+  })
+
+  it('keeps the light basemap and the attribution when the map cannot load', async () => {
+    const { root } = await render({ node: mapNode() })
+    const map = latestMap()
+    expect(map.options.style).toBe(DEFAULT_MAP_STYLE)
+    await act(async () => map.fire('error', { error: new Error('style failed') }))
+    expect(document.querySelector('.dvui-map-notice')).toBeTruthy()
+    expect(document.querySelector('.dvui-map-locations')).toBeTruthy()
+    expect(document.querySelector('.dvui-map-attribution')?.textContent).toContain('OpenStreetMap')
     await act(async () => root.unmount())
   })
 
@@ -248,5 +285,18 @@ describe('MapView', () => {
     expect(map.listeners.get('error')).toEqual([])
     expect(map.listeners.get('load')).toEqual([])
     expect(document.querySelector('.maplibregl-marker')).toBeNull()
+  })
+
+  it('rebuilds the basemap when the host theme changes without touching the system preference', async () => {
+    vi.stubGlobal('MutationObserver', dom.window.MutationObserver)
+    const { root } = await render({ node: mapNode() })
+    expect(fake.state.maps).toHaveLength(1)
+    await act(async () => {
+      document.documentElement.setAttribute('data-theme', 'dark')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(fake.state.maps.length).toBeGreaterThan(1)
+    document.documentElement.removeAttribute('data-theme')
+    await act(async () => root.unmount())
   })
 })

@@ -42,6 +42,8 @@ export const uiZh = {
   dvStateTooLarge: '卡片状态超过上限，未保存。',
   dvStateUnavailable: '卡片状态暂时无法读写。',
   dvSidebarUnavailable: '这张卡片不能在右侧栏展开。',
+  // Component review (#84): the strings the reviewed components added.
+  details: '详情', trend: '趋势', segmentedBar: '分段条', attainment: '{percent}% / 目标 {target}',
 }
 
 export const uiEn: Record<keyof typeof uiZh, string> = {
@@ -88,4 +90,5 @@ export const uiEn: Record<keyof typeof uiZh, string> = {
   dvStateTooLarge: 'The card state exceeded its limit and was not saved.',
   dvStateUnavailable: 'The card state could not be read or written right now.',
   dvSidebarUnavailable: 'This card cannot open in the sidebar.',
+  details: 'Details', trend: 'Trend', segmentedBar: 'Segmented bar', attainment: '{percent}% of {target}',
 }

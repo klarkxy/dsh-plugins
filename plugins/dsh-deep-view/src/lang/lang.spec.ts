@@ -238,6 +238,31 @@ describe('deepui-lang lowering', () => {
     expect(album?.images).toEqual([{ src: 'https://example.com/b.png', alt: 'B' }])
     expect(slider).toMatchObject({ type: 'beforeAfter', before: { text: '旧版' }, after: { text: '新版' } })
   })
+  it('lowers a badge written inside a table cell', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([table])',
+      'table = Table([Col("svc", "服务"), Col("state", "状态")], [["api", Badge("通过", "good")], ["web", tag]])',
+      'tag = Badge("观察", "warn")',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const table = viewOf(compiled).children?.[0]
+    expect(table?.rows).toEqual([
+      ['api', { type: 'badge', text: '通过', tone: 'good' }],
+      ['web', { type: 'badge', text: '观察', tone: 'warn' }],
+    ])
+  })
+  it('lowers flow groups whose members name node statements', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([flow])',
+      'flow = Flow([a, b], [e1], "链路", {direction: "LR", groups: [{id: "gate", label: "门禁", nodes: [a, b]}]})',
+      'a = Node("提交", "PR")',
+      'b = Node("构建", "CI")',
+      'e1 = Edge(a, b, "push")',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const flow = viewOf(compiled).children?.[0]
+    expect(flow?.groups).toMatchObject([{ id: 'gate', label: '门禁', nodes: ['a', 'b'] }])
+  })
   it('lowers a decision matrix with named alternatives and criteria', () => {
     const compiled = compileDeepUiLang(lines(
       // A trailing object literal holds named props, so scores is written as one.
@@ -582,6 +607,33 @@ describe('deepui-lang statement patches', () => {
     const inner = withTitleStatement(lines('title = "内部标题"', 'root = Steps([step1])', 'step1 = Step("构建", "done")'), '部署进度')
     expect(inner).not.toContain('内部标题')
     expect(inner).toContain('title = "部署进度"')
+  })
+})
+
+describe('deepui-lang chart ids', () => {
+  it('binds a scatter chart statement name to its id and leaves other charts alone', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([plot, bars])',
+      'plot = Chart("scatter", { data: [{ day: 1, cost: 2 }], xKey: "day", yKey: "cost" })',
+      'bars = Chart("bar", ["A"], [Series("收入", [1])])',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const [plot, bars] = viewOf(compiled).children ?? []
+    expect(plot?.type).toBe('explore')
+    expect(plot?.id).toBe('plot')
+    // A bar chart publishes no selection, so its statement name is not an id.
+    expect(bars?.type).toBe('chart')
+    expect(bars?.id).toBeUndefined()
+  })
+
+  it('refuses a non-scatter chart statement in a value position', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([bars, total])',
+      'bars = Chart("bar", ["A"], [Series("收入", [1])])',
+      'total = Metric("合计", bars)',
+    ), true)
+    expect(compiled.state).toBe('invalid')
+    expect(compiled.state === 'invalid' && compiled.error).toContain('cannot be used as a value')
   })
 })
 

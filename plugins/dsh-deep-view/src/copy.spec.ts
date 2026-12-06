@@ -38,4 +38,12 @@ describe('deep-view copy tables', () => {
       expect(uiZh[key], `zh.${key}`).not.toBe(uiEn[key])
     }
   })
+  it('translates the strings the component review added', () => {
+    for (const key of ['details', 'trend', 'segmentedBar', 'attainment'] as const) {
+      expect(Object.hasOwn(uiZh, key), `zh.${key}`).toBe(true)
+      expect(Object.hasOwn(uiEn, key), `en.${key}`).toBe(true)
+      // Chinese text must not fall back to the English string.
+      expect(uiZh[key], `zh.${key}`).not.toBe(uiEn[key])
+    }
+  })
 })

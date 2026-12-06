@@ -18,7 +18,7 @@ const t = (key: string) => key
 const labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }
 
 describe('steps node protocol', () => {
-  it('accepts 1-8 items with label, detail and status, including formulas', () => {
+  it('accepts 1-12 items with label, detail and status, including formulas', () => {
     const view = { type: 'stack', children: [
       { type: 'toggle', id: 'fast', label: 'Fast', value: true },
       { type: 'steps', items: [
@@ -34,7 +34,9 @@ describe('steps node protocol', () => {
   })
   it('rejects empty items, too many steps, missing labels and bad statuses', () => {
     expect(validateView({ type: 'steps', items: [] }).error).toContain('items')
-    expect(validateView({ type: 'steps', items: Array.from({ length: 9 }, (_, i) => ({ label: `S${i}` })) }).error).toContain('exceeds the limit')
+    // Twelve steps are the documented maximum; thirteen is too many.
+    expect(validateView({ type: 'steps', items: Array.from({ length: 12 }, (_, i) => ({ label: `S${i}` })) }).ok).toBe(true)
+    expect(validateView({ type: 'steps', items: Array.from({ length: 13 }, (_, i) => ({ label: `S${i}` })) }).error).toContain('exceeds the limit')
     expect(validateView({ type: 'steps', items: [{ detail: 'x' }] }).error).toContain('label')
     expect(validateView({ type: 'steps', items: [{ label: 'A', status: 'maybe' }] }).error).toContain('status')
     expect(validateView({ type: 'steps', items: [{ label: 'A', url: 'https://x' }] }).error).toContain('unknown property')
@@ -230,5 +232,106 @@ describe('deepui-lang tool payloads', () => {
     expect(items[1].getAttribute('aria-current')).toBe('step')
     expect(items[2].getAttribute('data-status')).toBe('done')
     await act(async () => root.unmount())
+  })
+})
+
+describe('component review fixes', () => {
+  it('coerces the reviewed numeric and boolean props a provider sent as strings', () => {
+    const shown = checkShownView('', {
+      type: 'stack',
+      children: [
+        { type: 'metric', id: 'm', label: 'Revenue', value: '120', delta: '-8', target: '100', trend: ['1', '2', '3'] },
+        { type: 'chart', id: 'c', kind: 'bar', categories: ['A'], series: [{ values: [1] }], stacked: 'true', target: '5', annotations: [{ label: 'Goal', value: '5' }] },
+        { type: 'table', id: 't', columns: [{ key: 'a', label: 'A' }], rows: [[1]], sortable: 'true', freezeFirstColumn: 'true', highlightRows: ['0'] },
+        { type: 'steps', id: 's', items: [{ label: 'One' }], collapsible: 'true' },
+        { type: 'sources', id: 'src', items: [{ label: 'Doc', url: 'https://example.test/a' }], numbered: 'true' },
+        { type: 'math', id: 'p', mathPoints: [{ id: 'a', x: 0, y: 0 }], panZoom: 'true', vectors: [{ from: ['0', '1'], to: ['2', '3'] }], intervals: [{ from: '-1', to: '1' }], curves: [{ parametric: { x: 'cos(t)', y: 'sin(t)', t: ['0', '6.28'] } }] },
+        { type: 'flow', id: 'f', nodes: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], edges: [{ id: 'e', source: 'a', target: 'b', width: '3' }] },
+        { type: 'progress', id: 'pr', segments: [{ label: 'Used', value: '2' }] },
+      ],
+    })
+    expect(shown).not.toHaveProperty('error')
+    const byType = new Map(shown.view.children.map(node => [node.type, node]))
+    expect(byType.get('metric')).toMatchObject({ delta: -8, target: 100, trend: [1, 2, 3] })
+    expect(byType.get('chart')).toMatchObject({ stacked: true, target: 5 })
+    expect(byType.get('chart').annotations[0].value).toBe(5)
+    expect(byType.get('table')).toMatchObject({ sortable: true, freezeFirstColumn: true, highlightRows: [0] })
+    expect(byType.get('steps').collapsible).toBe(true)
+    expect(byType.get('sources').numbered).toBe(true)
+    expect(byType.get('math')).toMatchObject({ panZoom: true, vectors: [{ from: [0, 1], to: [2, 3] }], intervals: [{ from: -1, to: 1 }] })
+    expect(byType.get('math').curves[0].parametric.t).toEqual([0, 6.28])
+    expect(byType.get('flow').edges[0].width).toBe(3)
+    expect(byType.get('progress').segments[0].value).toBe(2)
+  })
+
+  it('still fills a column key and folds its title when the column declares format or currency', () => {
+    const shown = checkShownView('', {
+      type: 'table',
+      columns: [{ title: 'Revenue', format: 'currency', currency: 'USD' }],
+      rows: [{ Revenue: 10 }],
+    })
+    expect(shown).not.toHaveProperty('error')
+    expect(shown.view.columns[0]).toEqual({ key: 'col_0', label: 'Revenue', format: 'currency', currency: 'USD' })
+    expect(shown.view.rows[0]).toEqual([10])
+  })
+
+  it('wraps a single group, annotation, vector, interval or segment object in an array', () => {
+    const shown = checkShownView('', {
+      type: 'stack',
+      children: [
+        { type: 'flow', id: 'f', nodes: [{ id: 'a', label: 'A' }], groups: { id: 'core', nodes: ['a'] } },
+        { type: 'chart', id: 'c', kind: 'bar', categories: ['A'], series: [{ values: [1] }], annotations: { label: 'Goal', value: 1 } },
+        { type: 'math', id: 'p', mathPoints: [{ id: 'a', x: 0, y: 0 }], vectors: { from: [0, 0], to: [1, 1] }, intervals: { from: -1, to: 1 } },
+        { type: 'progress', id: 'pr', segments: { label: 'Used', value: 2 } },
+      ],
+    })
+    expect(shown).not.toHaveProperty('error')
+    const byType = new Map(shown.view.children.map(node => [node.type, node]))
+    expect(byType.get('flow').groups.map(group => group.id)).toEqual(['core'])
+    expect(byType.get('chart').annotations).toHaveLength(1)
+    expect(byType.get('math').vectors).toHaveLength(1)
+    expect(byType.get('math').intervals).toHaveLength(1)
+    expect(byType.get('progress').segments).toHaveLength(1)
+  })
+
+  it('rejects an empty group id instead of throwing', () => {
+    const shown = checkShownView('', { type: 'flow', id: 'f', nodes: [{ id: 'a', label: 'A' }], groups: [{ id: '', nodes: ['a'] }] })
+    expect(shown.error).toContain('group id')
+  })
+
+  it('rejects duplicate group ids instead of merging them', () => {
+    const shown = checkShownView('', { type: 'flow', id: 'f', nodes: [{ id: 'a', label: 'A' }], groups: [
+      { id: 'core', label: 'One', nodes: ['a'] },
+      { id: 'core', label: 'Two', nodes: ['a'] },
+    ] })
+    expect(shown.error).toContain('group id')
+  })
+
+  it('remaps a group member id when the node id was made safe', () => {
+    const shown = checkShownView('', { type: 'flow', id: 'f', nodes: [{ id: 'api-gateway', label: 'Gateway' }], groups: [{ id: 'core', nodes: ['api-gateway'] }] })
+    expect(shown).not.toHaveProperty('error')
+    expect(shown.view.nodes[0].id).toBe('api_gateway')
+    expect(shown.view.groups[0].nodes).toEqual(['api_gateway'])
+  })
+
+  it('keeps the scatter payload when the chart kind is not spelled exactly scatter', () => {
+    for (const kind of ['Scatter', ' SCATTER ', 'scatter']) {
+      const shown = checkShownView('', { type: 'chart', kind, id: 'plot', data: [{ day: 1, cost: 12 }], xKey: 'day', yKey: 'cost' })
+      expect(shown, kind).not.toHaveProperty('error')
+      expect(shown.view.type, kind).toBe('explore')
+      expect(shown.view.data, kind).toHaveLength(1)
+    }
+  })
+
+  it('requires a value on every progress segment', () => {
+    expect(validateView({ type: 'progress', segments: [{ label: 'Used' }, { label: 'Left', value: 5 }] }).error).toContain('value')
+  })
+
+  it('refuses a target line or an annotation on a chart kind with no value axis', () => {
+    const base = { type: 'chart', kind: 'donut', categories: ['A'], series: [{ values: [1] }] }
+    expect(validateView({ ...base, target: 1 }).error).toContain('target or annotations')
+    expect(validateView({ ...base, annotations: [{ label: 'Goal', value: 1 }] }).error).toContain('target or annotations')
+    expect(validateView({ ...base, kind: 'hbar', target: 1 }).ok).toBe(true)
+    expect(validateView({ ...base, kind: 'waterfall', annotations: [{ label: 'Goal', value: 1 }] }).ok).toBe(true)
   })
 })

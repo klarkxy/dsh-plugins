@@ -88,10 +88,10 @@ const COMPONENTS: Record<string, Signature> = {
 
 /** Item constructors used inside an array property. */
 const ITEMS: Record<string, readonly string[]> = {
-  Step: ['label', 'status', 'detail'],
+  Step: ['label', 'status', 'detail', 'time'],
   Source: ['label', 'url'],
-  Col: ['key', 'label'],
-  Series: ['name', 'values'],
+  Col: ['key', 'label', 'format', 'currency'],
+  Series: ['name', 'values', 'type'],
   Node: ['label', 'detail', 'tone'],
   Edge: ['source', 'target', 'label'],
   Option: ['label', 'value'],
@@ -116,6 +116,27 @@ const ID_TYPES = new Set([
   'slider', 'number', 'choice', 'toggle', 'input', 'rank', 'range', 'rating', 'date', 'likert', 'math', 'flow', 'explore', 'map', 'calendar',
   'options', 'confirm', 'form', 'submit', 'actions', 'wizard',
 ])
+
+/** The `kind` a chart call declares, positionally or in its trailing props. */
+function chartKindOf(parse: LangParse, call: CompNode): string | undefined {
+  const { positional, named } = splitArgs(parse, call.args)
+  const entry = named.find(([key]) => key === 'kind')
+  const literal = literalOf(parse, entry === undefined ? positional[0] : entry[1])
+  return typeof literal?.v === 'string' ? literal.v.trim().toLowerCase() : undefined
+}
+
+/**
+ * A chart publishes its selection only when it is a scatter plot, so only a
+ * scatter chart takes its id from the statement name. Naming every chart would
+ * collide with another component's id and let a formula read a bar chart as a
+ * value instead of rejecting the reference.
+ */
+function isIdComponent(parse: LangParse, call: CompNode): boolean {
+  const type = COMPONENTS[call.name]?.type
+  if (type === undefined) return false
+  if (ID_TYPES.has(type)) return true
+  return type === 'chart' && chartKindOf(parse, call) === 'scatter'
+}
 
 /** Keys that must never reach an object literal the validator reads. */
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -312,7 +333,7 @@ function collectBindings(parse: LangParse): Set<string> {
       const signature = COMPONENTS[node.name]
       if (signature === undefined) return
       const explicit = explicitIdOf(parse, node)
-      if (ID_TYPES.has(signature.type)) {
+      if (isIdComponent(parse, node)) {
         if (explicit !== undefined) names.add(explicit)
         if (node === stmt.expr) names.add(stmt.id)
       }
@@ -360,8 +381,7 @@ function substituteRef(ctx: Ctx, node: ASTNode, line: number): ASTNode {
       return { k: 'Ref', n: terminal.id }
     case 'component': {
       const call = terminal.expr as CompNode
-      const type = COMPONENTS[call.name]?.type
-      if (type !== undefined && ID_TYPES.has(type)) return { k: 'Ref', n: explicitIdOf(ctx.parse, call) ?? terminal.id }
+      if (isIdComponent(ctx.parse, call)) return { k: 'Ref', n: explicitIdOf(ctx.parse, call) ?? terminal.id }
       return { k: 'Ref', n: terminal.id }
     }
     default:
@@ -439,7 +459,7 @@ function setProp(ctx: Ctx, target: Record<string, unknown>, key: string, value: 
 }
 
 /** Lower a value in a property position: a literal, or a formula. */
-function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): Maybe {
+function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false, itemIds = false): Maybe {
   const literal = literalValue(expr)
   if (literal !== undefined) return checkLiteralKeys(ctx, expr, line) ? OK(literal.v) : SKIP
   switch (expr.k) {
@@ -463,18 +483,29 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): 
         case 'component': {
           const call = terminal.expr as CompNode
           const type = COMPONENTS[call.name]?.type
-          if (type !== undefined && ID_TYPES.has(type)) {
+          if (isIdComponent(ctx.parse, call)) {
             return scalarOnly ? notScalar(ctx, line) : OK({ '=': explicitIdOf(ctx.parse, call) ?? terminal.id })
+          }
+          // A badge may stand in a value position (a table cell), so a named
+          // badge statement is inlined exactly like an inline call.
+          if (type === 'badge') {
+            if (scalarOnly) return notScalar(ctx, line)
+            if (!claim(ctx, terminal.id, line)) return SKIP
+            const lowered = lowerComponent(ctx, call, terminal.line, terminal.id, [])
+            release(ctx, terminal.id)
+            return lowered
           }
           problem(ctx, line, `"${expr.n}" is a component; it cannot be used as a value`)
           return SKIP
         }
         case 'item':
+          // A flow group names its member nodes the way an `Edge` does.
+          if (itemIds) return lowerNodeId(ctx, expr, line)
           problem(ctx, line, `"${expr.n}" is an item; it belongs in a list`)
           return SKIP
         default: {
           if (!enter(ctx, terminal.id, line)) return SKIP
-          const lowered = lowerValue(ctx, terminal.expr, terminal.line, scalarOnly)
+          const lowered = lowerValue(ctx, terminal.expr, terminal.line, scalarOnly, itemIds)
           release(ctx, terminal.id)
           return lowered
         }
@@ -483,7 +514,7 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): 
     case 'Arr': {
       const out: unknown[] = []
       for (const element of expr.els) {
-        const lowered = lowerValue(ctx, element, line, scalarOnly)
+        const lowered = lowerValue(ctx, element, line, scalarOnly, itemIds)
         if (lowered.ok) out.push(lowered.value)
       }
       return OK(out)
@@ -491,12 +522,18 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false): 
     case 'Obj': {
       const out: Record<string, unknown> = {}
       for (const [key, value] of expr.entries) {
-        const lowered = lowerValue(ctx, value, line, scalarOnly)
+        const lowered = lowerValue(ctx, value, line, scalarOnly, itemIds)
         if (lowered.ok) setProp(ctx, out, key, lowered.value, line)
       }
       return OK(out)
     }
     case 'Comp':
+      // A badge may stand in a value position (a table cell); every other
+      // component exists only as a node of its own.
+      if (COMPONENTS[expr.name]?.type === 'badge') {
+        if (scalarOnly) return notScalar(ctx, line)
+        return lowerComponent(ctx, expr, line, undefined, [])
+      }
       problem(ctx, line, 'a component cannot be used as a value')
       return SKIP
     case 'Call':
@@ -596,7 +633,7 @@ function lowerComponent(ctx: Ctx, call: CompNode, line: number, self: string | u
     ctx.skeletons.length = mark
     return { ok: false, placeholder: pending }
   }
-  if (self !== undefined && ID_TYPES.has(signature.type) && node.id === undefined) node.id = self
+  if (self !== undefined && isIdComponent(ctx.parse, call) && node.id === undefined) node.id = self
   return OK(node)
 }
 
@@ -616,6 +653,10 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
       return lowerItems(ctx, 'Action', expr, line)
     case 'nodes':
       return lowerItems(ctx, 'Node', expr, line)
+    case 'groups':
+      // A flow group names its member nodes the way an `Edge` does, so a
+      // reference to a node statement lowers to that node's id.
+      return type === 'flow' ? lowerValue(ctx, expr, line, false, true) : lowerValue(ctx, expr, line)
     case 'edges':
       return lowerItems(ctx, 'Edge', expr, line)
     case 'fields':
