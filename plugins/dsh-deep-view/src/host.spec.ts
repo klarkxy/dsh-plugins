@@ -156,6 +156,66 @@ describe('show_view Host boundary', () => {
     expect(await tool.execute({ view_id: 'patched', base_revision: 1, view: 'step2 = Step("测试", "done")' }, { ...exec, callId: 'p4' })).toMatchObject({ status: 'stale' })
     expect(latest.get('patched')).toMatchObject({ revision: 3 })
   })
+  it('keeps the shown title when a statement-only update leaves the title statement alone', async () => {
+    const { host, agent } = hostFixture()
+    const latest = new Map()
+    let made = 0
+    const tool = createShowViewTool(host, new Map(), () => `titled-${++made}`, undefined, latest) as {
+      execute(args: unknown, exec: unknown): Promise<Record<string, unknown>>
+      output: { presentationMeta(args: unknown, value: unknown): unknown }
+    }
+    const exec = { agent, callId: 't1', concludeTurn() {} }
+    const shown = (value: Record<string, unknown>) => (value.snapshot as { title: string }).title
+    const source = (value: Record<string, unknown>) => (value.snapshot as { source: string }).source
+    // The tool argument wins over the DSL statement on the call that shows it.
+    const untitled = ['root = Steps([step1])', 'step1 = Step("构建", "active")'].join('\n')
+    const inner = ['title = "内部标题"', 'root = Steps([step1])', 'step1 = Step("构建", "active")'].join('\n')
+    for (const [viewId, view] of [['titled-1', untitled], ['titled-2', inner]] as const) {
+      const created = await tool.execute({ title: '部署进度', view }, exec)
+      expect(created, viewId).toMatchObject({ status: 'shown', revision: 1 })
+      expect(shown(created), viewId).toBe('部署进度')
+      // A patch that neither rewrites nor deletes the title keeps the shown one.
+      const patched = await tool.execute({ view_id: viewId, base_revision: 1, view: 'step1 = Step("构建", "done")' }, { ...exec, callId: 't2' })
+      expect(patched, viewId).toMatchObject({ status: 'shown', revision: 2 })
+      expect(shown(patched), viewId).toBe('部署进度')
+      expect(tool.output.presentationMeta({}, patched), viewId).toMatchObject({ title: '部署进度', revision: 2 })
+      // The stored source carries the shown title, so the next patch recompiles to it.
+      expect(source(patched), viewId).toContain('title = "部署进度"')
+      expect(source(patched), viewId).not.toContain('内部标题')
+    }
+    // A patch that does rewrite the title still wins.
+    const retitled = await tool.execute({ view_id: 'titled-1', base_revision: 2, view: 'title = "发布进度"' }, { ...exec, callId: 't3' })
+    expect(retitled).toMatchObject({ status: 'shown', revision: 3 })
+    expect(shown(retitled)).toBe('发布进度')
+  })
+  it('refuses a patch it cannot read as statements without publishing a revision', async () => {
+    const { host, agent } = hostFixture()
+    const latest = new Map()
+    const tool = createShowViewTool(host, new Map(), () => 'strict', undefined, latest) as {
+      execute(args: unknown, exec: unknown): Promise<Record<string, unknown>>
+    }
+    const exec = { agent, callId: 's1', concludeTurn() {} }
+    const card = ['root = Steps([step1, step2, step3])', 'step1 = Step("构建", "done")', 'step2 = Step("测试", "active")', 'step3 = Step("部署", "pending")'].join('\n')
+    expect(await tool.execute({ view: card }, exec)).toMatchObject({ status: 'shown', revision: 1 })
+    for (const { patch, line } of [
+      { patch: '- step3 = Step("部署", "done")', line: 1 },
+      { patch: 'step3 Step("部署", "done")', line: 1 },
+      { patch: 'step3 =', line: 1 },
+      { patch: '# step3 = Step("部署", "done")', line: 1 },
+      { patch: ['step2 = Step("测试", "done")', 'step3 Step("部署", "done")'].join('\n'), line: 2 },
+    ]) {
+      const refused = await tool.execute({ view_id: 'strict', base_revision: 1, view: patch }, { ...exec, callId: 's2' })
+      expect(refused, patch).toMatchObject({ status: 'invalid', awaitReply: false })
+      expect(String(refused.summary), patch).toContain(`(line ${line})`)
+      // No new revision, and step 3 keeps the definition it already had.
+      const current = latest.get('strict') as { revision: number; view: { items: { label: string; status?: string }[] } }
+      expect(current.revision, patch).toBe(1)
+      expect(current.view.items[2], patch).toMatchObject({ label: '部署', status: 'pending' })
+    }
+    // A readable patch still publishes the next revision.
+    const patched = await tool.execute({ view_id: 'strict', base_revision: 1, view: 'step3 = Step("部署", "done")' }, { ...exec, callId: 's3' })
+    expect(patched).toMatchObject({ status: 'shown', revision: 2 })
+  })
   it('rejects changing answer controls during a revision', async () => {
     const { host, agent } = hostFixture()
     const pending = new Map()

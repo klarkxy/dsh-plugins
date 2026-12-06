@@ -31,13 +31,16 @@
 // View reads it as its own statement instead of through a reference; and a
 // patch statement only deletes its name when it parses cleanly to `null`, so
 // an unreadable line stays in the merged program and is reported with its
-// line. Reformatted to the repository style.
+// line. `mergePatch` adds the patch-side check `mergeStatements` cannot
+// report: a non-empty patch has to yield statements, and beside them no line
+// may be dropped, so an unreadable name can never keep its old definition.
+// Reformatted to the repository style.
 
 import type { ASTNode } from './ast.ts'
 import { walkAST } from './ast.ts'
 import { parseExpressionChecked } from './expressions.ts'
 import { tokenize } from './lexer.ts'
-import { split } from './statements.ts'
+import { split, type SkippedLine } from './statements.ts'
 
 /** The statement Deep View reads on its own, next to `root`. */
 const TITLE_ID = 'title'
@@ -51,8 +54,8 @@ interface ParsedStatement {
 }
 
 /** Split with the parser's own `split()` and keep each statement's source text. */
-function parseStatements(input: string): ParsedStatement[] {
-  return split(tokenize(input)).map(stmt => {
+function parseStatements(input: string, skipped: SkippedLine[] = []): ParsedStatement[] {
+  return split(tokenize(input), skipped).map(stmt => {
     const parsed = parseExpressionChecked(stmt.tokens)
     return {
       id: stmt.id,
@@ -165,4 +168,58 @@ export function mergeStatements(existing: string, patch: string, rootId = 'root'
     .filter(id => merged.has(id))
     .map(id => merged.get(id)!)
     .join('\n')
+}
+
+/** A merged program, or the line of the patch that cannot be merged. */
+export type MergeResult = { source: string } | { error: string }
+
+/** 1-based line of `offset` in `input`. */
+function lineAt(input: string, offset: number | undefined): number {
+  if (offset === undefined) return 1
+  let line = 1
+  for (let index = 0; index < offset && index < input.length; index += 1) {
+    if (input[index] === '\n') line += 1
+  }
+  return line
+}
+
+/** True when the line holding `offset` is a fence line wrapping the patch. */
+function isFenceLine(input: string, offset: number | undefined): boolean {
+  if (offset === undefined) return false
+  const lineStart = input.lastIndexOf('\n', Math.max(0, offset - 1)) + 1
+  return input.slice(lineStart).trimStart().startsWith('`')
+}
+
+/**
+ * Merge a patch into an existing program and refuse one a statement merge
+ * cannot read. A line `split` drops never reaches the statement table, so its
+ * name would silently keep its old definition: a non-empty patch therefore has
+ * to yield at least one statement, and beside its statements no line may be
+ * dropped. Only a fence line wrapping a patch that does parse stays ignorable.
+ */
+export function mergePatch(existing: string, patch: string, rootId = 'root'): MergeResult {
+  const skipped: SkippedLine[] = []
+  const patchStmts = parseStatements(patch, skipped)
+  if (patchStmts.length === 0 && patch.trim() !== '') {
+    const first = skipped[0]
+    if (first !== undefined) return { error: `${first.reason} (line ${lineAt(patch, first.start)})` }
+    const index = patch.split('\n').findIndex(line => line.trim() !== '')
+    return { error: `expected at least one "name = expression" statement (line ${index === -1 ? 1 : index + 1})` }
+  }
+  const dropped = skipped.find(line => !isFenceLine(patch, line.start))
+  if (dropped !== undefined) return { error: `${dropped.reason} (line ${lineAt(patch, dropped.start)})` }
+  return { source: mergeStatements(existing, patch, rootId) }
+}
+
+/** True when the patch itself rewrites or deletes the `title` statement. */
+export function patchRewritesTitle(patch: string): boolean {
+  return parseStatements(patch).some(stmt => stmt.id === TITLE_ID)
+}
+
+/** The program with its `title` statement set to the heading a card actually showed. */
+export function withTitleStatement(source: string, title: string): string {
+  const statement = `${TITLE_ID} = ${JSON.stringify(title)}`
+  const parsed = parseStatements(source)
+  const rows = parsed.map(stmt => (stmt.id === TITLE_ID ? statement : stmt.raw))
+  return parsed.some(stmt => stmt.id === TITLE_ID) ? rows.join('\n') : [statement, ...rows].join('\n')
 }

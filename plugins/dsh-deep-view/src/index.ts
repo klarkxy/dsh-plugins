@@ -8,7 +8,7 @@ import { registerHostRpc, type HostRpcContext } from '@klarkxy/dsh-plugin-kit/ho
 import { isSubagentSession } from '@klarkxy/dsh-plugin-kit/contracts'
 import { installPluginLogger, type PluginLogger } from '@klarkxy/dsh-plugin-kit/logger'
 import { checkShownView, validateViewAnswer, viewSummary } from './core/index.js'
-import { compileDeepUiLang, mergeStatements } from './lang/index.ts'
+import { compileDeepUiLang, mergePatch, patchRewritesTitle, withTitleStatement } from './lang/index.ts'
 import { answerText } from './answer-text.ts'
 import { DEEP_VIEW_POLICY, DEEP_VIEW_PROMPT } from './prompt.ts'
 import { DEEP_VIEW_SKILL, DEEP_VIEW_SKILL_DESCRIPTION } from './skill.ts'
@@ -210,28 +210,43 @@ const isResolved = (value: ResolvedView | { error: string }): value is ResolvedV
  * own statements; any other string is compiled as a whole card. The compiled
  * ViewNode is what the snapshot, presentation and restore keep.
  */
-function resolveView(title: unknown, view: unknown, base: string | undefined): ResolvedView | { error: string } {
+function resolveView(title: unknown, view: unknown, base: ViewSnapshot | undefined): ResolvedView | { error: string } {
   if (typeof view !== 'string') {
     const shown = checkedShown(title, view)
     return isShown(shown) ? { shown } : { error: shown.error }
   }
-  const source = base === undefined ? view : mergeStatements(base, view)
+  const patch = base?.source
+  let source = view
+  if (patch !== undefined) {
+    const merged = mergePatch(patch, view)
+    // A line the merge cannot read keeps its old definition, so it is refused
+    // here instead of publishing a new revision that changed nothing.
+    if ('error' in merged) return { error: `Deep View Lang patch could not be merged with the current card: ${merged.error}` }
+    source = merged.source
+  }
   const compiled = compileDeepUiLang(source, true)
   if (compiled.state !== 'complete') {
     if (compiled.state !== 'invalid') return { error: 'Deep View Lang did not compile to a complete card' }
     // A patch is recompiled as a whole card, so its line numbers are the merged card's.
-    return { error: base === undefined ? compiled.error : `Deep View Lang patch did not compile after merging with the current card: ${compiled.error}` }
+    return { error: patch === undefined ? compiled.error : `Deep View Lang patch did not compile after merging with the current card: ${compiled.error}` }
   }
-  const shown = checkedShown(title === undefined || title === null ? compiled.shown.title : title, compiled.shown.view)
-  return isShown(shown) ? { shown, source } : { error: shown.error }
+  // The tool argument wins over the DSL statement, and an update that leaves
+  // the title statement alone keeps the heading the current card already shows
+  // instead of the empty or older title the merged source compiles to.
+  const inherited = base !== undefined && patch !== undefined && !patchRewritesTitle(view) ? base.title : undefined
+  const shown = checkedShown(title === undefined || title === null ? (inherited ?? compiled.shown.title) : title, compiled.shown.view)
+  if (!isShown(shown)) return { error: shown.error }
+  // The stored source is what the next patch merges into, so it keeps the
+  // heading this card actually showed.
+  return { shown, source: shown.title === compiled.shown.title ? source : withTitleStatement(source, shown.title) }
 }
 
-/** The statements an update may patch: only the caller's own current card. */
-function patchBase(latest: Map<string, ViewSnapshot>, input: Record<string, unknown>, sessionId: string | undefined): string | undefined {
+/** The card an update may patch: only the caller's own current card. */
+function patchBase(latest: Map<string, ViewSnapshot>, input: Record<string, unknown>, sessionId: string | undefined): ViewSnapshot | undefined {
   const viewId = input.view_id
   if (!short(viewId, 80)) return undefined
   const current = latest.get(viewId)
-  return current !== undefined && current.sessionId === sessionId ? current.source : undefined
+  return current !== undefined && current.sessionId === sessionId ? current : undefined
 }
 
 // Keep system-prompt policy and runtime-context protocol after core operational
