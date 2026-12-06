@@ -2,7 +2,7 @@
 // DSH migration: html/PNG export/Bot persistence are excluded. Local controls
 // remain live; only a supplied onSubmit callback may deliver an answer.
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { ComponentType, ReactNode } from 'react'
+import type { ComponentType, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { asText, choiceValue, hasInputs, inputDefault, inputsSummary, mathDefaults, resolve, viewInputs, viewScope } from './core/index.js'
 import { isRankItem, isSourceItem, isStepItem, type ViewNode } from './contracts.ts'
 import { subscribeWorkspaceImageReader } from './workspace-image.ts'
@@ -859,10 +859,22 @@ function RatingInput({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
   // Up to five points read as stars; a longer scale is a numbered row from 0.
   const stars = max <= 5
   const points = stars ? Array.from({ length: max }, (_, index) => index + 1) : Array.from({ length: max + 1 }, (_, index) => index)
+  const buttons = useRef<(HTMLButtonElement | null)[]>([])
+  // The group takes one tab stop: the checked point, or the first one.
+  const focused = Math.max(0, points.indexOf(current))
+  const move = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
+    const step = keys[event.key]
+    if (step === undefined || ctx.locked) return
+    event.preventDefault()
+    const at = (focused + step + points.length) % points.length
+    ctx.setInput(node.id!, points[at]!)
+    buttons.current[at]?.focus()
+  }
   return <div className="dvui-input-row">
     <span className="dvui-input-label" id={labelId}>{node.label}</span>
-    <div className={stars ? 'dvui-rating dvui-rating-stars' : 'dvui-rating'} role="radiogroup" aria-labelledby={labelId}>
-      {points.map(point => <button key={point} type="button" role="radio" aria-checked={current === point} className={stars ? 'dvui-star' : 'dvui-rating-point'} aria-label={t('{point} of {max}', { point, max })} disabled={ctx.locked} onClick={() => ctx.setInput(node.id!, point)}>{stars ? <span aria-hidden="true">★</span> : point}</button>)}
+    <div className={stars ? 'dvui-rating dvui-rating-stars' : 'dvui-rating'} role="radiogroup" aria-labelledby={labelId} onKeyDown={move}>
+      {points.map((point, index) => <button key={point} ref={element => { buttons.current[index] = element }} type="button" role="radio" aria-checked={current === point} data-lit={stars && point <= current ? '' : undefined} className={stars ? 'dvui-star' : 'dvui-rating-point'} aria-label={t('{point} of {max}', { point, max })} tabIndex={index === focused ? 0 : -1} disabled={ctx.locked} onClick={() => ctx.setInput(node.id!, point)}>{stars ? <span aria-hidden="true">★</span> : point}</button>)}
     </div>
   </div>
 }
@@ -1052,6 +1064,16 @@ function DecisionNode({ node, lookup, t }: { node: ViewNode; lookup: (name: stri
   const criteria = decisionCriteriaOf(node)
   const scores = decisionScoresOf(node)
   const [weights, setWeights] = useState<Record<string, number>>(() => Object.fromEntries(criteria.map(criterion => [criterion.id, Number(criterion.weight) || 0])))
+  // The card can change under a mounted matrix: an in-place show_view update or a
+  // streaming body may add a criterion or move a declared default. A weight the
+  // reader dragged stays theirs; everything else follows the card.
+  const dragged = useRef(new Set<string>())
+  const declared = criteria.map(criterion => `${criterion.id}=${Number(criterion.weight) || 0}`).join('|')
+  const [seen, setSeen] = useState(declared)
+  if (seen !== declared) {
+    setSeen(declared)
+    setWeights(current => Object.fromEntries(criteria.map(criterion => [criterion.id, dragged.current.has(criterion.id) ? current[criterion.id] ?? 0 : Number(criterion.weight) || 0])))
+  }
   const caption = node.caption === undefined ? '' : asText(resolve(node.caption, lookup, ''))
   const weightSum = criteria.reduce((sum, criterion) => sum + (weights[criterion.id] ?? 0), 0)
   const rows = options.map((option, index) => {
@@ -1065,7 +1087,7 @@ function DecisionNode({ node, lookup, t }: { node: ViewNode; lookup: (name: stri
     <div className="dvui-table"><table>
       <thead><tr><th scope="col">{t('Option')}</th>{criteria.map(criterion => <th key={criterion.id} scope="col">
         <span className="dvui-decision-criterion">{criterion.label}</span>
-        <input type="range" className="dvui-range" min={0} max={100} step={1} value={weights[criterion.id] ?? 0} aria-label={t('{label} weight', { label: criterion.label })} onChange={event => setWeights(current => ({ ...current, [criterion.id]: Number(event.target.value) }))} />
+        <input type="range" className="dvui-range" min={0} max={100} step={1} value={weights[criterion.id] ?? 0} aria-label={t('{label} weight', { label: criterion.label })} onChange={event => { dragged.current.add(criterion.id); setWeights(current => ({ ...current, [criterion.id]: Number(event.target.value) })) }} />
         <span className="dvui-decision-weight">{weights[criterion.id] ?? 0}</span>
       </th>)}<th scope="col" className="dvui-num">{t('Score')}</th></tr></thead>
       <tbody>{rows.map(row => <tr key={row.option.id} data-best={row.score === best ? '' : undefined}>
@@ -1111,6 +1133,7 @@ function CalendarNode({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) 
   const weeks: string[][] = []
   for (let index = 0; index < days.length; index += 7) weeks.push(days.slice(index, index + 7))
   const selected = asText(ctx.values[node.id!] ?? '')
+  const picked = events.find(event => event.id === selected) ?? null
   const range = month ? anchor.slice(0, 7) : days.length === 7 ? `${days[0]} – ${days[6]}` : ''
   return <div className="dvui-calendar" data-view={month ? 'month' : 'week'}>
     {node.label ? <span className="dvui-input-label">{node.label}</span> : null}
@@ -1124,6 +1147,7 @@ function CalendarNode({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) 
         </button>)}
       </td>)}</tr>)}</tbody>
     </table></div>
+    {picked !== null && typeof picked.detail === 'string' && picked.detail !== '' ? <div className="dvui-calendar-detail" role="status"><span>{picked.label}</span><span>{picked.detail}</span></div> : null}
     {typeof node.caption === 'string' ? <div className="dvui-caption">{node.caption}</div> : null}
   </div>
 }

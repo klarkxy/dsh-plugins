@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createWorkspaceImageResolver, isWorkspaceImagePath, setWorkspaceImageReader, subscribeWorkspaceImageReader } from './workspace-image.ts'
+import { createWorkspaceImageResolver, disposeWorkspaceImageResolvers, isWorkspaceImagePath, setWorkspaceImageReader, subscribeWorkspaceImageReader } from './workspace-image.ts'
 
 describe('workspace image paths', () => {
   it('accepts a non-ASCII workspace image path and refuses an escaping one', () => {
@@ -51,6 +51,32 @@ describe('workspace image resolver', () => {
     expect(await resolve('docs/shot.png')).toBe('blob:one')
     expect(read).toHaveBeenCalledTimes(1)
     expect(read).toHaveBeenCalledWith('s1', 'docs/shot.png', undefined, expect.any(AbortSignal))
+    vi.unstubAllGlobals()
+  })
+  it('revokes every object URL it handed out when the resolver is disposed', async () => {
+    const createObjectURL = vi.fn(() => 'blob:one')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL })
+    const read = vi.fn(async () => ({ ok: true as const, value: { data: new Uint8Array([1]) } }))
+    const resolve = createWorkspaceImageResolver(() => read, 's1')
+    expect(await resolve('docs/shot.png')).toBe('blob:one')
+    resolve.dispose()
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:one')
+    // A disposed resolver hands out nothing more, so no URL outlives the card.
+    expect(await resolve('docs/shot.png')).toBeUndefined()
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    vi.unstubAllGlobals()
+  })
+
+  it('revokes what a still-mounted resolver holds when the plugin tears down', async () => {
+    const createObjectURL = vi.fn(() => 'blob:two')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL })
+    const read = vi.fn(async () => ({ ok: true as const, value: { data: new Uint8Array([1]) } }))
+    const resolve = createWorkspaceImageResolver(() => read, 's1')
+    expect(await resolve('docs/shot.png')).toBe('blob:two')
+    disposeWorkspaceImageResolvers()
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:two')
     vi.unstubAllGlobals()
   })
   it('answers undefined for a missing reader, a refused read, a thrown read and a non-path', async () => {

@@ -18,7 +18,10 @@ export function isWorkspaceImagePath(value: unknown): value is string {
 
 export type WorkspaceImageBytes = { ok: true; value: { data: Uint8Array<ArrayBuffer> } } | { ok: false; error?: unknown }
 export type ReadWorkspaceImageBytes = (sessionId: string, path: string, options: undefined, signal: AbortSignal) => Promise<WorkspaceImageBytes>
-export type WorkspaceImageResolver = (src: string) => Promise<string | undefined>
+export type WorkspaceImageResolver = ((src: string) => Promise<string | undefined>) & {
+  /** Revoke every object URL this resolver handed out and drop its cache. */
+  dispose(): void
+}
 
 /**
  * The Host workspace reader, once an injection provides it. Every surface reads
@@ -26,6 +29,11 @@ export type WorkspaceImageResolver = (src: string) => Promise<string | undefined
  */
 let currentRead: ReadWorkspaceImageBytes | undefined
 const listeners = new Set<() => void>()
+const live = new Set<WorkspaceImageResolver>()
+/** Revoke every object URL a resolver that was never unmounted still holds; the plugin calls it as it tears down. */
+export function disposeWorkspaceImageResolvers(): void {
+  for (const resolver of [...live]) resolver.dispose()
+}
 export function setWorkspaceImageReader(read: ReadWorkspaceImageBytes | undefined): void {
   currentRead = read
   for (const listener of [...listeners]) listener()
@@ -45,8 +53,11 @@ export function subscribeWorkspaceImageReader(listener: () => void): () => void 
  */
 export function createWorkspaceImageResolver(getRead: () => ReadWorkspaceImageBytes | undefined, sessionId: string): WorkspaceImageResolver {
   const cache = new Map<string, Promise<string | undefined>>()
-  return async src => {
-    if (!isWorkspaceImagePath(src)) return undefined
+  const urls = new Set<string>()
+  let disposed = false
+  const revoke = (url: string) => { if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url) }
+  const resolve = async (src: string) => {
+    if (disposed || !isWorkspaceImagePath(src)) return undefined
     const hit = cache.get(src)
     if (hit !== undefined) return hit
     const pending = (async () => {
@@ -56,7 +67,11 @@ export function createWorkspaceImageResolver(getRead: () => ReadWorkspaceImageBy
         const result = await read(sessionId, src, undefined, new AbortController().signal)
         if (!result?.ok) return undefined
         const extension = src.slice(src.lastIndexOf('.') + 1).toLowerCase()
-        return URL.createObjectURL(new Blob([result.value.data], { type: IMAGE_TYPES[extension] ?? 'application/octet-stream' }))
+        const url = URL.createObjectURL(new Blob([result.value.data], { type: IMAGE_TYPES[extension] ?? 'application/octet-stream' }))
+        // A read that lands after the card went away must not leave an object URL behind.
+        if (disposed) { revoke(url); return undefined }
+        urls.add(url)
+        return url
       } catch { return undefined }
     })()
     cache.set(src, pending)
@@ -65,4 +80,14 @@ export function createWorkspaceImageResolver(getRead: () => ReadWorkspaceImageBy
     if (url === undefined) cache.delete(src)
     return url
   }
+  const dispose = () => {
+    disposed = true
+    cache.clear()
+    for (const url of urls) revoke(url)
+    urls.clear()
+    live.delete(resolver)
+  }
+  const resolver: WorkspaceImageResolver = Object.assign(resolve, { dispose })
+  live.add(resolver)
+  return resolver
 }

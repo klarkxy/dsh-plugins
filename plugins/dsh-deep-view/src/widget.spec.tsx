@@ -432,6 +432,36 @@ describe('batch-two input and answer components', () => {
     expect(onSubmit).toHaveBeenCalledWith('send', { inputs: { budget: [60, 60] } })
     await act(async () => root.unmount())
   })
+  it('lights every star up to the chosen one and moves the selection with the arrow keys', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'rating' as const, id: 'score', label: 'Score', value: 2 }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    const stars = () => [...document.querySelectorAll('.dvui-star')] as HTMLButtonElement[]
+    const group = () => document.querySelector('.dvui-rating') as HTMLDivElement
+    const press = (key: string) => act(async () => { group().dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true })) })
+    await act(async () => stars()[2]!.click())
+    // Three of five lights the whole prefix, not the single chosen star.
+    expect(stars().map(star => star.hasAttribute('data-lit'))).toEqual([true, true, true, false, false])
+    expect(viewStyles).toContain('.dvui-root .dvui-star[data-lit] { color: var(--dvui-warn-fg); }')
+    // The group keeps one tab stop, on the checked star.
+    expect(stars().map(star => star.tabIndex)).toEqual([-1, -1, 0, -1, -1])
+    await press('ArrowRight')
+    expect(stars().map(star => star.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false', 'true', 'false'])
+    expect(document.activeElement).toBe(stars()[3])
+    // Up and left step back, down and right step forward, as they do on a chart.
+    await press('ArrowUp')
+    expect(stars()[2]!.getAttribute('aria-checked')).toBe('true')
+    await press('ArrowDown')
+    expect(stars()[3]!.getAttribute('aria-checked')).toBe('true')
+    // The selection wraps around the ends instead of stopping.
+    await press('ArrowLeft')
+    await press('ArrowLeft')
+    await press('ArrowLeft')
+    await press('ArrowLeft')
+    expect(stars()[4]!.getAttribute('aria-checked')).toBe('true')
+    expect(stars().map(star => star.tabIndex)).toEqual([-1, -1, -1, -1, 0])
+    await act(async () => root.unmount())
+  })
   it('rates with stars up to five and a numbered scale above it', async () => {
     const root = createRoot(document.getElementById('root')!)
     const onSubmit = vi.fn()
@@ -516,6 +546,23 @@ describe('batch-two display components', () => {
     expect(document.querySelector('.dvui-table td .dvui-badge')!.textContent).toBe('OK')
     await act(async () => root.unmount())
   })
+  it('takes the weights a card update declares and keeps the one the reader dragged', async () => {
+    const tp = (key: string, params?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+    const root = createRoot(document.getElementById('root')!)
+    const base = { type: 'decision' as const, label: 'Pick', options: [{ id: 'a', label: 'Plan A' }, { id: 'b', label: 'Plan B' }], criteria: [{ id: 'cost', label: 'Cost', weight: 60 }, { id: 'speed', label: 'Speed', weight: 40 }], scores: { a: { cost: 4, speed: 9 }, b: { cost: 9, speed: 4 } } }
+    const shown = () => [...document.querySelectorAll('.dvui-decision-weight')].map(node => node.textContent)
+    await act(async () => root.render(<WidgetCard view={base} t={tp} labels={labels} />))
+    expect(shown()).toEqual(['60', '40'])
+    const slider = document.querySelector('.dvui-decision input[type=range]') as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => { setter.call(slider, '10'); slider.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+    expect(shown()).toEqual(['10', '40'])
+    // An in-place card update adds a criterion and moves a declared default.
+    const updated = { ...base, criteria: [{ id: 'cost', label: 'Cost', weight: 60 }, { id: 'speed', label: 'Speed', weight: 30 }, { id: 'risk', label: 'Risk', weight: 10 }], scores: { a: { cost: 4, speed: 9, risk: 5 }, b: { cost: 9, speed: 4, risk: 2 } } }
+    await act(async () => root.render(<WidgetCard view={updated} t={tp} labels={labels} />))
+    expect(shown()).toEqual(['10', '30', '10'])
+    await act(async () => root.unmount())
+  })
   it('re-ranks a decision matrix when a criterion weight moves', async () => {
     const tp = (key: string, params?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
     const root = createRoot(document.getElementById('root')!)
@@ -534,6 +581,25 @@ describe('batch-two display components', () => {
     await act(async () => { setter.call(slider, '0'); slider.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
     expect(names()).toEqual(['Plan A', 'Plan B'])
     expect(totals()).toEqual(['9', '4'])
+    await act(async () => root.unmount())
+  })
+  it('shows the detail of the calendar event the reader picked', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'stack' as const, children: [{ type: 'calendar' as const, id: 'plan', label: 'Schedule', view: 'week' as const, start: '2026-01-05', events: [
+      { id: 'standup', label: 'Standup', date: '2026-01-05', time: '09:30', detail: '十五分钟同步' },
+      { id: 'review', label: 'Review', date: '2026-01-07' },
+    ] }] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    const events = () => [...document.querySelectorAll('.dvui-calendar-event')] as HTMLButtonElement[]
+    // Nothing is picked yet, so no detail is drawn.
+    expect(document.querySelector('.dvui-calendar-detail')).toBeNull()
+    await act(async () => events()[0]!.click())
+    const detail = document.querySelector('.dvui-calendar-detail')!
+    expect(detail.getAttribute('role')).toBe('status')
+    expect([...detail.querySelectorAll('span')].map(node => node.textContent)).toEqual(['Standup', '十五分钟同步'])
+    // An event without a detail shows none.
+    await act(async () => events()[1]!.click())
+    expect(document.querySelector('.dvui-calendar-detail')).toBeNull()
     await act(async () => root.unmount())
   })
   it('draws a week and a month schedule and picks an event for the card', async () => {

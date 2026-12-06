@@ -227,7 +227,7 @@ function boxplot({ boxes, unit }: ChartData, width: number, active: number | nul
     parts.push(<line key={`lo${index}`} className="dvui-chart-guide" x1={x + cap} x2={x + boxW - cap} y1={y(box.min)} y2={y(box.min)} />)
     parts.push(<line key={`hi${index}`} className="dvui-chart-guide" x1={x + cap} x2={x + boxW - cap} y1={y(box.max)} y2={y(box.max)} />)
     parts.push(<rect key={`b${index}`} className="dvui-chart-mark" data-dim={active !== null && active !== index ? '' : undefined} x={x} y={y(box.q3)} width={boxW} height={Math.max(1, y(box.q1) - y(box.q3))} rx={3} style={{ fill: colorAt(index) }} />)
-    parts.push(<line key={`m${index}`} className="dvui-chart-line" x1={x} x2={x + boxW} y1={y(box.median)} y2={y(box.median)} style={{ stroke: 'var(--dsw-alias-bg-base)' }} />)
+    parts.push(<line key={`m${index}`} className="dvui-chart-line" pathLength={1} x1={x} x2={x + boxW} y1={y(box.median)} y2={y(box.median)} style={{ stroke: 'var(--dsw-alias-bg-base)' }} />)
     parts.push(<text key={`l${index}`} className="dvui-chart-label" x={cx} y={height - 8} textAnchor="middle">{fit(box.label, band - 4, LABEL)}</text>)
     points.push({ x: cx, y: y(box.median) })
     hits.push({ x: plot.x + band * index, y: plot.y, w: band, h: plot.h })

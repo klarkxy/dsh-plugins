@@ -19,7 +19,7 @@ import { vendorCss } from './vendor-css.generated.ts'
 import { checkedAnswer, replyAnswers, sameAnswers } from './answers.ts'
 import { uiEn, uiZh } from './copy.ts'
 import { BATCH_TWO_VIEW_KEYS } from './view-keys.ts'
-import { createWorkspaceImageResolver, getWorkspaceImageReader, setWorkspaceImageReader } from './workspace-image.ts'
+import { createWorkspaceImageResolver, disposeWorkspaceImageResolvers, getWorkspaceImageReader, setWorkspaceImageReader } from './workspace-image.ts'
 import { createViewStateStore, useLatestPending, useLiveSnapshot, useViewPending, useViewProgress, useViewStatus, useViewT, useViewValues } from './client-state.ts'
 import { answerText } from './answer-text.ts'
 import { fillComposerDraft, type ComposerActions, type FillDraft, type InputSnapshot } from './draft.ts'
@@ -133,6 +133,7 @@ export function ToolCallView(props: SharedViewProps) {
   const labels = useMarkdownLabels(t)
   const read = useMemo(() => readToolCall(props), [props.block, props.phase])
   const resolveImage = useMemo(() => createWorkspaceImageResolver(getWorkspaceImageReader, props.sessionId), [props.sessionId])
+  useEffect(() => () => resolveImage.dispose(), [resolveImage])
   const requestedId = read.presentation?.viewId ?? (typeof argField(props.block.args, 'view_id') === 'string' ? argField(props.block.args, 'view_id') as string : props.callId)
   const live = useLiveSnapshot(props.store, props.sessionId, requestedId)
   const shown = useMemo(() => {
@@ -299,6 +300,7 @@ export function ActivityDock(props: ToolViewProps & { call(endpoint: string, pay
   const t = useViewT(props.store, props.t) as UiT
   const labels = useMarkdownLabels(t)
   const resolveImage = useMemo(() => createWorkspaceImageResolver(getWorkspaceImageReader, props.sessionId), [props.sessionId])
+  useEffect(() => () => resolveImage.dispose(), [resolveImage])
   const pendingBlock = useMemo(() => pending ? { callId: pending.callId!, kind: 'tool-result' as const,
     meta: { owner: VIEW_OWNER, viewId: pending.id, title: pending.title, view: pending.view, interactive: true, awaitReply: true, revision: pending.revision, ...(pending.blocking ? { blocking: true } : {}) } } : undefined, [pending])
   useEffect(() => { if (!running) props.store.clearProgress(props.sessionId) }, [running, props.store, props.sessionId])
@@ -1008,6 +1010,7 @@ export function apply(ctx: Context): void {
   client.provide(CARDS_SERVICE, cards)
   const store = cards.store
   ctx.effect(() => client.locale.register(LOCALE, { zh: { ...uiZh }, en: { ...uiEn } }), 'deep-view.locale')
+  ctx.effect(() => () => disposeWorkspaceImageResolvers(), 'deep-view.images')
   ctx.effect(() => {
     if (typeof document === 'undefined') return () => {}
     const style = document.createElement('style')

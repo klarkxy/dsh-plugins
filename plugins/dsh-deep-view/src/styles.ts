@@ -352,7 +352,7 @@ export const viewStyles = `
 .dvui-root .dvui-rating { display: flex; flex-wrap: wrap; gap: 4px; }
 .dvui-root .dvui-star { width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--dsw-radius-sm); background: none; color: var(--dsw-alias-border-l4); font-size: 20px; line-height: 1; cursor: pointer; }
 .dvui-root .dvui-star:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
-.dvui-root .dvui-star[aria-checked=true] { color: var(--dvui-warn-fg); }
+.dvui-root .dvui-star[data-lit] { color: var(--dvui-warn-fg); }
 .dvui-root .dvui-rating-point { min-width: 32px; height: 32px; padding: 0 8px; border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; }
 .dvui-root .dvui-rating-point[aria-checked=true] { border-color: var(--dvui-accent-border); background: color-mix(in srgb, var(--dvui-accent-bg) 72%, transparent); color: var(--dsw-alias-label-primary); }
 .dvui-root .dvui-date-pair { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
@@ -414,6 +414,9 @@ export const viewStyles = `
 .dvui-root .dvui-calendar-event[data-tone=warn] { border-left: 3px solid var(--dvui-warn-fg); }
 .dvui-root .dvui-calendar-event[data-tone=bad] { border-left: 3px solid var(--dvui-bad-fg); }
 .dvui-root .dvui-calendar-time { flex: none; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+.dvui-root .dvui-calendar-detail { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); font-size: 13px; line-height: 20px; }
+.dvui-root .dvui-calendar-detail > span:first-child { font-weight: 600; }
+.dvui-root .dvui-calendar-detail > span + span { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 .dvui-root .dvui-decision { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .dvui-root .dvui-decision th { min-width: 96px; vertical-align: bottom; }
 .dvui-root .dvui-decision-criterion { display: block; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); white-space: normal; }

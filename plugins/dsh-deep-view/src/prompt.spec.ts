@@ -213,6 +213,16 @@ describe('component review protocol text', () => {
     expect(DEEP_VIEW_PROMPT).toContain('Both need a value axis')
   })
 
+  it('names every chart kind the runtime accepts', () => {
+    const tick = String.fromCharCode(96)
+    // The kind list has to name sparkline, not only describe it further down.
+    expect(DEEP_VIEW_PROMPT).toContain(tick + 'boxplot' + tick + ', ' + tick + 'scatter' + tick + ' or ' + tick + 'sparkline' + tick)
+  })
+
+  it('names every control whose id a submit collects', () => {
+    const tick = String.fromCharCode(96)
+    expect(DEEP_VIEW_SKILL).toContain(tick + 'map' + tick + ', ' + tick + 'calendar' + tick + ', scatter ' + tick + 'chart' + tick)
+  })
   it('names the real field names a scatter interval answer uses', () => {
     const tick = String.fromCharCode(96)
     expect(DEEP_VIEW_SKILL).toContain(tick + '{day: [1, 3], cost: [10, 40]}' + tick)

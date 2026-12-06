@@ -31,7 +31,7 @@ ${DEEP_VIEW_PROMPT}
 
 ## Composite multi-select answers, \`ask_view\` vs \`show_view\` & view revisions
 
-- **\`submit\`**: \`send = Submit({id: "send", label: "提交配置"})\` — submits all current local input values (\`slider\`, \`number\`, \`choice\` including \`{multi: true}\` / \`{allowCustom: true}\`, \`toggle\`, \`input\`, \`math\`, \`flow\`, \`map\`) in one validated action.
+- **\`submit\`**: \`send = Submit({id: "send", label: "提交配置"})\` — submits all current local input values (\`slider\`, \`number\`, \`choice\` including \`{multi: true}\` / \`{allowCustom: true}\`, \`toggle\`, \`input\`, \`math\`, \`flow\`, \`map\`, \`calendar\`, scatter \`chart\`) in one validated action.
 
 Choose \`ask_view\` when your current turn needs the user's answer before continuing (the card docks above the composer and resolves \`ask_view\` directly with \`status: "answered"\`, \`values\`, and \`answer\`; if the user clicks "Continue first", \`ask_view\` resolves immediately with \`status: "pending"\` while leaving the card open for an asynchronous reply). Choose \`show_view\` for live progress updates (\`view_id\` + \`base_revision\`) or optional non-blocking cards at the end of a turn. When a card cannot express a standalone page, write the \`.html\` file and call \`show_canvas\` with \`surface: "sidebar"\`. Each session keeps one active answer card at a time; a new ordinary user message supersedes an unanswered card.
 
