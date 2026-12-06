@@ -34,6 +34,20 @@ describe('chart data', () => {
     const union = /kind\?: ('bar'[^\n]+)/.exec(contracts)?.[1] ?? ''
     for (const kind of CHART_KINDS) expect(union, kind).toContain("'" + kind + "'")
   })
+  it('reads the stacked flag, the series type, the target line and the annotations', () => {
+    const data = chartData({ type: 'chart', kind: 'bar', categories: ['A', 'B'],
+      series: [{ name: 'Bars', values: [1, 2] }, { name: 'Trend', values: [3, 4], type: 'line' }],
+      stacked: true, target: 3.5, annotations: [{ label: 'Launch', value: 4, category: 'B' }] }, lookup)
+    expect(data.stacked).toBe(true)
+    expect(data.series.map(item => item.type)).toEqual(['bar', 'line'])
+    expect(data.target).toBe(3.5)
+    expect(data.annotations).toEqual([{ label: 'Launch', value: 4, category: 'B' }])
+    const plain = chartData({ type: 'chart', categories: ['A'], series: [{ values: [1] }] }, lookup)
+    expect(plain.stacked).toBe(false)
+    expect(plain.target).toBeUndefined()
+    expect(plain.annotations).toEqual([])
+    expect(plain.series[0].type).toBe('bar')
+  })
   it('produces readable bounded ticks', () => {
     expect(niceTicks(0, 10)).toEqual([0, 2.5, 5, 7.5, 10])
     expect(niceTicks(2, 2)).toEqual([0, 0.5, 1, 1.5, 2])

@@ -44,14 +44,17 @@ export function niceTicks(low: number, high: number) {
   return ticks
 }
 
-export type ChartSeries = { name: string; color: string; values: number[] }
+export type ChartSeries = { name: string; color: string; values: number[]; type: 'bar' | 'line' }
+export type ChartAnnotation = { label: string; value?: number; category?: string }
 export type ChartBox = { label: string; min: number; q1: number; median: number; q3: number; max: number }
-export type ChartData = { kind: string; categories: string[]; series: ChartSeries[]; unit: string; boxes: ChartBox[] }
+export type ChartData = { kind: string; categories: string[]; series: ChartSeries[]; unit: string; boxes: ChartBox[]; stacked: boolean; target?: number; annotations: ChartAnnotation[] }
 const BOX_FIELDS = ['min', 'q1', 'median', 'q3', 'max'] as const
 export function chartData(node: ViewNode, lookup: (name: string) => unknown): ChartData {
   const categories = (Array.isArray(node.categories) ? node.categories : []).map(asText)
   const series = (Array.isArray(node.series) ? node.series : []).map((item, index) => ({
     name: typeof item?.name === 'string' ? item.name : '', color: colorAt(index),
+    // A series declared as a line rides over the bars: a combo chart.
+    type: item?.type === 'line' ? 'line' as const : 'bar' as const,
     values: categories.map((_, at) => {
       const value = Number(resolve(Array.isArray(item?.values) ? item.values[at] : undefined, lookup, 0))
       return Number.isFinite(value) ? value : 0
@@ -61,7 +64,17 @@ export function chartData(node: ViewNode, lookup: (name: string) => unknown): Ch
     label: asText(box?.label),
     min: Number(box?.min) || 0, q1: Number(box?.q1) || 0, median: Number(box?.median) || 0, q3: Number(box?.q3) || 0, max: Number(box?.max) || 0,
   }))
-  return { kind: node.kind ?? 'bar', categories, series, unit: typeof node.unit === 'string' ? node.unit : '', boxes }
+  const annotations = (Array.isArray(node.annotations) ? node.annotations : []).map(item => ({
+    label: asText(item?.label),
+    value: typeof item?.value === 'number' && Number.isFinite(item.value) ? item.value : undefined,
+    category: item?.category === undefined ? undefined : asText(item.category),
+  }))
+  return {
+    kind: node.kind ?? 'bar', categories, series, unit: typeof node.unit === 'string' ? node.unit : '', boxes,
+    stacked: node.stacked === true,
+    target: typeof node.target === 'number' && Number.isFinite(node.target) ? node.target : undefined,
+    annotations,
+  }
 }
 const csvCell = (value: string) => /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
 export function chartCsv({ categories, series, unit, kind, boxes }: ChartData, t: ViewT = english) {
@@ -204,9 +217,14 @@ function boxplot({ boxes, unit }: ChartData, width: number, active: number | nul
   })
   return { parts, height, points, hits }
 }
-function columns({ categories, series, unit, kind }: ChartData, width: number, active: number | null, shown: boolean[], gradientId = 'dvui-area'): Drawn {
+function columns(data: ChartData, width: number, active: number | null, shown: boolean[], gradientId = 'dvui-area'): Drawn {
+  const { categories, series, unit, kind, stacked, target, annotations } = data
   const visible = series.filter((_, index) => shown[index])
-  const ticks = valueAxis(visible.flatMap(item => item.values), kind !== 'line')
+  // A stacked bar or area reaches the sum of its series, so the axis covers the
+  // totals, and a target line has to be on the chart to mean anything.
+  const stackedKind = stacked && (kind === 'bar' || kind === 'area')
+  const totals = stackedKind ? categories.map((_, at) => visible.reduce((sum, item) => sum + item.values[at], 0)) : []
+  const ticks = valueAxis([...visible.flatMap(item => item.values), ...totals, ...(target === undefined ? [] : [target])], kind !== 'line')
   const lo = ticks[0]
   const hi = ticks.at(-1)!
   const left = Math.ceil(Math.max(...ticks.map(tick => textWidth(withUnit(tick, unit), TICK)))) + 12
@@ -216,6 +234,7 @@ function columns({ categories, series, unit, kind }: ChartData, width: number, a
   const plot = { x: left, y: top, w: Math.max(40, width - left - 6), h: height - top - bottom }
   const y = (value: number) => plot.y + plot.h - ((value - lo) / (hi - lo)) * plot.h
   const band = plot.w / categories.length
+  const xs = categories.map((_, at) => plot.x + band * at + band / 2)
   const parts: React.ReactNode[] = []
   for (const tick of ticks) {
     parts.push(<line key={`g${tick}`} className="dvui-chart-grid" x1={plot.x} x2={plot.x + plot.w} y1={y(tick)} y2={y(tick)} />)
@@ -223,7 +242,7 @@ function columns({ categories, series, unit, kind }: ChartData, width: number, a
   }
   const points: Point[] = []
   categories.forEach((label, at) => {
-    const cx = plot.x + band * at + band / 2
+    const cx = xs[at]
     parts.push(<text key={`c${at}`} className="dvui-chart-label" x={cx} y={height - 8} textAnchor="middle">{fit(label, band - 4, LABEL)}</text>)
     points.push({ x: cx, y: y(Math.max(...visible.map(item => item.values[at]), lo)) })
   })
@@ -234,12 +253,29 @@ function columns({ categories, series, unit, kind }: ChartData, width: number, a
       const value = item.values[at]
       parts.push(<rect key={`h${at}-${row}`} className="dvui-chart-mark" data-dim={active !== null && active !== at ? '' : undefined} x={plot.x + band * at} y={Math.min(y(value), zero)} width={band} height={Math.max(1, Math.abs(y(value) - zero))} style={{ fill: item.color }} />)
     }))
+  } else if (kind === 'bar' && stacked) {
+    // One column per category, one segment per series, positives and negatives
+    // stacking away from zero on their own side.
+    const group = Math.min(band * 0.68, 44)
+    categories.forEach((_, at) => {
+      let positive = 0
+      let negative = 0
+      visible.forEach((item, row) => {
+        const value = item.values[at]
+        const from = value >= 0 ? positive : negative
+        const to = from + value
+        if (value >= 0) positive = to
+        else negative = to
+        parts.push(<rect key={`s${at}-${row}`} className="dvui-chart-mark" data-dim={active !== null && active !== at ? '' : undefined} x={plot.x + band * at + (band - group) / 2} y={Math.min(y(from), y(to))} width={group} height={Math.max(1, Math.abs(y(to) - y(from)))} style={{ fill: item.color }} />)
+      })
+    })
   } else if (kind === 'bar') {
-    const group = Math.min(band * 0.68, visible.length * 44)
-    const gap = visible.length > 1 ? 3 : 0
-    const barW = Math.max(2, (group - gap * (visible.length - 1)) / visible.length)
+    const bars = visible.filter(item => item.type !== 'line')
+    const group = Math.min(band * 0.68, bars.length * 44)
+    const gap = bars.length > 1 ? 3 : 0
+    const barW = Math.max(2, (group - gap * (bars.length - 1)) / Math.max(1, bars.length))
     const zero = y(Math.max(lo, Math.min(0, hi)))
-    categories.forEach((_, at) => visible.forEach((item, row) => {
+    categories.forEach((_, at) => bars.forEach((item, row) => {
       const value = item.values[at]
       const x = plot.x + band * at + (band - group) / 2 + row * (barW + gap)
       const top2 = Math.min(y(value), zero)
@@ -250,10 +286,19 @@ function columns({ categories, series, unit, kind }: ChartData, width: number, a
         : `M${x},${top2}V${top2 + tall - r}q0,${r} ${r},${r}h${barW - 2 * r}q${r},0 ${r},-${r}V${top2}z`
       parts.push(<path key={`b${at}-${row}`} className="dvui-chart-mark" data-dim={active !== null && active !== at ? '' : undefined} d={d} style={{ fill: item.color }} />)
     }))
-  } else {
-    const xs = categories.map((_, at) => plot.x + band * at + band / 2)
-    visible.forEach((item, row) => {
+    // A series declared as a line rides over the bars: a combo chart.
+    visible.filter(item => item.type === 'line').forEach((item, row) => {
       const line = item.values.map((value, at) => `${at === 0 ? 'M' : 'L'}${xs[at]},${y(value)}`).join('')
+      parts.push(<path key={`cl${row}`} className="dvui-chart-line" d={line} pathLength={1} style={{ stroke: item.color }} />)
+      item.values.forEach((value, at) => parts.push(<circle key={`cp${row}-${at}`} className="dvui-chart-dot" cx={xs[at]} cy={y(value)} r={active === at ? 4.5 : 3} style={{ fill: item.color }} />))
+    })
+    if (active !== null) parts.unshift(<line key="guide" className="dvui-chart-guide" x1={xs[active]} x2={xs[active]} y1={plot.y} y2={plot.y + plot.h} />)
+  } else {
+    const running = categories.map(() => 0)
+    visible.forEach((item, row) => {
+      const values = stackedKind ? item.values.map((value, at) => running[at] + value) : item.values
+      if (stackedKind) item.values.forEach((value, at) => { running[at] += value })
+      const line = values.map((value, at) => `${at === 0 ? 'M' : 'L'}${xs[at]},${y(value)}`).join('')
       if (kind === 'area') {
         const base = y(Math.max(lo, Math.min(0, hi)))
         const id = `${gradientId}-area-${row}`
@@ -261,21 +306,33 @@ function columns({ categories, series, unit, kind }: ChartData, width: number, a
         parts.push(<path key={`a${row}`} className="dvui-chart-area" d={`${line}L${xs.at(-1)},${base}L${xs[0]},${base}z`} style={{ fill: `url(#${id})` }} />)
       }
       parts.push(<path key={`l${row}`} className="dvui-chart-line" d={line} pathLength={1} style={{ stroke: item.color }} />)
-      item.values.forEach((value, at) => parts.push(<circle key={`p${row}-${at}`} className="dvui-chart-dot" cx={xs[at]} cy={y(value)} r={active === at ? 4.5 : 3} style={{ fill: item.color }} />))
+      values.forEach((value, at) => parts.push(<circle key={`p${row}-${at}`} className="dvui-chart-dot" cx={xs[at]} cy={y(value)} r={active === at ? 4.5 : 3} style={{ fill: item.color }} />))
     })
     if (active !== null) parts.unshift(<line key="guide" className="dvui-chart-guide" x1={xs[active]} x2={xs[active]} y1={plot.y} y2={plot.y + plot.h} />)
   }
+  if (target !== undefined) {
+    parts.push(<line key="target" className="dvui-chart-target" x1={plot.x} x2={plot.x + plot.w} y1={y(target)} y2={y(target)} />)
+    parts.push(<text key="target-label" className="dvui-chart-annotation" x={plot.x + plot.w} y={y(target) - 5} textAnchor="end">{fit(withUnit(target, unit), plot.w, TICK)}</text>)
+  }
+  annotations.forEach((annotation, index) => {
+    const at = annotation.category === undefined ? -1 : categories.indexOf(annotation.category)
+    const x = at >= 0 ? xs[at] : plot.x + plot.w / 2
+    const value = annotation.value ?? hi
+    parts.push(<circle key={`an${index}`} className="dvui-chart-annotation-dot" cx={x} cy={y(value)} r={3.5} />)
+    parts.push(<text key={`at${index}`} className="dvui-chart-annotation" x={x + 7} y={y(value) - 6}>{fit(annotation.label, Math.max(40, plot.w - 14), TICK)}</text>)
+  })
   return { parts, height, points, hits: categories.map((_, at) => ({ x: plot.x + band * at, y: plot.y, w: band, h: plot.h })) }
 }
-function rows({ categories, series, unit }: ChartData, width: number, active: number | null, shown: boolean[]): Drawn {
+function rows({ categories, series, unit, stacked }: ChartData, width: number, active: number | null, shown: boolean[]): Drawn {
   const visible = series.filter((_, index) => shown[index])
-  const ticks = valueAxis(visible.flatMap(item => item.values), true)
+  const totals = stacked ? categories.map((_, at) => visible.reduce((sum, item) => sum + item.values[at], 0)) : []
+  const ticks = valueAxis([...visible.flatMap(item => item.values), ...totals], true)
   const lo = ticks[0]
   const hi = ticks.at(-1)!
   const labelW = Math.min(width * 0.38, Math.ceil(Math.max(...categories.map(label => textWidth(label, LABEL)))) + 12)
-  const valueW = Math.ceil(Math.max(...visible.flatMap(item => item.values).map(value => textWidth(withUnit(value, unit), LABEL)))) + 14
+  const valueW = Math.ceil(Math.max(...[...visible.flatMap(item => item.values), ...totals].map(value => textWidth(withUnit(value, unit), LABEL)))) + 14
   const barH = 18
-  const rowH = 12 + visible.length * barH + (visible.length - 1) * 3
+  const rowH = stacked ? 12 + barH : 12 + visible.length * barH + (visible.length - 1) * 3
   const top = 6
   const height = top + rowH * categories.length + 26
   const plot = { x: labelW, y: top, w: Math.max(40, width - labelW - valueW), h: rowH * categories.length }
@@ -290,18 +347,57 @@ function rows({ categories, series, unit }: ChartData, width: number, active: nu
   categories.forEach((label, at) => {
     const rowY = plot.y + rowH * at + 6
     parts.push(<text key={`c${at}`} className="dvui-chart-label" x={labelW - 10} y={rowY + (rowH - 12) / 2 + 4} textAnchor="end">{fit(label, labelW - 12, LABEL)}</text>)
-    visible.forEach((item, row) => {
-      const value = item.values[at]
-      const by = rowY + row * (barH + 3)
-      const left = Math.min(x(value), zero)
-      const long = Math.max(1, Math.abs(x(value) - zero))
-      parts.push(<rect key={`b${at}-${row}`} className="dvui-chart-mark" data-dim={active !== null && active !== at ? '' : undefined} x={left} y={by} width={long} height={barH} rx={Math.min(5, long / 2)} style={{ fill: item.color }} />)
-      parts.push(<text key={`v${at}-${row}`} className="dvui-chart-value" x={left + long + 6} y={by + barH - 4}>{withUnit(value, unit)}</text>)
-    })
+    if (stacked) {
+      // One bar per category, one segment per series, labelled with the total.
+      let running = 0
+      const by = rowY + (rowH - 12 - barH) / 2
+      visible.forEach((item, row) => {
+        const value = item.values[at]
+        const from = x(running)
+        const to = x(running + value)
+        running += value
+        const left = Math.min(from, to)
+        const long = Math.max(1, Math.abs(to - from))
+        parts.push(<rect key={`sb${at}-${row}`} className="dvui-chart-mark" data-dim={active !== null && active !== at ? '' : undefined} x={left} y={by} width={long} height={barH} rx={Math.min(5, long / 2)} style={{ fill: item.color }} />)
+      })
+      parts.push(<text key={`sv${at}`} className="dvui-chart-value" x={x(running) + 6} y={by + barH - 4}>{withUnit(running, unit)}</text>)
+    } else {
+      visible.forEach((item, row) => {
+        const value = item.values[at]
+        const by = rowY + row * (barH + 3)
+        const left = Math.min(x(value), zero)
+        const long = Math.max(1, Math.abs(x(value) - zero))
+        parts.push(<rect key={`b${at}-${row}`} className="dvui-chart-mark" data-dim={active !== null && active !== at ? '' : undefined} x={left} y={by} width={long} height={barH} rx={Math.min(5, long / 2)} style={{ fill: item.color }} />)
+        parts.push(<text key={`v${at}-${row}`} className="dvui-chart-value" x={left + long + 6} y={by + barH - 4}>{withUnit(value, unit)}</text>)
+      })
+    }
     points.push({ x: Math.max(...visible.map(item => x(item.values[at])), zero), y: rowY })
   })
   return { parts, height, points, hits: categories.map((_, at) => ({ x: 0, y: plot.y + rowH * at, w: width, h: rowH })) }
 }
+// A sparkline is the shape of a series and nothing else: no axes, no labels, no
+// hover targets, so it can sit inside a metric tile or a table cell.
+export function sparkline({ categories, series }: ChartData, width: number): Drawn {
+  const values = series.flatMap(item => item.values)
+  const lo = Math.min(0, ...values)
+  const hi = Math.max(0, ...values)
+  const span = hi - lo || 1
+  const height = 44
+  const pad = 4
+  const plot = { x: pad, y: pad, w: Math.max(20, width - pad * 2), h: height - pad * 2 }
+  const count = categories.length
+  const xs = categories.map((_, at) => count <= 1 ? plot.x + plot.w / 2 : plot.x + (plot.w * at) / (count - 1))
+  const y = (value: number) => plot.y + plot.h - ((value - lo) / span) * plot.h
+  const parts: React.ReactNode[] = []
+  series.forEach((item, row) => {
+    const line = item.values.map((value, at) => `${at === 0 ? 'M' : 'L'}${xs[at]},${y(value)}`).join('')
+    parts.push(<path key={`sl${row}`} className="dvui-chart-line" d={line} pathLength={1} style={{ stroke: item.color }} />)
+  })
+  const first = series[0]
+  if (first !== undefined && count > 0) parts.push(<circle key="sdot" className="dvui-chart-dot" cx={xs[count - 1]} cy={y(first.values[count - 1] ?? 0)} r={3} style={{ fill: first.color }} />)
+  return { parts, height, points: xs.map((x, at) => ({ x, y: y(series[0]?.values[at] ?? 0) })), hits: [] }
+}
+
 function donut({ series }: ChartData, width: number, active: number | null, hover: (at: number) => void): Drawn {
   const values = (series[0]?.values ?? []).map(value => Math.max(0, value))
   const total = values.reduce((sum, value) => sum + value, 0)
@@ -377,7 +473,8 @@ export function WidgetChart({ node, lookup, registerChart, refreshCharts, t = en
       : kind === 'funnel' ? funnel(data, width, active)
         : kind === 'waterfall' ? waterfall(data, width, active)
           : kind === 'boxplot' ? boxplot(data, width, active)
-            : columns(data, width, active, shown, gradientId)
+            : kind === 'sparkline' ? sparkline(data, width)
+              : columns(data, width, active, shown, gradientId)
   const svgWidth = isDonut ? drawn.size! : width
   const move = (event: KeyboardEvent<SVGSVGElement>) => {
     const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }

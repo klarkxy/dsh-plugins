@@ -27,6 +27,9 @@ export const richStyles = `
 .dvui-root .dvui-flow-canvas .react-flow__node { min-width: 124px; max-width: 216px; width: auto; font-family: inherit; box-shadow: var(--dsw-elevation-soft); }
 .dvui-root .dvui-flow-canvas .react-flow__node.selected { border-color: var(--dsw-alias-state-business-primary); box-shadow: var(--dsw-elevation-panel); }
 .dvui-root .dvui-flow-canvas .react-flow__handle { width: 1px; height: 1px; min-width: 0; min-height: 0; opacity: 0; pointer-events: none; }
+.dvui-root .dvui-flow-canvas .react-flow__node.dvui-flow-group { min-width: 0; max-width: none; width: auto; box-shadow: none; background: transparent; border: 0; padding: 0; }
+.dvui-root .dvui-flow-group-box { position: relative; width: 100%; height: 100%; box-sizing: border-box; border: .5px dashed var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); pointer-events: none; }
+.dvui-root .dvui-flow-group-label { position: absolute; top: 4px; left: 10px; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
 .dvui-root .dvui-flow-node-body { display: flex; flex-direction: column; gap: 3px; padding: 9px 14px; border-radius: var(--dsw-radius-md); }
 .dvui-root .dvui-flow-node-label { font-size: 13px; line-height: 18px; font-weight: 600; overflow-wrap: anywhere; }
 .dvui-root .dvui-flow-node-detail { font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
@@ -63,6 +66,8 @@ export const richStyles = `
 .dvui-root .dvui-map-pin:focus-visible,.dvui-root .dvui-map-location:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 .dvui-root .dvui-map-notice { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 16px; text-align: center; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); pointer-events: none; }
 .dvui-root .dvui-map-notice small { color: var(--dsw-alias-label-tertiary); }
+.dvui-root .dvui-map-attribution { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
+.dvui-root .dvui-map-attribution a { color: inherit; }
 .dvui-root .dvui-map-detail { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); font-size: 13px; line-height: 20px; }
 .dvui-root .dvui-map-detail > span:first-child { font-weight: 600; }
 .dvui-root .dvui-map-detail > span + span { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }

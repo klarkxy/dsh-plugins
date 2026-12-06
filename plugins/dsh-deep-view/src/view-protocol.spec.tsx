@@ -34,7 +34,9 @@ describe('steps node protocol', () => {
   })
   it('rejects empty items, too many steps, missing labels and bad statuses', () => {
     expect(validateView({ type: 'steps', items: [] }).error).toContain('items')
-    expect(validateView({ type: 'steps', items: Array.from({ length: 9 }, (_, i) => ({ label: `S${i}` })) }).error).toContain('exceeds the limit')
+    // Twelve steps are the documented maximum; thirteen is too many.
+    expect(validateView({ type: 'steps', items: Array.from({ length: 12 }, (_, i) => ({ label: `S${i}` })) }).ok).toBe(true)
+    expect(validateView({ type: 'steps', items: Array.from({ length: 13 }, (_, i) => ({ label: `S${i}` })) }).error).toContain('exceeds the limit')
     expect(validateView({ type: 'steps', items: [{ detail: 'x' }] }).error).toContain('label')
     expect(validateView({ type: 'steps', items: [{ label: 'A', status: 'maybe' }] }).error).toContain('status')
     expect(validateView({ type: 'steps', items: [{ label: 'A', url: 'https://x' }] }).error).toContain('unknown property')

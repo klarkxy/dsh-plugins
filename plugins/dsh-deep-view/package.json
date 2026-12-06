@@ -92,6 +92,7 @@
     "test": "vitest run --root ../.. --config vitest.editor-plugins.config.ts --maxWorkers=2 plugins/dsh-deep-view/src"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.4",
     "@klarkxy/dsh-plugin-kit": "workspace:*",
     "@xyflow/react": "12.12.1",
     "jsonrepair": "3.15.0",

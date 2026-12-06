@@ -8,31 +8,32 @@ import { DEEP_VIEW_PROMPT } from './prompt.ts'
 // tokens; model-specific palette corrections, image generation, and dev-server
 // screenshot review are omitted.
 
-export const DEEP_VIEW_SKILL_DESCRIPTION = 'Deep View reference for interactive math planes (math), linked scatter data exploration (explore), geographic maps (map), composite multi-select/multi-field forms (choice/form/submit), blocking ask_view vs non-blocking show_view, view revisions, inline HTML cards (deepui-html / show_widget), the sandbox runtime SDK (window.dv) with its preset design system, and visual/motion rules for show_canvas pages. 中文：交互数学图、联动散点探索、地图、多选复合表单、内联 HTML 卡片、沙箱运行时 SDK（window.dv）与预置设计系统、show_canvas 页面排版动效规范参考。'
+export const DEEP_VIEW_SKILL_DESCRIPTION = 'Deep View reference for interactive math planes (math), geographic maps (map), composite multi-select answers (choice/submit), blocking ask_view vs non-blocking show_view, view revisions, inline HTML cards (deepui-html / show_widget), the sandbox runtime SDK (window.dv) with its preset design system, and visual/motion rules for show_canvas pages. 中文：交互数学图、地图、多选复合问答、内联 HTML 卡片、沙箱运行时 SDK（window.dv）与预置设计系统、show_canvas 页面排版动效规范参考。'
 
 export const DEEP_VIEW_SKILL = `# Deep View reference
 
-Everyday reply interfaces (\`flow\`, \`chart\`, \`table\`, \`metric\`, \`steps\`, \`slider\`, \`number\`, \`choice\`, \`toggle\`, \`options\`, \`confirm\`, \`submit\`) work directly from the supplied reply-interface context. Render specialized rich canvases, multi-field composite forms, and view revisions directly from this self-contained reference.
+Everyday reply interfaces (\`flow\`, \`chart\`, \`table\`, \`metric\`, \`steps\`, \`slider\`, \`number\`, \`choice\`, \`toggle\`, \`input\`, \`options\`, \`actions\`, \`submit\`) work directly from the supplied reply-interface context. Render specialized rich canvases, composite multi-question answers, and view revisions directly from this self-contained reference.
 
 ${DEEP_VIEW_PROMPT}
 
 ## Specialized rich canvases
 
-- **Interactive math (\`math\`)**: \`{"type":"math","id":string,"mathPoints":[{"id":string,"label"?:string,"x":number,"y":number,"constrain"?:"free"|"horizontal"|"vertical"},...],"curves"?:[{"label"?:string,"expression":string},...],"domain"?:[min,max],"range"?:[min,max],"caption"?:string}\`.
-  - Requires 1–4 \`mathPoints\` and at most 4 \`curves\`.
-  - Each point \`p\` publishes live \`pX\` and \`pY\` numeric bindings to formulas and curve expressions; \`x\` is the curve's free variable (e.g. \`"aX * x^2 + sin(PI * x)"\`). Curves can also read any slider/input \`id\` (above or below the plot) and outermost \`let\` names.
-- **Linked data exploration (\`explore\`)**: \`{"type":"explore","id":string,"data":[{"col":scalar,...},...],"xKey":string,"yKey":string,"colorKey"?:string,"select"?:"point"|"interval","caption"?:string}\`.
+- **Interactive math (\`math\`)**: \`plot = Math({id: "plot", mathPoints: [{id: "a", label: "A", x: 1, y: 2}], curves: [{label: "f(x)", expression: "aX * x^2 + sin(PI * x)"}], domain: [min, max], range: [min, max], caption: "..."})\`.
+  - Requires 1–8 \`mathPoints\` and at most 4 \`curves\`.
+  - Each point \`p\` publishes live \`pX\` and \`pY\` numeric bindings to formulas and curve expressions; \`x\` is the curve's free variable. Curves can also read any slider/input \`id\` (above or below the plot) and outermost \`let\` names.
+  - A curve may be parametric instead of \`y = f(x)\`: \`{label: "Circle", parametric: {x: "cos(t)", y: "sin(t)", t: [0, 6.28]}}\` (\`t\` defaults to one full turn).
+  - \`vectors: [{from: [x, y], to: [x, y], label?}]\` draws arrows, \`intervals: [{from, to, label?}]\` shades x bands, and \`panZoom: true\` lets the reader pan and zoom the plane.
+- **Linked scatter (\`chart\` with \`kind: "scatter"\`)**: \`plot = Chart("scatter", {id: "plot", data: [{day: 1, cost: 12, team: "A"}], xKey: "day", yKey: "cost", colorKey: "team", select: "point"})\`.
   - Accepts 1–200 flat scalar rows with \`[A-Za-z_][A-Za-z0-9_]*\` field keys; \`xKey\` and \`yKey\` must hold finite numbers.
-  - \`"point"\` (default) exposes an array of selected category values (\`colorKey ?? xKey\`), usable with \`count(id)\` or \`join(id)\`; \`"interval"\` exposes \`{xKey:[low,high], yKey:[low,high]}\`. Use \`chart\` instead when static bars/lines suffice.
-- **Places and routes (\`map\`)**: \`{"type":"map","id":string,"locations":[{"id":string,"label":string,"detail"?:string,"coordinates":[longitude,latitude]},...],"routes"?:[{"label"?:string,"coordinates":[[lng,lat],...]},...],"center"?:[lng,lat],"zoom"?:0..22,"caption"?:string}\`.
+  - \`"point"\` (default) exposes an array of selected category values (\`colorKey ?? xKey\`), usable with \`count(id)\` or \`join(id)\`; \`"interval"\` exposes \`{xKey: [low, high], yKey: [low, high]}\`. Use a plain \`chart\` when static bars or lines suffice.
+- **Places and routes (\`map\`)**: \`route = Map({id: "route", locations: [{id: "beijing", label: "北京", detail: "起点", coordinates: [116.4, 39.9]}], routes: [{label: "高铁", coordinates: [[116.4, 39.9], [117.2, 39.1]]}], center: [lng, lat], zoom: 0..22, caption: "..."})\`.
   - Coordinates are \`[longitude, latitude]\` (1–60 public, non-sensitive locations, up to 8 routes). Exposes the selected location \`id\` (or \`""\` when unselected), with an accessible location list rendered below the world basemap.
 
-## Composite multi-select forms, \`ask_view\` vs \`show_view\` & view revisions
+## Composite multi-select answers, \`ask_view\` vs \`show_view\` & view revisions
 
-- **\`form\`**: \`{"type":"form","id":string,"fields":[{"id":string,"label":string,"placeholder"?:string,"value"?:string,"multiline"?:boolean,"readOnly"?:boolean},...],"submitLabel"?:string,"cancelLabel"?:string}\` (up to 6 fields; can be stacked with \`choice\`, \`slider\`, \`number\`, and \`toggle\` inputs so all answers submit together).
-- **\`submit\`**: \`{"type":"submit","id":string,"label"?:string}\` — submits all current local input values (\`slider\`, \`number\`, \`choice\` including \`multi\`/\`allowCustom\`, \`toggle\`, \`math\`, \`flow\`, \`explore\`, \`map\`) in one validated action.
+- **\`submit\`**: \`send = Submit({id: "send", label: "提交配置"})\` — submits all current local input values (\`slider\`, \`number\`, \`choice\` including \`{multi: true}\` / \`{allowCustom: true}\`, \`toggle\`, \`input\`, \`math\`, \`flow\`, \`map\`) in one validated action.
 
-Choose \`ask_view\` when your current turn needs the user's answer before continuing (the card docks above the composer and resolves \`ask_view\` directly with \`status: "answered"\`, \`values\`, and \`answer\`; if the user clicks "Continue first", \`ask_view\` resolves immediately with \`status: "pending"\` while leaving the card open for an asynchronous reply). Choose \`show_view\` for live progress updates (\`view_id\` + \`base_revision\`) or optional non-blocking cards at the end of a turn. When declarative \`ViewNode\` widgets cannot express a bespoke interactive SVG stepper or custom visual simulation, write \`.dsh/deep-view/<slug>.html\` and call \`show_canvas\` with \`surface: \"inline\"\` (keeping \`sandbox=\"allow-scripts\"\` opaque isolation, \`data-card-sizing=\"content\"\`, and host \`--dsw-alias-bg-base\` theme tokens). Each session keeps one active answer card at a time; a new ordinary user message supersedes an unanswered card.
+Choose \`ask_view\` when your current turn needs the user's answer before continuing (the card docks above the composer and resolves \`ask_view\` directly with \`status: "answered"\`, \`values\`, and \`answer\`; if the user clicks "Continue first", \`ask_view\` resolves immediately with \`status: "pending"\` while leaving the card open for an asynchronous reply). Choose \`show_view\` for live progress updates (\`view_id\` + \`base_revision\`) or optional non-blocking cards at the end of a turn. When a card cannot express a standalone page, write the \`.html\` file and call \`show_canvas\` with \`surface: "sidebar"\`. Each session keeps one active answer card at a time; a new ordinary user message supersedes an unanswered card.
 
 ## Canvas visual and motion discipline
 
@@ -74,34 +75,26 @@ Preset stylesheet: wrap the card content in \`<div class="dvui-root">\` to opt i
 A multi-input budget calculator with \`let\` bindings and \`choice\`:
 
 \`\`\`deepui
-{"title":"云资源月度预算","view":{"type":"stack","let":{"tierRate":"tier == 'pro' ? 1.6 : 1","total":"round(nodes * hours * 0.8 * tierRate, 0)"},"children":[{"type":"choice","id":"tier","label":"规格档位","options":[{"label":"标准版","value":"std"},{"label":"高性能版","value":"pro"}],"value":"std"},{"type":"slider","id":"nodes","label":"节点数","min":1,"max":16,"step":1,"value":4,"unit":"个"},{"type":"slider","id":"hours","label":"日均运行时长","min":1,"max":24,"step":1,"value":12,"unit":"小时"},{"type":"metric","label":"预计日成本","value":{"=":"format(total, 0) + ' 元'"},"tone":"accent"}]}}
+title = "云资源月度预算"
+root = Stack([tier, nodes, hours, cost])
+tier = Choice("规格档位", [Option("标准版", 1), Option("高性能版", 1.6)], 1)
+nodes = Slider("节点数", 1, 16, 4, 1, "个")
+hours = Slider("日均运行时长", 1, 24, 12, 1, "小时")
+total = round(nodes * hours * 0.8 * tier, 0)
+cost = Metric("预计日成本", total, "元", "accent")
 \`\`\`
 
-A composite multi-question form combining multi-select \`choice\` + custom option, single \`choice\`, and \`form\` notes:
+A composite multi-question answer combining multi-select \`choice\` with a custom option, a single \`choice\`, \`input\` notes and one \`submit\`:
 
 \`\`\`deepui
-{"title":"技术方案确认","view":{"type":"stack","children":[{"type":"choice","id":"features","label":"需要启用的模块（可多选）","multi":true,"allowCustom":true,"customPlaceholder":"补充其他模块","options":[{"label":"增量缓存","value":"cache"},{"label":"审计日志","value":"audit"},{"label":"自动回滚","value":"rollback"}],"value":["cache"]},{"type":"choice","id":"env","label":"目标部署环境","options":[{"label":"预发环境","value":"staging"},{"label":"生产环境","value":"prod"}],"value":"staging"},{"type":"text","tone":"muted","text":{"=":"'当前已选 ' + count(features) + ' 个模块'"}},{"type":"form","id":"confirm_spec","submitLabel":"提交配置","fields":[{"id":"note","label":"补充约束","placeholder":"可选填写窗口期或兼容要求"}]}]}}
+title = "技术方案确认"
+root = Stack([features, env, summary, note, send])
+features = Choice("需要启用的模块（可多选）", [Option("增量缓存", "cache"), Option("审计日志", "audit"), Option("自动回滚", "rollback")], ["cache"], {multi: true, allowCustom: true, customPlaceholder: "补充其他模块"})
+env = Choice("目标部署环境", [Option("预发环境", "staging"), Option("生产环境", "prod")], "staging")
+summary = Text("当前已选 " + count(features) + " 个模块", {tone: "muted"})
+note = Input("补充约束", "可选填写窗口期或兼容要求")
+send = Submit("提交配置")
 \`\`\`
-
-An interactive parabola whose curvature follows draggable point A and slider \`offset\`:
-
-\`\`\`deepui
-{"title":"二次函数探索","view":{"type":"stack","children":[{"type":"math","id":"plot","mathPoints":[{"id":"a","label":"A","x":1,"y":2}],"curves":[{"label":"f(x)","expression":"aX * x^2 + offset"}],"domain":[-5,5],"range":[-6,10]},{"type":"slider","id":"offset","label":"常数项截距","min":-4,"max":4,"step":0.5,"value":0},{"type":"row","children":[{"type":"metric","label":"二次项系数","value":{"=":"fixed(aX, 2)"}},{"type":"metric","label":"f(2) 当前值","value":{"=":"fixed(aX * 2^2 + offset, 2)"},"tone":"good"}]}]}}
-\`\`\`
-
-An optional next-step picker with custom answer input at the end of a reply:
-
-\`\`\`deepui
-{"type":"options","id":"next","multi":true,"allowCustom":true,"customPlaceholder":"或者输入其他关注点","options":[{"label":"生成隔离验收脚本","description":"输出可直接运行的 Playwright 测试用例"},{"label":"查看完整配置项","description":"展开高级参数与默认值表"}]}
-\`\`\`
-
-A confirmation prompt with explanatory text:
-
-\`\`\`deepui
-{"type":"stack","children":[{"type":"text","text":"是否按这组参数继续生成迁移计划？"},{"type":"confirm","id":"plan","confirmLabel":"继续生成","cancelLabel":"暂不继续"}]}
-\`\`\`
-
-The same rich canvases and the composite form in deepui-lang, the preferred fence form:
 
 An interactive parabola whose curvature follows draggable point A and slider \`offset\`:
 
@@ -115,15 +108,6 @@ coefficient = Metric("二次项系数", fixed(aX, 2))
 value = Metric("f(2) 当前值", fixed(aX * 2^2 + offset, 2), {tone: "good"})
 \`\`\`
 
-A linked scatter exploration whose selection feeds a formula:
-
-\`\`\`deepui
-title = "散点探索"
-root = Stack([plot, picked])
-plot = Explore({id: "plot", data: [{day: 1, cost: 12, team: "A"}, {day: 2, cost: 18, team: "B"}], xKey: "day", yKey: "cost", colorKey: "team"})
-picked = Text("已选 " + count(plot) + " 个点")
-\`\`\`
-
 A two-stop route whose selected location feeds a formula:
 
 \`\`\`deepui
@@ -133,15 +117,18 @@ route = Map({id: "route", center: [116.4, 39.9], zoom: 10, locations: [{id: "bei
 picked = Text("已选地点：" + route)
 \`\`\`
 
-A composite multi-question form combining multi-select \`choice\`, single \`choice\`, and \`form\` notes:
+An optional next-step picker at the end of a reply (single-click quick replies):
 
 \`\`\`deepui
-title = "技术方案确认"
-root = Stack([features, env, summary, spec])
-features = Choice("需要启用的模块（可多选）", [Option("增量缓存", "cache"), Option("审计日志", "audit"), Option("自动回滚", "rollback")], ["cache"], {multi: true, allowCustom: true, customPlaceholder: "补充其他模块"})
-env = Choice("目标部署环境", [Option("预发环境", "staging"), Option("生产环境", "prod")], "staging")
-summary = Text("当前已选 " + count(features) + " 个模块", {tone: "muted"})
-spec = Form([note], "提交配置")
-note = Field("补充约束", "可选填写窗口期或兼容要求")
+root = next
+next = Options([Option("生成隔离验收脚本", "输出可直接运行的 Playwright 测试用例"), Option("查看完整配置项", "展开高级参数与默认值表")])
+\`\`\`
+
+A confirmation as a button group whose answer is the clicked value:
+
+\`\`\`deepui
+root = Stack([question, plan])
+question = Text("是否按这组参数继续生成迁移计划？")
+plan = Actions([Action("继续生成", "go", "primary"), Action("暂不继续", "hold", "secondary")])
 \`\`\`
 `

@@ -48,7 +48,7 @@ describe('model-facing Deep View protocols', () => {
     for (const expected of ['Canvas visual and motion discipline', 'prefers-reduced-motion: reduce', 'tabular-nums', '140–240ms', '`transition: all`', 'WCAG AA', 'segmented toggle']) {
       expect(DEEP_VIEW_SKILL).toContain(expected)
     }
-    expect(DEEP_VIEW_PROMPT).toContain('before writing a Tier 2, Tier 3 or Tier 4 card, load the `deep-view` skill')
+    expect(DEEP_VIEW_PROMPT).toContain('before writing a Tier 2 or Tier 3 card, load the `deep-view` skill')
     for (const unexpected of ['tabular-nums', 'prefers-reduced-motion', 'Canvas visual and motion discipline']) {
       expect(DEEP_VIEW_PROMPT).not.toContain(unexpected)
     }
@@ -59,7 +59,7 @@ describe('model-facing Deep View protocols', () => {
       expect(text).toContain('deepui-html')
       expect(text).toContain('show_widget')
     }
-    expect([...DEEP_VIEW_PROMPT.matchAll(/\*\*[^*]*\([^)]*Tier (\d)/g)].map(match => Number(match[1]))).toEqual([1, 2, 3, 4])
+    expect([...DEEP_VIEW_PROMPT.matchAll(/\*\*[^*]*\([^)]*Tier (\d)/g)].map(match => Number(match[1]))).toEqual([1, 2, 3])
     expect(DEEP_VIEW_PROMPT).toContain('runs once after the fence closes')
     // The fence streams; a tool argument cannot be drawn before its result arrives.
     expect(DEEP_VIEW_PROMPT).toContain('a tool argument cannot be drawn before its result arrives')
@@ -101,6 +101,39 @@ describe('model-facing Deep View protocols', () => {
     }
     expect(zh).toContain('不是 UTF-8 字节')
     expect(en).toContain('not UTF-8 bytes')
+  })
+  it('stops recommending the deprecated components, the JSON form and the inline canvas surface', () => {
+    for (const text of [DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]) {
+      for (const name of ['confirm', 'form', 'explore']) {
+        expect(text, name).not.toMatch(new RegExp('`' + name + '`'))
+      }
+      for (const call of ['Confirm(', 'Form(', 'Field(', 'Explore(']) {
+        expect(text, call).not.toContain(call)
+      }
+      // The JSON form is no longer recommended: no JSON example and no JSON node protocol.
+      for (const body of examples(text)) expect(body.trim().startsWith('{'), body).toBe(false)
+      for (const jsonProp of ['"type":"', '"multi"', '"allowCustom"']) {
+        expect(text, jsonProp).not.toContain(jsonProp)
+      }
+      // The inline show_canvas surface and its workspace-file cache are no longer recommended.
+      expect(text).not.toContain('.dsh/deep-view/')
+      expect(text).not.toContain('surface: "inline"')
+      // Only the standard fence tags are taught.
+      expect(text).not.toMatch(/```(?:deep-ui|deep_ui|deepview|deep-view|deep_view)/)
+      // The recommended replacements stay.
+      expect(text).toContain('actions')
+      expect(text).toContain('submit')
+    }
+    expect(DEEP_VIEW_PROMPT).toContain('{multi: true}')
+    const packageDir = fileURLToPath(new URL('../', import.meta.url))
+    for (const readme of ['README.md', 'README.en.md']) {
+      const text = readFileSync(`${packageDir}${readme}`, 'utf8')
+      for (const name of ['confirm', 'form', 'explore']) {
+        expect(text, `${readme} ${name}`).not.toMatch(new RegExp('`' + name + '`'))
+      }
+      expect(text, readme).not.toContain('.dsh/deep-view/')
+      expect(text, readme).not.toContain('surface: "inline"')
+    }
   })
   it('provides comparison and architecture examples without loading a skill', () => {
     const views = examples(DEEP_VIEW_PROMPT).map(body => compileDeepUi(body))

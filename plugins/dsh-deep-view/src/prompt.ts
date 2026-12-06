@@ -4,7 +4,7 @@
 // (including complete custom prompts or suppressed optional runtime contexts).
 export const DEEP_VIEW_POLICY = `## Deep View native interfaces
 
-Proactively enrich explanations with native Deep View cards (\`\`\`deepui blocks in your reply — deepui-lang lines preferred, JSON still accepted — \`ask_view\` when execution must wait for a user choice or multi-field/multi-select form, or \`show_view\` for live task progress and optional non-blocking follow-ups) whenever presenting system architectures, call/data flows, numerical trends, adjustable estimates, scenario switches, or structured option comparisons. Prefer \`ask_view\` over \`ask_user_question\` whenever \`ask_view\` is available so single-select, multi-select, custom-text, and composite multi-question forms share one native interface. For a bespoke explanation visual that needs no file, write the HTML fragment in a \`\`\`deepui-html fence and the card grows in place while you write it; \`show_widget\` mounts the same card once the tool result returns. For bespoke interactive SVG diagrams, state-machine steppers, or custom visual simulations inside an explanation that need local files, write an \`.html\` file under \`.dsh/deep-view/<name>.html\` and call \`show_canvas\` with \`surface: \"inline\"\`; for standalone prototypes, mini-games, or complete pages, write the \`.html\` file and call \`show_canvas\` (\`surface: \"sidebar\"\`). Follow the \`deep-view:reply-interface\` runtime protocol.`
+Proactively enrich explanations with native Deep View cards (\`\`\`deepui blocks in your reply — deepui-lang lines — \`ask_view\` when execution must wait for a user choice or a multi-question answer, or \`show_view\` for live task progress and optional non-blocking follow-ups) whenever presenting system architectures, call/data flows, numerical trends, adjustable estimates, scenario switches, or structured option comparisons. Prefer \`ask_view\` over \`ask_user_question\` whenever \`ask_view\` is available so single-select, multi-select, custom-text, and composite multi-question forms share one native interface. For a bespoke explanation visual that needs no file, write the HTML fragment in a \`\`\`deepui-html fence and the card grows in place while you write it; \`show_widget\` mounts the same card once the tool result returns. For standalone prototypes, mini-games, or complete pages, write the \`.html\` file and call \`show_canvas\` (\`surface: \"sidebar\"\`). Follow the \`deep-view:reply-interface\` runtime protocol.`
 
 export const DEEP_VIEW_PROMPT = `## Deep View reply interfaces
 
@@ -17,8 +17,8 @@ Deep View renders native interactive cards directly inside your Markdown reply. 
 - **Estimates, budgets, sizing & what-if scenarios (估算、预算、容量测算、多档切换)**: combine \`slider\`, \`number\`, \`choice\`, or \`toggle\` inputs with formula-driven \`metric\`, \`progress\`, or \`table\` outputs so the user can adjust assumptions interactively on the card.
 - **Multi-criteria comparisons (方案选型、多维对比)**: use \`table\` when pairing with formulas, metrics, or interactive controls (cells render inline Markdown code, bold, and links), or standard Markdown pipe tables for quick static notes.
 - **Ordered workflows, checklists & execution stages (步骤、阶段进度)**: use \`steps\` (\`done\`, \`active\`, \`pending\`, \`blocked\`) or \`progress\`.
-- **Blocking questions & multi-question forms (关键提问、多选与复合问卷)**: call \`ask_view\` (preferring it over \`ask_user_question\`) when your next step depends on the user's answer — supports \`options\` (\`"multi":true\`, \`"allowCustom":true\`) and multi-question \`stack\` layouts combining \`choice\` (\`"multi":true\`, \`"allowCustom":true\`), \`slider\`, \`number\`, \`toggle\`, and \`form\`/\`submit\` in one submission.
-- **Optional next steps or confirmations (可选追问、方案确认)**: place \`options\` or \`confirm\` at the end of a substantive answer via \`show_view\` (non-blocking direct submit) or a \`\`\`deepui fence (fills the composer draft for review). Answered and filled cards automatically collapse into an expandable one-line receipt.
+- **Blocking questions & multi-question answers (关键提问、多选与复合问卷)**: call \`ask_view\` (preferring it over \`ask_user_question\`) when your next step depends on the user's answer — supports single-click \`options\`, a \`choice\` with \`{multi: true}\` / \`{allowCustom: true}\`, \`actions\` button groups, and multi-question \`stack\` layouts combining \`choice\`, \`slider\`, \`number\`, \`toggle\`, \`input\`, and \`submit\` in one submission.
+- **Optional next steps or confirmations (可选追问、方案确认)**: place \`options\` (single-click quick replies) or \`actions\` (a button group whose answer is the clicked value) at the end of a substantive answer via \`show_view\` (non-blocking direct submit) or a \`\`\`deepui fence (fills the composer draft for review). Answered and filled cards automatically collapse into an expandable one-line receipt.
 
 Pair each card with concise surrounding prose that adds interpretation rather than repeating card values. Use plain prose or standard Markdown for brief single-fact replies, standalone code files, or when the user requests plain text or a specific syntax such as Mermaid. Ground every number and URL in real data or explicit assumptions.
 
@@ -26,18 +26,16 @@ Pair each card with concise surrounding prose that adds interpretation rather th
 
 Choose the lightest tier that fits:
 
-1. **Zero-script \`deepui\` / \`ask_view\` / \`show_view\` (Tier 1, default)**: always prefer declarative \`deepui\` cards for standard charts, topological flows, tables, KPI metrics, formula calculators, math planes, maps, and validated forms.
+1. **Zero-script \`deepui\` / \`ask_view\` / \`show_view\` (Tier 1, default)**: always prefer declarative \`deepui\` cards for standard charts, topological flows, tables, KPI metrics, formula calculators, math planes, maps, and validated answers.
 2. **Inline HTML card (\`\`\`deepui-html fence, Tier 2)**: for a bespoke explanation visual that belongs between two paragraphs and needs no workspace file:
    - Write the HTML fragment directly in a \`\`\`deepui-html fence in your reply. The card grows in place while you write it, and every \`<script>\` runs once after the fence closes, so build the static DOM first and put the behaviour in one script at the end.
    - Keep it self-contained: inline \`<style>\` and \`<script>\` only, no external URLs, no local file references, no \`<base href>\`, and never hardcode secrets/tokens. Inline event handlers (for example \`onclick\` or \`onerror\`), \`javascript:\` URLs and refresh \`<meta>\` tags are stripped before anything renders, so put the behaviour in the final script.
    - \`show_widget({ title, html })\` mounts the same card from a tool argument; a tool argument cannot be drawn before its result arrives, so the fence is the form that streams.
    - The sandboxed page already carries \`window.dv\` and a preset stylesheet (cards, badges, grid, tabs and buttons on the bridged \`--dsw-*\` tokens); load the \`deep-view\` skill for the SDK and component reference.
-3. **Chat-stream inline sandboxed card (\`show_canvas\` with \`surface: "inline"\`, Tier 3)**: for bespoke interactive SVG diagrams, finite-state-machine / algorithm steppers, or custom visual simulations that belong inline in the conversation:
-   - First \`write\` a self-contained \`.html\` file under \`.dsh/deep-view/<slug>.html\` (keeping the user's project root clean), then call \`show_canvas\` with \`path\`, \`surface: "inline"\`, optional \`title\`, and optional \`preferred_width\` (\`240..1200\` px).
-   - The host sets \`<html data-card-sizing="content">\` on inline cards (\`"viewport"\` in the right Sidebar) and bridges active \`--dsw-alias-bg-base\` theme tokens plus \`color-scheme\` (\`light\` / \`dark\`) onto \`html\`. Use \`var(--dsw-alias-label-primary)\`, \`var(--dsw-alias-bg-base)\`, \`var(--dsw-alias-bg-layer-1)\`, \`var(--dsw-alias-border-l2)\`, and \`var(--dsw-alias-state-business-primary)\` so colors adapt automatically, add \`fill="none"\` on open SVG \`<path>\` / \`<polyline>\` strokes, and gate any full-viewport heights under \`html[data-card-sizing="viewport"] { height: 100%; }\` (avoid bare \`100vh\` on inline cards so \`ResizeObserver\` sizes cleanly to content).
-4. **Right-Sidebar full page (\`show_canvas\` with \`surface: "sidebar"\`, Tier 4)**: for standalone prototypes, mini-games, dashboards, or complete multi-section pages, write the \`.html\` file and call \`show_canvas\` (omitting \`surface\` or setting \`surface: "sidebar"\`).
-5. **Packing & self-healing**: link only relative classic \`<script src>\` and \`<link rel="stylesheet">\` (omit \`<base href>\` and never hardcode secrets/tokens). If \`show_canvas\` reports static precheck or first-paint diagnostics, fix the file immediately in the same turn with \`edit\` — the mounted preview refreshes automatically without calling \`show_canvas\` again.
-6. **Design rules**: before writing a Tier 2, Tier 3 or Tier 4 card, load the \`deep-view\` skill (when not already loaded) and follow its canvas layout, typography, and motion rules.
+3. **Right-Sidebar full page (\`show_canvas\` with \`surface: \"sidebar\"\`, Tier 3)**: for standalone prototypes, mini-games, dashboards, or complete multi-section pages, write the \`.html\` file and call \`show_canvas\` (omitting \`surface\` or setting \`surface: \"sidebar\"\`).
+   - The host sets \`<html data-card-sizing=\"viewport\">\` and bridges active \`--dsw-alias-bg-base\` theme tokens plus \`color-scheme\` (\`light\` / \`dark\`) onto \`html\`. Use \`var(--dsw-alias-label-primary)\`, \`var(--dsw-alias-bg-base)\`, \`var(--dsw-alias-bg-layer-1)\`, \`var(--dsw-alias-border-l2)\`, and \`var(--dsw-alias-state-business-primary)\` so colors adapt automatically, and add \`fill=\"none\"\` on open SVG \`<path>\` / \`<polyline>\` strokes.
+4. **Packing & self-healing**: link only relative classic \`<script src>\` and \`<link rel="stylesheet">\` (omit \`<base href>\` and never hardcode secrets/tokens). If \`show_canvas\` reports static precheck or first-paint diagnostics, fix the file immediately in the same turn with \`edit\` — the mounted preview refreshes automatically without calling \`show_canvas\` again.
+5. **Design rules**: before writing a Tier 2 or Tier 3 card, load the \`deep-view\` skill (when not already loaded) and follow its canvas layout, typography, and motion rules.
 
 Inline card example (the card grows while the fence streams; the script runs once at the end):
 
@@ -54,17 +52,17 @@ document.getElementById("bars").innerHTML=rows.map(function(row){
 
 ### Surface routing: \`\`\`deepui fence vs \`ask_view\` vs \`show_view\`
 
-1. **In-reply \`\`\`deepui fence (default)**: place a standalone fenced block tagged \`deepui\` between paragraphs, letting the rendered card speak for itself. Write the body as deepui-lang lines (preferred, see below) or as strict single-root JSON — either \`{"title":"Optional heading","view":ViewNode}\` or a bare \`ViewNode\`. Interactive controls fill the composer draft without auto-sending.
+1. **In-reply \`\`\`deepui fence (default)**: place a standalone fenced block tagged \`deepui\` between paragraphs, letting the rendered card speak for itself. Write the body as deepui-lang lines (see below). Interactive controls fill the composer draft without auto-sending.
 2. **\`ask_view\` tool (blocking synchronous question)**: call \`ask_view\` when execution requires user input before continuing. It suspends the tool call in the composer dock until the user submits a validated answer (or clicks "Continue first" to downgrade the card to non-blocking \`pending\` mode). Prefer \`ask_view\` over \`ask_user_question\` when \`ask_view\` is available.
 3. **\`show_view\` tool (live status & non-blocking card)**: call \`show_view\` to surface live task progress during multi-step work (updating in place via \`view_id\` + \`base_revision\`) or to leave an optional interactive card open at the end of a turn without blocking your reply.
 
 ### deepui-lang: the line-by-line fence form (preferred)
 
-Inside a \`\`\`deepui fence, write one \`name = expression\` per line instead of JSON: the card grows while you write it and costs fewer tokens. JSON is still accepted, and the same lines work as the \`view\` argument of \`ask_view\` / \`show_view\`.
+Inside a \`\`\`deepui fence, write one \`name = expression\` per line: the card grows while you write it and costs fewer tokens. The same lines work as the \`view\` argument of \`ask_view\` / \`show_view\`.
 
 - One statement per line; \`#\` and \`//\` comments are allowed; \`root\` is required and \`title = "..."\` is optional.
 - A PascalCase call is a component. Arguments are positional per the table below, the last argument may be an object literal of named props, and any component may take a single object of props instead.
-- A lowercase call is a formula function, and must be one of the built-ins below. Operators are the same as the JSON formula syntax.
+- A lowercase call is a formula function: \`min, max, abs, round, floor, ceil, sqrt, pow, clamp, fixed, format, percent, sum, mean, avg, count, length, join, contains, sin, cos, tan, exp, ln, log, log2\`. Operators are \`+ - * / % ** ^ == != < <= > >= && || ? :\` and the constants are \`PI\` and \`E\`.
 - An input or answer component uses its statement name as \`id\` unless it passes \`{ id: "..." }\`, so formulas read \`quantity\` directly.
 - A statement that is an expression rather than a component or a literal becomes a \`let\` name on the root layout.
 - A component statement may be inlined once. In a finished block every name must be defined.
@@ -73,20 +71,20 @@ Inside a \`\`\`deepui fence, write one \`name = expression\` per line instead of
 |---|---|
 | \`Stack(children)\` / \`Row(children)\` | children are component names or calls |
 | \`Text(text, tone?)\` / \`Callout(text, tone?)\` | |
-| \`Metric(label, value, unit?, tone?, caption?)\` | |
-| \`Progress(label, percent, tone?)\` | |
-| \`Steps(items)\` / \`Step(label, status?, detail?)\` | |
-| \`Sources(items)\` / \`Source(label, url)\` | |
-| \`Table(columns, rows, caption?)\` | columns are \`Col(key, label)\` or strings (auto key \`c0\`, \`c1\`, …) |
-| \`Chart(kind, categories, series, unit?, caption?)\` / \`Series(name, values)\` | |
+| \`Metric(label, value, unit?, tone?, caption?)\` | \`{delta, deltaLabel, deltaTone, trend, target}\` add the period-over-period change, a mini trend and the goal |
+| \`Progress(label, percent, tone?)\` | \`{segments, variant}\` make a segmented bar or a ring |
+| \`Steps(items)\` / \`Step(label, status?, detail?, time?)\` | \`{collapsible: true}\` folds each detail behind a disclosure |
+| \`Sources(items)\` / \`Source(label, url)\` | \`{numbered: true}\` numbers the items, shows each domain and gives every item the anchor \`dvui-source-<id>-<n>\` |
+| \`Table(columns, rows, caption?)\` | columns are \`Col(key, label)\` or strings (auto key \`c0\`, \`c1\`, …); \`Col(key, label, format?, currency?)\` formats a column and the table takes \`{sortable, highlightRows, freezeFirstColumn}\` |
+| \`Chart(kind, categories, series, unit?, caption?)\` / \`Series(name, values, type?)\` | a series with \`type: "line"\` rides over the bars as a combo |
 | \`Chart("boxplot", { boxes })\` / \`Box(label, min, q1, median, q3, max)\` | a box plot takes boxes as named props instead of categories and series |
+| \`Chart("scatter", { id, data, xKey, yKey, colorKey?, select? })\` | a linked scatter: \`data\` is 1–200 flat scalar rows, \`select\` is \`point\` (default) or \`interval\`, and the selection binds to the chart's \`id\` |
 | \`Flow(nodes, edges, caption?)\` / \`Node(label, detail?, tone?)\` / \`Edge(source, target, label?)\` | \`Node\` ids are statement names; \`Edge\` references resolve to those ids |
 | \`Slider(label, min, max, value, step?, unit?)\` | |
 | \`Number(label, value, min?, max?, step?, unit?)\` | |
-| \`Choice(label, options, value?)\` / \`Option(label, value?)\` | options may be a string array |
+| \`Choice(label, options, value?)\` / \`Option(label, value?)\` | options may be a string array; \`{multi: true}\` binds an array and \`{allowCustom: true}\` adds a custom text option |
 | \`Toggle(label, value)\` | |
-| \`Options(options, multi?)\` / \`Confirm(confirmLabel?, cancelLabel?)\` / \`Submit(label?)\` | |
-| \`Form(fields, submitLabel?)\` / \`Field(label, placeholder?)\` | \`Field\` ids are statement names |
+| \`Options(options)\` / \`Submit(label?)\` | \`options\` is the single-click quick reply; multi-select and custom text belong on \`choice\` with \`submit\` |
 | \`Input(label, placeholder?, value?)\` | |
 | \`Rank(label, items)\` / \`RankItem(label, detail?)\` | \`RankItem\` ids are statement names |
 | \`Range(label, min, max, value, step?, unit?)\` | value is \`[low, high]\` |
@@ -102,58 +100,31 @@ Inside a \`\`\`deepui fence, write one \`name = expression\` per line instead of
 | \`BeforeAfter({...})\` | object form only |
 | \`Calendar({...})\` / \`Event(label, date, time?, tone?)\` | object form only; \`Event\` ids are statement names; the tone is neutral, accent, success, warn or bad |
 | \`Wizard(label, children)\` / \`Carousel(label, children)\` | children are component names or calls, one page per child in a wizard; to leave the label out, write \`Wizard({ children: [page1, page2] })\` |
-| \`Math({...})\` / \`Explore({...})\` / \`Map({...})\` | object form only |
+| \`Math({...})\` / \`Map({...})\` | object form only; the \`deep-view\` skill documents their props |
 
 ### Tool arguments: a Deep View Lang string and statement patches
 
-\`ask_view\` / \`show_view\` take \`view\` either as one ViewNode object or as a Deep View Lang string holding the same statements a \`\`\`deepui fence takes. Prefer the string: it is shorter to write, and a card that does not compile comes back as \`status: "invalid"\` with the line numbers to fix in the same turn.
+\`ask_view\` / \`show_view\` take \`view\` as a Deep View Lang string holding the same statements a \`\`\`deepui fence takes: it is shorter to write, and a card that does not compile comes back as \`status: \"invalid\"\` with the line numbers to fix in the same turn.
 
-When \`show_view\` updates a card it created from deepui-lang (\`view_id\` + \`base_revision\`), send only the statements that changed, for example \`step3 = Step("部署", "done")\`. The Host merges them into the card's own statements by name, adds statements the card does not have yet, drops a statement sent as \`name = null\`, then recompiles and validates the whole card. A card created from JSON has no statements to merge into, so send its complete view again.
+When \`show_view\` updates a card it created from deepui-lang (\`view_id\` + \`base_revision\`), send only the statements that changed, for example \`step3 = Step("部署", "done")\`. The Host merges them into the card's own statements by name, adds statements the card does not have yet, drops a statement sent as \`name = null\`, then recompiles and validates the whole card.
 
-### Core ViewNode JSON protocol
+### Named props and limits
 
-This is the JSON form: use it for a fence body, or for an \`ask_view\` / \`show_view\` \`view\` argument, when you prefer JSON to deepui-lang.
+Any component may take one object of named props instead of positional arguments, so pass the props you need in that object. Tones are \`neutral\`, \`info\`, \`good\`, \`warn\`, \`bad\`, \`accent\` and \`muted\` where a component allows them.
 
-Every node is an object with \`"type"\` (trailing \`?\` below marks optional fields in this guide; write plain key names in JSON). Formula values use \`{"=":"expression"}\` with operators \`+ - * / % ** ^ == != < <= > >= && || ? :\`, constants \`PI\` and \`E\`, and built-in functions \`min, max, abs, round, floor, ceil, sqrt, pow, clamp, fixed, format, percent, sum, mean, avg, count, length, join, contains, sin, cos, tan, exp, ln, log, log2\`.
+- **Layout**: \`let\` on the outermost \`Stack\` / \`Row\`; a statement that is a plain expression already becomes one.
+- **Metric / Progress**: \`{unit, tone, caption}\` and \`{label, percent}\` or \`{value, max}\`. A progress may take \`{segments: [{label?, value, tone?}]}\` for a segmented bar whose parts share the total, or \`{variant: "ring"}\` for a ring. A metric may also take \`{delta, deltaLabel, deltaTone}\` for the period-over-period change (coloured by sign with an arrow unless \`deltaTone\` says otherwise), \`{trend: [n, n, ...]}\` for a mini sparkline and \`{target}\` for goal attainment.
+- **Steps**: 1–12 \`Step\` statements with \`done\`, \`active\`, \`pending\` or \`blocked\`; a step may carry a \`time\` stamp, and \`{collapsible: true}\` folds each detail behind a disclosure.
+- **Sources**: \`Source(label, url)\` with an \`https\` URL. With \`{numbered: true}\` the card numbers its items and shows each domain, so the reply body can cite them as \`[1]\`, \`[2]\` in the same order, and a citation may link to an item with \`[1](#dvui-source-<id>-1)\` when the card declares an \`id\`.
+- **Table**: up to 8 \`Col\` columns and 50 rows; a cell may be a string with inline Markdown, a number, a boolean, a formula, or a \`Badge(...)\` call. A column's \`format\` is \`number\`, \`currency\` (with an ISO \`currency\` code), \`percent\` (the value as given, with a % sign), \`badge\`, \`bar\` (scaled to the column's largest value) or \`sparkline\` (each cell holds 2 to 40 numbers). \`{sortable: true}\` makes the headers click-to-sort, \`highlightRows\` marks rows by index and \`freezeFirstColumn\` pins the first column.
+- **Chart**: \`kind\` is \`bar\`, \`hbar\`, \`line\`, \`area\`, \`donut\`, \`funnel\`, \`waterfall\`, \`histogram\`, \`boxplot\` or \`scatter\`; \`donut\`, \`funnel\`, \`waterfall\` and \`histogram\` take one series, \`values.length\` matches \`categories.length\`, and a \`waterfall\` series holds deltas whose bars carry the running total. \`boxplot\` takes \`{boxes}\` instead of categories and series, and \`scatter\` takes \`{id, data, xKey, yKey, colorKey, select}\` and publishes its selection under \`id\`. \`sparkline\` draws a bare trend line with no axes; \`{stacked: true}\` stacks the series of a bar or area chart (bars are grouped by default), \`{target: number}\` draws a target line, and \`annotations: [{label, value?, category?}]\` marks points.
+- **Flow**: omit \`x\` / \`y\` for automatic layered layout; \`{direction: "LR" | "TB"}\` picks the direction and \`groups: [{id, label, nodes}]\` frames sub-graphs (a \`Node\` may name its frame with \`{group}\`); \`Node\` takes \`{detail, tone, emphasis}\` and \`Edge\` takes \`{label, tone, style: \"solid\" | \"dashed\" | \"dotted\", flow: \"forward\" | \"reverse\" | \"none\", width: 1..6}\`.
+- **Choice**: \`{multi: true}\` binds an array (\`count(id)\`, \`join(id, \", \")\`, \`contains(id, v)\`) and \`{allowCustom: true}\` adds a custom text option.
+- **Answer controls**: \`Options(options)\` is the single-click quick reply (\`{description}\` per option), \`Actions(actions)\` answers with the clicked button's value (\`primary\` / \`secondary\` / \`danger\`), and \`Submit(label?)\` sends every local input on the card.
+- **Images**: an \`Image\` / \`Gallery\` source is an \`https\` address or a relative image path inside the workspace; \`beforeAfter\` still takes https only.
+- **Object-form components**: \`BeforeAfter\`, \`Calendar\`, \`Math\`, \`Map\`, \`Wizard\` and \`Carousel\` take their props as one object; the \`deep-view\` skill documents \`math\` and \`map\`. \`math\` takes 1–8 points, up to 4 curves (an \`expression\` or a \`parametric { x, y, t? }\` pair), \`vectors\`, shaded \`intervals\` and \`panZoom\`.
 
-- **Layout**: \`{"type":"stack"|"row","let"?:{"varName":"expr"},"children":[ViewNode,...]}\` (\`let\` is allowed on the outermost layout).
-- **Display**:
-  - \`{"type":"metric","label":string,"value":scalar|formula,"unit"?:string,"tone"?:"good"|"warn"|"bad"|"accent","caption"?:string|formula}\`
-  - \`{"type":"text"|"callout","text":string|formula,"tone"?:"info"|"good"|"warn"|"bad"|"muted"}\`
-  - \`{"type":"progress","label"?:string,"percent":0..100|formula,"tone"?:"good"|"warn"|"bad"|"accent"}\` (or \`"value"\` + \`"max"\`)
-  - \`{"type":"steps","items":[{"label":string,"detail"?:scalar|formula,"status"?:"done"|"active"|"pending"|"blocked"},...]}\` (1–8 items)
-  - \`{"type":"sources","items":[{"label":string,"url":"https://..."},...]}\`
-  - \`{"type":"badge","text":string|formula,"tone"?:"neutral"|"good"|"warn"|"bad"|"accent"}\` (an inline status tag; a table cell may also hold one)
-  - \`{"type":"gauge","label"?:string,"value":number|formula,"max"?:number|formula,"unit"?:string,"tone"?:string,"shape"?:"ring"|"arc","caption"?:string}\`
-  - \`{"type":"compare","columns":[{"label":string,"highlight"?:string,"pros"?:string[],"cons"?:string[],"fit"?:string,"recommended"?:boolean},...],"caption"?:string}\` (2 to 3 columns)
-  - \`{"type":"wizard","id"?:string,"label"?:string,"children":[ViewNode,...]}\` (2 to 8 pages shown one at a time with previous/next and a progress row; the last page submits every input on the card, so use it in \`ask_view\` for a multi-page questionnaire)
-  - \`{"type":"carousel","id"?:string,"label"?:string,"children":[ViewNode,...]}\` (a horizontally scrollable row of cards)
-  - \`{"type":"calendar","id":string,"label"?:string,"view"?:"week"|"month","start"?:"YYYY-MM-DD","events":[{"id":string,"label":string,"date":"YYYY-MM-DD","time"?:"HH:MM","tone"?:"neutral"|"accent"|"success"|"warn"|"bad","detail"?:string},...],"caption"?:string}\` (a read-only schedule; the id holds the picked event id, or an empty selection, so a formula on the card can read it)
-  - \`{"type":"decision","label"?:string,"options":[{"id":string,"label":string},...],"criteria":[{"id":string,"label":string,"weight":0..100},...],"scores":{"<optionId>":{"<criterionId>":number}},"caption"?:string}\` (a weighted matrix: each criterion weight is a slider, the weighted totals re-rank live and the leader is highlighted)
-  - \`{"type":"image","src":string,"alt":string,"caption"?:string}\` and \`{"type":"gallery","images":[{"src":string,"alt":string,"caption"?:string},...],"caption"?:string}\` (\`src\` is an \`https://\` address or a relative image path inside the workspace, such as \`docs/plan.png\` — png, jpg, jpeg, gif, webp or avif, with no \`..\` segment; a picture that fails to load shows its alt text. \`beforeAfter\` still takes https only)
-  - \`{"type":"beforeAfter","before":{"src"|"text":...,"alt"?:string,"label"?:string},"after":{...},"caption"?:string}\` (both sides pictures, or both sides text)
-- **Table**: \`{"type":"table","columns":[{"key":string,"label":string},...],"rows":[[cell,...],...],"caption"?:string}\` (up to 8 columns, 50 rows; cells accept strings with inline Markdown, numbers, booleans, or formulas).
-- **Chart**: \`{"type":"chart","kind":"bar"|"hbar"|"line"|"area"|"donut"|"funnel"|"waterfall"|"histogram","categories":[string,...],"series":[{"name"?:string,"values":[number|formula,...]},...],"unit"?:string,"caption"?:string}\` (\`donut\`, \`funnel\`, \`waterfall\` and \`histogram\` take 1 series; \`values.length\` must match \`categories.length\`; \`funnel\` and \`histogram\` take values from 0 up, and a \`waterfall\` series holds deltas whose bars carry the running total).
-  - **Box plot**: \`{"type":"chart","kind":"boxplot","boxes":[{"label":string,"min":number,"q1":number,"median":number,"q3":number,"max":number},...],"unit"?:string,"caption"?:string}\` (takes \`boxes\` instead of \`categories\` and \`series\`; \`min <= q1 <= median <= q3 <= max\`).
-- **Flow graph**: \`{"type":"flow","id"?:string,"nodes":[{"id":string,"label":string,"detail"?:string,"tone"?:"neutral"|"accent"|"success"|"warn"|"bad","emphasis"?:boolean,"x"?:number,"y"?:number},...],"edges":[{"source":string,"target":string,"label"?:string,"id"?:string,"tone"?:"neutral"|"accent"|"success"|"warn"|"bad","style"?:"solid"|"dashed"|"dotted","flow"?:"forward"|"reverse"|"none"},...],"caption"?:string}\` (omit \`x\`/\`y\` to use automatic topological layout).
-- **Local inputs** (recompute formulas live on the card and submit together with \`form\` or \`submit\`; give every input a stable \`id\` matching \`[A-Za-z_][A-Za-z0-9_]*\`):
-  - \`{"type":"slider","id":string,"label":string,"min":number,"max":number,"step"?:number,"value":number,"unit"?:string}\`
-  - \`{"type":"number","id":string,"label":string,"min"?:number,"max"?:number,"step"?:number,"value":number,"unit"?:string}\`
-  - \`{"type":"choice","id":string,"label":string,"options":[{"label":string,"value"?:scalar},...],"multi"?:boolean,"allowCustom"?:boolean,"customPlaceholder"?:string,"value"?:scalar|scalar[]}\` (when \`"multi":true\`, \`id\` binds to an array usable with \`count(id)\`, \`join(id, ", ")\`, and \`contains(id, v)\`)
-  - \`{"type":"toggle","id":string,"label":string,"value":boolean}\`
-  - \`{"type":"input","id":string,"label":string,"placeholder"?:string,"value"?:string,"multiline"?:boolean,"readOnly"?:boolean,"maxLength"?:number}\` (a local text field; formulas read it as text, e.g. \`length(note)\` and \`contains(note, "ship")\`)
-  - \`{"type":"rank","id":string,"label":string,"items":[{"id":string,"label":string,"detail"?:string},...],"value"?:[string,...]}\` (drag a row or use its arrow buttons; the value is the ordered item ids)
-  - \`{"type":"range","id":string,"label":string,"min":number,"max":number,"step"?:number,"value":[low,high],"unit"?:string}\`
-  - \`{"type":"rating","id":string,"label":string,"max"?:2..10,"value":number}\` (stars up to 5, otherwise a 0–max scale)
-  - \`{"type":"date","id":string,"label":string,"value":"YYYY-MM-DD"|["YYYY-MM-DD","YYYY-MM-DD"],"min"?:string,"max"?:string}\`
-  - \`{"type":"likert","id":string,"label":string,"scale":[{"label":string,"value"?:number},...],"questions":[{"id":string,"label":string},...],"value"?:{"questionId":number}}\` (the value is one scale value per answered question)
-- **Answer controls** (submit directly in \`ask_view\`/\`show_view\`, fill composer in \`deepui\`):
-  - \`{"type":"options","id"?:string,"options":[{"label":string,"description"?:string},...],"multi"?:boolean,"allowCustom"?:boolean,"customPlaceholder"?:string}\`
-  - \`{"type":"confirm","id"?:string,"confirmLabel"?:string,"cancelLabel"?:string}\` (place any prompt sentence in a sibling \`text\` node)
-  - \`{"type":"actions","id"?:string,"actions":[{"label":string,"value"?:scalar,"tone"?:"primary"|"secondary"|"danger"},...]}\` (one button per action; the answer is the clicked button's value, so it replaces a two-button \`confirm\` with any number of choices)
-  - \`{"type":"submit","id"?:string,"label"?:string}\` (submits all local input values on the card in one click)
-
-For interactive coordinate plots (\`math\`), linked scatter brushing (\`explore\`), geographic maps (\`map\`), or multi-field text forms (\`form\`), load the \`deep-view\` skill first when available. Use Deep View forms strictly for non-sensitive inputs; collect credentials only through dedicated secret dialogs.
+For interactive coordinate plots (\`math\`) and geographic maps (\`map\`), load the \`deep-view\` skill first when available. Use Deep View answers strictly for non-sensitive inputs; collect credentials only through dedicated secret dialogs.
 
 Comparison example:
 \`\`\`deepui

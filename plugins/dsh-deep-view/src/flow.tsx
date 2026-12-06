@@ -12,17 +12,22 @@ import type {
   Edge, EdgeChange, EdgeProps, Node, NodeChange, NodeProps, OnSelectionChangeFunc,
 } from '@xyflow/react'
 import { asText } from './core/index.js'
-import type { ViewNode } from './contracts.ts'
+import type { FlowGroup, ViewNode } from './contracts.ts'
 import type { RichNodeProps } from './rich-types.ts'
 import { english } from './ui.tsx'
 
 export type FlowTone = 'neutral' | 'accent' | 'success' | 'warn' | 'bad'
 export type FlowNodeData = { label: string; detail: string; tone: FlowTone; emphasis: boolean; entrance: number }
-export type FlowEdgeData = { tone: FlowTone; style: 'solid' | 'dashed' | 'dotted'; flow: 'forward' | 'reverse' | 'none'; focus?: 'related' | 'dim' }
+export type FlowEdgeData = { tone: FlowTone; style: 'solid' | 'dashed' | 'dotted'; flow: 'forward' | 'reverse' | 'none'; width: number; focus?: 'related' | 'dim' }
+/** A group box: a non-interactive frame drawn behind its member nodes. */
+export type FlowGroupNode = Node<{ label: string }>
 export type FlowGraphNode = Node<FlowNodeData>
 export type FlowGraphEdge = Edge<FlowEdgeData>
 
 const FLOW_NODE_TYPE = 'dvui-flow-node'
+const FLOW_GROUP_TYPE = 'dvui-flow-group'
+/** An edge is 2px unless the model asks for 1 to 6. */
+export const flowEdgeWidth = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) ? Math.min(6, Math.max(1, value)) : 2
 const TONES: readonly FlowTone[] = ['neutral', 'accent', 'success', 'warn', 'bad']
 const NODE_CHANGES: readonly NodeChange['type'][] = ['dimensions', 'position', 'select']
 const EDGE_CHANGES: readonly EdgeChange['type'][] = ['select']
@@ -45,7 +50,7 @@ function edgeHandles(sourcePos: { x: number; y: number } | undefined, targetPos:
     : { sourceHandle: 's-left', targetHandle: 't-right' }
 }
 
-export function flowGraph(node: ViewNode, selectedId?: unknown): { nodes: FlowGraphNode[]; edges: FlowGraphEdge[] } {
+export function flowGraph(node: ViewNode, selectedId?: unknown): { nodes: FlowGraphNode[]; edges: FlowGraphEdge[]; groups: FlowGroupNode[] } {
   const seen = new Set<string>()
   const items = (Array.isArray(node.nodes) ? node.nodes : [])
     .filter(item => item !== null && typeof item === 'object')
@@ -82,6 +87,7 @@ export function flowGraph(node: ViewNode, selectedId?: unknown): { nodes: FlowGr
           tone: flowToneOf(item.tone),
           style: item.style === 'dashed' || item.style === 'dotted' ? item.style : 'solid',
           flow: item.flow === 'forward' || item.flow === 'reverse' ? item.flow : 'none',
+          width: flowEdgeWidth(item.width),
         },
         className: `dvui-flow-edge dvui-flow-edge-${flowToneOf(item.tone)}`,
         selectable: false,
@@ -92,7 +98,31 @@ export function flowGraph(node: ViewNode, selectedId?: unknown): { nodes: FlowGr
       } satisfies FlowGraphEdge
     })
     .filter(item => item.source !== '' && item.target !== '' && seen.has(item.source) && seen.has(item.target))
-  return { nodes, edges }
+  // Group boxes come from the layout the normaliser ran; a box without
+  // geometry is dropped rather than drawn at the origin.
+  const groups = (Array.isArray(node.groups) ? node.groups : [])
+    .filter(group => group !== null && typeof group === 'object'
+      && typeof group.id === 'string'
+      && typeof group.x === 'number' && Number.isFinite(group.x)
+      && typeof group.y === 'number' && Number.isFinite(group.y)
+      && typeof group.width === 'number' && typeof group.height === 'number')
+    .map(group => {
+      const box = group as FlowGroup & { x: number; y: number; width: number; height: number }
+      return {
+        id: `group:${box.id}`,
+        type: FLOW_GROUP_TYPE,
+        position: { x: box.x, y: box.y },
+        style: { width: box.width, height: box.height },
+        data: { label: asText(box.label) },
+        connectable: false,
+        deletable: false,
+        selectable: false,
+        draggable: false,
+        focusable: false,
+        zIndex: -1,
+      } satisfies FlowGroupNode
+    })
+  return { nodes, edges, groups }
 }
 /** Drag/select/dimension changes only: remove/add/replace never reach the state. */
 export function applyFlowNodeChanges(nodes: readonly FlowGraphNode[], changes: readonly NodeChange<FlowGraphNode>[]) {
@@ -119,7 +149,11 @@ function DvuiFlowNode({ data }: NodeProps<FlowGraphNode>) {
     <Handle id="s-top" type="source" position={Position.Top} isConnectable={false} />
   </div>
 }
-const NODE_TYPES = { [FLOW_NODE_TYPE]: DvuiFlowNode }
+// A group box is a frame only: it never takes a click, a drag or a selection.
+function DvuiFlowGroup({ data }: NodeProps<FlowGroupNode>) {
+  return <div className="dvui-flow-group-box"><span className="dvui-flow-group-label">{data.label}</span></div>
+}
+const NODE_TYPES = { [FLOW_NODE_TYPE]: DvuiFlowNode, [FLOW_GROUP_TYPE]: DvuiFlowGroup }
 
 // SMIL animateMotion ignores the CSS reduced-motion rules, so the beam and the
 // travelling dot are left out of the tree entirely when the user asks for less.
@@ -145,11 +179,12 @@ function DvuiFlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, 
   const reduced = usePrefersReducedMotion()
   const moving = !reduced && (data?.flow === 'forward' || data?.flow === 'reverse')
   const dash = data?.style === 'dotted' ? '2 6' : (data?.style === 'dashed' || moving) ? '7 7' : undefined
+  const width = data?.width ?? 2
   const dashClass = moving ? `dvui-flow-dash${data?.flow === 'reverse' ? ' dvui-flow-reverse' : ''}` : undefined
   return <>
-    {tone !== 'neutral' ? <path d={path} fill="none" stroke={color} strokeWidth={7} strokeLinecap="round" opacity={0.28} style={{ filter: 'blur(3px)' }} /> : null}
-    <BaseEdge id={id} path={path} markerEnd={markerEnd} className={dashClass} style={{ stroke: color, strokeWidth: 2, strokeDasharray: dash, ...(moving ? { ['--dvui-dash' as string]: data?.style === 'dotted' ? 8 : 14 } : {}) }} />
-    {moving ? <path className={`dvui-flow-beam${data?.flow === 'reverse' ? ' dvui-flow-reverse' : ''}`} d={path} fill="none" stroke={color} strokeWidth={3.2} strokeLinecap="round" strokeDasharray="18 170" style={{ filter: `drop-shadow(0 0 5px ${glow})` }} /> : null}
+    {tone !== 'neutral' ? <path d={path} fill="none" stroke={color} strokeWidth={width + 5} strokeLinecap="round" opacity={0.28} style={{ filter: 'blur(3px)' }} /> : null}
+    <BaseEdge id={id} path={path} markerEnd={markerEnd} className={dashClass} style={{ stroke: color, strokeWidth: width, strokeDasharray: dash, ...(moving ? { ['--dvui-dash' as string]: data?.style === 'dotted' ? 8 : 14 } : {}) }} />
+    {moving ? <path className={`dvui-flow-beam${data?.flow === 'reverse' ? ' dvui-flow-reverse' : ''}`} d={path} fill="none" stroke={color} strokeWidth={width + 1.2} strokeLinecap="round" strokeDasharray="18 170" style={{ filter: `drop-shadow(0 0 5px ${glow})` }} /> : null}
     {moving ? <circle r={2} fill={color} style={{ filter: `drop-shadow(0 0 4px ${glow})` }}><animateMotion dur="2.4s" repeatCount="indefinite" path={path} keyPoints={data?.flow === 'reverse' ? '1;0' : '0;1'} keyTimes="0;1" calcMode="linear" /></circle> : null}
     {label ? <EdgeLabelRenderer><div className={`dvui-flow-edge-label${data?.focus === 'related' ? ' dvui-flow-related' : data?.focus === 'dim' ? ' dvui-flow-dim' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)` }}>{label}</div></EdgeLabelRenderer> : null}
   </>
@@ -166,7 +201,7 @@ function flowCanvasHeight(nodes: readonly FlowGraphNode[]): number {
 
 export function FlowView({ node, lookup, setInput, t = english, editable = true }: RichNodeProps & { editable?: boolean }) {
   const selectedId = (() => { try { return node.id ? lookup(node.id) : '' } catch { return '' } })()
-  const graph = useMemo(() => flowGraph(node, selectedId), [node.nodes, node.edges])
+  const graph = useMemo(() => flowGraph(node, selectedId), [node.nodes, node.edges, node.groups])
   const [rfNodes, setRfNodes] = useState<FlowGraphNode[]>(graph.nodes)
   const [rfEdges, setRfEdges] = useState<FlowGraphEdge[]>(graph.edges)
   const bind = typeof node.id === 'string' && node.id !== '' ? node.id : undefined
@@ -214,7 +249,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true 
       const related = connectedEdgeIds.has(item.id)
       return {
         ...item,
-        data: { tone: item.data?.tone ?? 'neutral', style: item.data?.style ?? 'solid', flow: item.data?.flow ?? 'none', focus: related ? 'related' as const : 'dim' as const },
+        data: { tone: item.data?.tone ?? 'neutral', style: item.data?.style ?? 'solid', flow: item.data?.flow ?? 'none', width: item.data?.width ?? 2, focus: related ? 'related' as const : 'dim' as const },
         className: `${item.className ?? ''} ${related ? 'dvui-flow-related' : 'dvui-flow-dim'}`,
       }
     }), [rfEdges, focusId, connectedEdgeIds.size])
@@ -228,7 +263,9 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true 
   return <div className="dvui-flow" data-focus={focusId === '' ? undefined : focusId}>
     <div className="dvui-flow-canvas" style={{ height }}>
       <ReactFlow
-        nodes={shownNodes}
+        // Group frames ride along as non-interactive nodes; React Flow only needs
+        // the node shape, and their data is a label rather than a flow node's.
+        nodes={[...graph.groups, ...shownNodes] as unknown as FlowGraphNode[]}
         edges={shownEdges}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}

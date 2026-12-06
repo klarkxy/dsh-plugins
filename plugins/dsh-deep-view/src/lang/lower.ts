@@ -88,10 +88,10 @@ const COMPONENTS: Record<string, Signature> = {
 
 /** Item constructors used inside an array property. */
 const ITEMS: Record<string, readonly string[]> = {
-  Step: ['label', 'status', 'detail'],
+  Step: ['label', 'status', 'detail', 'time'],
   Source: ['label', 'url'],
-  Col: ['key', 'label'],
-  Series: ['name', 'values'],
+  Col: ['key', 'label', 'format', 'currency'],
+  Series: ['name', 'values', 'type'],
   Node: ['label', 'detail', 'tone'],
   Edge: ['source', 'target', 'label'],
   Option: ['label', 'value'],
@@ -113,7 +113,7 @@ const ID_ITEMS = new Set(['Node', 'Field', 'RankItem', 'Question', 'Alternative'
 
 /** Components whose `id` a formula or an answer can read. */
 const ID_TYPES = new Set([
-  'slider', 'number', 'choice', 'toggle', 'input', 'rank', 'range', 'rating', 'date', 'likert', 'math', 'flow', 'explore', 'map', 'calendar',
+  'slider', 'number', 'choice', 'toggle', 'input', 'rank', 'range', 'rating', 'date', 'likert', 'math', 'flow', 'explore', 'map', 'calendar', 'chart',
   'options', 'confirm', 'form', 'submit', 'actions', 'wizard',
 ])
 

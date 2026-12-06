@@ -6,7 +6,7 @@ import type { ComponentType, ReactNode } from 'react'
 import { asText, choiceValue, hasInputs, inputDefault, inputsSummary, mathDefaults, resolve, viewInputs, viewScope } from './core/index.js'
 import { isRankItem, isSourceItem, isStepItem, type ViewNode } from './contracts.ts'
 import { subscribeWorkspaceImageReader } from './workspace-image.ts'
-import { WidgetChart, type ChartHandle } from './chart.tsx'
+import { PALETTE, WidgetChart, formatNumber, sparkline, type ChartHandle } from './chart.tsx'
 import { CheckIcon, CopyIcon, DotsIcon, InfoIcon, LinkIcon, Segmented, TableIcon, english, keyLetter, type ViewT } from './ui.tsx'
 import { RichNode } from './rich-lazy.tsx'
 import { SKELETON_BARS, SKELETON_MIN_HEIGHT, type LangSkeleton, type SkeletonShape } from './lang/skeleton.ts'
@@ -323,26 +323,100 @@ function SettledForm({ node, answer, t }: { node: ViewNode; answer?: Answer | nu
   </div>
 }
 function WidgetTable({ node, lookup, Markdown, labels }: { node: ViewNode; lookup: (name: string) => unknown; Markdown: ComponentType<MarkdownProps>; labels: ViewLabels }) {
-  const columns = (Array.isArray(node.columns) ? node.columns : []) as { key?: string; label: string }[]
-  const rows = (Array.isArray(node.rows) ? node.rows : []).map(row => (Array.isArray(row) ? row : []).map(cell => resolve(cell, lookup, '')))
+  const columns = (Array.isArray(node.columns) ? node.columns : []) as { key?: string; label: string; format?: string; currency?: string }[]
+  const rawRows = (Array.isArray(node.rows) ? node.rows : []).map(row => (Array.isArray(row) ? row : []).map(cell => resolve(cell, lookup, '')))
   const numeric = columns.map((_, index) => {
-    const cells = rows.map(row => row[index]).filter(cell => cell !== undefined && cell !== '')
+    const cells = rawRows.map(row => row[index]).filter(cell => cell !== undefined && cell !== '')
     return cells.length > 0 && cells.every(cell => typeof cell === 'number' || (typeof cell === 'string' && NUMERIC_CELL.test(cell.trim())))
   })
   const caption = node.caption === undefined ? '' : asText(resolve(node.caption, lookup, ''))
-  const renderCell = (raw: unknown) => {
+  const sortable = node.sortable === true
+  const frozen = node.freezeFirstColumn === true
+  const highlight = new Set(Array.isArray(node.highlightRows) ? node.highlightRows : [])
+  // Clicking a header cycles ascending, descending and the model's own order.
+  const [sort, setSort] = useState<{ index: number; desc: boolean } | null>(null)
+  const sortBy = (index: number) => setSort(current => current === null || current.index !== index ? { index, desc: false } : current.desc ? null : { index, desc: true })
+  // The widest absolute value of a column drives its inline bar width.
+  const maxima = columns.map((_, index) => Math.max(0, ...rawRows.map(row => {
+    const value = Number(row[index])
+    return Number.isFinite(value) ? Math.abs(value) : 0
+  })))
+  const order = rawRows.map((_, index) => index)
+  if (sortable && sort !== null && sort.index < columns.length) {
+    const direction = sort.desc ? -1 : 1
+    order.sort((left, right) => {
+      const a = rawRows[left][sort.index]
+      const b = rawRows[right][sort.index]
+      if (typeof a === 'number' && typeof b === 'number') return (a - b) * direction
+      return String(cellText(a)).localeCompare(String(cellText(b))) * direction
+    })
+  }
+  const renderCell = (raw: unknown, column: { format?: string; currency?: string }, index: number) => {
     // A cell may hold an inline badge node; the validator only admits that shape.
     if (raw !== null && typeof raw === 'object' && !Array.isArray(raw) && (raw as { type?: unknown }).type === 'badge') return <BadgeNode node={raw as ViewNode} lookup={lookup} />
+    const format = column.format
+    if (format === 'sparkline' && Array.isArray(raw)) {
+      const values = raw.map(item => Number(item)).filter(item => Number.isFinite(item))
+      if (values.length >= 2) {
+        const parts = sparkline({
+          kind: 'sparkline', categories: values.map((_, at) => String(at)),
+          series: [{ name: '', color: PALETTE[0], values, type: 'bar' }],
+          unit: '', boxes: [], stacked: false, annotations: [],
+        }, 72).parts
+        return <svg className="dvui-table-spark" viewBox="0 0 72 44" aria-hidden="true">{parts}</svg>
+      }
+    }
+    if (format === 'bar' && typeof raw === 'number' && Number.isFinite(raw)) {
+      const max = maxima[index] || 1
+      return <span className="dvui-table-bar" role="img" aria-label={formatNumber(raw)}><i style={{ width: `${Math.max(0, Math.min(100, (Math.abs(raw) / max) * 100))}%` }} /></span>
+    }
+    if (format === 'badge') return <span className="dvui-badge" data-tone="neutral">{cellText(raw)}</span>
+    if ((format === 'number' || format === 'currency' || format === 'percent') && typeof raw === 'number' && Number.isFinite(raw)) {
+      if (format === 'currency') {
+        try { return new Intl.NumberFormat('en-US', { style: 'currency', currency: column.currency ?? 'USD' }).format(raw) } catch { return formatNumber(raw) }
+      }
+      return format === 'percent' ? `${formatNumber(raw)}%` : formatNumber(raw)
+    }
     const text = cellText(raw)
     if (text !== '' && RICH_MARKDOWN_CELL.test(text)) return <Markdown text={text} labels={labels} variant="compact" />
     return text
   }
-  return <div className="dvui-table-wrap">
-    <div className="dvui-table"><table><thead><tr>{columns.map((column, index) => <th key={column.key ?? index} scope="col" className={numeric[index] ? 'dvui-num' : undefined}>{column.label}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{columns.map((column, index) => <td key={column.key ?? index} className={numeric[index] ? 'dvui-num' : undefined}>{renderCell(row[index])}</td>)}</tr>)}</tbody></table></div>
+  const cellClass = (index: number) => `${numeric[index] ? 'dvui-num' : ''}${frozen && index === 0 ? ' dvui-table-sticky' : ''}`.trim() || undefined
+  return <div className={`dvui-table-wrap${frozen ? ' dvui-table-frozen' : ''}`}>
+    <div className="dvui-table"><table><thead><tr>{columns.map((column, index) => {
+      const sorted = sort?.index === index ? (sort.desc ? 'descending' : 'ascending') : 'none'
+      return <th key={column.key ?? index} scope="col" aria-sort={sortable ? sorted : undefined} className={cellClass(index)}>
+        {sortable
+          ? <button type="button" className="dvui-table-sort" onClick={() => sortBy(index)}>{column.label}<span aria-hidden="true">{sort?.index === index ? (sort.desc ? '↓' : '↑') : '↕'}</span></button>
+          : column.label}
+      </th>
+    })}</tr></thead><tbody>{order.map(rowIndex => <tr key={rowIndex} data-highlight={highlight.has(rowIndex) ? '' : undefined}>
+      {columns.map((column, index) => <td key={column.key ?? index} className={cellClass(index)}>{renderCell(rawRows[rowIndex][index], column, index)}</td>)}
+    </tr>)}</tbody></table></div>
     {caption !== '' ? <div className="dvui-caption">{caption}</div> : null}
   </div>
 }
 function WidgetProgress({ node, lookup, t }: { node: ViewNode; lookup: (name: string) => unknown; t: ViewT }) {
+  const tone = resolve(node.tone, lookup)
+  const toneAttr = TONES.includes(String(tone)) ? String(tone) : undefined
+  const right = node.valueLabel !== undefined ? asText(resolve(node.valueLabel, lookup, '')) : undefined
+  // A segmented bar: every part is a share of the total it declares.
+  if (Array.isArray(node.segments) && node.segments.length > 0) {
+    const parts = node.segments.map(segment => ({
+      label: typeof segment?.label === 'string' ? segment.label : '',
+      tone: typeof segment?.tone === 'string' ? segment.tone : undefined,
+      value: Math.max(0, Number(resolve(segment?.value, lookup, 0)) || 0),
+    }))
+    const total = parts.reduce((sum, part) => sum + part.value, 0) || 1
+    const summary = parts.map(part => `${part.label !== '' ? `${part.label} ` : ''}${Math.round((part.value / total) * 100)}%`).join(', ')
+    return <div className="dvui-progress dvui-progress-segmented" data-tone={toneAttr}>
+      {node.label !== undefined || right !== undefined ? <span className="dvui-progress-label"><span>{node.label}</span>{right !== undefined ? <span>{right}</span> : null}</span> : null}
+      <div className="dvui-progress-track dvui-progress-segments" role="img" aria-label={node.label ?? t('Progress')} aria-roledescription="segmented bar" aria-label-summary={summary}>
+        {parts.map((part, index) => <div key={index} className="dvui-progress-fill" data-tone={part.tone} style={{ width: `${(part.value / total) * 100}%` }} />)}
+      </div>
+      {parts.some(part => part.label !== '') ? <div className="dvui-progress-legend">{parts.filter(part => part.label !== '').map((part, index) => <span key={index}><i data-tone={part.tone} />{part.label} {Math.round((part.value / total) * 100)}%</span>)}</div> : null}
+    </div>
+  }
   let percent: number
   if (node.percent !== undefined) percent = Number(resolve(node.percent, lookup, 0))
   else {
@@ -350,11 +424,23 @@ function WidgetProgress({ node, lookup, t }: { node: ViewNode; lookup: (name: st
     percent = max > 0 ? (Number(resolve(node.value, lookup, 0)) / max) * 100 : 0
   }
   percent = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0))
-  const tone = resolve(node.tone, lookup)
-  const right = node.valueLabel !== undefined ? asText(resolve(node.valueLabel, lookup, '')) : `${Math.round(percent)}%`
-  return <div className="dvui-progress" data-tone={TONES.includes(String(tone)) ? String(tone) : undefined}><span className="dvui-progress-label"><span>{node.label}</span><span>{right}</span></span><div className="dvui-progress-track" role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={node.label ?? t('Progress')} aria-valuetext={right}><div className="dvui-progress-fill" data-incomplete={Math.round(percent) < 100 ? '' : undefined} style={{ width: `${percent}%` }} /></div></div>
+  const text = right ?? `${Math.round(percent)}%`
+  if (node.variant === 'ring') {
+    const size = 96
+    const stroke = 10
+    const radius = (size - stroke) / 2
+    const circumference = 2 * Math.PI * radius
+    return <div className="dvui-progress dvui-progress-ring" data-tone={toneAttr}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={node.label ?? t('Progress')} aria-valuetext={text}>
+        <circle className="dvui-progress-ring-track" cx={size / 2} cy={size / 2} r={radius} fill="none" strokeWidth={stroke} />
+        <circle className="dvui-progress-ring-fill" cx={size / 2} cy={size / 2} r={radius} fill="none" strokeWidth={stroke} strokeLinecap="round" strokeDasharray={`${(circumference * percent) / 100} ${circumference}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+      </svg>
+      <span className="dvui-progress-ring-value">{text}</span>
+      {node.label !== undefined ? <span className="dvui-progress-label"><span>{node.label}</span></span> : null}
+    </div>
+  }
+  return <div className="dvui-progress" data-tone={toneAttr}><span className="dvui-progress-label"><span>{node.label}</span><span>{text}</span></span><div className="dvui-progress-track" role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={node.label ?? t('Progress')} aria-valuetext={text}><div className="dvui-progress-fill" data-incomplete={Math.round(percent) < 100 ? '' : undefined} style={{ width: `${percent}%` }} /></div></div>
 }
-
 function useMetricCountUp(value: number, enabled: boolean) {
   const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
   const canAnimate = enabled && !reduce && typeof requestAnimationFrame === 'function'
@@ -382,7 +468,7 @@ function useMetricCountUp(value: number, enabled: boolean) {
   }, [value, canAnimate])
   return shown
 }
-function WidgetMetric({ node, lookup }: { node: ViewNode; lookup: (name: string) => unknown }) {
+function WidgetMetric({ node, lookup, t = english }: { node: ViewNode; lookup: (name: string) => unknown; t?: ViewT }) {
   const tone = resolve(node.tone, lookup)
   const caption = node.caption === undefined ? '' : asText(resolve(node.caption, lookup, ''))
   const resolved = resolve(node.value, lookup, '—')
@@ -390,14 +476,63 @@ function WidgetMetric({ node, lookup }: { node: ViewNode; lookup: (name: string)
   const numeric = typeof resolved === 'number' && Number.isFinite(resolved)
   const counted = useMetricCountUp(numeric ? resolved : 0, numeric)
   const display = `${numeric ? grouped(counted) : asText(resolved)}${unit ? ` ${unit}` : ''}`
-  return <div className="dvui-metric" data-tone={TONES.includes(String(tone)) ? String(tone) : undefined}><span className="dvui-metric-label">{node.label}</span><span className="dvui-metric-value">{display}</span>{caption !== '' ? <span className="dvui-caption">{caption}</span> : null}</div>
+  // Period-over-period change: an arrow plus the size of the move, coloured by
+  // direction unless the card names the tone it wants.
+  const deltaValue = node.delta === undefined ? undefined : resolve(node.delta, lookup, undefined)
+  const delta = typeof deltaValue === 'number' && Number.isFinite(deltaValue) ? deltaValue : undefined
+  const deltaTone = node.deltaTone === 'good' || node.deltaTone === 'bad' || node.deltaTone === 'neutral'
+    ? node.deltaTone
+    : delta === undefined ? undefined : delta > 0 ? 'good' : delta < 0 ? 'bad' : 'neutral'
+  const deltaLabel = node.deltaLabel === undefined ? '' : asText(resolve(node.deltaLabel, lookup, ''))
+  const trend = Array.isArray(node.trend) ? node.trend.map(item => Number(resolve(item, lookup, 0))).filter(item => Number.isFinite(item)) : []
+  const trendParts = trend.length >= 2
+    ? sparkline({
+      kind: 'sparkline', categories: trend.map((_, index) => String(index)),
+      series: [{ name: '', color: PALETTE[0], values: trend, type: 'bar' }],
+      unit: '', boxes: [], stacked: false, annotations: [],
+    }, 120).parts
+    : null
+  const targetValue = node.target === undefined ? undefined : resolve(node.target, lookup, undefined)
+  const target = typeof targetValue === 'number' && Number.isFinite(targetValue) ? targetValue : undefined
+  const attainment = target !== undefined && numeric && target !== 0 ? Math.round(((resolved as number) / target) * 100) : undefined
+  return <div className="dvui-metric" data-tone={TONES.includes(String(tone)) ? String(tone) : undefined}>
+    <span className="dvui-metric-label">{node.label}</span>
+    <span className="dvui-metric-value">{display}</span>
+    {delta !== undefined ? <span className="dvui-metric-delta" data-tone={deltaTone}><span aria-hidden="true">{delta > 0 ? '▲' : delta < 0 ? '▼' : '■'}</span>{formatNumber(Math.abs(delta))}{deltaLabel !== '' ? ` ${deltaLabel}` : ''}</span> : null}
+    {trendParts !== null ? <span className="dvui-metric-trend"><svg viewBox="0 0 120 44" role="img" aria-label={t('Trend')}>{trendParts}</svg></span> : null}
+    {target !== undefined ? <span className="dvui-metric-target">
+      <span className="dvui-metric-target-bar"><i style={{ width: `${Math.max(0, Math.min(100, attainment ?? 0))}%` }} /></span>
+      <span>{attainment === undefined ? `${formatNumber(target)}${unit ? ` ${unit}` : ''}` : `${attainment}% of ${formatNumber(target)}${unit ? ` ${unit}` : ''}`}</span>
+    </span> : null}
+    {caption !== '' ? <span className="dvui-caption">{caption}</span> : null}
+  </div>
 }
 function WidgetCallout({ node, lookup, Markdown, labels }: { node: ViewNode; lookup: (name: string) => unknown; Markdown: ComponentType<MarkdownProps>; labels: ViewLabels }) {
   const tone = resolve(node.tone, lookup)
   return <div className="dvui-callout" data-tone={CALLOUT_TONES.includes(String(tone)) ? String(tone) : 'info'}><span className="dvui-callout-icon" aria-hidden="true"><InfoIcon /></span><div><Markdown text={asText(resolve(node.text, lookup, ''))} labels={labels} variant="compact" /></div></div>
 }
+/** The host a source points at, without a leading `www.`; empty when the URL is unusable. */
+export function sourceHost(url: string): string {
+  try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' }
+}
 function WidgetSources({ node, t }: { node: ViewNode; t: ViewT }) {
-  return <div className="dvui-sources" role="list" aria-label={t('Sources')}>{sourcesOf(node).map((item, index) => <a key={`${item.url}-${index}`} role="listitem" className="dvui-source" href={item.url} target="_blank" rel="noopener noreferrer" title={item.url}><LinkIcon />{item.label}</a>)}</div>
+  const items = sourcesOf(node)
+  // A plain sources card keeps the markup it always had.
+  if (node.numbered !== true) {
+    return <div className="dvui-sources" role="list" aria-label={t('Sources')}>{items.map((item, index) => <a key={`${item.url}-${index}`} role="listitem" className="dvui-source" href={item.url} target="_blank" rel="noopener noreferrer" title={item.url}><LinkIcon />{item.label}</a>)}</div>
+  }
+  // A numbered card cites in order: each item carries its number, its domain,
+  // a hover/focus preview and the anchor a body citation links to.
+  const anchor = typeof node.id === 'string' && node.id !== '' ? node.id : 'card'
+  return <div className="dvui-sources dvui-sources-numbered" role="list" aria-label={t('Sources')}>{items.map((item, index) => {
+    const host = sourceHost(item.url)
+    return <a key={`${item.url}-${index}`} id={`dvui-source-${anchor}-${index + 1}`} role="listitem" className="dvui-source" href={item.url} target="_blank" rel="noopener noreferrer">
+      <span className="dvui-source-number">{index + 1}</span>
+      <span className="dvui-source-label">{item.label}</span>
+      {host !== '' ? <span className="dvui-source-domain">{host}</span> : null}
+      <span className="dvui-source-preview" role="tooltip"><b>{item.label}</b>{host !== '' ? <span>{host}</span> : null}<span>{item.url}</span></span>
+    </a>
+  })}</div>
 }
 // A vertical rail of stage dots. Layout styles live inline because the view
 // stylesheet is a separate contract; status colours come from the stylesheet's
@@ -415,6 +550,7 @@ function WidgetSteps({ node, lookup, t }: { node: ViewNode; lookup: (name: strin
     const status = resolve(item.status, lookup, 'pending')
     const state = typeof status === 'string' && STEP_STATUSES.has(status) ? status : 'pending'
     const detail = item.detail === undefined ? '' : asText(resolve(item.detail, lookup, ''))
+    const time = item.time === undefined ? '' : asText(resolve(item.time, lookup, ''))
     const last = index === items.length - 1
     return <li key={`${item.label}-${index}`} className="dvui-step" data-status={state} aria-current={state === 'active' ? 'step' : undefined}
       style={{ display: 'flex', gap: 10, minWidth: 0 }}>
@@ -423,8 +559,10 @@ function WidgetSteps({ node, lookup, t }: { node: ViewNode; lookup: (name: strin
         {last ? null : <span className="dvui-step-line" style={{ flex: '1 1 auto', minHeight: 8, margin: '2px 0 -2px' }} />}
       </span>
       <span style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1, paddingBottom: last ? 0 : 10 }}>
-        <span style={{ fontSize: 13, lineHeight: '20px', fontWeight: 500, overflowWrap: 'anywhere', ...STEP_LABEL[state] }}>{item.label}</span>
-        {detail !== '' ? <span className="dvui-option-desc">{detail}</span> : null}
+        <span style={{ fontSize: 13, lineHeight: '20px', fontWeight: 500, overflowWrap: 'anywhere', ...STEP_LABEL[state] }}>{item.label}{time !== '' ? <span className="dvui-step-time">{time}</span> : null}</span>
+        {detail === '' ? null : node.collapsible === true
+          ? <details className="dvui-step-detail"><summary>{t('Details')}</summary><span className="dvui-option-desc">{detail}</span></details>
+          : <span className="dvui-option-desc">{detail}</span>}
       </span>
     </li>
   })}</ol>
@@ -1031,7 +1169,7 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
       const text = <Markdown text={asText(resolve(node.text, lookup, ''))} labels={labels} variant="compact" />
       return node.tone === 'muted' ? <div className="dvui-muted">{text}</div> : text
     }
-    case 'metric': return <WidgetMetric node={node} lookup={lookup} />
+    case 'metric': return <WidgetMetric node={node} lookup={lookup} t={t} />
     case 'badge': return <BadgeNode node={node} lookup={lookup} />
     case 'gauge': return <GaugeNode node={node} lookup={lookup} t={t} />
     case 'compare': return <CompareNode node={node} lookup={lookup} t={t} />
@@ -1040,7 +1178,9 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
     case 'gallery': return <GalleryNode node={node} lookup={lookup} t={t} resolveImage={ctx.resolveImage} />
     case 'beforeAfter': return <BeforeAfterNode node={node} lookup={lookup} t={t} />
     case 'table': return <WidgetTable node={node} lookup={lookup} Markdown={Markdown} labels={labels} />
-    case 'chart': return <WidgetChart node={node} lookup={lookup} registerChart={ctx.registerChart} refreshCharts={ctx.refreshCharts} t={t} />
+    case 'chart': return (node.kind as string | undefined) === 'scatter'
+      ? <RichNode node={{ ...node, type: 'explore' } as ViewNode} lookup={lookup} setInput={ctx.setInput} editable={ctx.editable} t={t} />
+      : <WidgetChart node={node} lookup={lookup} registerChart={ctx.registerChart} refreshCharts={ctx.refreshCharts} t={t} />
     case 'progress': return <WidgetProgress node={node} lookup={lookup} t={t} />
     case 'callout': return <WidgetCallout node={node} lookup={lookup} Markdown={Markdown} labels={labels} />
     case 'sources': return <WidgetSources node={node} t={t} />

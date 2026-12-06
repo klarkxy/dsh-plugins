@@ -13,10 +13,33 @@ import type { RichNodeProps } from './rich-types.ts'
 import { resolveCssColor } from './css-color.ts'
 import { english } from './ui.tsx'
 
-// The only basemap this component will ever request. It is a constant so the
-// model cannot smuggle a style URL, api key or third-party endpoint through a
-// node property; `MapView` does not read `node.style` at all.
-export const DEFAULT_MAP_STYLE = 'https://demotiles.maplibre.org/style.json'
+// The only basemaps this component will ever request: the public OpenFreeMap
+// styles, one per theme. They are constants so the model cannot smuggle a
+// style URL, api key or third-party endpoint through a node property;
+// `MapView` does not read `node.style` at all.
+export const MAP_STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/liberty'
+export const MAP_STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark'
+/** The light basemap, kept as the default for existing callers. */
+export const DEFAULT_MAP_STYLE = MAP_STYLE_LIGHT
+/** OpenFreeMap serves OpenStreetMap data (ODbL), so the attribution is always shown. */
+export const MAP_ATTRIBUTION = '© OpenStreetMap contributors'
+export const MAP_ATTRIBUTION_URL = 'https://www.openstreetmap.org/copyright'
+
+export function mapStyleFor(scheme: 'light' | 'dark'): string {
+  return scheme === 'dark' ? MAP_STYLE_DARK : MAP_STYLE_LIGHT
+}
+
+/** The card's own colour scheme, so the basemap follows the host theme. */
+export function mapColorScheme(element?: HTMLElement | null): 'light' | 'dark' {
+  if (typeof window === 'undefined') return 'light'
+  try {
+    const probe = element ?? (typeof document === 'undefined' ? null : document.documentElement)
+    const declared = probe === null ? '' : String(getComputedStyle(probe).colorScheme ?? '')
+    if (/\bdark\b/.test(declared)) return 'dark'
+    if (/\blight\b/.test(declared)) return 'light'
+  } catch { /* fall through to the media query */ }
+  try { return window.matchMedia?.('(prefers-color-scheme: dark)').matches === true ? 'dark' : 'light' } catch { return 'light' }
+}
 
 export const MAP_ROUTE_SOURCE = 'dvui-map-routes'
 export const MAP_ROUTE_LAYER = 'dvui-map-routes-line'
@@ -153,6 +176,16 @@ export function MapView({ node, lookup, setInput, t = english, editable = true }
     } catch { /* a source race must never break the card; the list below still works */ }
   }
 
+  // The basemap follows the host theme: rebuild the map when the scheme changes.
+  const [themeTick, setThemeTick] = useState(0)
+  useEffect(() => {
+    const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
+    if (query?.addEventListener === undefined) return undefined
+    const onChange = () => setThemeTick(tick => tick + 1)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+
   useEffect(() => {
     const host = hostRef.current
     if (!host) return undefined
@@ -176,10 +209,10 @@ export function MapView({ node, lookup, setInput, t = english, editable = true }
       try {
         map = new lib.Map({
           container: host,
-          style: DEFAULT_MAP_STYLE,
+          style: mapStyleFor(mapColorScheme(host)),
           ...(data.center !== undefined ? { center: data.center } : {}),
           zoom: data.zoom,
-          attributionControl: { compact: true },
+          attributionControl: { compact: true, customAttribution: MAP_ATTRIBUTION },
           locale: {
             'Map.Title': t('Map'),
             'Marker.Title': t('Map marker'),
@@ -232,7 +265,7 @@ export function MapView({ node, lookup, setInput, t = english, editable = true }
     }
   // Rebuild the map for a new model snapshot or a change in edit permission;
   // selection remains in the view scope and is restored by selectedRef.
-  }, [data, editable])
+  }, [data, editable, themeTick])
 
   // Keep route geometry and marker selection state in sync with the view
   // scope; both are idempotent on an unmounted or unready map.
@@ -252,6 +285,8 @@ export function MapView({ node, lookup, setInput, t = english, editable = true }
         {data.locations.length > 0 ? <small>{t('You can still pick a location below.')}</small> : null}
       </div> : null}
     </div>
+    {/* The attribution is a licence requirement, so it is literal text and stays visible even when the map fails. */}
+    <div className="dvui-map-attribution"><a href={MAP_ATTRIBUTION_URL} target="_blank" rel="noopener noreferrer">{MAP_ATTRIBUTION}</a></div>
     {selectedLocation !== null ? <div className="dvui-map-detail" role="status">
       <span>{selectedLocation.label}</span>
       {typeof selectedLocation.detail === 'string' && selectedLocation.detail !== ''

@@ -22,8 +22,10 @@ export type Formula = { '=': string }
 export type Value = Scalar | Formula
 export type ChoiceOption = { label: string; value?: Scalar }
 export type StepStatus = 'done' | 'active' | 'pending' | 'blocked'
+/** One part of a segmented progress bar. */
+export type ProgressSegment = { label?: string; value: Value; tone?: 'good' | 'warn' | 'bad' | 'accent' | 'neutral' }
 export type SourceItem = { label: string; url: string }
-export type StepItem = { label: string; detail?: Value; status?: Value }
+export type StepItem = { label: string; detail?: Value; status?: Value; time?: Value }
 export type FormField = { id: string; label: string; placeholder?: string; value?: string; multiline?: boolean; readOnly?: boolean }
 export type MathPoint = { id: string; label?: string; x: number; y: number; constrain?: 'free' | 'horizontal' | 'vertical' }
 /** One entry of a `rank` list; the answer is the ordered array of these ids. */
@@ -40,10 +42,22 @@ export type GalleryImage = { src: string; alt: string; caption?: string }
 export type BeforeAfterSide = { src?: string; alt?: string; text?: string; label?: string }
 /** One entry of a `calendar` schedule; picking it answers with its id. */
 export type CalendarEvent = { id: string; label: string; date: string; time?: string; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad'; detail?: string }
-export type MathCurve = { label?: string; expression: string }
-export type FlowNode = { id: string; label: string; detail?: string; x?: number; y?: number; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad'; emphasis?: boolean }
-export type FlowEdge = { id?: string; source: string; target: string; label?: string; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad'; style?: 'solid' | 'dashed' | 'dotted'; flow?: 'forward' | 'reverse' | 'none' }
+/** A curve is either `y = f(x)` or a parametric pair `x(t)`, `y(t)`. */
+export type MathParametric = { x: string; y: string; t?: [number, number] }
+export type MathCurve = { label?: string; expression?: string; parametric?: MathParametric }
+/** An arrow from one point to another. */
+export type MathVector = { from: [number, number]; to: [number, number]; label?: string }
+/** A shaded vertical band between two x values. */
+export type MathInterval = { from: number; to: number; label?: string }
+export type FlowNode = { id: string; label: string; detail?: string; x?: number; y?: number; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad'; emphasis?: boolean; group?: string }
+export type FlowEdge = { id?: string; source: string; target: string; label?: string; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad'; style?: 'solid' | 'dashed' | 'dotted'; flow?: 'forward' | 'reverse' | 'none'; width?: number }
+/** A sub-graph frame: its members come from `nodes` and from each node's `group`. */
+export type FlowGroup = { id: string; label?: string; nodes?: string[]; x?: number; y?: number; width?: number; height?: number }
 export type ExploreDatum = Record<string, Scalar>
+/** How a table column renders its cells. */
+export type TableFormat = 'number' | 'currency' | 'percent' | 'badge' | 'bar' | 'sparkline'
+/** A labelled point on a chart: `category` pins it to a category, `value` to a value. */
+export type ChartAnnotation = { label: string; value?: number; category?: string }
 export type MapLocation = { id: string; label: string; detail?: string; coordinates: [number, number] }
 export type MapRoute = { label?: string; coordinates: [number, number][] }
 export type ViewBinding = { id: string; value: unknown; kind?: 'input' | 'math' | 'flow' | 'explore' | 'map'; node?: ViewNode }
@@ -75,12 +89,34 @@ export type ViewNode = {
   value?: Value | Scalar[] | Record<string, Scalar>
   tone?: Value
   caption?: Value
-  columns?: { key: string; label: string }[] | CompareColumn[]
+  columns?: { key: string; label: string; format?: TableFormat; currency?: string }[] | CompareColumn[]
   rows?: Value[][]
-  kind?: 'bar' | 'hbar' | 'line' | 'area' | 'donut' | 'funnel' | 'waterfall' | 'histogram' | 'boxplot'
+  kind?: 'bar' | 'hbar' | 'line' | 'area' | 'donut' | 'funnel' | 'waterfall' | 'histogram' | 'boxplot' | 'scatter' | 'sparkline'
   categories?: Scalar[]
-  series?: { name?: string; values: (number | Formula)[] }[]
+  series?: { name?: string; values: (number | Formula)[]; type?: 'bar' | 'line' }[]
   unit?: string
+  /** `metric`: the period-over-period change, its label and tone override. */
+  delta?: Value
+  deltaLabel?: string
+  deltaTone?: 'good' | 'bad' | 'neutral'
+  /** `metric`: a short series drawn as a mini trend. */
+  trend?: number[]
+  /** `progress`: the parts of a segmented bar, and the bar or ring variant. */
+  segments?: ProgressSegment[]
+  variant?: 'bar' | 'ring'
+  /** `steps`: fold each step's detail behind a disclosure. */
+  collapsible?: boolean
+  /** `sources`: number the items, show their domain and give each one a citation anchor. */
+  numbered?: boolean
+  /** `table`: click-to-sort headers, highlighted rows and a frozen first column. */
+  sortable?: boolean
+  highlightRows?: number[]
+  freezeFirstColumn?: boolean
+  /** `chart`: stack the series, draw a target line, and mark points with annotations. */
+  stacked?: boolean
+  /** `metric` goal and `chart` target line: a number, or a formula giving one. */
+  target?: Value
+  annotations?: ChartAnnotation[]
   percent?: Value
   max?: Value
   valueLabel?: Value
@@ -128,9 +164,16 @@ export type ViewNode = {
   curves?: MathCurve[]
   domain?: [number, number]
   range?: [number, number]
+  /** `math`: optional pan and zoom, arrows and shaded x intervals. */
+  panZoom?: boolean
+  vectors?: MathVector[]
+  intervals?: MathInterval[]
   /** Node graph: id receives the selected node id. */
   nodes?: FlowNode[]
   edges?: FlowEdge[]
+  /** `flow`: the layout direction, and the sub-graph frames the layout clusters. */
+  direction?: 'LR' | 'TB'
+  groups?: FlowGroup[]
   /** Bounded data exploration: id receives selected category values or an x/y interval. */
   data?: ExploreDatum[]
   xKey?: string

@@ -66,7 +66,7 @@ describe('flowGraph mapping', () => {
     expect(edges).toHaveLength(2)
     expect(edges[0]).toMatchObject({ id: 'e1', type: 'dvui-flow-edge', source: 'a', target: 'b', label: 'next', selectable: false, deletable: false, reconnectable: false })
     expect((edges[0].markerEnd as never as { type: string }).type).toBe('arrowclosed')
-    expect(edges[0].data).toEqual({ tone: 'neutral', style: 'solid', flow: 'none' })
+    expect(edges[0].data).toEqual({ tone: 'neutral', style: 'solid', flow: 'none', width: 2 })
   })
 
   it('passes edge tone/style/flow and node emphasis through with defaults', () => {
@@ -75,8 +75,19 @@ describe('flowGraph mapping', () => {
       { id: 'b', label: 'B', x: 100, y: 0 },
     ], edges: [{ source: 'a', target: 'b', tone: 'warn', style: 'dashed', flow: 'forward' }] })
     expect(graph.nodes[0].className).toContain('dvui-flow-emphasis')
-    expect(graph.edges[0].data).toEqual({ tone: 'warn', style: 'dashed', flow: 'forward' })
+    expect(graph.edges[0].data).toEqual({ tone: 'warn', style: 'dashed', flow: 'forward', width: 2 })
   })
+  it('clamps the edge width and maps group boxes to non-interactive frames', () => {
+    const graph = flowGraph({ type: 'flow', id: 'pick', nodes: [{ id: 'a', label: 'A', x: 0, y: 0 }, { id: 'b', label: 'B', x: 240, y: 0 }],
+      edges: [{ source: 'a', target: 'b', width: 9 }, { source: 'b', target: 'a', width: 0.2 }],
+      groups: [{ id: 'core', label: 'Core', x: -20, y: -20, width: 400, height: 120 }, { id: 'loose', label: 'Loose' }] } as unknown as ViewNode)
+    expect(graph.edges[0].data?.width).toBe(6)
+    expect(graph.edges[1].data?.width).toBe(1)
+    expect(graph.groups).toHaveLength(1)
+    expect(graph.groups[0]).toMatchObject({ id: 'group:core', type: 'dvui-flow-group', position: { x: -20, y: -20 }, selectable: false, draggable: false, zIndex: -1 })
+    expect(graph.groups[0].data).toEqual({ label: 'Core' })
+  })
+
   it('sanitizes malformed input: unknown tones, missing coords and dangling edges', () => {
     const graph = flowGraph({ type: 'flow', nodes: [
       { id: 'a', label: 'A', x: Number.NaN, y: 0, tone: 'hotpink' as 'neutral' },
@@ -129,6 +140,17 @@ describe('FlowView selection', () => {
     expect(document.body.textContent).not.toContain('starts the run')
     await act(async () => root.unmount())
   })
+  it('passes group frames to the canvas without making them selectable', async () => {
+    const grouped = { type: 'flow', id: 'pick', nodes: [{ id: 'a', label: 'Alpha', x: 0, y: 0 }], edges: [],
+      groups: [{ id: 'core', label: 'Core', x: -20, y: -20, width: 300, height: 120 }] } as unknown as ViewNode
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<FlowView node={grouped} lookup={lookup} setInput={vi.fn()} t={t} />))
+    const nodes = latest.props!.nodes as { id: string; type?: string; selectable?: boolean }[]
+    expect(nodes.map(item => item.id)).toEqual(['group:core', 'a'])
+    expect(nodes[0]).toMatchObject({ type: 'dvui-flow-group', selectable: false })
+    await act(async () => root.unmount())
+  })
+
   it('publishes the selected node id and shows its label and detail', async () => {
     const root = createRoot(document.getElementById('root')!)
     const setInput = vi.fn()
