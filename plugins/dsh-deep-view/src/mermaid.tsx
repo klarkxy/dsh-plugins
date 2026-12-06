@@ -23,12 +23,32 @@ export function MermaidView({ node, t = english }: { node: ViewNode; t?: ViewT }
   const box = useRef<HTMLDivElement>(null)
   const id = useId().replace(/:/g, '')
   const [state, setState] = useState<{ svg?: string; error?: string }>({})
+  // The host rewrites `data-dvui-scheme` on the card root when the theme
+  // changes, and switching the theme inside the app never moves the system
+  // preference, so both are watched: a diagram drawn once keeps the palette it
+  // was first given and would otherwise stay dark on a light card.
+  const [themeTick, setThemeTick] = useState(0)
+  useEffect(() => {
+    const onChange = () => setThemeTick(tick => tick + 1)
+    const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
+    query?.addEventListener?.('change', onChange)
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(onChange) : undefined
+    const card = box.current?.closest('.dvui-root') ?? null
+    if (card !== null) observer?.observe(card, { attributes: true, attributeFilter: ['data-dvui-scheme'] })
+    return () => {
+      query?.removeEventListener?.('change', onChange)
+      observer?.disconnect()
+    }
+  }, [])
   useEffect(() => {
     let cancelled = false
     setState({})
     void (async () => {
       try {
         const module = await import('mermaid')
+        // A card that went away while the runtime loaded must not initialize or
+        // draw into a node that is no longer on screen.
+        if (cancelled) return
         const api = (module.default ?? module) as unknown as MermaidApi
         // Follow the host scheme the card root already carries, so a diagram
         // does not paint a light palette onto a dark card.
@@ -43,7 +63,7 @@ export function MermaidView({ node, t = english }: { node: ViewNode; t?: ViewT }
       }
     })()
     return () => { cancelled = true }
-  }, [code, id])
+  }, [code, id, themeTick])
   return <div className="dvui-mermaid" ref={box}>
     {state.error !== undefined
       ? <p className="dvui-mermaid-error" role="alert">{t('The diagram could not be drawn: {reason}', { reason: state.error })}</p>

@@ -15,6 +15,12 @@ export function answerText(card: Pick<Card, 'title' | 'view'>, action: string, v
   // A follow-up chip writes its own text into the composer and nothing else, so
   // the card title and any inputs on the card stay out of the draft.
   if (node?.type === 'suggestions') return String(values.chosen ?? '')
+  // Every other answer control reports the card's local inputs alongside its
+  // own sentence, so the model reads the values the user actually set.
+  const withInputs = (lines: string[]) => {
+    const inputs = inputsSummary(card.view, values.inputs)
+    return inputs ? [...lines, inputs].join('\n') : lines.join('\n')
+  }
   if (node?.type === 'quiz' && isRecord(values.answers)) {
     const lines = [card.title || 'Deep View']
     // `questions` is shared with likert, so a quiz reads its own shape here.
@@ -25,10 +31,10 @@ export function answerText(card: Pick<Card, 'title' | 'view'>, action: string, v
       const option = (Array.isArray(question.options) ? question.options : []).find(item => choiceValue(item) === picked)
       lines.push(`${question.label}: ${option?.label ?? String(picked)}`)
     }
-    return lines.join('\n')
+    return withInputs(lines)
   }
-  if (node?.type === 'flashcard' && typeof values.seen === 'number') return `${card.title || 'Deep View'}\nReviewed ${values.seen} of ${(Array.isArray(node.cards) ? node.cards : []).length} cards`
-  if (node?.type === 'stepper' && typeof values.reached === 'number') return `${card.title || 'Deep View'}\nReached step ${values.reached} of ${(Array.isArray(node.items) ? node.items : []).length}`
+  if (node?.type === 'flashcard' && typeof values.seen === 'number') return withInputs([card.title || 'Deep View', `Reviewed ${values.seen} of ${(Array.isArray(node.cards) ? node.cards : []).length} cards`])
+  if (node?.type === 'stepper' && typeof values.reached === 'number') return withInputs([card.title || 'Deep View', `Reached step ${values.reached} of ${(Array.isArray(node.items) ? node.items : []).length}`])
   const lines = [card.title || 'Deep View']
   if (Array.isArray(values.selected)) lines.push(values.selected.map(String).join(', '))
   if (typeof values.confirmed === 'boolean') lines.push(values.confirmed

@@ -11,6 +11,7 @@ const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
 vi.stubGlobal('window', dom.window)
 vi.stubGlobal('document', dom.window.document)
 vi.stubGlobal('navigator', dom.window.navigator)
+vi.stubGlobal('MutationObserver', dom.window.MutationObserver)
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
 let createRoot: typeof import('react-dom/client').createRoot
@@ -80,5 +81,42 @@ describe('mermaid diagram node', () => {
     await settle(() => { expect(mocks.initialize).toHaveBeenCalled() })
     expect(mocks.initialize).toHaveBeenCalledWith(expect.objectContaining({ theme: 'dark' }))
     await act(async () => root.unmount())
+  })
+  it('draws the diagram again when the host switches the card scheme', async () => {
+    mocks.render.mockResolvedValue({ svg: '<svg></svg>' })
+    const root = await mount({ code: 'graph TD; A-->B' }, 'dark')
+    await settle(() => { expect(mocks.initialize).toHaveBeenCalled() })
+    mocks.initialize.mockClear()
+    mocks.render.mockClear()
+    // Switching the theme inside the app never moves the system preference, so
+    // the card's own attribute is what has to redraw the diagram.
+    const card = document.querySelector('.dvui-root')!
+    await act(async () => { card.setAttribute('data-dvui-scheme', 'light') })
+    await settle(() => { expect(mocks.render).toHaveBeenCalled() })
+    expect(mocks.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'default' }))
+    await act(async () => root.unmount())
+  })
+  it('translates the loading, failure and diagram labels', async () => {
+    const zh = (key: string, params?: Record<string, unknown>) => (
+      key === 'Drawing the diagram…' ? '正在绘制图表…'
+        : key === 'The diagram could not be drawn: {reason}' ? `图表无法绘制：${params?.reason}`
+          : key === 'Diagram' ? '图表' : key
+    )
+    let release: (value: { svg: string }) => void = () => {}
+    mocks.render.mockReturnValue(new Promise(resolve => { release = resolve }))
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<MermaidView node={{ code: 'graph TD; A-->B' }} t={zh} />))
+    expect(document.querySelector('.dvui-mermaid-loading')!.textContent).toBe('正在绘制图表…')
+    await settle(() => { expect(mocks.render).toHaveBeenCalled() })
+    await act(async () => { release({ svg: '<svg></svg>' }) })
+    expect(document.querySelector('.dvui-mermaid-svg')!.getAttribute('aria-label')).toBe('图表')
+    await act(async () => root.unmount())
+
+    mocks.render.mockRejectedValue(new Error('Parse error on line 2'))
+    const failed = createRoot(document.getElementById('root')!)
+    await act(async () => failed.render(<MermaidView node={{ code: 'graph TD; A--' }} t={zh} />))
+    await settle(() => { expect(document.querySelector('.dvui-mermaid-error')).not.toBeNull() })
+    expect(document.querySelector('.dvui-mermaid-error')!.textContent).toBe('图表无法绘制：Parse error on line 2')
+    await act(async () => failed.unmount())
   })
 })

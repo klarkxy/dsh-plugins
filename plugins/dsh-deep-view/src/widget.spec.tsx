@@ -912,11 +912,15 @@ describe('issue 80 batch one: tabs, accordion, grid and suggestions', () => {
     const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role=tab]')]
     expect(tabs.map(tab => tab.textContent)).toEqual(['概览', '细节'])
     expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
-    expect(document.querySelector('[role=tabpanel]')!.textContent).toContain('概览内容')
-    expect(document.body.textContent).not.toContain('细节内容')
+    // Every panel stays mounted so an input the reader has not sent yet
+    // survives a trip to another tab; only the chosen one is shown.
+    const panels = [...document.querySelectorAll<HTMLElement>('[role=tabpanel]')]
+    expect(panels.map(panel => panel.hidden)).toEqual([false, true])
+    expect(panels[0]!.textContent).toContain('概览内容')
+    expect(panels[1]!.textContent).toContain('细节内容')
     await act(async () => { tabs[1]!.click() })
     expect(tabs[1]!.getAttribute('aria-selected')).toBe('true')
-    expect(document.querySelector('[role=tabpanel]')!.textContent).toContain('细节内容')
+    expect(panels.map(panel => panel.hidden)).toEqual([true, false])
     await act(async () => root.unmount())
   })
   it('expands accordion panels on demand and spans a grid child across columns', async () => {
@@ -932,15 +936,16 @@ describe('issue 80 batch one: tabs, accordion, grid and suggestions', () => {
       ] },
     ] }
     await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
-    // The first panel opens by default; the second stays collapsed until asked.
-    expect(document.body.textContent).toContain('第一段')
-    expect(document.body.textContent).not.toContain('第二段')
+    // The first panel opens by default; the second stays folded until asked,
+    // but both bodies stay mounted so a folded panel keeps what was typed in it.
+    const bodies = [...document.querySelectorAll<HTMLElement>('.dvui-accordion-body')]
+    expect(bodies.map(body => body.hidden)).toEqual([false, true])
     const heads = [...document.querySelectorAll<HTMLButtonElement>('.dvui-accordion-head')]
     expect(heads.map(head => head.getAttribute('aria-expanded'))).toEqual(['true', 'false'])
     await act(async () => { heads[1]!.click() })
-    expect(document.body.textContent).toContain('第二段')
+    expect(bodies.map(body => body.hidden)).toEqual([false, false])
     await act(async () => { heads[0]!.click() })
-    expect(document.body.textContent).not.toContain('第一段')
+    expect(bodies.map(body => body.hidden)).toEqual([true, false])
     // Every grid child is its own cell, and the declared span reaches the cell.
     const cells = [...document.querySelectorAll<HTMLElement>('.dvui-grid-cell')]
     expect(cells).toHaveLength(2)

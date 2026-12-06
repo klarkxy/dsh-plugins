@@ -636,8 +636,11 @@ function lowerComponent(ctx: Ctx, call: CompNode, line: number, self: string | u
     // and never reaches the validator half-filled. `children` is the one
     // exception while it still comes back ok — a layout keeps a skeleton per
     // slot it has not filled — and collapses only when every slot is one.
-    const required = REQUIRED_PROPS[signature.type]?.includes(key) === true
-      || (signature.type === 'chart' && key === 'boxes' && node.kind === 'boxplot')
+    // The chart kinds that bring their own list hold the whole chart as a
+    // skeleton while that list still misses a name, exactly like a box plot.
+    const kind = signature.type === 'chart' ? chartKindOf(ctx.parse, call) : undefined
+    const ownList = (key === 'boxes' && kind === 'boxplot') || (key === 'links' && kind === 'sankey') || (key === 'tasks' && kind === 'gantt')
+    const required = REQUIRED_PROPS[signature.type]?.includes(key) === true || ownList
     if (ctx.placeholders && ctx.unresolved.length > before && required && (!lowered.ok || key !== 'children')) {
       pending ??= SKELETON_SHAPES[signature.type] ?? 'block'
       return
@@ -659,7 +662,10 @@ function lowerComponent(ctx: Ctx, call: CompNode, line: number, self: string | u
 function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: number, path: readonly number[]): Maybe {
   switch (key) {
     case 'children':
-      return lowerChildren(ctx, expr, line, path, type === 'wizard' ? 2 : 1)
+      // A wizard needs two pages and a tab or accordion two panels, so while a
+      // panel name is still unwritten the whole container collapses into one
+      // skeleton instead of handing the validator a card it refuses.
+      return lowerChildren(ctx, expr, line, path, type === 'wizard' || type === 'tabs' || type === 'accordion' ? 2 : 1)
     case 'rows':
       return lowerRows(ctx, expr, line)
     case 'questions':
@@ -696,6 +702,10 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
       return lowerItems(ctx, 'Event', expr, line)
     case 'boxes':
       return lowerItems(ctx, 'Box', expr, line)
+    case 'sources':
+      // An entity's sources are the same items a `Sources` card lists, so
+      // `Source(label, url)` and a plain { label, url } are both accepted.
+      return lowerItems(ctx, 'Source', expr, line)
     case 'columns':
       return type === 'kanban' ? lowerValue(ctx, expr, line) : lowerItems(ctx, type === 'compare' ? 'Candidate' : 'Col', expr, line)
     case 'images':

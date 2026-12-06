@@ -801,15 +801,16 @@ const suggestionsOf = (node: ViewNode) => (Array.isArray(node.items) ? node.item
 // draft with its prompt instead of sending it, so the user edits before asking.
 function SuggestionsNode({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
   const items = suggestionsOf(node)
-  const act = ctx.onSubmit ?? ctx.onFillDraft
-  const locked = ctx.answerLocked && ctx.fillLocked
+  // A chip only fills the composer, so the reader edits the prompt before it is
+  // sent. A card that cannot fill the draft has nothing to offer here, so its
+  // chips stay disabled rather than turning into a submit the reader never asked for.
+  const fill = ctx.onFillDraft
   const chosen = answerValues(ctx.answer, node)?.chosen
-  const inert = ctx.settled || !ctx.onSubmit && !ctx.onFillDraft
   return <div className="dvui-suggestions" role="group" aria-label={node.label ?? t('Follow-up suggestions')}>
     {items.map(item => {
       const prompt = typeof item.prompt === 'string' ? item.prompt : item.label
       return <button key={item.label} type="button" className="dvui-suggestion" aria-pressed={chosen === prompt}
-        disabled={locked || (inert && chosen !== prompt)} onClick={() => act?.(node.id!, { chosen: prompt })}>{item.label}</button>
+        disabled={ctx.fillLocked} onClick={() => fill?.(node.id!, { chosen: prompt })}>{item.label}</button>
     })}
   </div>
 }
@@ -1244,23 +1245,46 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
   const total = children.length + slots.length
   const [picked, setPicked] = useState(0)
   const current = Math.min(picked, Math.max(0, total - 1))
-  const before = slots.filter(item => item.index < current).length
-  const slot = slots.find(item => item.index === current)
-  const child = slot ? undefined : children[current - before]
   const base = useId()
-  const titles = Array.from({ length: total }, (_, position) => {
-    if (slots.some(item => item.index === position)) return ''
-    return children[position - slots.filter(item => item.index < position).length]?.label ?? String(position + 1)
-  })
+  const list = useRef<HTMLDivElement>(null)
+  const panels: { title: string; body: ReactNode }[] = []
+  for (let position = 0, cursor = 0; position < total; position += 1) {
+    if (cursor < slots.length && slots[cursor]!.index === position) {
+      panels.push({ title: '', body: <ViewSkeleton shape={slots[cursor]!.shape} /> })
+      cursor += 1
+      continue
+    }
+    const index = position - cursor
+    const child = children[index]!
+    // The key follows the slot, not the index among the resolved children: a
+    // skeleton ahead of it that a later line fills would otherwise move the
+    // index and remount a panel whose inputs are still half written.
+    panels.push({
+      title: child.label ?? String(position + 1),
+      body: <WidgetNode key={child.id ?? `${child.type}-${position}`} node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, index]} skeletons={skeletons} />,
+    })
+  }
+  // Only the selected tab is in the Tab order, so the arrow keys and Home/End
+  // are what move between tabs; focus follows the selection with it.
+  const move = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 }
+    const at = event.key === 'Home' ? 0
+      : event.key === 'End' ? total - 1
+        : step[event.key] === undefined ? undefined
+          : (current + step[event.key]! + total) % total
+    if (at === undefined) return
+    event.preventDefault()
+    setPicked(at)
+    list.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[at]?.focus()
+  }
   return <div className="dvui-tabs">
-    <div className="dvui-tablist" role="tablist" aria-label={node.label ?? t('Tabs')}>
-      {titles.map((title, index) => <button key={index} type="button" role="tab" className="dvui-tab" id={`${base}-tab-${index}`}
+    <div className="dvui-tablist" role="tablist" aria-label={node.label ?? t('Tabs')} ref={list} onKeyDown={move}>
+      {panels.map((panel, index) => <button key={index} type="button" role="tab" className="dvui-tab" id={`${base}-tab-${index}`}
         aria-selected={index === current} aria-controls={`${base}-panel-${index}`} tabIndex={index === current ? 0 : -1}
-        onClick={() => setPicked(index)}>{title}</button>)}
+        onClick={() => setPicked(index)}>{panel.title}</button>)}
     </div>
-    <div className="dvui-tabpanel" role="tabpanel" id={`${base}-panel-${current}`} aria-labelledby={`${base}-tab-${current}`} tabIndex={0}>
-      {slot ? <ViewSkeleton shape={slot.shape} /> : child ? <WidgetNode node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, current - before]} skeletons={skeletons} /> : null}
-    </div>
+    {panels.map((panel, index) => <div key={index} className="dvui-tabpanel" role="tabpanel" id={`${base}-panel-${index}`}
+      aria-labelledby={`${base}-tab-${index}`} tabIndex={0} hidden={index !== current}>{panel.body}</div>)}
   </div>
 }
 
@@ -1282,7 +1306,7 @@ function AccordionNode({ node, ctx, Markdown, labels, t, path, skeletons }: Chil
     const index = position - cursor
     const child = children[index]!
     rows.push({
-      key: child.id ?? `${child.type}-${index}`,
+      key: child.id ?? `${child.type}-${position}`,
       title: child.label ?? String(index + 1),
       body: <WidgetNode node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, index]} skeletons={skeletons} />,
     })
@@ -1296,7 +1320,7 @@ function AccordionNode({ node, ctx, Markdown, labels, t, path, skeletons }: Chil
           <span className="dvui-accordion-title">{row.title}</span>
           <span className="dvui-accordion-mark" aria-hidden="true">{open.includes(index) ? '−' : '+'}</span>
         </button>
-        {open.includes(index) ? <div className="dvui-accordion-body" id={`${base}-body-${index}`} role="region" aria-labelledby={`${base}-head-${index}`}>{row.body}</div> : null}
+        <div className="dvui-accordion-body" id={`${base}-body-${index}`} role="region" aria-labelledby={`${base}-head-${index}`} hidden={!open.includes(index)}>{row.body}</div>
       </div>)}
   </div>
 }
@@ -1318,7 +1342,7 @@ function GridNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
     const index = position - cursor
     const child = children[index]!
     const span = typeof child.span === 'number' ? Math.min(cols, Math.max(1, child.span)) : 1
-    drawn.push(<div key={child.id ?? `${child.type}-${index}`} className="dvui-grid-cell" style={span > 1 ? { gridColumn: `span ${span}` } : undefined}>
+    drawn.push(<div key={child.id ?? `${child.type}-${position}`} className="dvui-grid-cell" style={span > 1 ? { gridColumn: `span ${span}` } : undefined}>
       <WidgetNode node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, index]} skeletons={skeletons} />
     </div>)
   }
@@ -1328,10 +1352,15 @@ function GridNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
 const timelineItemsOf = (node: ViewNode) => (Array.isArray(node.items) ? node.items : []) as TimelineItem[]
 const treeNodesOf = (node: ViewNode) => (Array.isArray(node.items) ? node.items : []) as TreeNode[]
 const kanbanColumnsOf = (node: ViewNode) => (Array.isArray(node.columns) ? node.columns : []) as KanbanColumn[]
-const Caption = ({ node }: { node: ViewNode }) => (typeof node.caption === 'string' && node.caption !== '' ? <p className="dvui-caption">{node.caption}</p> : null)
+// A caption may be a formula, so it is resolved the way a table's or a
+// metric's caption is rather than only shown when it arrives as plain text.
+const Caption = ({ node, lookup }: { node: ViewNode; lookup: (name: string) => unknown }) => {
+  const caption = node.caption === undefined ? '' : asText(resolve(node.caption, lookup, ''))
+  return caption === '' ? null : <p className="dvui-caption">{caption}</p>
+}
 
 // A chronological list: each entry keeps its own marker, label, time and detail.
-function TimelineNode({ node }: { node: ViewNode }) {
+function TimelineNode({ node, lookup }: { node: ViewNode; lookup: (name: string) => unknown }) {
   return <div className="dvui-timeline">
     {timelineItemsOf(node).map((item, index) => <div key={`${index}-${item.label}`} className="dvui-timeline-item" data-tone={item.tone}>
       <span className="dvui-timeline-rail" aria-hidden="true"><span className="dvui-timeline-dot" /></span>
@@ -1343,7 +1372,7 @@ function TimelineNode({ node }: { node: ViewNode }) {
         {item.detail ? <p className="dvui-timeline-detail">{item.detail}</p> : null}
       </div>
     </div>)}
-    <Caption node={node} />
+    <Caption node={node} lookup={lookup} />
   </div>
 }
 
@@ -1358,15 +1387,15 @@ function TreeBranch({ item }: { item: TreeNode }) {
   </li>
 }
 
-function TreeView({ node }: { node: ViewNode }) {
+function TreeView({ node, lookup }: { node: ViewNode; lookup: (name: string) => unknown }) {
   return <div className="dvui-tree">
     <ul className="dvui-tree-roots">{treeNodesOf(node).map((item, index) => <TreeBranch key={`${index}-${item.label}`} item={item} />)}</ul>
-    <Caption node={node} />
+    <Caption node={node} lookup={lookup} />
   </div>
 }
 
 // A read-only board: the columns and their cards are shown as declared.
-function KanbanView({ node }: { node: ViewNode }) {
+function KanbanView({ node, lookup }: { node: ViewNode; lookup: (name: string) => unknown }) {
   return <div className="dvui-kanban">
     {kanbanColumnsOf(node).map((column, index) => {
       const cards = Array.isArray(column.cards) ? column.cards : []
@@ -1384,7 +1413,7 @@ function KanbanView({ node }: { node: ViewNode }) {
         </div>
       </div>
     })}
-    <Caption node={node} />
+    <Caption node={node} lookup={lookup} />
   </div>
 }
 
@@ -1432,7 +1461,7 @@ function DiffView({ node, lookup }: { node: ViewNode; lookup: (name: string) => 
         <span className="dvui-diff-text">{row.text}</span>
       </div>)}
     </div>
-    <Caption node={node} />
+    <Caption node={node} lookup={lookup} />
   </div>
 }
 
@@ -1444,9 +1473,13 @@ const entitySourcesOf = (node: ViewNode) => (Array.isArray(node.sources) ? node.
 // A person, place, product or paper card. A picture is fetched only from the
 // declared https address; without one, or after a failed load, the card shows
 // its own placeholder rather than a broken image.
-function EntityView({ node }: { node: ViewNode }) {
+function EntityView({ node, lookup }: { node: ViewNode; lookup: (name: string) => unknown }) {
   const [failed, setFailed] = useState(false)
   const image = node.image
+  const src = typeof image?.src === 'string' ? image.src : undefined
+  // A revised card may name another picture, so a source that failed earlier
+  // has to be tried again instead of leaving the placeholder in place for good.
+  useEffect(() => { setFailed(false) }, [src])
   const rating = node.rating
   const tags = Array.isArray(node.tags) ? node.tags : []
   const sources = entitySourcesOf(node)
@@ -1456,7 +1489,7 @@ function EntityView({ node }: { node: ViewNode }) {
   return <div className="dvui-entity">
     <div className="dvui-entity-head">
       {image && !failed
-        ? <img className="dvui-entity-img" src={image.src} alt={image.alt} onError={() => setFailed(true)} />
+        ? <img className="dvui-entity-img" src={src ?? image.src} alt={image.alt} onError={() => setFailed(true)} />
         : <span className="dvui-entity-placeholder" aria-hidden="true">{[...(node.label ?? '')].slice(0, 2).join('')}</span>}
       <div className="dvui-entity-title">
         <span className="dvui-entity-label">{node.label}</span>
@@ -1470,7 +1503,7 @@ function EntityView({ node }: { node: ViewNode }) {
     {node.summary ? <p className="dvui-entity-summary">{node.summary}</p> : null}
     {tags.length > 0 ? <div className="dvui-entity-tags">{tags.map((tag, index) => <span key={`${index}-${tag}`} className="dvui-badge">{tag}</span>)}</div> : null}
     {sources.length > 0 ? <div className="dvui-sources">{sources.map((source, index) => <a key={`${index}-${source.url}`} className="dvui-source" href={source.url} target="_blank" rel="noreferrer noopener">{source.label}</a>)}</div> : null}
-    <Caption node={node} />
+    <Caption node={node} lookup={lookup} />
   </div>
 }
 
@@ -1489,10 +1522,15 @@ function QuizNode({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
   const question = questions[current]
   const act = ctx.onSubmit ?? ctx.onFillDraft
   const locked = ctx.answerLocked && ctx.fillLocked
-  const settled = ctx.settled || !ctx.onSubmit && !ctx.onFillDraft
+  // Only this quiz's own recorded answer marks a pick and opens the
+  // explanation. A card that merely cannot be answered — a fence still
+  // streaming, an inline surface, a closed card — must not reveal the answer
+  // before the reader has had a chance to pick one.
+  const answered = answerValues(ctx.answer, node) !== undefined
+  const canAnswer = ctx.onSubmit !== undefined || ctx.onFillDraft !== undefined
   const recorded = recordedAnswers(node, ctx)
   if (question === undefined) return null
-  const picked = settled ? recorded[question.id] : picks[question.id]
+  const picked = answered ? recorded[question.id] : picks[question.id]
   const last = current >= questions.length - 1
   return <div className="dvui-quiz">
     <div className="dvui-wizard-progress" role="group" aria-label={t('Question {n} of {total}', { n: current + 1, total: questions.length })}>
@@ -1503,20 +1541,21 @@ function QuizNode({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
       {(question.options ?? []).map(option => {
         const value = choiceValue(option)
         const chosen = picked === value
-        return <button key={String(value)} type="button" className="dvui-option" aria-pressed={chosen} disabled={locked || settled}
-          data-right={settled && value === question.answer ? '' : undefined}
-          data-wrong={settled && chosen && value !== question.answer ? '' : undefined}
+        return <button key={String(value)} type="button" className="dvui-option" aria-pressed={chosen} disabled={locked || answered}
+          data-right={answered && value === question.answer ? '' : undefined}
+          data-wrong={answered && chosen && value !== question.answer ? '' : undefined}
           onClick={() => setPicks(before => ({ ...before, [question.id]: value }))}>
           <span className="dvui-option-body"><span className="dvui-option-label">{option.label}</span></span>
         </button>
       })}
     </div>
-    {settled && question.explanation ? <p className="dvui-quiz-explanation">{question.explanation}</p> : null}
+    {answered && question.explanation ? <p className="dvui-quiz-explanation">{question.explanation}</p> : null}
     <div className="dvui-actions">
       <ActionButton host={ctx.ButtonComponent} disabled={current === 0} onClick={() => setPage(Math.max(0, current - 1))}>{t('Previous')}</ActionButton>
       {!last ? <ActionButton host={ctx.ButtonComponent} primary onClick={() => setPage(Math.min(questions.length - 1, current + 1))}>{t('Next')}</ActionButton> : null}
-      {last && !settled ? <ActionButton host={ctx.ButtonComponent} primary disabled={locked || Object.keys(picks).length === 0} onClick={() => act?.(node.id!, { answers: picks })}>{node.label ?? t('Submit')}</ActionButton> : null}
+      {last && !answered && canAnswer ? <ActionButton host={ctx.ButtonComponent} primary disabled={locked || Object.keys(picks).length === 0} onClick={() => act?.(node.id!, { answers: picks })}>{node.label ?? t('Submit')}</ActionButton> : null}
     </div>
+    <Caption node={node} lookup={ctx.lookup} />
   </div>
 }
 
@@ -1547,6 +1586,7 @@ function FlashcardNode({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT })
       {!last ? <ActionButton host={ctx.ButtonComponent} primary onClick={() => move(Math.min(cards.length - 1, current + 1))}>{t('Next')}</ActionButton> : null}
       {last && !settled ? <ActionButton host={ctx.ButtonComponent} primary disabled={locked} onClick={() => act?.(node.id!, { seen: current + 1 })}>{node.label ?? t('Submit')}</ActionButton> : null}
     </div>
+    <Caption node={node} lookup={ctx.lookup} />
   </div>
 }
 
@@ -1575,6 +1615,7 @@ function StepperNode({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
       {!last ? <ActionButton host={ctx.ButtonComponent} primary onClick={() => setPage(Math.min(items.length - 1, current + 1))}>{t('Next')}</ActionButton> : null}
       {last && !settled ? <ActionButton host={ctx.ButtonComponent} primary disabled={locked} onClick={() => act?.(node.id!, { reached: current + 1 })}>{node.label ?? t('Submit')}</ActionButton> : null}
     </div>
+    <Caption node={node} lookup={ctx.lookup} />
   </div>
 }
 
@@ -1588,11 +1629,11 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
     case 'accordion': return <AccordionNode node={node} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={path} skeletons={skeletons} />
     case 'grid': return <GridNode node={node} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={path} skeletons={skeletons} />
     case 'suggestions': return <SuggestionsNode node={node} ctx={ctx} t={t} />
-    case 'timeline': return <TimelineNode node={node} />
-    case 'tree': return <TreeView node={node} />
-    case 'kanban': return <KanbanView node={node} />
+    case 'timeline': return <TimelineNode node={node} lookup={lookup} />
+    case 'tree': return <TreeView node={node} lookup={lookup} />
+    case 'kanban': return <KanbanView node={node} lookup={lookup} />
     case 'diff': return <DiffView node={node} lookup={lookup} />
-    case 'entity': return <EntityView node={node} />
+    case 'entity': return <EntityView node={node} lookup={lookup} />
     case 'quiz': return <QuizNode node={node} ctx={ctx} t={t} />
     case 'flashcard': return <FlashcardNode node={node} ctx={ctx} t={t} />
     case 'stepper': return <StepperNode node={node} ctx={ctx} t={t} />
@@ -1600,7 +1641,7 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
       <Suspense fallback={<div className="dvui-mermaid-loading" role="status">{t('Drawing the diagram…')}</div>}>
         <MermaidView node={node} t={t} />
       </Suspense>
-      <Caption node={node} />
+      <Caption node={node} lookup={lookup} />
     </>
     case 'text': {
       const text = <Markdown text={asText(resolve(node.text, lookup, ''))} labels={labels} variant="compact" />
@@ -1778,6 +1819,6 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onDismiss,
     </button> : null}
     {showHead ? <div className={`dvui-head${toolsOnlyHead ? ' dvui-head-tools-only' : ''}`}>{title ? <p className="dvui-title" id={titleId}>{title}</p> : null}{charts.length > 0 ? <ViewMenu charts={charts} t={t} /> : null}{onDismiss ? <button type="button" className="dvui-dismiss" aria-label={t('Dismiss view')} onClick={onDismiss} disabled={busy}>×</button> : null}</div> : null}
     <div className="dvui-body"><WidgetView view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} settled={settled} closed={closed} answer={answer} busy={busy} ButtonComponent={ButtonComponent} registerChart={registerChart} refreshCharts={refreshCharts} t={t} labels={labels} Markdown={Markdown} values={values} onValuesChange={onValuesChange} skeletons={skeletons} resolveImage={resolveImage} /></div>
-    {(localOnly || closed) && hasType(view, new Set(['options', 'confirm', 'form', 'submit', 'actions', 'wizard'])) ? <p className="dvui-local-note" role="note">{localNote ?? t('Local preview only; this card does not send an answer.')}</p> : null}
+    {(localOnly || closed) && hasType(view, new Set(['options', 'confirm', 'form', 'submit', 'actions', 'wizard', 'suggestions', 'quiz', 'flashcard', 'stepper'])) ? <p className="dvui-local-note" role="note">{localNote ?? t('Local preview only; this card does not send an answer.')}</p> : null}
   </div>
 }

@@ -44,6 +44,9 @@ export const uiZh = {
   dvSidebarUnavailable: '这张卡片不能在右侧栏展开。',
   // Component review (#84): the strings the reviewed components added.
   details: '详情', trend: '趋势', segmentedBar: '分段条', attainment: '{percent}% / 目标 {target}',
+  // Native component set (#80): the Mermaid card and the sankey/gantt table heads.
+  diagram: '图表', diagramDrawing: '正在绘制图表…', diagramFailed: '图表无法绘制：{reason}',
+  sankeySource: '来源', sankeyTarget: '目标', ganttLabel: '任务', ganttStart: '开始', ganttEnd: '结束', ganttDetail: '详情',
 }
 
 export const uiEn: Record<keyof typeof uiZh, string> = {
@@ -91,4 +94,6 @@ export const uiEn: Record<keyof typeof uiZh, string> = {
   dvStateUnavailable: 'The card state could not be read or written right now.',
   dvSidebarUnavailable: 'This card cannot open in the sidebar.',
   details: 'Details', trend: 'Trend', segmentedBar: 'Segmented bar', attainment: '{percent}% of {target}',
+  diagram: 'Diagram', diagramDrawing: 'Drawing the diagram…', diagramFailed: 'The diagram could not be drawn: {reason}',
+  sankeySource: 'source', sankeyTarget: 'target', ganttLabel: 'label', ganttStart: 'start', ganttEnd: 'end', ganttDetail: 'detail',
 }

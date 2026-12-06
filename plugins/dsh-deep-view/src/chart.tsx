@@ -94,10 +94,10 @@ const toneFill = (tone: string) => TONE_FILL[tone] ?? 'var(--dvui-accent-fg)'
 const csvCell = (value: string) => /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
 export function chartCsv({ categories, series, unit, kind, boxes, links, tasks }: ChartData, t: ViewT = english) {
   if (kind === 'sankey') {
-    return [['source', 'target', 'value'], ...links.map(link => [link.source, link.target, String(link.value)])].map(row => row.map(cell => csvCell(String(cell))).join(',')).join('\n')
+    return [[t('source'), t('target'), t('value')], ...links.map(link => [link.source, link.target, String(link.value)])].map(row => row.map(cell => csvCell(String(cell))).join(',')).join('\n')
   }
   if (kind === 'gantt') {
-    return [['label', 'start', 'end', 'detail'], ...tasks.map(task => [task.label, task.start, task.end, task.detail])].map(row => row.map(cell => csvCell(String(cell))).join(',')).join('\n')
+    return [[t('label'), t('start'), t('end'), t('detail')], ...tasks.map(task => [task.label, task.start, task.end, task.detail])].map(row => row.map(cell => csvCell(String(cell))).join(',')).join('\n')
   }
   if (kind === 'boxplot') {
     const rows = boxes.map(box => [box.label, ...BOX_FIELDS.map(field => String(box[field]))])
@@ -570,8 +570,11 @@ function donut({ series }: ChartData, width: number, active: number | null, hove
 }
 // One polygon per series over a shared set of axes: every value is a radius, so
 // a series is compared by shape rather than by bar length.
-function radar({ categories, series }: ChartData, width: number, active: number | null): Drawn {
-  const rows = series.map(item => item.values.map(value => Math.max(0, value)))
+function radar({ categories, series }: ChartData, width: number, active: number | null, shown: boolean[]): Drawn {
+  // A series the legend hides is not drawn, and the radius is scaled to the
+  // series that are left so the shapes stay comparable.
+  const visible = series.filter((_, index) => shown[index])
+  const rows = visible.map(item => item.values.map(value => Math.max(0, value)))
   const max = Math.max(...rows.flat(), 1)
   const axes = categories.length
   const labelW = Math.ceil(Math.max(...categories.map(label => textWidth(label, LABEL)), 0)) + 16
@@ -601,26 +604,31 @@ function radar({ categories, series }: ChartData, width: number, active: number 
   })
   rows.forEach((row, rowIndex) => {
     const path = row.map((value, index) => { const p = at(index, value); return `${p.x},${p.y}` }).join(' ')
-    parts.push(<polygon key={`s${rowIndex}`} className="dvui-chart-mark" points={path} style={{ fill: series[rowIndex]!.color, fillOpacity: 0.18, stroke: series[rowIndex]!.color }} />)
+    parts.push(<polygon key={`s${rowIndex}`} className="dvui-chart-mark" points={path} style={{ fill: visible[rowIndex]!.color, fillOpacity: 0.18, stroke: visible[rowIndex]!.color }} />)
   })
   return { parts, height: size + 20, points, hits }
 }
 
 // A grid of cells: each series is a row, each category a column, and the fill
 // carries the value so a whole matrix reads at a glance.
-function heatmap({ categories, series }: ChartData, width: number, active: number | null): Drawn {
-  const values = series.flatMap(item => item.values)
+function heatmap({ categories, series }: ChartData, width: number, active: number | null, shown: boolean[], t: ViewT): Drawn {
+  // A hidden series drops its row, and the fill scale is read from the rows
+  // that are left so a hidden row cannot stretch the colours.
+  const visible = series.map((item, index) => ({ item, index })).filter(entry => shown[entry.index])
+  const rowName = (entry: { item: ChartSeries; index: number }) => entry.item.name || `${t('Series')} ${entry.index + 1}`
+  const values = visible.flatMap(entry => entry.item.values)
   const high = Math.max(...values, 1)
   const low = Math.min(...values, 0)
-  const labelW = Math.min(width * 0.3, Math.ceil(Math.max(...series.map(item => textWidth(item.name, LABEL)), 0)) + 12)
+  const labelW = Math.min(width * 0.3, Math.ceil(Math.max(...visible.map(entry => textWidth(rowName(entry), LABEL)), 0)) + 12)
   const top = 6
   const cellH = 26
-  const height = top + series.length * cellH + 22
+  const height = top + visible.length * cellH + 22
   const band = Math.max(40, width - labelW - 6) / Math.max(1, categories.length)
   const parts: React.ReactNode[] = []
-  series.forEach((item, rowIndex) => {
+  visible.forEach((entry, rowIndex) => {
+    const item = entry.item
     const y = top + rowIndex * cellH
-    parts.push(<text key={`r${rowIndex}`} className="dvui-chart-label" x={labelW - 8} y={y + cellH / 2 + 4} textAnchor="end">{fit(item.name, labelW - 10, LABEL)}</text>)
+    parts.push(<text key={`r${rowIndex}`} className="dvui-chart-label" x={labelW - 8} y={y + cellH / 2 + 4} textAnchor="end">{fit(rowName(entry), labelW - 10, LABEL)}</text>)
     item.values.forEach((value, colIndex) => {
       const share = high > low ? (value - low) / (high - low) : 0
       parts.push(<rect key={`c${rowIndex}-${colIndex}`} className="dvui-chart-mark" data-dim={active !== null && active !== colIndex ? '' : undefined}
@@ -634,7 +642,7 @@ function heatmap({ categories, series }: ChartData, width: number, active: numbe
     const x = labelW + colIndex * band + band / 2
     parts.push(<text key={`cl${colIndex}`} className="dvui-chart-label" x={x} y={height - 6} textAnchor="middle">{fit(label, band - 4, LABEL)}</text>)
     points.push({ x, y: top })
-    hits.push({ x: labelW + colIndex * band, y: top, w: band, h: series.length * cellH })
+    hits.push({ x: labelW + colIndex * band, y: top, w: band, h: visible.length * cellH })
   })
   return { parts, height, points, hits }
 }
@@ -648,16 +656,37 @@ function sankey({ links, unit }: ChartData, width: number, active: number | null
     if (!names.includes(link.source)) names.push(link.source)
     if (!names.includes(link.target)) names.push(link.target)
   }
+  // A link that closes a cycle would push every node it touches to the same
+  // capped depth, so the edges that point back at a node still on the walk are
+  // set aside and the layering runs over the acyclic rest. They are still
+  // drawn; only the column each node stands in is decided without them.
+  const back = new Set<number>()
+  const mark = new Map<string, 0 | 1 | 2>()
+  const walk = (name: string) => {
+    mark.set(name, 1)
+    links.forEach((link, index) => {
+      if (link.source !== name || back.has(index)) return
+      const seen = mark.get(link.target) ?? 0
+      if (seen === 1) back.add(index)
+      else if (seen === 0) walk(link.target)
+    })
+    mark.set(name, 2)
+  }
+  for (const name of names) if ((mark.get(name) ?? 0) === 0) walk(name)
+  const forward = links.filter((_, index) => !back.has(index))
   const depth = new Map<string, number>(names.map(name => [name, 0]))
   for (let pass = 0; pass < names.length; pass += 1) {
-    for (const link of links) {
-      const next = Math.min(names.length - 1, (depth.get(link.source) ?? 0) + 1)
+    for (const link of forward) {
+      const next = (depth.get(link.source) ?? 0) + 1
       if ((depth.get(link.target) ?? 0) < next) depth.set(link.target, next)
     }
   }
+  // Spend the column width on the depths that actually hold a node: the depths
+  // that occur are renumbered 0..n-1, so no node is drawn past the last column.
+  const columnOf = new Map([...new Set(depth.values())].sort((a, b) => a - b).map((value, index) => [value, index]))
   const columns = new Map<number, string[]>()
   for (const name of names) {
-    const at = depth.get(name) ?? 0
+    const at = columnOf.get(depth.get(name) ?? 0) ?? 0
     const list = columns.get(at) ?? []
     list.push(name)
     columns.set(at, list)
@@ -730,11 +759,16 @@ function gantt({ tasks }: ChartData, width: number, active: number | null): Draw
   const plotW = Math.max(40, width - labelW - 12)
   const x = (ms: number) => labelW + ((ms - low) / span) * plotW
   const parts: React.ReactNode[] = []
-  const ticks = Math.min(6, Math.max(2, Math.round(span / 86400000)))
+  // One date is about `dateW` wide, so the plot only holds as many ticks as
+  // fit without the labels overlapping. The first and last are anchored to the
+  // plot edges, so neither can hang outside the chart.
+  const dateW = textWidth(msIso(low), TICK)
+  const ticks = Math.max(1, Math.min(6, Math.floor(plotW / (dateW + 8))))
   for (let index = 0; index <= ticks; index += 1) {
     const ms = low + (span * index) / ticks
     parts.push(<line key={`g${index}`} className="dvui-chart-grid" x1={x(ms)} x2={x(ms)} y1={top} y2={top + tasks.length * rowH} />)
-    parts.push(<text key={`t${index}`} className="dvui-chart-tick" x={x(ms)} y={height - 8} textAnchor="middle">{msIso(ms)}</text>)
+    parts.push(<text key={`t${index}`} className="dvui-chart-tick" x={x(ms)} y={height - 8}
+      textAnchor={index === 0 ? 'start' : index === ticks ? 'end' : 'middle'}>{fit(msIso(ms), plotW / ticks, TICK)}</text>)
   }
   const points: Point[] = []
   const hits: Hit[] = []
@@ -767,8 +801,8 @@ function useWidth(box: React.RefObject<HTMLDivElement | null>, initial: number) 
 export type ChartHandle = { label: string | null; asTable: boolean; toggleTable(): void; copy(): void }
 export function ChartTable({ data, t = english }: { data: ChartData; t?: ViewT }) {
   const { categories, series, unit, kind, boxes, links, tasks } = data
-  if (kind === 'sankey') return <div className="dvui-table"><table><thead><tr><th scope="col">source</th><th scope="col">target</th><th scope="col" className="dvui-num">value</th></tr></thead><tbody>{links.map((link, index) => <tr key={index}><th scope="row">{link.source}</th><td>{link.target}</td><td className="dvui-num">{withUnit(link.value, unit)}</td></tr>)}</tbody></table></div>
-  if (kind === 'gantt') return <div className="dvui-table"><table><thead><tr><th scope="col" /><th scope="col">start</th><th scope="col">end</th></tr></thead><tbody>{tasks.map((task, index) => <tr key={index}><th scope="row">{task.label}</th><td>{task.start}</td><td>{task.end}</td></tr>)}</tbody></table></div>
+  if (kind === 'sankey') return <div className="dvui-table"><table><thead><tr><th scope="col">{t('source')}</th><th scope="col">{t('target')}</th><th scope="col" className="dvui-num">{t('value')}</th></tr></thead><tbody>{links.map((link, index) => <tr key={index}><th scope="row">{link.source}</th><td>{link.target}</td><td className="dvui-num">{withUnit(link.value, unit)}</td></tr>)}</tbody></table></div>
+  if (kind === 'gantt') return <div className="dvui-table"><table><thead><tr><th scope="col" /><th scope="col">{t('start')}</th><th scope="col">{t('end')}</th><th scope="col">{t('detail')}</th></tr></thead><tbody>{tasks.map((task, index) => <tr key={index}><th scope="row">{task.label}</th><td>{task.start}</td><td>{task.end}</td><td>{task.detail}</td></tr>)}</tbody></table></div>
   if (kind === 'boxplot') return <div className="dvui-table"><table><thead><tr><th scope="col" />{BOX_FIELDS.map(field => <th key={field} scope="col" className="dvui-num">{t(field)}</th>)}</tr></thead><tbody>{boxes.map(box => <tr key={box.label}><th scope="row">{box.label}</th>{BOX_FIELDS.map(field => <td key={field} className="dvui-num">{withUnit(box[field], unit)}</td>)}</tr>)}</tbody></table></div>
   const heads = series.map((item, index) => item.name || (series.length === 1 ? unit || t('Value') : `${t('Series')} ${index + 1}`))
   return <div className="dvui-table"><table><thead><tr><th scope="col" />{heads.map((head, index) => <th key={index} scope="col" className="dvui-num">{head}</th>)}</tr></thead><tbody>{categories.map((label, at) => <tr key={`${at}-${label}`}><th scope="row">{label}</th>{series.map((item, index) => <td key={index} className="dvui-num">{withUnit(item.values[at], series.length === 1 && !item.name ? '' : unit)}</td>)}</tr>)}</tbody></table></div>
@@ -799,8 +833,8 @@ export function WidgetChart({ node, lookup, registerChart, refreshCharts, t = en
         : kind === 'waterfall' ? waterfall(data, width, active)
           : kind === 'boxplot' ? boxplot(data, width, active)
             : kind === 'sparkline' ? sparkline(data, width)
-              : kind === 'radar' ? radar(data, width, active)
-                : kind === 'heatmap' ? heatmap(data, width, active)
+              : kind === 'radar' ? radar(data, width, active, shown)
+                : kind === 'heatmap' ? heatmap(data, width, active, shown, t)
                   : kind === 'sankey' ? sankey(data, width, active)
                     : kind === 'gantt' ? gantt(data, width, active)
                       : columns(data, width, active, shown, gradientId)
@@ -819,7 +853,7 @@ export function WidgetChart({ node, lookup, registerChart, refreshCharts, t = en
   const tipRows = active === null || isDonut ? []
     : kind === 'boxplot' ? BOX_FIELDS.map(field => ({ color: colorAt(0), name: t(field), value: withUnit(data.boxes[active]?.[field] ?? 0, unit) }))
       : kind === 'sankey' ? [{ color: colorAt(0), name: '', value: withUnit(link?.value ?? 0, unit) }]
-        : kind === 'gantt' ? [{ color: toneFill(task?.tone ?? 'accent'), name: '', value: task ? `${task.start} – ${task.end}` : '' }]
+        : kind === 'gantt' ? [{ color: toneFill(task?.tone ?? 'accent'), name: '', value: task ? `${task.start} – ${task.end}` : '' }, ...(task?.detail ? [{ color: toneFill(task.tone), name: t('detail'), value: task.detail }] : [])]
           : series.filter((_, index) => shown[index]).map(item => ({ color: item.color, name: item.name, value: withUnit(item.values[active], unit) }))
   const tipTitle = active === null ? ''
     : kind === 'boxplot' ? data.boxes[active]?.label ?? ''

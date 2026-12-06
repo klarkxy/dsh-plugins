@@ -226,6 +226,8 @@ const boolean = value => typeof value === 'string' && /^(true|false)$/i.test(val
 const coordinatePair = value => Array.isArray(value) && value.length === 2 ? value.map(numeric) : value
 // Rewrite the named fields of a nested item through `fields`, leaving every
 // other key (and any item that is not a plain object) exactly as declared.
+// A tree node's own children take the same shorthand, at every level.
+const wrapTreeNode = node => mapProps(node, { children: value => (Array.isArray(value) ? value.map(wrapTreeNode) : asArray(value)) })
 const mapProps = (item, fields) => {
   if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
   const next = {}
@@ -485,7 +487,8 @@ function normalizeComponent(out, depth, state) {
               : type === 'progress' ? ['segments']
               : type === 'map' ? ['locations', 'routes']
               : type === 'calendar' ? ['events']
-                : type === 'compare' || type === 'kanban' ? ['columns']
+                : type === 'entity' ? ['sources']
+                  : type === 'compare' || type === 'kanban' ? ['columns']
                   : type === 'decision' ? ['options', 'criteria']
                   : type === 'gallery' ? ['images']
                     : type === 'form' ? ['fields']
@@ -497,6 +500,11 @@ function normalizeComponent(out, depth, state) {
                                 : type === 'flashcard' ? ['cards']
                             : type === 'choice' || type === 'options' ? ['options'] : []
   for (const key of collections) if (Object.hasOwn(out, key)) setOwn(out, key, asArray(out[key]))
+  // The lists nested inside a tree node and a kanban column are one-item
+  // collections as often as the top-level ones are, so they take the same
+  // shorthand: a model that omits the brackets still gets the array it meant.
+  if (type === 'tree' && Array.isArray(out.items)) setOwn(out, 'items', out.items.map(wrapTreeNode))
+  if (type === 'kanban' && Array.isArray(out.columns)) setOwn(out, 'columns', out.columns.map(column => mapProps(column, { cards: asArray })))
 
   // Providers that serialize numbers and booleans as strings already got
   // `value`/`percent` coerced; the props this batch added take the same route,
@@ -859,7 +867,16 @@ function normalizeComponent(out, depth, state) {
   } else if (type === 'quiz' && Array.isArray(out.questions)) {
     // A question id is answered by name, so it is made safe the way the other
     // id lists are.
-    setOwn(out, 'questions', sanitizeIdList(out.questions, 'question').items)
+    setOwn(out, 'questions', sanitizeIdList(out.questions, 'question').items.map(question => {
+      if (!isRecord(question) || Object.hasOwn(question, '__proto__') || !Array.isArray(question.options)) return question
+      // An option's `value` was already coerced to a number above, so an answer
+      // a provider or a model wrote as the same digits no longer matches any
+      // option. Store the option's own value instead, so the validator and the
+      // card's own marking compare like with like.
+      const wanted = numeric(question.answer)
+      const option = question.options.find(item => isRecord(item) && isNumber(item.value) && item.value === wanted)
+      return option === undefined || question.answer === option.value ? question : mapProps(question, { answer: () => option.value })
+    }))
   } else if (type === 'suggestions' && Array.isArray(out.items)) {
     setOwn(out, 'items', out.items.map(item => {
       if (isScalar(item)) return { label: String(item) }
@@ -1357,7 +1374,7 @@ function checkEntity(node, path, ctx) {
     }
     const max = node.rating.max ?? 5
     if (!isNumber(node.rating.value)) return `${at}.value: expected a number`
-    if (!isNumber(max) || max <= 0 || max > 10) return `${at}.max: expected a number from 1 to 10`
+    if (!isNumber(max) || max < 1 || max > 10) return `${at}.max: expected a number from 1 to 10`
     if (node.rating.value < 0 || node.rating.value > max) return `${at}.value: expected a number from 0 to ${max}`
   }
   if (node.tags !== undefined) {
@@ -1405,7 +1422,7 @@ function checkQuiz(node, path, ctx) {
     for (const key of Object.keys(question)) {
       if (!['id', 'label', 'options', 'answer', 'explanation'].includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: id, label, options, answer, explanation`
     }
-    if (!isName(question.id) || RESERVED.has(question.id) || ids.has(question.id)) return `${at}.id: expected a unique safe question id`
+    if (!isSafeId(question.id) || ids.has(question.id)) return `${at}.id: expected a unique safe question id`
     ids.add(question.id)
     const error = richLabel(question.label, `${at}.label`) ?? detailError(question.explanation, `${at}.explanation`)
     if (error !== undefined) return error
@@ -2893,7 +2910,9 @@ function validateQuiz(node, values) {
     if (question === undefined) return { error: `values.answers.${key}: unknown question; allowed: ${allowed(questions.map(item => item?.id))}` }
     const declared = (Array.isArray(question.options) ? question.options : []).map(choiceValue)
     if (!declared.includes(picked)) return { error: `values.answers.${key}: expected one of ${declared.map(quoted).join(', ')}` }
-    answers[key] = picked
+    // An id that names a prototype member would write through a plain object,
+    // so the answer is defined as an own property the way likert's is.
+    setOwn(answers, key, picked)
   }
   return { answers }
 }
