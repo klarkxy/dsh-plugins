@@ -349,6 +349,407 @@ describe('streaming skeleton slots', () => {
   })
 })
 
+describe('batch-two input and answer components', () => {
+  // The widget layer's t() substitutes {name} params; the module-level stub does not.
+  const tp = (key: string, params?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+  it('types into a local text input and submits it with the card inputs', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const view = { type: 'stack' as const, children: [
+      { type: 'input' as const, id: 'note', label: 'Note', value: 'ship it' },
+      { type: 'metric' as const, label: 'Length', value: { '=': 'length(note)' } },
+      { type: 'submit' as const, id: 'send', label: 'Send' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} onSubmit={onSubmit} />))
+    expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('7')
+    const input = document.querySelector('input.dvui-input')! as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => { setter.call(input, 'ship fast'); input.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+    expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('9')
+    // Enter sends the card's own submit control, exactly as a form field does.
+    await act(async () => input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(onSubmit).toHaveBeenCalledWith('send', { inputs: { note: 'ship fast' } })
+    await act(async () => (document.querySelector('button.dvui-submit') as HTMLButtonElement).click())
+    expect(onSubmit).toHaveBeenCalledTimes(2)
+    await act(async () => root.unmount())
+  })
+  it('answers an actions group with the clicked value and keeps a settled receipt', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const view = { type: 'stack' as const, children: [
+      { type: 'text' as const, text: 'Proceed?' },
+      { type: 'actions' as const, id: 'go', actions: [{ label: 'Continue', value: 'yes', tone: 'primary' }, { label: 'Delete', value: 'no', tone: 'danger' }] },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} onSubmit={onSubmit} />))
+    const buttons = [...document.querySelectorAll('.dvui-actions button')] as HTMLButtonElement[]
+    expect(buttons.map(button => button.textContent)).toEqual(['Continue', 'Delete'])
+    expect(buttons[1]!.className).toContain('dvui-danger')
+    await act(async () => buttons[0]!.click())
+    expect(onSubmit).toHaveBeenCalledWith('go', { chosen: 'yes' })
+
+    await act(async () => root.render(<WidgetCard title="Plan" view={view} t={t} labels={labels} settled answer={{ id: 'v', action: 'go', values: { chosen: 'no' } }} />))
+    expect(document.querySelector('.dvui-badge')!.textContent).toBe('Delete')
+    expect(document.querySelector('.dvui-settled-bar')!.textContent).toContain('Delete')
+
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} onSubmit={onSubmit} closed localNote="This card expired." />))
+    expect(document.querySelectorAll('button').length).toBe(0)
+    expect(document.body.textContent).toContain('This card expired.')
+    await act(async () => root.unmount())
+  })
+  it('reorders a rank list from its keyboard buttons and submits the new order', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const view = { type: 'stack' as const, children: [
+      { type: 'rank' as const, id: 'order', label: 'Priority', items: [{ id: 'a', label: 'Alpha' }, { id: 'b', label: 'Beta' }, { id: 'c', label: 'Gamma' }] },
+      { type: 'submit' as const, id: 'send', label: 'Send' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={tp} labels={labels} onSubmit={onSubmit} />))
+    const rows = () => [...document.querySelectorAll('.dvui-rank-item .dvui-option-label')].map(node => node.textContent)
+    expect(rows()).toEqual(['Alpha', 'Beta', 'Gamma'])
+    const move = (label: string, direction: 'up' | 'down') => [...document.querySelectorAll('.dvui-rank-move')].find(button => button.getAttribute('aria-label') === `Move ${label} ${direction}`) as HTMLButtonElement
+    expect(document.querySelectorAll('.dvui-rank-move[aria-label]')).toHaveLength(6)
+    await act(async () => move('Gamma', 'up').click())
+    expect(rows()).toEqual(['Alpha', 'Gamma', 'Beta'])
+    await act(async () => (document.querySelector('button.dvui-submit') as HTMLButtonElement).click())
+    expect(onSubmit).toHaveBeenCalledWith('send', { inputs: { order: ['a', 'c', 'b'] } })
+    await act(async () => root.unmount())
+  })
+  it('keeps a range pair ordered when a handle moves past the other', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const view = { type: 'stack' as const, children: [
+      { type: 'range' as const, id: 'budget', label: 'Budget', min: 0, max: 100, step: 10, value: [20, 60], unit: '元' },
+      { type: 'submit' as const, id: 'send' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={tp} labels={labels} onSubmit={onSubmit} />))
+    const sliders = [...document.querySelectorAll('input[type=range]')] as HTMLInputElement[]
+    expect(sliders).toHaveLength(2)
+    expect(sliders[0]!.getAttribute('aria-label')).toBe('Budget minimum')
+    expect(sliders[1]!.getAttribute('aria-label')).toBe('Budget maximum')
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => { setter.call(sliders[0]!, '80'); sliders[0]!.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+    await act(async () => (document.querySelector('button.dvui-submit') as HTMLButtonElement).click())
+    expect(onSubmit).toHaveBeenCalledWith('send', { inputs: { budget: [60, 60] } })
+    await act(async () => root.unmount())
+  })
+  it('rates with stars up to five and a numbered scale above it', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const view = { type: 'stack' as const, children: [
+      { type: 'rating' as const, id: 'score', label: 'Score', value: 2 },
+      { type: 'rating' as const, id: 'nps', label: 'NPS', max: 10, value: 7 },
+      { type: 'submit' as const, id: 'send' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={tp} labels={labels} onSubmit={onSubmit} />))
+    expect(document.querySelectorAll('.dvui-star')).toHaveLength(5)
+    expect(document.querySelectorAll('.dvui-rating-point')).toHaveLength(11)
+    const stars = () => [...document.querySelectorAll('.dvui-star')] as HTMLButtonElement[]
+    expect(stars()[2]!.getAttribute('aria-checked')).toBe('false')
+    expect(stars()[2]!.getAttribute('aria-label')).toBe('3 of 5')
+    await act(async () => stars()[2]!.click())
+    expect(stars()[2]!.getAttribute('aria-checked')).toBe('true')
+    await act(async () => (document.querySelector('button.dvui-submit') as HTMLButtonElement).click())
+    expect(onSubmit).toHaveBeenCalledWith('send', { inputs: { score: 3, nps: 7 } })
+    await act(async () => root.unmount())
+  })
+  it('edits a single date and a date range with native date inputs', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const view = { type: 'stack' as const, children: [
+      { type: 'date' as const, id: 'day', label: 'Day', value: '2026-01-05' },
+      { type: 'date' as const, id: 'window', label: 'Window', value: ['2026-01-01', '2026-01-31'] },
+      { type: 'submit' as const, id: 'send' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={tp} labels={labels} onSubmit={onSubmit} />))
+    const dates = [...document.querySelectorAll('input[type=date]')] as HTMLInputElement[]
+    expect(dates).toHaveLength(3)
+    expect(dates[1]!.getAttribute('aria-label')).toBe('Window start')
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => { setter.call(dates[1]!, '2026-01-10'); dates[1]!.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+    await act(async () => (document.querySelector('button.dvui-submit') as HTMLButtonElement).click())
+    expect(onSubmit).toHaveBeenCalledWith('send', { inputs: { day: '2026-01-05', window: ['2026-01-10', '2026-01-31'] } })
+    await act(async () => root.unmount())
+  })
+  it('rates every likert question against the shared scale', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const view = { type: 'stack' as const, children: [
+      { type: 'likert' as const, id: 'survey', label: 'Survey', scale: [{ label: 'Low', value: 1 }, { label: 'Mid', value: 3 }, { label: 'High', value: 5 }], questions: [{ id: 'q1', label: 'Speed' }, { id: 'q2', label: 'Ease' }] },
+      { type: 'submit' as const, id: 'send' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} onSubmit={onSubmit} />))
+    const radios = [...document.querySelectorAll('input.dvui-likert-radio')] as HTMLInputElement[]
+    expect(radios).toHaveLength(6)
+    expect(radios[0]!.getAttribute('aria-label')).toBe('Speed: Low')
+    await act(async () => radios[2]!.click())
+    await act(async () => radios[4]!.click())
+    await act(async () => (document.querySelector('button.dvui-submit') as HTMLButtonElement).click())
+    expect(onSubmit).toHaveBeenCalledWith('send', { inputs: { survey: { q1: 5, q2: 3 } } })
+    await act(async () => root.unmount())
+  })
+})
+
+describe('batch-two display components', () => {
+  it('renders badges, gauges, a compare card and a badge inside a table cell', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'stack' as const, children: [
+      { type: 'badge' as const, text: 'Live', tone: 'good' as const },
+      { type: 'gauge' as const, label: 'Rate', value: 72, max: 100, tone: 'accent' as const },
+      { type: 'gauge' as const, label: 'Health', value: 3, max: 5, shape: 'arc' as const },
+      { type: 'compare' as const, columns: [
+        { label: 'Plan A', highlight: 'Fastest', pros: ['Simple'], cons: ['Costly'], fit: 'Small teams', recommended: true },
+        { label: 'Plan B', pros: ['Cheap'], fit: 'Large teams' },
+      ] },
+      { type: 'table' as const, columns: [{ key: 'k', label: 'K' }], rows: [[{ type: 'badge', text: 'OK', tone: 'good' }]] },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    const badges = [...document.querySelectorAll('.dvui-badge')].map(node => node.textContent)
+    expect(badges).toEqual(['Live', 'Recommended', 'OK'])
+    expect(document.querySelector('.dvui-badge[data-tone=good]')).toBeTruthy()
+    expect(document.querySelectorAll('.dvui-gauge')).toHaveLength(2)
+    expect(document.querySelector('.dvui-gauge[data-shape=arc]')).toBeTruthy()
+    expect(document.querySelector('.dvui-gauge-text')!.textContent).toBe('72%')
+    expect(document.querySelector('.dvui-compare-col[data-recommended] .dvui-compare-title')!.textContent).toBe('Plan A')
+    expect(document.querySelectorAll('.dvui-compare-list[data-kind=pro] li')).toHaveLength(2)
+    expect(document.querySelectorAll('.dvui-compare-list[data-kind=con] li')).toHaveLength(1)
+    // A badge cell is drawn as a badge, not as JSON text.
+    expect(document.querySelector('.dvui-table td .dvui-badge')!.textContent).toBe('OK')
+    await act(async () => root.unmount())
+  })
+  it('re-ranks a decision matrix when a criterion weight moves', async () => {
+    const tp = (key: string, params?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'decision' as const, label: 'Pick', options: [{ id: 'a', label: 'Plan A' }, { id: 'b', label: 'Plan B' }], criteria: [{ id: 'cost', label: 'Cost', weight: 60 }, { id: 'speed', label: 'Speed', weight: 40 }], scores: { a: { cost: 4, speed: 9 }, b: { cost: 9, speed: 4 } } }
+    await act(async () => root.render(<WidgetCard view={view} t={tp} labels={labels} />))
+    const names = () => [...document.querySelectorAll('.dvui-decision tbody th')].map(node => node.firstChild?.textContent)
+    const totals = () => [...document.querySelectorAll('.dvui-decision-total')].map(node => node.textContent)
+    // Weighted 60/40: Plan B leads on cost, so it ranks first at 7 against 6.
+    expect(names()).toEqual(['Plan B', 'Plan A'])
+    expect(totals()).toEqual(['7', '6'])
+    expect(document.querySelector('.dvui-decision tr[data-best] th')!.textContent).toContain('Best')
+    const slider = document.querySelector('.dvui-decision input[type=range]') as HTMLInputElement
+    expect(slider.getAttribute('aria-label')).toBe('Cost weight')
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+    // Cost at 0 leaves speed alone: Plan A leads at 9 against 4.
+    await act(async () => { setter.call(slider, '0'); slider.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+    expect(names()).toEqual(['Plan A', 'Plan B'])
+    expect(totals()).toEqual(['9', '4'])
+    await act(async () => root.unmount())
+  })
+  it('draws a week and a month schedule and picks an event for the card', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const view = { type: 'stack' as const, children: [
+      { type: 'calendar' as const, id: 'plan', label: 'Schedule', view: 'week' as const, start: '2026-01-05', events: [
+        { id: 'standup', label: 'Standup', date: '2026-01-05', time: '09:30' },
+        { id: 'review', label: 'Review', date: '2026-01-07' },
+      ] },
+      { type: 'text' as const, text: { '=': "plan == '' ? 'none' : plan" } },
+      { type: 'submit' as const, id: 'send' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} onSubmit={onSubmit} />))
+    // A Monday-based week: 2026-01-05 is a Monday, so the row is 5 to 11 January.
+    expect(document.querySelector('.dvui-calendar-range')!.textContent).toBe('2026-01-05 – 2026-01-11')
+    expect(document.querySelectorAll('.dvui-calendar tbody tr')).toHaveLength(1)
+    const events = () => [...document.querySelectorAll('.dvui-calendar-event')] as HTMLButtonElement[]
+    expect(events().map(button => button.getAttribute('aria-label'))).toEqual(['Standup 2026-01-05 09:30', 'Review 2026-01-07'])
+    expect(document.body.textContent).toContain('none')
+    await act(async () => events()[1]!.click())
+    expect(events()[1]!.getAttribute('aria-pressed')).toBe('true')
+    expect(document.body.textContent).toContain('review')
+    await act(async () => (document.querySelector('button.dvui-submit') as HTMLButtonElement).click())
+    expect(onSubmit).toHaveBeenCalledWith('send', { inputs: { plan: 'review' } })
+
+    const month = { type: 'calendar' as const, id: 'plan', view: 'month' as const, start: '2026-01-05', events: [{ id: 'standup', label: 'Standup', date: '2026-01-05' }] }
+    await act(async () => root.render(<WidgetCard view={month} t={t} labels={labels} />))
+    expect(document.querySelector('.dvui-calendar-range')!.textContent).toBe('2026-01')
+    // January 2026 starts on a Thursday and ends on a Saturday: five whole weeks.
+    expect(document.querySelectorAll('.dvui-calendar tbody tr')).toHaveLength(5)
+    expect(document.querySelectorAll('.dvui-calendar td[data-outside]').length).toBeGreaterThan(0)
+    await act(async () => root.unmount())
+  })
+  it('pages a wizard and submits every input from its last page', async () => {
+    const tp = (key: string, params?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const view = { type: 'wizard' as const, id: 'survey', label: 'Send', children: [
+      { type: 'stack' as const, children: [{ type: 'input' as const, id: 'name', label: 'Name', value: '' }] },
+      { type: 'stack' as const, children: [{ type: 'toggle' as const, id: 'fast', label: 'Fast', value: false }] },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={tp} labels={labels} onSubmit={onSubmit} />))
+    const steps = () => [...document.querySelectorAll('.dvui-wizard-step')] as HTMLButtonElement[]
+    expect(steps()).toHaveLength(2)
+    expect(steps()[0]!.getAttribute('aria-current')).toBe('step')
+    expect(document.querySelector('.dvui-wizard-count')!.textContent).toBe('Page 1 of 2')
+    expect(document.querySelector('input.dvui-input')).toBeTruthy()
+    expect(document.querySelector('.dvui-switch')).toBeNull()
+    // Previous is disabled on the first page; Next moves forward.
+    const actions = () => [...document.querySelectorAll('.dvui-wizard .dvui-actions button')] as HTMLButtonElement[]
+    expect(actions()[0]!.disabled).toBe(true)
+    await act(async () => actions()[1]!.click())
+    expect(document.querySelector('.dvui-wizard-count')!.textContent).toBe('Page 2 of 2')
+    expect(document.querySelector('input.dvui-input')).toBeNull()
+    expect(document.querySelector('.dvui-switch')).toBeTruthy()
+    expect(steps()[1]!.getAttribute('aria-current')).toBe('step')
+    // The last page carries the submit, and it sends the values from every page.
+    const input = document.querySelector('.dvui-switch') as HTMLButtonElement
+    await act(async () => input.click())
+    expect(actions()[1]!.textContent).toBe('Send')
+    await act(async () => actions()[1]!.click())
+    expect(onSubmit).toHaveBeenCalledWith('survey', { inputs: { name: '', fast: true } })
+    // A settled wizard keeps its pages readable and its submit disabled.
+    await act(async () => root.render(<WidgetCard title="Survey" view={view} t={tp} labels={labels} settled answer={{ id: 'v', action: 'survey', values: { inputs: { name: 'Ada', fast: true } } }} />))
+    expect(document.querySelector('.dvui-settled-bar')!.textContent).toContain('Send')
+    expect([...document.querySelectorAll('.dvui-wizard .dvui-actions button')].at(-1)!.disabled).toBe(true)
+    await act(async () => root.unmount())
+  })
+  it('lays a carousel out as a labelled scrollable row', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'carousel' as const, label: 'Options', children: [
+      { type: 'metric' as const, label: 'A', value: 1 },
+      { type: 'metric' as const, label: 'B', value: 2 },
+      { type: 'metric' as const, label: 'C', value: 3 },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    const carousel = document.querySelector('.dvui-carousel') as HTMLElement
+    expect(carousel.getAttribute('role')).toBe('group')
+    expect(carousel.getAttribute('aria-label')).toBe('Options')
+    expect(carousel.tabIndex).toBe(0)
+    expect(carousel.querySelectorAll('.dvui-metric')).toHaveLength(3)
+    await act(async () => root.unmount())
+  })
+  it('draws the funnel, waterfall, histogram and boxplot kinds', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'stack' as const, children: [
+      { type: 'chart' as const, kind: 'funnel' as const, categories: ['Visits', 'Signups'], series: [{ values: [100, 40] }] },
+      { type: 'chart' as const, kind: 'waterfall' as const, categories: ['Start', 'Up', 'Down'], series: [{ values: [100, 20, -35] }] },
+      { type: 'chart' as const, kind: 'histogram' as const, categories: ['0-10', '10-20'], series: [{ values: [3, 7] }] },
+      { type: 'chart' as const, kind: 'boxplot' as const, boxes: [{ label: 'A', min: 1, q1: 3, median: 5, q3: 7, max: 9 }, { label: 'B', min: 2, q1: 4, median: 6, q3: 8, max: 10 }] },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    for (const kind of ['funnel', 'waterfall', 'histogram', 'boxplot']) expect(document.querySelector(`.dvui-chart[data-kind=${kind}]`)).toBeTruthy()
+    expect(document.querySelectorAll('.dvui-chart[data-kind=funnel] .dvui-chart-mark')).toHaveLength(2)
+    expect(document.querySelectorAll('.dvui-chart[data-kind=waterfall] .dvui-chart-mark')).toHaveLength(3)
+    expect(document.querySelectorAll('.dvui-chart[data-kind=histogram] .dvui-chart-mark')).toHaveLength(2)
+    expect(document.querySelectorAll('.dvui-chart[data-kind=boxplot] .dvui-chart-mark')).toHaveLength(2)
+
+    const box = { type: 'chart' as const, kind: 'boxplot' as const, boxes: [{ label: 'A', min: 1, q1: 3, median: 5, q3: 7, max: 9 }] }
+    await act(async () => root.render(<WidgetCard view={box} t={t} labels={labels} />))
+    await act(async () => (document.querySelector('.dvui-more') as HTMLButtonElement).click())
+    await act(async () => [...document.querySelectorAll('[role=menuitem]')].find(button => button.textContent === 'View as table')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect([...document.querySelectorAll('.dvui-table thead th')].map(node => node.textContent)).toEqual(['', 'min', 'q1', 'median', 'q3', 'max'])
+    await act(async () => root.unmount())
+  })
+  it('resolves a workspace image path and falls back to alt text when it cannot', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const resolveImage = vi.fn(async (src: string) => src === 'docs/shot.png' ? 'blob:shot' : undefined)
+    const view = { type: 'stack' as const, children: [
+      { type: 'image' as const, src: 'docs/shot.png', alt: 'Shot' },
+      { type: 'image' as const, src: 'docs/missing.png', alt: 'Missing' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} resolveImage={resolveImage} />))
+    await act(async () => { await new Promise(done => setTimeout(done, 0)) })
+    const images = [...document.querySelectorAll('img.dvui-image-img')] as HTMLImageElement[]
+    expect(images.map(image => image.getAttribute('src'))).toEqual(['blob:shot'])
+    expect(resolveImage).toHaveBeenCalledWith('docs/shot.png')
+    expect(resolveImage).toHaveBeenCalledWith('docs/missing.png')
+    expect([...document.querySelectorAll('.dvui-image-fallback')].map(node => node.textContent)).toEqual(['Missing'])
+    // Without a resolver a workspace path shows its alt text.
+    await act(async () => root.render(<WidgetCard view={{ type: 'image' as const, src: 'docs/shot.png', alt: 'Shot' }} t={t} labels={labels} />))
+    expect(document.querySelector('.dvui-image-fallback')!.textContent).toBe('Shot')
+    await act(async () => root.unmount())
+  })
+  it('keeps a cleared date and orders a crossed date range', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onSubmit = vi.fn()
+    const tp = (key: string, params?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+    const view = { type: 'stack' as const, children: [
+      { type: 'date' as const, id: 'day', label: 'Day', value: '2026-01-05' },
+      { type: 'date' as const, id: 'window', label: 'Window', value: ['2026-01-01', '2026-01-31'] },
+      { type: 'submit' as const, id: 'send' },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={tp} labels={labels} onSubmit={onSubmit} />))
+    const dates = () => [...document.querySelectorAll('input[type=date]')] as HTMLInputElement[]
+    // Each field of a range is bounded by the other one.
+    expect(dates()[1]!.getAttribute('max')).toBe('2026-01-31')
+    expect(dates()[2]!.getAttribute('min')).toBe('2026-01-01')
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+    // An emptied native field keeps the last legal date.
+    await act(async () => { setter.call(dates()[0]!, ''); dates()[0]!.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+    // A start that passes the end moves the end with it.
+    await act(async () => { setter.call(dates()[1]!, '2026-02-10'); dates()[1]!.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+    await act(async () => (document.querySelector('button.dvui-submit') as HTMLButtonElement).click())
+    expect(onSubmit).toHaveBeenCalledWith('send', { inputs: { day: '2026-01-05', window: ['2026-02-10', '2026-02-10'] } })
+    await act(async () => root.unmount())
+  })
+  it('keeps both beforeAfter sides in one grid cell so the taller side is not clipped', () => {
+    expect(viewStyles).toContain('.dvui-root .dvui-ba-stage { position: relative; display: grid;')
+    expect(viewStyles).toContain('.dvui-root .dvui-ba-layer { grid-area: 1 / 1;')
+    expect(viewStyles).not.toContain('.dvui-ba-layer[data-side=before] { position: absolute')
+  })
+  it('resolves a workspace image again when the Host reader arrives', async () => {
+    const { createWorkspaceImageResolver, getWorkspaceImageReader, setWorkspaceImageReader } = await import('./workspace-image.ts')
+    const original = URL.createObjectURL
+    // @ts-expect-error a test double for the object-URL factory
+    URL.createObjectURL = () => 'blob:late'
+    const root = createRoot(document.getElementById('root')!)
+    try {
+      setWorkspaceImageReader(undefined)
+      await act(async () => root.render(<WidgetCard view={{ type: 'image' as const, src: 'docs/shot.png', alt: 'Shot' }} t={t} labels={labels} resolveImage={createWorkspaceImageResolver(getWorkspaceImageReader, 's1')} />))
+      await act(async () => { await new Promise(done => setTimeout(done, 0)) })
+      expect(document.querySelector('.dvui-image-fallback')!.textContent).toBe('Shot')
+      setWorkspaceImageReader(async () => ({ ok: true as const, value: { data: new Uint8Array([1]) } }))
+      await act(async () => { await new Promise(done => setTimeout(done, 0)) })
+      expect((document.querySelector('img.dvui-image-img') as HTMLImageElement).getAttribute('src')).toBe('blob:late')
+      await act(async () => root.unmount())
+    } finally {
+      setWorkspaceImageReader(undefined)
+      URL.createObjectURL = original
+    }
+  })
+  it('translates the box-plot table headers like the tooltip', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const table: Record<string, string> = { min: '最小值', q1: '下四分位', median: '中位数', q3: '上四分位', max: '最大值' }
+    const zh = (key: string) => table[key] ?? key
+    const box = { type: 'chart' as const, kind: 'boxplot' as const, boxes: [{ label: 'A', min: 1, q1: 3, median: 5, q3: 7, max: 9 }] }
+    await act(async () => root.render(<WidgetCard view={box} t={zh} labels={labels} />))
+    await act(async () => (document.querySelector('.dvui-more') as HTMLButtonElement).click())
+    await act(async () => [...document.querySelectorAll('[role=menuitem]')].find(button => button.textContent === 'View as table')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect([...document.querySelectorAll('.dvui-table thead th')].map(node => node.textContent)).toEqual(['', '最小值', '下四分位', '中位数', '上四分位', '最大值'])
+    await act(async () => root.unmount())
+  })
+  it('announces the value a gauge with a unit shows', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard view={{ type: 'gauge' as const, label: 'Rate', value: 36, max: 50, unit: 'kg' }} t={t} labels={labels} />))
+    expect(document.querySelector('.dvui-gauge-text')!.textContent).toBe('36 kg')
+    expect(document.querySelector('.dvui-gauge-svg')!.getAttribute('aria-label')).toBe('Rate 36 kg')
+    await act(async () => root.unmount())
+  })
+  it('falls back to alt text when a picture fails and clips a beforeAfter slider', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = { type: 'stack' as const, children: [
+      { type: 'image' as const, src: 'https://example.com/a.png', alt: 'Architecture diagram' },
+      { type: 'beforeAfter' as const, before: { text: 'Old', label: 'Before' }, after: { text: 'New', label: 'After' } },
+    ] }
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
+    const image = document.querySelector('img.dvui-image-img') as HTMLImageElement
+    expect(image.getAttribute('src')).toBe('https://example.com/a.png')
+    await act(async () => image.dispatchEvent(new dom.window.Event('error')))
+    const fallback = document.querySelector('.dvui-image-fallback')!
+    expect(fallback.textContent).toBe('Architecture diagram')
+    expect(fallback.getAttribute('aria-label')).toBe('Architecture diagram')
+
+    const before = document.querySelector('.dvui-ba-layer[data-side=before]') as HTMLElement
+    expect(before.style.clipPath).toBe('inset(0 50% 0 0)')
+    const slider = document.querySelector('.dvui-ba input[type=range]') as HTMLInputElement
+    expect(slider.getAttribute('aria-label')).toBe('Comparison')
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => { setter.call(slider, '20'); slider.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+    expect((document.querySelector('.dvui-ba-layer[data-side=before]') as HTMLElement).style.clipPath).toBe('inset(0 80% 0 0)')
+    await act(async () => root.unmount())
+  })
+})
+
 describe('visual overhaul CSS contracts', () => {
   it('keeps untitled self-framed cards unboxed after the new card chrome', () => {
     const bare = viewStyles.lastIndexOf('.dvui-root .dvui-view.dvui-bare-inline')

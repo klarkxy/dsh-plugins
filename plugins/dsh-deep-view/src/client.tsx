@@ -18,6 +18,8 @@ import { richStyles } from './rich-styles.ts'
 import { vendorCss } from './vendor-css.generated.ts'
 import { checkedAnswer, replyAnswers, sameAnswers } from './answers.ts'
 import { uiEn, uiZh } from './copy.ts'
+import { BATCH_TWO_VIEW_KEYS } from './view-keys.ts'
+import { createWorkspaceImageResolver, getWorkspaceImageReader, setWorkspaceImageReader } from './workspace-image.ts'
 import { createViewStateStore, useLatestPending, useLiveSnapshot, useViewPending, useViewProgress, useViewStatus, useViewT, useViewValues } from './client-state.ts'
 import { answerText } from './answer-text.ts'
 import { fillComposerDraft, type ComposerActions, type FillDraft, type InputSnapshot } from './draft.ts'
@@ -34,6 +36,7 @@ type UiKey = keyof typeof uiZh
 export type UiT = (key: UiKey, params?: Record<string, unknown>) => string
 const viewT = (t: UiT): ((key: string, params?: Record<string, unknown>) => string) => (key, params) => {
   const keys: Record<string, UiKey> = {
+    ...BATCH_TWO_VIEW_KEYS,
     Copy: 'copy', Copied: 'copied', Footnotes: 'footnotes', Chart: 'chart', 'Chart options': 'chartOptions',
     'View as chart': 'viewAsChart', 'View as table': 'viewAsTable', 'Copy data': 'copyData', 'Chart {n}': 'chartNumber',
     Value: 'value', Series: 'series', View: 'view', Sources: 'sources', Progress: 'progress', 'Your answer': 'yourAnswer',
@@ -128,6 +131,7 @@ export function ToolCallView(props: SharedViewProps) {
   const t = useViewT(props.store, props.t) as UiT
   const labels = useMarkdownLabels(t)
   const read = useMemo(() => readToolCall(props), [props.block, props.phase])
+  const resolveImage = useMemo(() => createWorkspaceImageResolver(getWorkspaceImageReader, props.sessionId), [props.sessionId])
   const requestedId = read.presentation?.viewId ?? (typeof argField(props.block.args, 'view_id') === 'string' ? argField(props.block.args, 'view_id') as string : props.callId)
   const live = useLiveSnapshot(props.store, props.sessionId, requestedId)
   const shown = useMemo(() => {
@@ -269,7 +273,7 @@ export function ToolCallView(props: SharedViewProps) {
       settled={answer !== null || inactive} answer={answer} t={viewT(t)} labels={labels} Markdown={ViewMarkdown}
       localOnly={answer === null && shown.interactive && !canAnswer}
       localNote={pending && !editable && running ? t('waitingDock') : undefined}
-      values={sharedValues} onValuesChange={onValuesChange} />
+      values={sharedValues} onValuesChange={onValuesChange} resolveImage={resolveImage} />
     {status ? <p className={status.state === 'failed' ? 'dvui-tool-error' : 'dvui-status'} role={status.state === 'failed' ? 'alert' : 'status'}>{status.copyKey ? t(status.copyKey) : status.text}</p> : null}
     {draftChoice ? <div className="dvui-draft-choice" role="group" aria-label={t('draftConflict')}>
       <p>{t('draftConflict')}</p><div className="dvui-actions">
@@ -293,6 +297,7 @@ export function ActivityDock(props: ToolViewProps & { call(endpoint: string, pay
   const status = useViewStatus(props.store, pending?.callId ?? '')
   const t = useViewT(props.store, props.t) as UiT
   const labels = useMarkdownLabels(t)
+  const resolveImage = useMemo(() => createWorkspaceImageResolver(getWorkspaceImageReader, props.sessionId), [props.sessionId])
   const pendingBlock = useMemo(() => pending ? { callId: pending.callId!, kind: 'tool-result' as const,
     meta: { owner: VIEW_OWNER, viewId: pending.id, title: pending.title, view: pending.view, interactive: true, awaitReply: true, revision: pending.revision, ...(pending.blocking ? { blocking: true } : {}) } } : undefined, [pending])
   useEffect(() => { if (!running) props.store.clearProgress(props.sessionId) }, [running, props.store, props.sessionId])
@@ -330,7 +335,7 @@ export function ActivityDock(props: ToolViewProps & { call(endpoint: string, pay
       </div> : null}
     </div>
   }
-  if (running && progress) return <div className="dvui-root dvui-dock dvui-activity"><WidgetCard key={progress.callId} title={progress.title} view={progress.view} ButtonComponent={Button} t={viewT(t)} labels={labels} Markdown={ViewMarkdown} /></div>
+  if (running && progress) return <div className="dvui-root dvui-dock dvui-activity"><WidgetCard key={progress.callId} title={progress.title} view={progress.view} ButtonComponent={Button} t={viewT(t)} labels={labels} Markdown={ViewMarkdown} resolveImage={resolveImage} /></div>
   return null
 }
 
@@ -947,6 +952,7 @@ export function apply(ctx: Context): void {
     const readCanvasBytes: ReadWorkspaceCanvasBytes | undefined = typeof scope.remote?.workspaceFiles?.readBytes === 'function'
       ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts, sig)
       : undefined
+    setWorkspaceImageReader(readCanvasBytes)
     const subscribeResource: SubscribeCanvasResource | undefined = typeof scope.resources?.subscribe === 'function'
       ? (addr, fn) => scope.resources!.subscribe!(addr, fn)
       : typeof scope.remote?.workspaceFiles?.subscribe === 'function'
@@ -974,6 +980,7 @@ export function apply(ctx: Context): void {
       })
       return () => {
         dispose()
+        setWorkspaceImageReader(undefined)
         canvasRuntime.update({
           developerTools: undefined,
           readCanvasBytes: undefined,

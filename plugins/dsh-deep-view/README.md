@@ -56,7 +56,7 @@ dsh plugin --profile web add @klarkxy/dsh-deep-view
 
 各入口共用同一套组件与共享状态：
 
-- **布局与基础组件**：布局支持 `stack`、`row`（最外层布局可定义 `let` 变量供公式读取）；展示支持 `text`、`metric`、`table`（单元格支持行内 Markdown 代码、加粗与链接）、`chart`（`bar`、`hbar`、`line`、`area`、`donut`，支持表格视图切换与复制数据）、`progress`、`callout`、`sources` 与 `steps`；本地输入支持 `slider`、`number`、`choice`（支持单选、`multi: true` 多选复选框与 `allowCustom: true` 自定义补充输入）与 `toggle`。
+- **布局与基础组件**：布局支持 `stack`、`row`（最外层布局可定义 `let` 变量供公式读取）；展示支持 `text`、`metric`、`table`（单元格支持行内 Markdown 代码、加粗与链接）、`chart`（`bar`、`hbar`、`line`、`area`、`donut`、`funnel`、`waterfall`、`histogram` 与 `boxplot`，支持表格视图切换与复制数据）、`progress`、`callout`、`sources` 与 `steps`；展示另有 `badge`（行内状态标签，可直接放进表格单元格）、`gauge`（环形/半环仪表）、`compare`（2–3 列对比卡，可标记推荐项）、`decision`（加权决策矩阵：权重滑块实时重算总分、重排并高亮第一名）、`calendar`（只读的周/月日程，事件可选中并供同卡片公式读取）、`wizard`（多页问卷：上一步/下一步、进度指示，最后一页提交全部输入）与 `carousel`（横向滚动的卡片轮播）、`image` / `gallery`（接受 https 来源或工作区内的图片路径，加载失败回退 `alt` 文本；工作区路径经 Host 读取，在 `ask_view` / `show_view` 卡片上可用，正文 `deepui` 围栏在宿主带上会话时同样可用，否则回退 `alt`）与 `beforeAfter`（前后对比滑块）；本地输入支持 `slider`、`number`、`choice`（支持单选、`multi: true` 多选复选框与 `allowCustom: true` 自定义补充输入）、`toggle`、`input`（单行/多行文本，可与 `length`、`contains` 等公式联动）、`rank`（拖拽或用上下按钮排序）、`range`（双滑块区间）、`rating`（星级或 0–10 分）、`date`（原生日期或日期区间）与 `likert`（多题共用同一量表）。
 - **公式计算**：写作 `{ "=": "price * count" }`，支持四则运算、幂运算（`**` 与 `^`）、比较、条件表达式、内置常量（`PI`、`E`）与固定数学/聚合函数集（含面向多选数组的 `count`、`join`、`contains`），不执行任意 JavaScript。
 - **四类可探索视图**：
   - `math`（Mafs）：在声明的 `domain` 与 `range` 内绘制坐标系，支持 1–4 个可拖动坐标点与最多 4 条 `f(x)` 曲线。视图固定在声明范围内（不平移、不缩放），曲线与同卡片公式可实时读取各点坐标、本地控件与 `let` 变量。
@@ -67,7 +67,7 @@ dsh plugin --profile web add @klarkxy/dsh-deep-view
 
 ### 回答、自动折叠与恢复
 
-- **回答方式与复合表单**：支持 `options`（单选/多选及 `allowCustom` 自定义回答输入）、`confirm`、`form` 与 `submit`，也可在 `stack` 中组合多组单选/多选 `choice`、滑块、开关与 `form`/`submit` 一次性提交。`ask_view` 与 `show_view` 的直接提交在写入前由 Host 按声明的控件与当前 `revision` 校验；正文 `deepui` 卡片（以及在非阻塞 `show_view` 卡片中选择 **填入输入框**）会把回答格式化填入草稿（输入框已有草稿时会先询问替换或追加），从不静默发送。
+- **回答方式与复合表单**：支持 `options`（单选/多选及 `allowCustom` 自定义回答输入）、`confirm`、`actions`（`primary` / `secondary` / `danger` 按钮组，回答值是被点击按钮的值）、`form` 与 `submit`，也可在 `stack` 中组合多组单选/多选 `choice`、滑块、开关与 `form`/`submit` 一次性提交。`ask_view` 与 `show_view` 的直接提交在写入前由 Host 按声明的控件与当前 `revision` 校验；正文 `deepui` 卡片（以及在非阻塞 `show_view` 卡片中选择 **填入输入框**）会把回答格式化填入草稿（输入框已有草稿时会先询问替换或追加），从不静默发送。
 - **已答自动折叠**：卡片完成回答或填入输入框后会自动收起为紧凑的单行摘要回执条，展示标题与已选摘要，点击即可随时展开查看完整详情或再次收起。
 - **原地更新**：`show_view` 可携带 `view_id` 与上一版 `revision` 在原位置替换卡片为新版本；过期的 `revision` 或针对已替换、已关闭卡片的回答会被拒绝，不会覆盖最新状态。对由 `deepui-lang` 创建的卡片，更新时只发送变化的语句（例如 `step3 = Step("部署", "done")`）即可：Host 按语句名合并进原卡片的语句、丢弃写成 `name = null` 的语句，再重新编译并校验整张卡片；由 JSON 创建的卡片没有语句可合并，需要重发完整视图。
 - **恢复与只读**：直接提交的回答（含同步 `ask_view` 回执与异步跟进消息）以及可明确对应的输入框回答会在刷新或重新打开会话后随界面恢复；已回答过的卡片保持只读折叠回执状态。

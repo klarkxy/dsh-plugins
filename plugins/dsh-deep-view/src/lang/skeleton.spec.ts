@@ -78,6 +78,35 @@ describe('deepui-lang streaming skeletons', () => {
     expect(skeletons).toEqual([{ path: [], index: 1, shape: 'chart' }])
   })
 
+  it('holds a box plot as a skeleton until every box is written', () => {
+    const source = lines(
+      'root = Stack([intro, plot])',
+      'intro = Text("概览")',
+      'plot = Chart("boxplot", { boxes: [a, b], caption: "分布" })',
+    )
+    const { shown, skeletons } = streaming(source)
+    expect(shown.view.children?.map(child => child.type)).toEqual(['text'])
+    expect(skeletons).toEqual([{ path: [], index: 1, shape: 'chart' }])
+    // One written box is still not a chart: the missing box keeps the slot.
+    const oneBox = streaming(source + '\na = Box("A", 1, 3, 5, 7, 9)')
+    expect(oneBox.shown.view.children?.map(child => child.type)).toEqual(['text'])
+    expect(oneBox.skeletons).toEqual([{ path: [], index: 1, shape: 'chart' }])
+    const complete = compileDeepUiLang(source + '\na = Box("A", 1, 3, 5, 7, 9)\nb = Box("B", 2, 4, 6, 8, 10)', false)
+    expect(complete.state).toBe('complete')
+  })
+
+  it('holds a wizard as one skeleton until two pages are written', () => {
+    const { shown, skeletons } = streaming(lines(
+      'root = Stack([intro, survey])',
+      'intro = Text("开始")',
+      'survey = Wizard("问卷", [page1, page2])',
+      'page1 = Stack([name])',
+      'name = Input("姓名")',
+    ))
+    expect(shown.view.children?.map(child => child.type)).toEqual(['text'])
+    expect(skeletons).toEqual([{ path: [], index: 1, shape: 'block' }])
+  })
+
   it('skeletons a series whose values have not arrived', () => {
     const { shown, skeletons } = streaming(lines(
       'root = Stack([note, chart])',

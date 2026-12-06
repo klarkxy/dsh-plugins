@@ -36,6 +36,41 @@ const ask = JSON.stringify({ title: 'Pick', view: { type: 'options' as const, id
 afterEach(() => { document.body.innerHTML = '<div id="root"></div>' })
 
 describe('deepui fence layer', () => {
+  it('resolves a workspace image only in a fence that carries a session', async () => {
+    const { setWorkspaceImageReader } = await import('./workspace-image.ts')
+    const original = URL.createObjectURL
+    const created: string[] = []
+    // @ts-expect-error a test double for the object-URL factory
+    URL.createObjectURL = (blob: Blob) => { created.push(blob.type); return `blob:fence-${created.length}` }
+    setWorkspaceImageReader(async () => ({ ok: true as const, value: { data: new Uint8Array([1]) } }))
+    const code = JSON.stringify({ title: 'Shot', view: { type: 'image', src: 'docs/shot.png', alt: 'Shot' } })
+    try {
+      const root = createRoot(document.getElementById('root')!)
+      await act(async () => root.render(<DeepViewFence code={code} streaming={false} t={t} sessionId="s1" />))
+      await act(async () => { await new Promise(done => setTimeout(done, 0)) })
+      expect((document.querySelector('img.dvui-image-img') as HTMLImageElement).getAttribute('src')).toBe('blob:fence-1')
+      expect(created).toEqual(['image/png'])
+      // Without a session the same fence keeps the documented alt fallback.
+      await act(async () => root.render(<DeepViewFence code={code} streaming={false} t={t} />))
+      expect(document.querySelector('img.dvui-image-img')).toBeNull()
+      expect(document.querySelector('.dvui-image-fallback')!.textContent).toBe('Shot')
+      await act(async () => root.unmount())
+    } finally {
+      setWorkspaceImageReader(undefined)
+      URL.createObjectURL = original
+    }
+  })
+  it('translates a batch-two widget string through the plugin copy tables', async () => {
+    const { uiZh } = await import('./copy.ts')
+    const table = uiZh as Record<string, string>
+    const zh = (key: string, params?: Record<string, unknown>) => (table[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+    const view = fenceViewT(zh)
+    expect(view('Move {label} up', { label: 'Alpha' })).toBe('上移 Alpha')
+    expect(view('Page {n} of {total}', { n: 2, total: 3 })).toBe('第 2 / 3 页')
+    expect(view('median')).toBe('中位数')
+    // An unmapped string still falls back to the widget-layer English.
+    expect(view('Not a key')).toBe('Not a key')
+  })
   it('mounts DeepViewFence across all registered fence language aliases', async () => {
     for (const language of DEEP_VIEW_FENCE_LANGUAGES) {
       const root = createRoot(document.getElementById('root')!)

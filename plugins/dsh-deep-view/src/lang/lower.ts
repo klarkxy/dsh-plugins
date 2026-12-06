@@ -63,6 +63,23 @@ const COMPONENTS: Record<string, Signature> = {
   Confirm: { type: 'confirm', params: ['confirmLabel', 'cancelLabel'] },
   Submit: { type: 'submit', params: ['label'] },
   Form: { type: 'form', params: ['fields', 'submitLabel'] },
+  Input: { type: 'input', params: ['label', 'placeholder', 'value'] },
+  Rank: { type: 'rank', params: ['label', 'items'] },
+  Range: { type: 'range', params: ['label', 'min', 'max', 'value', 'step', 'unit'] },
+  Rating: { type: 'rating', params: ['label', 'max', 'value'] },
+  Date: { type: 'date', params: ['label', 'value'] },
+  Likert: { type: 'likert', params: ['label', 'scale', 'questions'] },
+  Actions: { type: 'actions', params: ['actions'] },
+  Badge: { type: 'badge', params: ['text', 'tone'] },
+  Gauge: { type: 'gauge', params: ['label', 'value', 'max', 'tone'] },
+  Compare: { type: 'compare', params: ['columns', 'caption'] },
+  Decision: { type: 'decision', params: ['label', 'options', 'criteria', 'scores'] },
+  Image: { type: 'image', params: ['src', 'alt', 'caption'] },
+  Gallery: { type: 'gallery', params: ['images', 'caption'] },
+  BeforeAfter: { type: 'beforeAfter', params: [] },
+  Calendar: { type: 'calendar', params: [] },
+  Wizard: { type: 'wizard', params: ['label', 'children'] },
+  Carousel: { type: 'carousel', params: ['label', 'children'] },
   // Object form only: the single argument is the JSON props object.
   Math: { type: 'math', params: [] },
   Explore: { type: 'explore', params: [] },
@@ -79,12 +96,25 @@ const ITEMS: Record<string, readonly string[]> = {
   Edge: ['source', 'target', 'label'],
   Option: ['label', 'value'],
   Field: ['label', 'placeholder'],
+  RankItem: ['label', 'detail'],
+  Point: ['label', 'value'],
+  Question: ['label'],
+  Action: ['label', 'value', 'tone'],
+  Candidate: ['label', 'highlight', 'pros', 'cons', 'fit', 'recommended'],
+  Photo: ['src', 'alt', 'caption'],
+  Alternative: ['label'],
+  Criterion: ['label', 'weight'],
+  Event: ['label', 'date', 'time', 'tone'],
+  Box: ['label', 'min', 'q1', 'median', 'q3', 'max'],
 }
+
+/** Item constructors whose `id` comes from the statement name. */
+const ID_ITEMS = new Set(['Node', 'Field', 'RankItem', 'Question', 'Alternative', 'Criterion', 'Event'])
 
 /** Components whose `id` a formula or an answer can read. */
 const ID_TYPES = new Set([
-  'slider', 'number', 'choice', 'toggle', 'math', 'flow', 'explore', 'map',
-  'options', 'confirm', 'form', 'submit',
+  'slider', 'number', 'choice', 'toggle', 'input', 'rank', 'range', 'rating', 'date', 'likert', 'math', 'flow', 'explore', 'map', 'calendar',
+  'options', 'confirm', 'form', 'submit', 'actions', 'wizard',
 ])
 
 /** Keys that must never reach an object literal the validator reads. */
@@ -112,6 +142,10 @@ const REQUIRED_PROPS: Record<string, readonly string[]> = {
   sources: ['items'], steps: ['items'],
   slider: ['min', 'max', 'value'], number: ['value'],
   choice: ['options'], options: ['options'], form: ['fields'],
+  input: ['label'], rank: ['items'], range: ['min', 'max', 'value'], rating: ['value'], date: ['value'],
+  likert: ['scale', 'questions'], actions: ['actions'],
+  badge: ['text'], gauge: ['value'], compare: ['columns'], image: ['src', 'alt'], gallery: ['images'], beforeAfter: ['before', 'after'],
+  decision: ['options', 'criteria', 'scores'], calendar: ['events'], wizard: ['children'], carousel: ['children'],
   math: ['mathPoints'], flow: ['nodes'], explore: ['data', 'xKey', 'yKey'], map: ['locations'],
 }
 
@@ -546,7 +580,9 @@ function lowerComponent(ctx: Ctx, call: CompNode, line: number, self: string | u
     // and never reaches the validator half-filled. `children` is the one
     // exception while it still comes back ok — a layout keeps a skeleton per
     // slot it has not filled — and collapses only when every slot is one.
-    if (ctx.placeholders && ctx.unresolved.length > before && REQUIRED_PROPS[signature.type]?.includes(key) && (!lowered.ok || key !== 'children')) {
+    const required = REQUIRED_PROPS[signature.type]?.includes(key) === true
+      || (signature.type === 'chart' && key === 'boxes' && node.kind === 'boxplot')
+    if (ctx.placeholders && ctx.unresolved.length > before && required && (!lowered.ok || key !== 'children')) {
       pending ??= SKELETON_SHAPES[signature.type] ?? 'block'
       return
     }
@@ -567,11 +603,17 @@ function lowerComponent(ctx: Ctx, call: CompNode, line: number, self: string | u
 function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: number, path: readonly number[]): Maybe {
   switch (key) {
     case 'children':
-      return lowerChildren(ctx, expr, line, path)
+      return lowerChildren(ctx, expr, line, path, type === 'wizard' ? 2 : 1)
     case 'rows':
       return lowerRows(ctx, expr, line)
     case 'items':
-      return lowerItems(ctx, type === 'sources' ? 'Source' : 'Step', expr, line)
+      return lowerItems(ctx, type === 'sources' ? 'Source' : type === 'rank' ? 'RankItem' : 'Step', expr, line)
+    case 'scale':
+      return lowerItems(ctx, 'Point', expr, line)
+    case 'questions':
+      return lowerItems(ctx, 'Question', expr, line)
+    case 'actions':
+      return lowerItems(ctx, 'Action', expr, line)
     case 'nodes':
       return lowerItems(ctx, 'Node', expr, line)
     case 'edges':
@@ -579,9 +621,17 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
     case 'fields':
       return lowerItems(ctx, 'Field', expr, line)
     case 'options':
-      return lowerItems(ctx, 'Option', expr, line, type === 'options' ? 'description' : 'value')
+      return type === 'decision' ? lowerItems(ctx, 'Alternative', expr, line) : lowerItems(ctx, 'Option', expr, line, type === 'options' ? 'description' : 'value')
+    case 'criteria':
+      return lowerItems(ctx, 'Criterion', expr, line)
+    case 'events':
+      return lowerItems(ctx, 'Event', expr, line)
+    case 'boxes':
+      return lowerItems(ctx, 'Box', expr, line)
     case 'columns':
-      return lowerItems(ctx, 'Col', expr, line)
+      return lowerItems(ctx, type === 'compare' ? 'Candidate' : 'Col', expr, line)
+    case 'images':
+      return lowerItems(ctx, 'Photo', expr, line)
     case 'series':
       return lowerItems(ctx, 'Series', expr, line)
     case 'categories':
@@ -595,7 +645,7 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
   }
 }
 
-function lowerChildren(ctx: Ctx, expr: ASTNode, line: number, path: readonly number[]): Maybe {
+function lowerChildren(ctx: Ctx, expr: ASTNode, line: number, path: readonly number[], minChildren = 1): Maybe {
   const source = arraySource(ctx, expr, line)
   if (!source.ok) return SKIP
   const mark = ctx.skeletons.length
@@ -603,7 +653,9 @@ function lowerChildren(ctx: Ctx, expr: ASTNode, line: number, path: readonly num
   pushChildren(ctx, source.els, line, path, children, { at: 0 })
   // A layout whose every child is still a skeleton cannot be validated on its
   // own, so the parent shows one skeleton for the whole group instead.
-  if (children.length === 0 && ctx.skeletons.length > mark) {
+  // A wizard needs two pages: while a page name is still unwritten, hand the
+  // parent one skeleton for the whole wizard instead of a card validation rejects.
+  if (ctx.skeletons.length > mark && children.length < minChildren) {
     ctx.skeletons.length = mark
     return { ok: false, placeholder: 'block' }
   }
@@ -668,9 +720,9 @@ function lowerItemElement(ctx: Ctx, itemName: string, element: ASTNode, line: nu
         problem(ctx, line, `expected ${itemName}() here`)
         return SKIP
       }
-      // `Node` and `Field` carry an id, so they may only appear once; every
-      // other item is data a second list may reuse.
-      const once = itemName === 'Node' || itemName === 'Field'
+      // An item that carries an id may only appear once; every other item is
+      // data a second list may reuse.
+      const once = ID_ITEMS.has(itemName)
       if (!(once ? claim(ctx, terminal.id, line) : enter(ctx, terminal.id, line))) return SKIP
       const lowered = lowerItem(ctx, itemName, call, terminal.line, terminal.id, valueKey)
       release(ctx, terminal.id)
@@ -709,9 +761,10 @@ function lowerItem(ctx: Ctx, itemName: string, call: CompNode, line: number, sel
     const lowered = read(key, arg)
     if (lowered.ok) setProp(ctx, item, mapped, lowered.value, line)
   }
-  if (item.id === undefined && self !== undefined && (itemName === 'Node' || itemName === 'Field')) item.id = self
-  if (itemName === 'Field' && item.id === undefined) {
-    problem(ctx, line, 'Field() needs an id: name the statement or pass { id: "..." }')
+  if (item.id === undefined && self !== undefined && ID_ITEMS.has(itemName)) item.id = self
+  if (ID_ITEMS.has(itemName) && item.id === undefined) {
+    // Plain concatenation: a template literal holding `{ id: "..." }` reads as CSS to the stylesheet scope guard.
+    problem(ctx, line, itemName + '() needs an id: name the statement or pass { id: "..." }')
     return SKIP
   }
   return OK(item)
