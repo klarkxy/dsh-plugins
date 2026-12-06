@@ -1,0 +1,377 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { resolve, viewScope } from '../core/index.js'
+import { T, compileDeepUiLang, parseDeepUiLang, tokenize } from './index.ts'
+import type { ViewNode } from '../contracts.ts'
+
+const lines = (...rows: string[]) => rows.join('\n')
+const viewOf = (compiled: ReturnType<typeof compileDeepUiLang>): ViewNode => {
+  if (compiled.state !== 'complete' && compiled.state !== 'partial') throw new Error('no view')
+  if (!compiled.shown) throw new Error('no partial view')
+  return compiled.shown.view
+}
+
+describe('deepui-lang streaming', () => {
+  it('grows a card through forward references', () => {
+    const head = 'root = Stack([a, b])\n'
+    const waiting = compileDeepUiLang(head, false)
+    expect(waiting.state).toBe('partial')
+    expect(waiting.state === 'partial' && waiting.shown).toBeUndefined()
+
+    const oneChild = compileDeepUiLang(`${head}a = Text("A")\n`, false)
+    expect(oneChild.state).toBe('partial')
+    expect(viewOf(oneChild).children?.map(child => child.type)).toEqual(['text'])
+    expect(viewOf(oneChild).children?.[0]?.text).toBe('A')
+
+    const both = compileDeepUiLang(`${head}a = Text("A")\nb = Text("B")\n`, false)
+    expect(both.state).toBe('complete')
+    expect(viewOf(both).children).toHaveLength(2)
+  })
+
+  it('neither errors nor renders half a node when a line is truncated', () => {
+    for (const tail of ['b = Text("B', 'b = Text(', 'b = Metric("M", 1', 'b = Row([c']) {
+      const compiled = compileDeepUiLang(lines('root = Stack([a, b])', 'a = Text("A")', tail), false)
+      expect(compiled.state, tail).toBe('partial')
+      expect(viewOf(compiled).children, tail).toHaveLength(1)
+      expect(viewOf(compiled).children?.[0]?.text, tail).toBe('A')
+    }
+  })
+
+  it('drops only the bad line and reports final errors with a line number', () => {
+    const orphan = lines('root = Stack([a])', 'a = Text("A")', 'junk = ???')
+    const compiled = compileDeepUiLang(orphan, true)
+    expect(compiled.state).toBe('complete')
+    expect(viewOf(compiled).children).toHaveLength(1)
+    expect(parseDeepUiLang(orphan, true).dropped).toEqual([
+      { line: 3, id: 'junk', reason: expect.stringContaining('unexpected') },
+    ])
+
+    // The error names the line that reads the missing name, not the broken one.
+    const referenced = lines('root = Stack([a])', 'a = ???')
+    const failed = compileDeepUiLang(referenced, true)
+    expect(failed.state).toBe('invalid')
+    expect(failed.state === 'invalid' && failed.error).toContain('unknown name a (line 1)')
+  })
+
+  it('keeps a streaming body partial while its tail is still open', () => {
+    const source = lines('root = Stack([a])', 'a = Text("A")')
+    expect(compileDeepUiLang(source, false).state).toBe('complete')
+    expect(compileDeepUiLang(`${source}\nb = Text(`, false).state).toBe('partial')
+  })
+
+  it('ends an unclosed string at the newline so the finished lines still parse', () => {
+    const head = lines('root = Stack([ok, later])', 'ok = Text("OK")')
+    for (const bad of ['bad = Text("hello', "bad = Text('hello", 'bad = Text("hello\\']) {
+      const compiled = compileDeepUiLang(lines(head, bad, 'later = Text("L")'), true)
+      expect(compiled.state, bad).toBe('complete')
+      expect(viewOf(compiled).children?.map(child => child.text), bad).toEqual(['OK', 'L'])
+    }
+  })
+
+  it('keeps the statements after a title that misses its closing quote', () => {
+    const compiled = compileDeepUiLang(lines(
+      'title = "资源估算',
+      'root = Stack([quantity, total])',
+      'quantity = Slider("数量", 1, 100, 2)',
+      'total = Metric("合计", quantity)',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    expect(view.children?.map(child => child.type)).toEqual(['slider', 'metric'])
+    expect(view.children?.[1]?.label).toBe('合计')
+  })
+})
+
+describe('deepui-lang formulas', () => {
+  const source = lines(
+    'root = Stack([quantity, squared, caret, ratio, verdict])',
+    'quantity = Slider("数量", 1, 10, 2)',
+    'squared = Metric("平方", quantity ** 2)',
+    'caret = Metric("幂", quantity ^ 2)',
+    'ratio = Metric("比值", round(quantity / 3, 2))',
+    'verdict = Text(quantity > 1 ? "多" : "少")',
+  )
+  it('lowers exponentiation, calls, ternaries and comparisons', () => {
+    const compiled = compileDeepUiLang(source, true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    const scope = viewScope(view)
+    const child = (type: string, index: number) => view.children?.filter(node => node.type === type)[index]
+    expect(resolve(child('metric', 0)!.value, scope)).toBe(4)
+    expect(resolve(child('metric', 1)!.value, scope)).toBe(4)
+    expect(resolve(child('metric', 2)!.value, scope)).toBe(0.67)
+    expect(resolve(child('text', 0)!.text, scope)).toBe('多')
+  })
+  it('reads the serialized formula back through the view interpreter', () => {
+    const compiled = compileDeepUiLang(source, true)
+    const view = viewOf(compiled)
+    const squared = view.children?.find(node => node.label === '平方')
+    expect(squared?.value).toEqual({ '=': 'quantity ** 2' })
+    const ratio = view.children?.find(node => node.label === '比值')
+    expect(ratio?.value).toEqual({ '=': 'round((quantity / 3), 2)' })
+  })
+  it('refuses a lowercase call that is not a formula function', () => {
+    const compiled = compileDeepUiLang(lines('root = Stack([m])', 'm = Metric("x", nope(1))'), true)
+    expect(compiled.state).toBe('invalid')
+    expect(compiled.state === 'invalid' && compiled.error).toContain('unknown function "nope"')
+    expect(compiled.state === 'invalid' && compiled.error).toContain('line 2')
+  })
+  it('refuses a lone & or | that the formula lexer rejects', () => {
+    const single = lines('root = Text(2 & 1 ? "a" : "b")')
+    expect(compileDeepUiLang(single, true).state).toBe('invalid')
+    expect(parseDeepUiLang(single, true).dropped).toEqual([
+      { line: 1, id: 'root', reason: expect.stringContaining('unexpected') },
+    ])
+    // Two characters still lower to the logical operators.
+    const both = compileDeepUiLang(lines('root = Text(2 && 1 ? "a" : "b")'), true)
+    expect(both.state).toBe('complete')
+    expect(resolve(viewOf(both).text, viewScope(viewOf(both)))).toBe('a')
+  })
+  it('keeps a parenthesised negative base and a bare leading minus apart', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([n, sign, squared, bare])',
+      'n = Slider("n", 0, 4, 2)',
+      'sign = Metric("符号", (-1) ** n)',
+      'squared = Metric("平方", 2 * (-2) ** 2)',
+      'bare = Metric("裸", -1 ** n)',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    const scope = viewScope(view)
+    const metric = (label: string) => resolve(view.children?.find(node => node.label === label)?.value, scope)
+    expect(metric('符号')).toBe(1)
+    expect(metric('平方')).toBe(8)
+    expect(metric('裸')).toBe(-1)
+  })
+  it('accepts the formula math constants', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([radius, around, euler])',
+      'radius = Slider("半径", 0, 10, 1)',
+      'around = Metric("周长", 2 * PI * radius)',
+      'euler = Metric("常数", E + pi - PI)',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    const scope = viewScope(view)
+    expect(resolve(view.children?.[1]?.value, scope)).toBeCloseTo(2 * Math.PI, 10)
+    expect(resolve(view.children?.[2]?.value, scope)).toBeCloseTo(Math.E, 10)
+  })
+})
+
+describe('deepui-lang lowering', () => {
+  it('gives an input component the statement name as its id', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([quantity, toggle])',
+      'quantity = Slider("数量", 1, 10, 2)',
+      'toggle = Toggle("开关", true)',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    expect(view.children?.[0]?.id).toBe('quantity')
+    expect(view.children?.[1]?.id).toBe('toggle')
+  })
+  it('keeps an explicit id and resolves Edge references to node ids', () => {
+    const compiled = compileDeepUiLang(lines(
+      'title = "调用链"',
+      'root = Flow([client, gateway], [link])',
+      'client = Node("客户端", "发起请求", "accent")',
+      'gateway = Node("网关", "鉴权", { id: "gw" })',
+      'link = Edge(client, gateway, "HTTPS")',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    expect(view.type).toBe('flow')
+    expect(view.nodes?.map(node => node.id)).toEqual(['client', 'gw'])
+    expect(view.edges?.[0]).toMatchObject({ source: 'client', target: 'gw', label: 'HTTPS' })
+    expect(compiled.state === 'complete' && compiled.shown.title).toBe('调用链')
+  })
+  it('refuses to inline one component twice or around a cycle', () => {
+    const twice = compileDeepUiLang(lines('root = Stack([a, a])', 'a = Text("A")'), true)
+    expect(twice.state).toBe('invalid')
+    expect(twice.state === 'invalid' && twice.error).toContain('used more than once')
+
+    const cycle = compileDeepUiLang(lines('root = Stack([a])', 'a = Stack([b])', 'b = Stack([a])'), true)
+    expect(cycle.state).toBe('invalid')
+    expect(cycle.state === 'invalid' && cycle.error).toContain('refers to itself')
+  })
+  it('wraps a non-layout root in a stack so it can carry let', () => {
+    const compiled = compileDeepUiLang(lines('root = Metric("总计", total)', 'total = round(1 / 3, 2)'), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    expect(view.type).toBe('stack')
+    expect(view.let).toEqual({ total: 'round((1 / 3), 2)' })
+    expect(view.children?.[0]?.type).toBe('metric')
+    expect(resolve(view.children?.[0]?.value, viewScope(view))).toBe(0.33)
+  })
+  it('inlines a literal statement and ignores an orphan', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([caption])',
+      'caption = Text(greeting)',
+      'greeting = "你好"',
+      'orphan = Metric("无人引用", 1)',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    expect(view.children).toHaveLength(1)
+    expect(view.children?.[0]?.text).toBe('你好')
+  })
+  it('reads item constructors, string shorthands and named props', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([steps, table, chart])',
+      'steps = Steps([Step("一", "done", "完成"), Step("二")])',
+      'table = Table(["方案", "耗时"], [["A", 1]])',
+      'chart = Chart("bar", ["一月"], [Series("收入", [1])], "元")',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    const [steps, table, chart] = view.children ?? []
+    expect(steps?.items).toEqual([
+      { label: '一', status: 'done', detail: '完成' },
+      { label: '二' },
+    ])
+    expect(table?.columns).toEqual([{ key: 'c0', label: '方案' }, { key: 'c1', label: '耗时' }])
+    expect(chart?.series).toEqual([{ name: '收入', values: [1] }])
+  })
+  it('rejects an unknown component', () => {
+    const compiled = compileDeepUiLang(lines('root = Stack([x])', 'x = Widget("nope")'), true)
+    expect(compiled.state).toBe('invalid')
+    expect(compiled.state === 'invalid' && compiled.error).toContain('unknown component Widget')
+  })
+  it('reads 10., .5 and 1e the way the formula lexer does', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([quantity, half])',
+      'quantity = Slider("数量", 1, 10., 2)',
+      'half = Metric("一半", .5)',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    expect(view.children?.[0]?.max).toBe(10)
+    expect(resolve(view.children?.[1]?.value, viewScope(view))).toBe(0.5)
+    // `1e` is `1` and then a name, so the line cannot parse; no NaN reaches a view.
+    expect(compileDeepUiLang(lines('root = Table(["v"], [[1e]])'), true).state).toBe('invalid')
+    expect(tokenize('x = 1e999').some(token => token.t === T.Num)).toBe(false)
+  })
+  it('lets the same data list and series feed a second place', () => {
+    const compiled = compileDeepUiLang(lines(
+      's = Series("收入", [1, quantity, 3])',
+      'quantity = Slider("q", 0, 10, 1)',
+      'root = Stack([quantity, Chart("bar", ["a", "b", "c"], [s]), Chart("line", ["a", "b", "c"], [s])])',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const charts = viewOf(compiled).children?.filter(node => node.type === 'chart') ?? []
+    expect(charts).toHaveLength(2)
+    expect(charts[0]?.series?.[0]?.name).toBe('收入')
+    expect(charts[0]?.series).toEqual(charts[1]?.series)
+
+    const shared = compileDeepUiLang(lines(
+      'root = Stack([quantity, first, second])',
+      'quantity = Slider("q", 0, 10, 1)',
+      'vals = [quantity, 2]',
+      'first = Table(["v"], [vals])',
+      'second = Table(["v"], [vals])',
+    ), true)
+    expect(shared.state).toBe('complete')
+    const tables = viewOf(shared).children?.filter(node => node.type === 'table') ?? []
+    expect(tables).toHaveLength(2)
+    expect(tables[0]?.rows).toEqual(tables[1]?.rows)
+  })
+  it('refuses a forbidden key inside a literal object', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Explore({id: "plot", data: [{__proto__: {admin: true}, day: 1, cost: 2}], xKey: "day", yKey: "cost"})',
+    ), true)
+    expect(compiled.state).toBe('invalid')
+    expect(compiled.state === 'invalid' && compiled.error).toContain('"__proto__" cannot be a property name')
+    expect(({} as Record<string, unknown>).admin).toBeUndefined()
+  })
+  it('takes a single child written as a reference, like the inline call', () => {
+    const compiled = compileDeepUiLang(lines('root = Stack(body)', 'body = Text("你好")'), true)
+    expect(compiled.state).toBe('complete')
+    expect(viewOf(compiled).children?.map(child => child.text)).toEqual(['你好'])
+
+    const steps = compileDeepUiLang(lines('root = Steps(first)', 'first = Step("一")'), true)
+    expect(steps.state).toBe('complete')
+    expect(viewOf(steps).items).toEqual([{ label: '一' }])
+
+    // A value that is neither a list nor a node is still refused.
+    const refused = compileDeepUiLang(lines('root = Stack(body)', 'body = 1 + 1'), true)
+    expect(refused.state).toBe('invalid')
+    expect(refused.state === 'invalid' && refused.error).toContain('"body" is not a list')
+  })
+  it('renames a named value inside an options node, like the positional one', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Options([Option({label: "生成脚本", value: "输出用例"})])',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    expect(viewOf(compiled).options).toEqual([{ label: '生成脚本', description: '输出用例' }])
+
+    // Choice keeps `value`: that is already the field the validator reads.
+    const choice = compileDeepUiLang(lines(
+      'root = Choice("方案", [Option({label: "A", value: "a"})], "a")',
+    ), true)
+    expect(choice.state).toBe('complete')
+    expect(viewOf(choice).options).toEqual([{ label: 'A', value: 'a' }])
+  })
+  it('expands a literal statement used as props, id and math points', () => {
+    const props = compileDeepUiLang(lines(
+      'config = {id: "plot", mathPoints: [{id: "a", x: 0, y: 1}], domain: [-1, 1], range: [-1, 1]}',
+      'root = Math(config)',
+    ), true)
+    expect(props.state).toBe('complete')
+    const math = viewOf(props)
+    expect(math.type).toBe('math')
+    expect(math.id).toBe('plot')
+    expect(math.mathPoints).toEqual([{ id: 'a', x: 0, y: 1 }])
+
+    const points = compileDeepUiLang(lines(
+      'root = Stack([plot, read])',
+      'pts = [{id: "a", x: 0, y: 1}]',
+      'plot = Math({id: "plot", mathPoints: pts})',
+      'read = Metric("x", aX)',
+    ), true)
+    expect(points.state).toBe('complete')
+    const withPoints = viewOf(points)
+    expect(resolve(withPoints.children?.[1]?.value, viewScope(withPoints))).toBe(0)
+
+    const named = compileDeepUiLang(lines(
+      'root = Stack([q, total])',
+      'myId = "qty"',
+      'q = Slider("N", 0, 10, 1, {id: myId})',
+      'total = Metric("合计", qty * 2)',
+    ), true)
+    expect(named.state).toBe('complete')
+    const withId = viewOf(named)
+    expect(withId.children?.[0]?.id).toBe('qty')
+    expect(resolve(withId.children?.[1]?.value, viewScope(withId))).toBe(2)
+  })
+})
+
+describe('deepui-lang vendoring', () => {
+  const langDir = fileURLToPath(new URL('.', import.meta.url))
+  const read = (name: string) => readFileSync(`${langDir}${name}`, 'utf8')
+  it('keeps the MIT notice, the copyright line and the upstream path in every vendored file', () => {
+    const upstream: Record<string, string> = {
+      'tokens.ts': 'packages/lang-core/src/parser/tokens.ts',
+      'lexer.ts': 'packages/lang-core/src/parser/lexer.ts',
+      'statements.ts': 'packages/lang-core/src/parser/statements.ts',
+      'expressions.ts': 'packages/lang-core/src/parser/expressions.ts',
+      'ast.ts': 'packages/lang-core/src/parser/ast.ts',
+      'parser.ts': 'packages/lang-core/src/parser/parser.ts',
+    }
+    for (const [file, path] of Object.entries(upstream)) {
+      const text = read(file)
+      expect(text, file).toContain('Copyright (c) 2011-2024 Thesys Inc.')
+      expect(text, file).toContain('Permission is hereby granted, free of charge')
+      expect(text, file).toContain('THE SOFTWARE IS PROVIDED "AS IS"')
+      expect(text, file).toContain('@openuidev/lang-core@1.2.1')
+      expect(text, file).toContain(path)
+    }
+  })
+  it('attributes the vendored parser in NOTICE', () => {
+    const notice = readFileSync(`${langDir}../../NOTICE`, 'utf8')
+    expect(notice).toContain('thesysdev/openui')
+    expect(notice).toContain('@openuidev/lang-core')
+    expect(notice).toContain('Copyright (c) 2011-2024 Thesys Inc.')
+    expect(notice).toContain('src/lang/lexer.ts')
+  })
+})

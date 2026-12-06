@@ -75,4 +75,48 @@ A confirmation prompt with explanatory text:
 \`\`\`deepui
 {"type":"stack","children":[{"type":"text","text":"是否按这组参数继续生成迁移计划？"},{"type":"confirm","id":"plan","confirmLabel":"继续生成","cancelLabel":"暂不继续"}]}
 \`\`\`
+
+The same rich canvases and the composite form in deepui-lang, the preferred fence form:
+
+An interactive parabola whose curvature follows draggable point A and slider \`offset\`:
+
+\`\`\`deepui
+title = "二次函数探索"
+root = Stack([plot, offset, tiles])
+plot = Math({id: "plot", mathPoints: [{id: "a", label: "A", x: 1, y: 2}], curves: [{label: "f(x)", expression: "aX * x^2 + offset"}], domain: [-5, 5], range: [-6, 10]})
+offset = Slider("常数项截距", -4, 4, 0, 0.5)
+tiles = Row([coefficient, value])
+coefficient = Metric("二次项系数", fixed(aX, 2))
+value = Metric("f(2) 当前值", fixed(aX * 2^2 + offset, 2), {tone: "good"})
+\`\`\`
+
+A linked scatter exploration whose selection feeds a formula:
+
+\`\`\`deepui
+title = "散点探索"
+root = Stack([plot, picked])
+plot = Explore({id: "plot", data: [{day: 1, cost: 12, team: "A"}, {day: 2, cost: 18, team: "B"}], xKey: "day", yKey: "cost", colorKey: "team"})
+picked = Text("已选 " + count(plot) + " 个点")
+\`\`\`
+
+A two-stop route whose selected location feeds a formula:
+
+\`\`\`deepui
+title = "行程地图"
+root = Stack([route, picked])
+route = Map({id: "route", center: [116.4, 39.9], zoom: 10, locations: [{id: "beijing", label: "北京", detail: "起点", coordinates: [116.4, 39.9]}, {id: "tianjin", label: "天津", coordinates: [117.2, 39.1]}], routes: [{label: "高铁", coordinates: [[116.4, 39.9], [117.2, 39.1]]}]})
+picked = Text("已选地点：" + route)
+\`\`\`
+
+A composite multi-question form combining multi-select \`choice\`, single \`choice\`, and \`form\` notes:
+
+\`\`\`deepui
+title = "技术方案确认"
+root = Stack([features, env, summary, spec])
+features = Choice("需要启用的模块（可多选）", [Option("增量缓存", "cache"), Option("审计日志", "audit"), Option("自动回滚", "rollback")], ["cache"], {multi: true, allowCustom: true, customPlaceholder: "补充其他模块"})
+env = Choice("目标部署环境", [Option("预发环境", "staging"), Option("生产环境", "prod")], "staging")
+summary = Text("当前已选 " + count(features) + " 个模块", {tone: "muted"})
+spec = Form([note], "提交配置")
+note = Field("补充约束", "可选填写窗口期或兼容要求")
+\`\`\`
 `

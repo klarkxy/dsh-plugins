@@ -2,7 +2,7 @@
 // hoc layer. Streaming keeps a quiet placeholder, a complete body mounts the
 // live WidgetCard even mid-stream, and a final invalid body keeps the raw code
 // reachable alongside its concrete validation diagnostic.
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
 import { validateViewAnswer } from './core/index.js'
 import type { ShownView } from './contracts.ts'
@@ -60,21 +60,55 @@ function FenceMarkdown(props: Parameters<typeof MarkdownText>[0]) {
   return <MarkdownText {...props} />
 }
 
-/** Title peek for the quiet streaming placeholder; undefined unless the string is already complete. */
+/**
+ * Title peek for the quiet streaming placeholder; undefined unless the string
+ * is already complete. Reads both fence forms: a JSON `"title"` and a
+ * deepui-lang `title = "..."`.
+ */
+function langTitle(code: string): string | undefined {
+  const lang = /^[ \t]*title[ \t]*=[ \t]*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/m.exec(code)
+  if (!lang) return undefined
+  if (lang[1] !== undefined) {
+    try {
+      const title: unknown = JSON.parse(`"${lang[1]}"`)
+      return typeof title === 'string' ? title : undefined
+    } catch {
+      return undefined
+    }
+  }
+  // Single quotes follow the deepui-lang lexer: only \' \\ \n and \t mean something.
+  return (lang[2] ?? '').replace(/\\(.)/g, (_, char: string) => (char === 'n' ? '\n' : char === 't' ? '\t' : char))
+}
+
 export function streamTitle(code: string): string | undefined {
-  const match = /"title"\s*:\s*"((?:\\.|[^"\\])*)"/.exec(code)
-  if (!match) return undefined
+  // A line-leading deepui-lang `title = "..."` wins: a `"title": "..."` fragment
+  // inside a single-quoted string elsewhere in the body must not overtake it.
+  const lang = langTitle(code)
+  if (lang !== undefined) return lang
+  const json = /"title"\s*:\s*"((?:\\.|[^"\\])*)"/.exec(code)
+  if (!json) return undefined
   try {
-    const title: unknown = JSON.parse(`"${match[1]}"`)
+    const title: unknown = JSON.parse(`"${json[1]}"`)
     return typeof title === 'string' ? title : undefined
   } catch {
+    // Not a JSON string after all; there is no title to show yet.
     return undefined
   }
 }
 
 export function DeepViewFence(props: DeepViewFenceProps) {
   const compiled = useMemo(() => compileDeepUi(props.code, !props.streaming), [props.code, props.streaming])
-  const shown: ShownView | undefined = compiled.state === 'complete' ? compiled.shown : undefined
+  const current: ShownView | undefined = compiled.state === 'complete' ? compiled.shown : compiled.state === 'partial' ? compiled.shown : undefined
+  // A streaming body can fail to compile for a moment — a half-written line, a
+  // name that has not arrived yet — so the last tree that worked stays on
+  // screen instead of flickering back to the placeholder.
+  const lastShown = useRef<{ shown: ShownView; code: string } | undefined>(undefined)
+  if (current !== undefined) lastShown.current = { shown: current, code: props.code }
+  // The kept card only stands in while the body still extends the text that
+  // produced it; a replaced body falls back to the placeholder instead of
+  // showing a card that is no longer in the fence.
+  if (lastShown.current !== undefined && !props.code.startsWith(lastShown.current.code)) lastShown.current = undefined
+  const shown: ShownView | undefined = current ?? (props.streaming ? lastShown.current?.shown : undefined)
   const t = props.t
   const viewT = useMemo(() => fenceViewT(t), [t])
   const labels = useMemo<ViewLabels>(() => ({
@@ -118,10 +152,13 @@ export function DeepViewFence(props: DeepViewFenceProps) {
       {props.children ? <details className="dvui-fence-source"><summary>{t('code')}</summary><div className="dvui-fence-code">{props.children}</div></details> : null}
     </div>
   }
-  // Still streaming: complete JSON mounts the card immediately; anything else
-  // waits behind one static placeholder, so a mid-stream parse miss never flickers.
+  // Still streaming: a complete body, or the part of a deepui-lang body that
+  // already validates, mounts the card immediately; anything else waits behind
+  // one static placeholder, so a mid-stream parse miss never flickers.
   if (!shown) {
-    const title = streamTitle(props.code)
+    // The compiled title is the one the card will carry; streamTitle only stands
+    // in while nothing has compiled yet.
+    const title = (compiled.state === 'partial' ? compiled.title : undefined) ?? streamTitle(props.code)
     return <div className="dvui-fence dvui-fence-pending" role="status" aria-label={title ?? t('preparing')}>
       {title ? <p className="dvui-fence-title">{title}</p> : null}
       <span className="dvui-fence-hint">{t('preparing')}</span>
@@ -134,8 +171,8 @@ export function DeepViewFence(props: DeepViewFenceProps) {
       <span className="dvui-settled-toggle">{collapsed ? viewT('Expand') : viewT('Collapse')}</span>
     </button> : null}
     <WidgetCard title={shown.title} view={shown.view} ButtonComponent={Button}
-      onFillDraft={canFill ? onFillDraft : undefined}
-      localOnly={!canFill}
+      onFillDraft={canFill && !props.streaming ? onFillDraft : undefined}
+      localOnly={!canFill || props.streaming}
       t={viewT} labels={labels} Markdown={FenceMarkdown} />
     {status ? <p className={status.state === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={status.state === 'filled' ? 'status' : 'alert'}>
       {status.state === 'filled' ? t('filled') : status.state === 'fillFailed' ? t('fillFailed') : status.text}

@@ -4,7 +4,7 @@
 // (including complete custom prompts or suppressed optional runtime contexts).
 export const DEEP_VIEW_POLICY = `## Deep View native interfaces
 
-Proactively enrich explanations with native Deep View cards (\`\`\`deepui JSON blocks in your reply, \`ask_view\` when execution must wait for a user choice or multi-field/multi-select form, or \`show_view\` for live task progress and optional non-blocking follow-ups) whenever presenting system architectures, call/data flows, numerical trends, adjustable estimates, scenario switches, or structured option comparisons. Prefer \`ask_view\` over \`ask_user_question\` whenever \`ask_view\` is available so single-select, multi-select, custom-text, and composite multi-question forms share one native interface. For bespoke interactive SVG diagrams, state-machine steppers, or custom visual simulations inside an explanation, write an \`.html\` file under \`.dsh/deep-view/<name>.html\` and call \`show_canvas\` with \`surface: \"inline\"\`; for standalone prototypes, mini-games, or complete pages, write the \`.html\` file and call \`show_canvas\` (\`surface: \"sidebar\"\`). Follow the \`deep-view:reply-interface\` runtime protocol.`
+Proactively enrich explanations with native Deep View cards (\`\`\`deepui blocks in your reply — deepui-lang lines preferred, JSON still accepted — \`ask_view\` when execution must wait for a user choice or multi-field/multi-select form, or \`show_view\` for live task progress and optional non-blocking follow-ups) whenever presenting system architectures, call/data flows, numerical trends, adjustable estimates, scenario switches, or structured option comparisons. Prefer \`ask_view\` over \`ask_user_question\` whenever \`ask_view\` is available so single-select, multi-select, custom-text, and composite multi-question forms share one native interface. For bespoke interactive SVG diagrams, state-machine steppers, or custom visual simulations inside an explanation, write an \`.html\` file under \`.dsh/deep-view/<name>.html\` and call \`show_canvas\` with \`surface: \"inline\"\`; for standalone prototypes, mini-games, or complete pages, write the \`.html\` file and call \`show_canvas\` (\`surface: \"sidebar\"\`). Follow the \`deep-view:reply-interface\` runtime protocol.`
 
 export const DEEP_VIEW_PROMPT = `## Deep View reply interfaces
 
@@ -36,11 +36,43 @@ Choose the lightest tier that fits:
 
 ### Surface routing: \`\`\`deepui fence vs \`ask_view\` vs \`show_view\`
 
-1. **In-reply \`\`\`deepui fence (default)**: place a standalone fenced block tagged \`deepui\` between paragraphs containing strict single-root JSON: either \`{"title":"Optional heading","view":ViewNode}\` or a bare \`ViewNode\`, letting the rendered card speak for itself. Interactive controls fill the composer draft without auto-sending.
+1. **In-reply \`\`\`deepui fence (default)**: place a standalone fenced block tagged \`deepui\` between paragraphs, letting the rendered card speak for itself. Write the body as deepui-lang lines (preferred, see below) or as strict single-root JSON — either \`{"title":"Optional heading","view":ViewNode}\` or a bare \`ViewNode\`. Interactive controls fill the composer draft without auto-sending.
 2. **\`ask_view\` tool (blocking synchronous question)**: call \`ask_view\` when execution requires user input before continuing. It suspends the tool call in the composer dock until the user submits a validated answer (or clicks "Continue first" to downgrade the card to non-blocking \`pending\` mode). Prefer \`ask_view\` over \`ask_user_question\` when \`ask_view\` is available.
 3. **\`show_view\` tool (live status & non-blocking card)**: call \`show_view\` to surface live task progress during multi-step work (updating in place via \`view_id\` + \`base_revision\`) or to leave an optional interactive card open at the end of a turn without blocking your reply.
 
+### deepui-lang: the line-by-line fence form (preferred)
+
+Inside a \`\`\`deepui fence, write one \`name = expression\` per line instead of JSON: the card grows while you write it and costs fewer tokens. JSON is still accepted, and \`ask_view\` / \`show_view\` payloads stay JSON.
+
+- One statement per line; \`#\` and \`//\` comments are allowed; \`root\` is required and \`title = "..."\` is optional.
+- A PascalCase call is a component. Arguments are positional per the table below, the last argument may be an object literal of named props, and any component may take a single object of props instead.
+- A lowercase call is a formula function, and must be one of the built-ins below. Operators are the same as the JSON formula syntax.
+- An input or answer component uses its statement name as \`id\` unless it passes \`{ id: "..." }\`, so formulas read \`quantity\` directly.
+- A statement that is an expression rather than a component or a literal becomes a \`let\` name on the root layout.
+- A component statement may be inlined once. In a finished block every name must be defined.
+
+| Component | Positional arguments |
+|---|---|
+| \`Stack(children)\` / \`Row(children)\` | children are component names or calls |
+| \`Text(text, tone?)\` / \`Callout(text, tone?)\` | |
+| \`Metric(label, value, unit?, tone?, caption?)\` | |
+| \`Progress(label, percent, tone?)\` | |
+| \`Steps(items)\` / \`Step(label, status?, detail?)\` | |
+| \`Sources(items)\` / \`Source(label, url)\` | |
+| \`Table(columns, rows, caption?)\` | columns are \`Col(key, label)\` or strings (auto key \`c0\`, \`c1\`, …) |
+| \`Chart(kind, categories, series, unit?, caption?)\` / \`Series(name, values)\` | |
+| \`Flow(nodes, edges, caption?)\` / \`Node(label, detail?, tone?)\` / \`Edge(source, target, label?)\` | \`Node\` ids are statement names; \`Edge\` references resolve to those ids |
+| \`Slider(label, min, max, value, step?, unit?)\` | |
+| \`Number(label, value, min?, max?, step?, unit?)\` | |
+| \`Choice(label, options, value?)\` / \`Option(label, value?)\` | options may be a string array |
+| \`Toggle(label, value)\` | |
+| \`Options(options, multi?)\` / \`Confirm(confirmLabel?, cancelLabel?)\` / \`Submit(label?)\` | |
+| \`Form(fields, submitLabel?)\` / \`Field(label, placeholder?)\` | \`Field\` ids are statement names |
+| \`Math({...})\` / \`Explore({...})\` / \`Map({...})\` | object form only |
+
 ### Core ViewNode JSON protocol
+
+This is the JSON form: use it for \`ask_view\` / \`show_view\` payloads, and for a fence body when you prefer JSON to deepui-lang.
 
 Every node is an object with \`"type"\` (trailing \`?\` below marks optional fields in this guide; write plain key names in JSON). Formula values use \`{"=":"expression"}\` with operators \`+ - * / % ** ^ == != < <= > >= && || ? :\`, constants \`PI\` and \`E\`, and built-in functions \`min, max, abs, round, floor, ceil, sqrt, pow, clamp, fixed, format, percent, sum, mean, avg, count, join, contains, sin, cos, tan, exp, ln, log, log2\`.
 
@@ -68,16 +100,28 @@ For interactive coordinate plots (\`math\`), linked scatter brushing (\`explore\
 
 Comparison example:
 \`\`\`deepui
-{"title":"执行架构对比","view":{"type":"table","columns":[{"key":"option","label":"方案"},{"key":"execution","label":"执行位置"},{"key":"needs","label":"运行条件"}],"rows":[["本地进程","宿主机工作区","Node.js 运行时"],["远程服务","独立容器集群","网络连通与鉴权凭据"]]}}
+title = "执行架构对比"
+root = Table([Col("option", "方案"), Col("execution", "执行位置"), Col("needs", "运行条件")], [["本地进程", "宿主机工作区", "Node.js 运行时"], ["远程服务", "独立容器集群", "网络连通与鉴权凭据"]])
 \`\`\`
 
 Architecture flow example (auto-laid-out):
 \`\`\`deepui
-{"title":"请求调用链","view":{"type":"flow","nodes":[{"id":"client","label":"客户端","detail":"发起请求","tone":"accent"},{"id":"gateway","label":"API 网关","detail":"鉴权与限流"},{"id":"worker","label":"执行节点","detail":"异步任务","tone":"success","emphasis":true}],"edges":[{"source":"client","target":"gateway","label":"HTTPS"},{"source":"gateway","target":"worker","label":"RPC 调度","tone":"accent","flow":"forward"}]}}
+title = "请求调用链"
+root = Flow([client, gateway, worker], [e1, e2])
+client = Node("客户端", "发起请求", "accent")
+gateway = Node("API 网关", "鉴权与限流")
+worker = Node("执行节点", "异步任务", "success", {emphasis: true})
+e1 = Edge(client, gateway, "HTTPS")
+e2 = Edge(gateway, worker, "RPC 调度", {tone: "accent", flow: "forward"})
 \`\`\`
 
 Interactive estimate example:
 \`\`\`deepui
-{"title":"资源估算","view":{"type":"stack","children":[{"type":"row","children":[{"type":"slider","id":"quantity","label":"实例数量","min":1,"max":100,"step":1,"value":2,"unit":"台"},{"type":"number","id":"price","label":"单台月费","min":0,"max":10000,"step":1,"value":10,"unit":"元"}]},{"type":"metric","label":"预计月度总计","value":{"=":"quantity * price"},"tone":"accent"}]}}
+title = "资源估算"
+root = Stack([inputs, total])
+inputs = Row([quantity, price])
+quantity = Slider("实例数量", 1, 100, 2, 1, "台")
+price = Number("单台月费", 10, 0, 10000, 1, "元")
+total = Metric("预计月度总计", quantity * price, {tone: "accent"})
 \`\`\`
 `

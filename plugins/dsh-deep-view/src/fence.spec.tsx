@@ -174,6 +174,76 @@ describe('deepui fence layer', () => {
     expect(document.querySelector('.dvui-fence-collapsed')).toBeNull()
     await act(async () => root.unmount())
   })
+  it('renders the part of a deepui-lang fence that already resolves while streaming', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewFence code={'root = Stack([a, b])\na = Text("A")\n'} streaming t={t} />))
+    expect(document.querySelector('.dvui-view')).toBeTruthy()
+    expect(document.querySelector('.dvui-fence-pending')).toBeNull()
+    expect(document.body.textContent).toContain('A')
+    await act(async () => root.render(<DeepViewFence code={'root = Stack([a, b])\na = Text("A")\nb = Text("B")\n'} streaming t={t} />))
+    expect(document.body.textContent).toContain('B')
+    await act(async () => root.unmount())
+  })
+  it('keeps the last good card when a streaming re-compile fails', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewFence code={'root = Stack([a, m])\na = Text("A")\n'} streaming t={t} />))
+    expect(document.body.textContent).toContain('A')
+    // The next line cannot compile yet, so the tree stops validating: the card must stay.
+    await act(async () => root.render(<DeepViewFence code={'root = Stack([a, m])\na = Text("A")\nm = Metric("M", nope(1))\n'} streaming t={t} />))
+    expect(document.querySelector('.dvui-view')).toBeTruthy()
+    expect(document.querySelector('.dvui-fence-pending')).toBeNull()
+    expect(document.body.textContent).toContain('A')
+    await act(async () => root.unmount())
+  })
+  it('follows a rewritten input default until the user moves the control', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const body = (value: number) => `root = Stack([q, m])\nq = Slider("N", 0, 10, ${value})\nm = Metric("N", q * 2)\n`
+    await act(async () => root.render(<DeepViewFence code={body(1)} streaming t={t} />))
+    expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('2')
+    // The same fence rewrites the declared default: an untouched id follows it.
+    await act(async () => root.render(<DeepViewFence code={body(9)} streaming t={t} />))
+    expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('18')
+    const range = document.querySelector('input[type=range]')! as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => { setter.call(range, '4'); range.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+    expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('8')
+    // A later rewrite must not discard what the user dragged.
+    await act(async () => root.render(<DeepViewFence code={body(7)} streaming t={t} />))
+    expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('8')
+    await act(async () => root.unmount())
+  })
+  it('drops the kept card when the streaming body is replaced', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewFence code={'root = Text("A")\n'} streaming t={t} />))
+    expect(document.body.textContent).toContain('A')
+    // A body that is not an extension of the one that produced the card cannot
+    // keep showing it.
+    await act(async () => root.render(<DeepViewFence code={'root = Text("B'} streaming t={t} />))
+    expect(document.querySelector('.dvui-view')).toBeNull()
+    expect(document.querySelector('.dvui-fence-pending')).toBeTruthy()
+    expect(document.body.textContent).not.toContain('A')
+    await act(async () => root.unmount())
+  })
+  it('shows the compiled title on the placeholder, not a title key inside the body', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const code = 'title = "资源估算"\nnote = Text(\'{"title": "内部"}\')\nroot = Stack('
+    await act(async () => root.render(<DeepViewFence code={code} streaming t={t} />))
+    expect(document.querySelector('.dvui-fence-pending')).toBeTruthy()
+    expect(document.querySelector('.dvui-fence-title')!.textContent).toBe('资源估算')
+    await act(async () => root.unmount())
+  })
+  it('keeps a streaming card local-only and restores interactivity once final', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const composer = actions()
+    const input = useInput({ draft: '', phase: 'plain' })
+    await act(async () => root.render(<DeepViewFence code={ask} streaming t={t} inputActions={composer} useInput={input}/>))
+    expect(document.body.textContent).toContain('Local preview only; this card does not send an answer.')
+    expect(document.querySelector('button.dvui-option')).toBeNull()
+    await act(async () => root.render(<DeepViewFence code={ask} streaming={false} t={t} inputActions={composer} useInput={input}/>))
+    expect(document.body.textContent).not.toContain('Local preview only; this card does not send an answer.')
+    expect(document.querySelector('button.dvui-option')).toBeTruthy()
+    await act(async () => root.unmount())
+  })
 })
 describe('streamTitle', () => {
   it('reads a complete title and stays silent otherwise', () => {
@@ -181,6 +251,16 @@ describe('streamTitle', () => {
     expect(streamTitle('{"title":"Report","view":{}')).toBe('Report')
     expect(streamTitle('{"view":{}')).toBeUndefined()
     expect(streamTitle('{"title":"A \\"quote\\"","view":{}')).toBe('A "quote"')
+  })
+  it('reads a deepui-lang title as well', () => {
+    expect(streamTitle('title = "资源估算"\nroot = Stack(')).toBe('资源估算')
+    expect(streamTitle('title = "资源')).toBeUndefined()
+    expect(streamTitle("title = '单引号'\nroot = Text(\"x\")")).toBe('单引号')
+    expect(streamTitle('root = Stack([a])')).toBeUndefined()
+  })
+  it('prefers a line-leading title statement over a title key inside the body', () => {
+    expect(streamTitle('title = "资源估算"\nnote = Text(\'{"title": "内部"}\')')).toBe('资源估算')
+    expect(streamTitle('note = Text(\'{"title": "内部"}\')')).toBe('内部')
   })
   it('maps rich view copy onto the fence locale', () => {
     const zh: Record<string, string> = {
