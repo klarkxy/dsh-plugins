@@ -29,14 +29,24 @@ export function MermaidView({ node, t = english }: { node: ViewNode; t?: ViewT }
   // was first given and would otherwise stay dark on a light card.
   const [themeTick, setThemeTick] = useState(0)
   useEffect(() => {
-    const onChange = () => setThemeTick(tick => tick + 1)
-    const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
-    query?.addEventListener?.('change', onChange)
-    const observer = typeof MutationObserver === 'function' ? new MutationObserver(onChange) : undefined
     const card = box.current?.closest('.dvui-root') ?? null
+    // The host rewrites this attribute on every card render, so a write that
+    // leaves the value alone must not redraw: redrawing on each write cancels
+    // the draw in flight, and the diagram never lands.
+    let shown = card?.getAttribute('data-dvui-scheme') ?? null
+    const onScheme = () => {
+      const next = card?.getAttribute('data-dvui-scheme') ?? null
+      if (next === shown) return
+      shown = next
+      setThemeTick(tick => tick + 1)
+    }
+    const onPreference = () => setThemeTick(tick => tick + 1)
+    const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
+    query?.addEventListener?.('change', onPreference)
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(onScheme) : undefined
     if (card !== null) observer?.observe(card, { attributes: true, attributeFilter: ['data-dvui-scheme'] })
     return () => {
-      query?.removeEventListener?.('change', onChange)
+      query?.removeEventListener?.('change', onPreference)
       observer?.disconnect()
     }
   }, [])

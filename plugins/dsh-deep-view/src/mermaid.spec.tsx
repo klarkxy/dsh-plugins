@@ -96,6 +96,38 @@ describe('mermaid diagram node', () => {
     expect(mocks.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'default' }))
     await act(async () => root.unmount())
   })
+  it('does not redraw while the host rewrites the same scheme', async () => {
+    mocks.render.mockResolvedValue({ svg: '<svg></svg>' })
+    const root = await mount({ code: 'graph TD; A-->B' }, 'light')
+    await settle(() => { expect(mocks.render).toHaveBeenCalled() })
+    mocks.initialize.mockClear()
+    mocks.render.mockClear()
+    // The host rewrites the attribute on every card render; only a value that
+    // really moved may redraw, or the draw in flight is cancelled forever.
+    const card = document.querySelector('.dvui-root')!
+    for (let index = 0; index < 5; index += 1) {
+      await act(async () => { card.setAttribute('data-dvui-scheme', 'light') })
+    }
+    await act(async () => {})
+    expect(mocks.render).not.toHaveBeenCalled()
+    expect(mocks.initialize).not.toHaveBeenCalled()
+    expect(document.querySelector('.dvui-mermaid-svg')).not.toBeNull()
+    await act(async () => root.unmount())
+  })
+  it('lands a draw that is in flight while the host rewrites the same scheme', async () => {
+    let release: (value: { svg: string }) => void = () => {}
+    mocks.render.mockReturnValue(new Promise(resolve => { release = resolve }))
+    const root = await mount({ code: 'graph TD; A-->B' }, 'light')
+    await settle(() => { expect(mocks.render).toHaveBeenCalled() })
+    const card = document.querySelector('.dvui-root')!
+    for (let index = 0; index < 5; index += 1) {
+      await act(async () => { card.setAttribute('data-dvui-scheme', 'light') })
+    }
+    expect(document.querySelector('.dvui-mermaid-loading')).not.toBeNull()
+    await act(async () => { release({ svg: '<svg id="drawn"></svg>' }) })
+    expect(document.querySelector('.dvui-mermaid-svg svg')!.id).toBe('drawn')
+    await act(async () => root.unmount())
+  })
   it('translates the loading, failure and diagram labels', async () => {
     const zh = (key: string, params?: Record<string, unknown>) => (
       key === 'Drawing the diagram…' ? '正在绘制图表…'
