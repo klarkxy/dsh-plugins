@@ -35,4 +35,24 @@ describe('cardMarkdown', () => {
     expect(hasTabular({ type: 'stack', children: [{ type: 'table', columns: [], rows: [] }] })).toBe(true)
     expect(hasTabular({ type: 'chart', categories: ['A'], series: [{ values: [1] }] })).toBe(true)
   })
+  it('exports badge cells and scatter charts as Markdown tables', () => {
+    const tableWithBadge: ViewNode = {
+      type: 'table',
+      columns: [{ key: 'service', label: 'Service' }, { key: 'status', label: 'Status' }],
+      rows: [['API', { type: 'badge', text: 'Healthy', tone: 'good' } as unknown as string]],
+    }
+    expect(cardMarkdown(tableWithBadge)).toContain('| API | Healthy |')
+
+    const scatter: ViewNode = {
+      type: 'chart',
+      kind: 'scatter' as never,
+      xKey: 'day',
+      yKey: 'cost',
+      colorKey: 'team',
+      data: [{ day: 1, cost: 12, team: 'A' }],
+    }
+    expect(hasTabular(scatter)).toBe(true)
+    expect(cardMarkdown(scatter)).toContain('| day | cost | team |')
+    expect(cardMarkdown(scatter)).toContain('| 1 | 12 | A |')
+  })
 })

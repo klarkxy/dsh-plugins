@@ -174,4 +174,21 @@ describe('durable card answers', () => {
     expect(text).toBe('评审\n模块=缓存, 告警\n提交')
     expect(legacyAnswer(card, text)).toEqual({ id: 'ask-1', action: 'send', values: directAnswer.values })
   })
+
+  it('round-trips rich input answers through legacyAnswer', () => {
+    const richCard = {
+      id: 'r1',
+      title: 'Rich',
+      view: {
+        type: 'stack',
+        children: [
+          { type: 'flow', id: 'f', label: 'Flow', nodes: [{ id: 'n1', label: 'Start' }], edges: [] },
+          { type: 'map', id: 'm', label: 'Place', locations: [{ id: 'bj', label: 'Beijing', coordinates: [116.4, 39.9] }] },
+          { type: 'submit', id: 'send' },
+        ],
+      } as ViewNode,
+    }
+    const richValues = { inputs: { f: 'n1', m: 'bj' } }
+    expect(legacyAnswer(richCard, answerText(richCard, 'send', richValues))).toEqual({ id: 'r1', action: 'send', values: richValues })
+  })
 })

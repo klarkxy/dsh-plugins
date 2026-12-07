@@ -13,9 +13,16 @@ export function hasTabular(view: ViewNode): boolean {
 
 const mdCell = (value: unknown): string => asText(value).replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
 
+function cellMarkdownValue(cell: unknown, lookup: (name: string) => unknown): unknown {
+  if (cell !== null && typeof cell === 'object' && !Array.isArray(cell) && (cell as { type?: unknown }).type === 'badge') {
+    return resolve((cell as { text?: unknown }).text, lookup, '')
+  }
+  return resolve(cell, lookup, '')
+}
+
 function tableMarkdown(node: ViewNode, lookup: (name: string) => unknown): string | undefined {
   const columns = (Array.isArray(node.columns) ? node.columns : []) as { key?: string; label: string }[]
-  const rows = (Array.isArray(node.rows) ? node.rows : []).map(row => (Array.isArray(row) ? row : []).map(cell => resolve(cell, lookup, '')))
+  const rows = (Array.isArray(node.rows) ? node.rows : []).map(row => (Array.isArray(row) ? row : []).map(cell => cellMarkdownValue(cell, lookup)))
   if (columns.length === 0 && rows.length === 0) return undefined
   const width = Math.max(columns.length, ...rows.map(row => row.length), 1)
   const line = (cells: string[]) => '| ' + Array.from({ length: width }, (_, index) => cells[index] ?? '').join(' | ') + ' |'
@@ -23,6 +30,28 @@ function tableMarkdown(node: ViewNode, lookup: (name: string) => unknown): strin
     line(columns.map(column => mdCell(column.label ?? column.key))),
     line(Array.from({ length: width }, () => '---')),
     ...rows.map(row => line(row.map(mdCell))),
+  ].join('\n')
+}
+
+function dataRowsMarkdown(data: unknown): string | undefined {
+  if (!Array.isArray(data) || data.length === 0) return undefined
+  const keys: string[] = []
+  const seen = new Set<string>()
+  for (const row of data) {
+    if (row === null || typeof row !== 'object' || Array.isArray(row)) continue
+    for (const key of Object.keys(row)) {
+      if (!seen.has(key)) { seen.add(key); keys.push(key) }
+    }
+  }
+  if (keys.length === 0) return undefined
+  const line = (cells: string[]) => '| ' + cells.join(' | ') + ' |'
+  return [
+    line(keys.map(mdCell)),
+    line(keys.map(() => '---')),
+    ...data.map(row => {
+      const rec = row !== null && typeof row === 'object' && !Array.isArray(row) ? row as Record<string, unknown> : {}
+      return line(keys.map(key => mdCell(rec[key] ?? '')))
+    }),
   ].join('\n')
 }
 
@@ -38,6 +67,9 @@ export function cardMarkdown(view: ViewNode, t: ViewT = english, lookup: (name: 
   const walk = (node: ViewNode) => {
     if (node.type === 'table') {
       const table = tableMarkdown(node, lookup)
+      if (table !== undefined) sections.push(table)
+    } else if (node.type === 'chart' && node.kind === 'scatter') {
+      const table = dataRowsMarkdown(node.data)
       if (table !== undefined) sections.push(table)
     } else if (node.type === 'chart') {
       const data = chartData(node, lookup)

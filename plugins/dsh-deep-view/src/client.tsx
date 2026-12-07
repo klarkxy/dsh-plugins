@@ -885,7 +885,7 @@ type Client = Context & {
   provide(name: string, value: unknown): void
   sidebarRight?: { openResource(address: string, options?: { preferNewPane?: boolean }): void }
   /** Optional text-gesture registry; a host without it gets no selection popover. */
-  uiConversation?: { interactions?: { register(definition: { id: string; onInteraction(request: SelectionGesture & { open(): void }): void }): () => void } }
+  uiConversation?: { interactions?: { register(definition: { id: string; onInteraction(request: SelectionGesture & { open(): void; preventDefault?(): void }): void }): () => void } }
 }
 
 type CanvasClientScope = CanvasScope & {
@@ -947,6 +947,11 @@ export function apply(ctx: Context): void {
   installClientPluginLogger(ctx, PLUGIN_NAME)
   const call = (endpoint: string, payload: unknown) => client.connection.rpc.call(RPC_CHANNEL, endpoint, payload)
   const canvasRuntime = createCanvasRuntimeStore()
+  const cards = createCards(call, client.locale)
+  client.provide(CARDS_SERVICE, cards)
+  const store = cards.store
+  ctx.effect(() => client.locale.register(LOCALE, { zh: { ...uiZh }, en: { ...uiEn } }), 'deep-view.locale')
+  ctx.effect(() => () => disposeWorkspaceImageResolvers(), 'deep-view.images')
   ctx.inject?.(['sidebarRight'], injected => {
     const scope = injected as unknown as Client
     canvasRuntime.update({ sidebarRight: scope.sidebarRight })
@@ -967,12 +972,22 @@ export function apply(ctx: Context): void {
       }
     }).catch(() => {})
   }
+  // Register the workspace image reader independently of documentPreviews/configForms.
+  ctx.inject?.(['remote', 'remote.workspaceFiles'], injected => {
+    const scope = injected as unknown as Client & CanvasClientScope
+    const readWorkspaceBytes: ReadWorkspaceCanvasBytes | undefined = typeof scope.remote?.workspaceFiles?.readBytes === 'function'
+      ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts ?? {}, sig)
+      : undefined
+    setWorkspaceImageReader(readWorkspaceBytes)
+    scope.effect(() => () => {
+      if (getWorkspaceImageReader() === readWorkspaceBytes) setWorkspaceImageReader(undefined)
+    })
+  })
   ctx.inject?.(['documentPreviews', 'configForms', 'remote', 'remote.workspaceFiles'], injected => {
     const scope = injected as unknown as Client & CanvasClientScope
     const readCanvasBytes: ReadWorkspaceCanvasBytes | undefined = typeof scope.remote?.workspaceFiles?.readBytes === 'function'
-      ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts, sig)
+      ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts ?? {}, sig)
       : undefined
-    setWorkspaceImageReader(readCanvasBytes)
     const subscribeResource: SubscribeCanvasResource | undefined = typeof scope.resources?.subscribe === 'function'
       ? (addr, fn) => scope.resources!.subscribe!(addr, fn)
       : typeof scope.remote?.workspaceFiles?.subscribe === 'function'
@@ -999,7 +1014,6 @@ export function apply(ctx: Context): void {
       })
       return () => {
         dispose()
-        setWorkspaceImageReader(undefined)
         canvasRuntime.update({
           developerTools: undefined,
           readCanvasBytes: undefined,
@@ -1022,16 +1036,12 @@ export function apply(ctx: Context): void {
       }
     })
   })
-  const cards = createCards(call, client.locale)
-  client.provide(CARDS_SERVICE, cards)
-  const store = cards.store
-  ctx.effect(() => client.locale.register(LOCALE, { zh: { ...uiZh }, en: { ...uiEn } }), 'deep-view.locale')
-  ctx.effect(() => () => disposeWorkspaceImageResolvers(), 'deep-view.images')
   ctx.effect(() => {
     if (typeof document === 'undefined') return () => {}
     const style = document.createElement('style')
     style.setAttribute('data-plugin', PLUGIN_NAME)
-    style.textContent = officialUiCss(['dvui-root']) + themeStyles + viewStyles + mathStyles + richStyles + vendorCss
+    // Vendor CSS precedes authored styles so richStyles dark-mode overrides win.
+    style.textContent = officialUiCss(['dvui-root']) + themeStyles + vendorCss + viewStyles + mathStyles + richStyles
     document.head.appendChild(style)
     return () => { style.remove() }
   }, 'deep-view.styles')
@@ -1062,7 +1072,12 @@ export function apply(ctx: Context): void {
     scope.effect(() => {
       const dispose = scope.uiConversation?.interactions?.register({
         id: SELECTION_INTERACTION_ID,
-        onInteraction(request) { if (admitsSelection(request)) request.open() },
+        onInteraction(request) {
+          if (admitsSelection(request)) {
+            if (request.trigger === 'contextmenu') request.preventDefault?.()
+            request.open()
+          }
+        },
       })
       return () => { dispose?.() }
     }, 'deep-view.selection-interaction')

@@ -12,6 +12,8 @@ export type DvRuntimeOptions = {
   readonly themeEvent: string
   /** Initial bridged declarations (`color-scheme:dark;--dsw-…:…`). */
   readonly themeDeclarations?: string
+  /** Distinct host→sandbox token checked on incoming host messages. */
+  readonly hostNonce?: string
 }
 
 /**
@@ -26,8 +28,9 @@ export type DvRuntimeOptions = {
  * @returns the complete `<script>` element text.
  */
 export function createDvRuntimeScript(nonce: string, options: DvRuntimeOptions): string {
+  const hostNonce = options.hostNonce ?? nonce
   return [
-    '<script>(function(nonce,requestEvent,responseEvent,themeEvent,initTheme){',
+    '<script>(function(nonce,requestEvent,responseEvent,themeEvent,initTheme,hostNonce){',
     'var host=parent;',
     'var seq=0;',
     'var pending={};',
@@ -58,11 +61,12 @@ export function createDvRuntimeScript(nonce: string, options: DvRuntimeOptions):
     '}',
     'function setTheme(next){',
     'theme=next;',
-    'for(var i=0;i<themeSubs.length;i++){try{themeSubs[i](clone(theme))}catch(e){}}',
+    'var list=themeSubs.slice();',
+    'for(var i=0;i<list.length;i++){try{list[i](clone(theme))}catch(e){}}',
     '}',
     'addEventListener("message",function(ev){',
     'var d=ev&&ev.data;',
-    'if(!d||typeof d!=="object"||d.nonce!==nonce)return;',
+    'if(!d||typeof d!=="object"||d.nonce!==hostNonce)return;',
     'if(ev.source!==host)return;',
     'if(d.type===responseEvent){',
     'var entry=typeof d.id==="string"?pending[d.id]:undefined;',
@@ -97,7 +101,8 @@ export function createDvRuntimeScript(nonce: string, options: DvRuntimeOptions):
     JSON.stringify(DV_REQUEST_EVENT), ',',
     JSON.stringify(DV_RESPONSE_EVENT), ',',
     JSON.stringify(options.themeEvent), ',',
-    JSON.stringify(options.themeDeclarations ?? ''),
+    JSON.stringify(options.themeDeclarations ?? ''), ',',
+    JSON.stringify(hostNonce),
     ');</script>',
   ].join('')
 }

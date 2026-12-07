@@ -241,14 +241,6 @@ function resolveView(title: unknown, view: unknown, base: ViewSnapshot | undefin
   return { shown, source: shown.title === compiled.shown.title ? source : withTitleStatement(source, shown.title) }
 }
 
-/** The card an update may patch: only the caller's own current card. */
-function patchBase(latest: Map<string, ViewSnapshot>, input: Record<string, unknown>, sessionId: string | undefined): ViewSnapshot | undefined {
-  const viewId = input.view_id
-  if (!short(viewId, 80)) return undefined
-  const current = latest.get(viewId)
-  return current !== undefined && current.sessionId === sessionId ? current : undefined
-}
-
 // Keep system-prompt policy and runtime-context protocol after core operational
 // instructions while staying gated to user-facing root/fork sessions.
 const REPLY_INTERFACE_ORDER = 850
@@ -321,21 +313,9 @@ export function createShowViewTool(
     },
     async execute(args: unknown, exec: { agent?: AgentLike; callId?: string; concludeTurn(): void }) {
       const input = isRecord(args) ? args : {}
-      const resolved = resolveView(input.title, input.view, patchBase(latest, input, exec.agent?.id))
-      if (!isResolved(resolved)) {
-        logger?.debug('view.invalid', 'Rejected invalid show_view arguments.', {
-          sessionId: exec.agent?.id ?? null,
-          reason: resolved.error,
-        })
-        return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: resolved.error }
-      }
-      const shown = resolved.shown
       if (typeof input.await_reply !== 'undefined' && typeof input.await_reply !== 'boolean') {
         return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: 'await_reply: expected true or false' }
       }
-      // Align awaitReply automatically with the card's actual answer controls so
-      // models passing await_reply:true on local sliders never fail a valid view.
-      const awaitReply = shown.interactive
       const id = exec.agent?.id
       const agent = id === undefined ? undefined : host.agents.get(id)
       const requestedId = input.view_id === undefined ? undefined : input.view_id
@@ -348,11 +328,23 @@ export function createShowViewTool(
         return { owner: VIEW_OWNER, status: 'stale', awaitReply: false, summary: `base_revision: expected ${current.revision}; reload the current view before updating` }
       }
       if (!current && input.base_revision !== undefined) return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: 'base_revision is only valid when updating an existing view' }
-      if (current && current.interactive !== shown.interactive) {
-        return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: 'Create a new view (omit view_id) when switching between display-only and interactive answer controls' }
-      }
       if (current?.interactive && (!pending.has(id ?? '') || pending.get(id ?? '')?.id !== current.id)) {
         return { owner: VIEW_OWNER, status: 'stale', awaitReply: false, summary: 'This answer card is already closed; omit view_id to create a new view' }
+      }
+      const resolved = resolveView(input.title, input.view, current)
+      if (!isResolved(resolved)) {
+        logger?.debug('view.invalid', 'Rejected invalid show_view arguments.', {
+          sessionId: exec.agent?.id ?? null,
+          reason: resolved.error,
+        })
+        return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: resolved.error }
+      }
+      const shown = resolved.shown
+      // Align awaitReply automatically with the card's actual answer controls so
+      // models passing await_reply:true on local sliders never fail a valid view.
+      const awaitReply = shown.interactive
+      if (current && current.interactive !== shown.interactive) {
+        return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: 'Create a new view (omit view_id) when switching between display-only and interactive answer controls' }
       }
       if (awaitReply && !isLiveRoot(host, agent)) {
         logger?.debug('view.non-root-rejected', 'Rejected interactive show_view outside a live root session.', {

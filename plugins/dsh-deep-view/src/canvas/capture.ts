@@ -35,6 +35,8 @@ export type CanvasSizingMode = 'content' | 'viewport'
 export type CaptureScriptOptions = {
   readonly sizing?: CanvasSizingMode
   readonly themeDeclarations?: string
+  /** Distinct host→sandbox token so host postMessages never leak the sandbox→host nonce. */
+  readonly hostNonce?: string
 }
 
 /** One runtime or subresource error reported by the canvas document. */
@@ -82,10 +84,11 @@ export function clampCanvasInlineHeight(value: number): number {
 export function createCaptureScript(nonce: string, options?: CaptureScriptOptions): string {
   const sizing: CanvasSizingMode = options?.sizing === 'content' ? 'content' : 'viewport'
   const themeDeclarations = options?.themeDeclarations ?? ''
+  const hostNonce = options?.hostNonce ?? nonce
   const sizingCss = 'html[data-card-sizing="viewport"],html[data-card-sizing="viewport"]>body{height:100%;margin:0}'
     + 'html[data-card-sizing="content"]{height:auto}html[data-card-sizing="content"]>body{height:auto;min-height:0;margin:0;overflow-y:hidden}'
   return [
-    '<script>(function(nonce,sizing,initTheme,sizingCss,designCss){',
+    '<script>(function(nonce,sizing,initTheme,sizingCss,designCss,hostNonce){',
     'var rootEl=document.documentElement;',
     'if(rootEl)rootEl.setAttribute(\'data-card-sizing\',sizing);',
     'function mountStyle(id,cssText){',
@@ -99,7 +102,8 @@ export function createCaptureScript(nonce: string, options?: CaptureScriptOption
     'if(initTheme)mountStyle(\'dvui-theme-bridge\',\'html{\' + initTheme + \'}\');',
     'addEventListener(\'message\',function(ev){',
     'var d=ev&&ev.data;',
-    'if(!d||d.type!==' + JSON.stringify(CANVAS_THEME_EVENT) + '||d.nonce!==nonce||typeof d.declarations!==\'string\')return;',
+    'if(ev.source&&ev.source!==parent)return;',
+    'if(!d||d.type!==' + JSON.stringify(CANVAS_THEME_EVENT) + '||d.nonce!==hostNonce||typeof d.declarations!==\'string\')return;',
     'mountStyle(\'dvui-theme-bridge\',d.declarations?\'html{\' + d.declarations + \'}\':\'\');',
     '});',
     'function rewrite(v){',
@@ -216,11 +220,13 @@ export function createCaptureScript(nonce: string, options?: CaptureScriptOption
     JSON.stringify(sizing), ',',
     JSON.stringify(themeDeclarations), ',',
     JSON.stringify(sizingCss), ',',
-    JSON.stringify(SANDBOX_DESIGN_SYSTEM_CSS),
+    JSON.stringify(SANDBOX_DESIGN_SYSTEM_CSS), ',',
+    JSON.stringify(hostNonce),
     ');</script>',
     createDvRuntimeScript(nonce, {
       themeEvent: CANVAS_THEME_EVENT,
       themeDeclarations,
+      hostNonce,
     }),
   ].join('')
 }
@@ -251,8 +257,10 @@ export function canvasReadyReportOf(data: unknown, nonce: string): CanvasReadyRe
 }
 
 /** Read one postMessage payload as an inline card's stream-ready receipt. */
-export function canvasHtmlReadyReportOf(data: unknown, nonce: string): boolean {
-  return isRecord(data) && data.type === CANVAS_HTML_READY_EVENT && data.nonce === nonce
+export function canvasHtmlReadyReportOf(data: unknown, nonce: string, expectedPingId?: string): boolean {
+  if (!isRecord(data) || data.type !== CANVAS_HTML_READY_EVENT || data.nonce !== nonce) return false
+  if (expectedPingId !== undefined && data.pingId !== undefined && data.pingId !== expectedPingId) return false
+  return true
 }
 
 /** Read one postMessage payload as an inline content-sizing height update. */

@@ -537,6 +537,38 @@ describe('deepui-lang chart ids', () => {
     expect(compiled.state).toBe('invalid')
     expect(compiled.state === 'invalid' && compiled.error).toContain('cannot be used as a value')
   })
+
+  it('keeps URLs intact after an unclosed quote on an earlier line, preserves Math curve lets, and guards depth and size', () => {
+    // Unclosed quote on line 1 must not invert quote state on line 2 (`https://`).
+    const urlRes = compileDeepUiLang(lines(
+      'a = Text("unclosed',
+      'root = Sources([Source("Docs", "https://example.com/docs")])',
+    ), false)
+    expect(urlRes.state).not.toBe('invalid')
+    if (urlRes.state === 'complete' || urlRes.state === 'streaming') {
+      expect(JSON.stringify(urlRes.shown.view)).toContain('https://example.com/docs')
+    }
+
+    // `let` bindings referenced inside Math curve expressions are kept during lowering and patch GC.
+    const mathSrc = lines(
+      'root = Math({ id: "p", mathPoints: [{ id: "a", x: 1, y: 1 }], curves: [{ expression: "slope * x + aX" }] })',
+      'slope = 2 + 1',
+    )
+    const mathCompiled = compileDeepUiLang(mathSrc, true)
+    expect(mathCompiled.state).toBe('complete')
+    expect(viewOf(mathCompiled).let).toHaveProperty('slope')
+    const patchedMath = mergePatch(mathSrc, 'slope = 4 + 1')
+    expect('source' in patchedMath && patchedMath.source).toContain('slope = 4 + 1')
+
+    // Broken `title` patch is refused instead of silently dropping the title.
+    expect(mergePatch('title = "Old"\nroot = Text("hi")', 'title = ???')).toHaveProperty('error')
+
+    // Deep expression nesting and oversized source fail cleanly without stack overflow.
+    const deep = `root = Text(${'('.repeat(120)}1${')'.repeat(120)})`
+    expect(compileDeepUiLang(deep, true).state).toBe('invalid')
+    const huge = `root = Text("${'a'.repeat(300000)}")`
+    expect(compileDeepUiLang(huge, true).state).toBe('invalid')
+  })
 })
 
 describe('deepui-lang vendoring', () => {

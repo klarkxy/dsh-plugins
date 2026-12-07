@@ -149,7 +149,6 @@ export function applyDvuiColorScheme(root: Element, doc: Document = root.ownerDo
   if (style) style.colorScheme = scheme
   return scheme
 }
-
 /**
  * Snapshot computed official DSH theme tokens and `color-scheme` from the host DOM
  * as semicolon-delimited CSS declarations suitable for `html { ... }` inside the sandbox.

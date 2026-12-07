@@ -64,10 +64,12 @@ export interface StreamParser {
 
 /** Strip // and # line comments outside of strings (handles both " and ' delimiters). */
 function stripComments(input: string): string {
-  let inStr: false | '"' | "'" = false
   return input
     .split('\n')
     .map(line => {
+      // Strings in deepui-lang never span lines, so an unclosed quote on one
+      // line must not invert quote parity on later lines (e.g. `https://`).
+      let inStr: false | '"' | "'" = false
       for (let i = 0; i < line.length; i++) {
         const c = line[i]
         if (inStr) {
@@ -175,7 +177,7 @@ export function createStreamParser(): StreamParser {
     cleaned = next
   }
 
-  function scanNewCompleted(): number {
+  function scanNewCompleted(complete: boolean): number {
     let depth = 0
     let ternaryDepth = 0
     let inStr: false | '"' | "'" = false
@@ -220,7 +222,12 @@ export function createStreamParser(): StreamParser {
           (cleaned[peek] === ' ' || cleaned[peek] === '\t' || cleaned[peek] === '\r' || cleaned[peek] === '\n')
         )
           peek++
-        if (peek < cleaned.length && (cleaned[peek] === '?' || (cleaned[peek] === ':' && ternaryDepth > 0))) {
+        // While streaming, do not lock the watermark at a trailing newline with
+        // nothing after it yet: the next chunk may begin with `?` or `:`.
+        if (!complete && peek >= cleaned.length) {
+          break
+        }
+        if (peek < cleaned.length && (cleaned[peek] === '?' || cleaned[peek] === ':')) {
           continue // ternary continuation — don't split
         }
         // Depth-0 newline = end of a statement
@@ -234,9 +241,8 @@ export function createStreamParser(): StreamParser {
   }
 
   function currentResult(complete = false): LangParse {
-    void complete // the DSL has no partial name state; a final body parses the same way
     refreshCleaned()
-    const pendingStart = scanNewCompleted()
+    const pendingStart = scanNewCompleted(complete)
     const statements = new Map(completed)
     const dropped = [...completedDropped]
     let incomplete = false

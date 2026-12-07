@@ -56,9 +56,13 @@ const isWorkspaceImage = value => typeof value === 'string' && value.length <= 2
 const isImageSource = value => isTrustedImage(value) || isWorkspaceImage(value)
 
 const RESERVED = new Set(['true', 'false'])
-const isSafeId = value => isName(value) && !RESERVED.has(value) && value !== '__proto__'
-
-// UTF-8 bytes of the blueprint JSON plus the title.
+const FORBIDDEN_PROPS = new Set(['__proto__', 'constructor', 'prototype'])
+// An id that names a prototype member would write through an answer object, so
+// it is refused wherever a list of ids is declared.
+const isSafeId = value => isName(value) && !RESERVED.has(value) && !FORBIDDEN_PROPS.has(value)
+// UTF-8 bytes of the blueprint JSON plus the title. Not a wrapped document:
+// the tool rejects a show_view whose viewBytes() is over this before it
+// normalizes or validates, so the number has to be the bytes the model sent.
 export const VIEW_BYTE_LIMIT = 8192
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -108,7 +112,6 @@ const STEP_STATUS_ALIASES = {
   todo: 'pending', waiting: 'pending', queued: 'pending',
   error: 'blocked', failed: 'blocked',
 }
-const FORBIDDEN_PROPS = new Set(['__proto__', 'constructor', 'prototype'])
 const asArray = value => isRecord(value) ? [value] : value
 const boolean = value => typeof value === 'string' && /^(true|false)$/i.test(value.trim()) ? value.trim().toLowerCase() === 'true' : value
 const coordinatePair = value => Array.isArray(value) && value.length === 2 ? value.map(numeric) : value
@@ -694,11 +697,12 @@ function checkLayout(node, path, depth, ctx) {
     if (depth !== 1) return `${path}.let: only the outermost component can define names`
     if (!isRecord(node.let)) return `${path}.let: expected an object of names to formulas`
     for (const [name, source] of Object.entries(node.let)) {
-      if (!isName(name) || RESERVED.has(name)) return `${path}.let.${name}: a name is letters, digits and _, and starts with a letter or _`
+      if (!isSafeId(name)) return `${path}.let.${name}: a name is letters, digits and _, and starts with a letter or _`
       if (typeof source !== 'string') return `${path}.let.${name}: expected a formula string`
       ctx.lets.set(name, { source, path: `${path}.let.${name}` })
     }
   }
+  if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
   if (!Array.isArray(node.children)) return `${path}.children: expected an array of 1 to ${MAX_CHILDREN} components`
   if (node.children.length < 1 || node.children.length > MAX_CHILDREN) return `${path}.children: expected 1 to ${MAX_CHILDREN} children; got ${node.children.length}`
   for (let index = 0; index < node.children.length; index += 1) {
@@ -841,6 +845,8 @@ function checkTable(node, path, ctx) {
         continue
       }
       if (isRecord(cells[column]) && cells[column].type === 'badge') {
+        const badKey = Object.keys(cells[column]).find(key => key !== 'type' && (FORBIDDEN_PROPS.has(key) || !PROPS.badge.includes(key)))
+        if (badKey !== undefined) return `${at}.${badKey}: unknown property ${quoted(badKey)}; allowed: ${allowed(PROPS.badge)}`
         const badgeError = checkBadge(cells[column], at, ctx)
         if (badgeError !== undefined) return badgeError
         continue
@@ -982,7 +988,7 @@ function checkImage(node, path, ctx) {
 
 function checkInputId(node, path, ctx) {
   if (node.id === '__proto__') return `${path}.id: "__proto__" cannot be an id`
-  if (!isName(node.id) || RESERVED.has(node.id)) return `${path}.id: an input id is letters, digits and _, and starts with a letter or _, so formulas can use it`
+  if (!isSafeId(node.id)) return `${path}.id: an input id is letters, digits and _, and starts with a letter or _, so formulas can use it`
   if (ctx.ids.has(node.id)) return `${path}.id: duplicate id ${quoted(node.id)}`
   ctx.ids.add(node.id)
   if (ctx.inputs.has(node.id)) return `${path}.id: ${quoted(node.id)} collides with a math point binding`
@@ -1087,7 +1093,7 @@ function checkTextInput(node, path, ctx) {
 
 function richId(node, path, ctx) {
   if (node.id === '__proto__') return `${path}.id: "__proto__" cannot be an id`
-  if (!isName(node.id) || RESERVED.has(node.id)) return `${path}.id: an interaction id is letters, digits and _, and starts with a letter or _`
+  if (!isSafeId(node.id)) return `${path}.id: an interaction id is letters, digits and _, and starts with a letter or _`
   if (ctx.ids.has(node.id)) return `${path}.id: duplicate id ${quoted(node.id)}`
   ctx.ids.add(node.id)
   if (ctx.inputs.has(node.id)) return `${path}.id: ${quoted(node.id)} collides with a math point binding`
@@ -1104,7 +1110,7 @@ function checkRichNode(node, path, ctx) {
     const ids = new Set()
     for (let index = 0; index < node.mathPoints.length; index++) {
       const point = node.mathPoints[index], at = `${path}.mathPoints[${index}]`
-      if (!isRecord(point) || !isName(point.id) || RESERVED.has(point.id) || ids.has(point.id)) return `${at}.id: expected a unique safe point id`
+      if (!isRecord(point) || !isSafeId(point.id) || ids.has(point.id)) return `${at}.id: expected a unique safe point id`
       if (Object.keys(point).some(key => !['id', 'label', 'x', 'y', 'constrain'].includes(key))) return `${at}: unknown point property`
       if (!isNumber(point.x) || !isNumber(point.y) || Math.abs(point.x) > 1e6 || Math.abs(point.y) > 1e6) return `${at}: expected finite x/y within ±1000000`
       if (point.label !== undefined && typeof point.label !== 'string') return `${at}.label: expected a string`
@@ -1167,7 +1173,7 @@ function checkRichNode(node, path, ctx) {
     const ids = new Set()
     for (let index = 0; index < node.nodes.length; index++) {
       const item = node.nodes[index], at = `${path}.nodes[${index}]`
-      if (!isRecord(item) || !isName(item.id) || ids.has(item.id)) return `${at}.id: expected a unique safe node id`
+      if (!isRecord(item) || !isSafeId(item.id) || ids.has(item.id)) return `${at}.id: expected a unique safe node id`
       if (Object.keys(item).some(key => !['id', 'label', 'detail', 'x', 'y', 'tone', 'emphasis', 'group'].includes(key))) return `${at}: unknown node property`
       const error = richLabel(item.label, `${at}.label`) ?? (item.detail !== undefined && typeof item.detail !== 'string' ? `${at}.detail: expected a string` : undefined) ?? (!isNumber(item.x) || !isNumber(item.y) ? `${at}: expected finite x/y` : undefined)
       if (error) return error
@@ -1193,7 +1199,7 @@ function checkRichNode(node, path, ctx) {
       const owned = new Set()
       for (let index = 0; index < node.groups.length; index += 1) {
         const group = node.groups[index], at = `${path}.groups[${index}]`
-        if (!isRecord(group) || !isName(group.id) || RESERVED.has(group.id) || groupIds.has(group.id) || ids.has(group.id)) return `${at}.id: expected a unique safe group id that is not a node id`
+        if (!isRecord(group) || !isSafeId(group.id) || groupIds.has(group.id) || ids.has(group.id)) return `${at}.id: expected a unique safe group id that is not a node id`
         if (Object.keys(group).some(key => !['id', 'label', 'nodes', 'x', 'y', 'width', 'height'].includes(key))) return `${at}: unknown group property`
         if (group.label !== undefined && typeof group.label !== 'string') return `${at}.label: expected a string`
         if (group.nodes !== undefined && (!Array.isArray(group.nodes) || group.nodes.some(id => typeof id !== 'string' || !ids.has(id)))) return `${at}.nodes: expected declared node ids`
@@ -1216,7 +1222,7 @@ function checkRichNode(node, path, ctx) {
   const ids = new Set()
   for (let index = 0; index < node.locations.length; index++) {
     const location = node.locations[index], at = `${path}.locations[${index}]`
-    if (!isRecord(location) || !isName(location.id) || ids.has(location.id)) return `${at}.id: expected a unique safe location id`
+    if (!isRecord(location) || !isSafeId(location.id) || ids.has(location.id)) return `${at}.id: expected a unique safe location id`
     if (Object.keys(location).some(key => !['id', 'label', 'detail', 'coordinates'].includes(key))) return `${at}: unknown location property`
     const error = richLabel(location.label, `${at}.label`) ?? (location.detail !== undefined && typeof location.detail !== 'string' ? `${at}.detail: expected a string` : undefined) ?? (!pair(location.coordinates) || Math.abs(location.coordinates[0]) > 180 || Math.abs(location.coordinates[1]) > 90 ? `${at}.coordinates: expected [longitude, latitude]` : undefined)
     if (error) return error
@@ -1567,7 +1573,7 @@ function validateInputs(view, sent) {
     if (node.type === 'choice') {
       const checkedChoice = validateChoiceInput(node, value, at)
       if (checkedChoice.error !== undefined) return { error: checkedChoice.error }
-      inputs[node.id] = checkedChoice.value
+      setOwn(inputs, node.id, checkedChoice.value)
       continue
     }
     if (node.type === 'slider' || node.type === 'number') {
@@ -1578,12 +1584,12 @@ function validateInputs(view, sent) {
       if (typeof value !== 'string') return { error: `${at}: expected a string` }
       if (value.length > MAX_TEXT) return { error: `${at}: ${value.length} characters exceeds the limit of ${MAX_TEXT}` }
       if (node.maxLength !== undefined && value.length > node.maxLength) return { error: `${at}: ${value.length} characters exceeds maxLength ${node.maxLength}` }
-      inputs[node.id] = node.readOnly === true ? (typeof node.value === 'string' ? node.value : '') : value
+      setOwn(inputs, node.id, node.readOnly === true ? (typeof node.value === 'string' ? node.value : '') : value)
       continue
     }
     const richError = validateRichInput(node, value, at)
     if (richError !== undefined) return { error: richError }
-    inputs[node.id] = value
+    setOwn(inputs, node.id, value)
   }
   return { inputs }
 }

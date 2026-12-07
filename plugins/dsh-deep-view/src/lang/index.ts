@@ -3,11 +3,14 @@
 // are vendored from OpenUI Lang; this barrel adds the view lowering and the
 // compile entry `parser.ts` calls.
 
-import { checkShownView } from '../core/index.js'
+import { checkShownView, VIEW_BYTE_LIMIT } from '../core/index.js'
 import type { ShownView } from '../contracts.ts'
 import type { DeepUiCompile } from '../parser.ts'
 import { lowerDeepUiLang, type LangProblem, type LoweredLang } from './lower.ts'
 import { createStreamParser, type LangParse } from './parser.ts'
+
+/** Upper bound on raw deepui-lang input accepted before parsing (4× the compiled view byte cap). */
+export const LANG_SOURCE_MAX_CHARS = VIEW_BYTE_LIMIT * 4
 
 export { literalValue, walkAST, type ASTNode, type ArrNode, type CompNode, type ObjNode } from './ast.ts'
 export { mergeStatements, mergePatch, patchRewritesTitle, withTitleStatement, type MergeResult } from './merge.ts'
@@ -30,7 +33,8 @@ const stream = createStreamParser()
 
 /** Parse a fence body into its statement table. */
 export function parseDeepUiLang(source: string, strict = false): LangParse {
-  return stream.set(source, strict)
+  // A final strict compile parses fresh so no earlier streaming watermark can leak into it.
+  return strict ? createStreamParser().set(source, true) : stream.set(source, false)
 }
 
 function uniqueProblems(problems: readonly LangProblem[]): LangProblem[] {
@@ -52,6 +56,11 @@ function uniqueProblems(problems: readonly LangProblem[]): LangProblem[] {
  * renders a half-written node.
  */
 export function compileDeepUiLang(source: string, strict: boolean): DeepUiCompile {
+  if (source.length > LANG_SOURCE_MAX_CHARS) {
+    return strict
+      ? { state: 'invalid', error: `Deep View Lang source exceeds limit of ${LANG_SOURCE_MAX_CHARS} characters` }
+      : { state: 'partial' }
+  }
   // Only a streaming body gets placeholders: a final body must keep #75's
   // rules exactly, so an unresolved name stays an error with its line.
   const lowered: LoweredLang = lowerDeepUiLang(parseDeepUiLang(source, strict), !strict)

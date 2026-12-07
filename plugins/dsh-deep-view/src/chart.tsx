@@ -1,6 +1,6 @@
 // Chart layout and interaction adapted from deep-view/src/react/chart.js (Apache-2.0).
 // SVG is responsive, keyboard navigable, and uses the plugin's scoped --dvui-chart-* palette.
-import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent } from 'react'
 import { asText, resolve } from './core/index.js'
 import { isRecord, type Scalar, type ViewNode } from './contracts.ts'
@@ -251,7 +251,7 @@ function columns(data: ChartData, width: number, active: number | null, shown: b
   const bottom = 28
   const plot = { x: left, y: top, w: Math.max(40, width - left - 6), h: height - top - bottom }
   const y = (value: number) => plot.y + plot.h - ((value - lo) / (hi - lo)) * plot.h
-  const band = plot.w / categories.length
+  const band = plot.w / Math.max(1, categories.length)
   const xs = categories.map((_, at) => plot.x + band * at + band / 2)
   const parts: React.ReactNode[] = []
   for (const tick of ticks) {
@@ -376,10 +376,10 @@ function rows(data: ChartData, width: number, active: number | null, shown: bool
   const ticks = valueAxis(extents, true)
   const lo = ticks[0]!
   const hi = ticks.at(-1)!
-  const labelW = Math.min(width * 0.38, Math.ceil(Math.max(...categories.map(label => textWidth(label, LABEL))))) + 12
-  const valueW = Math.ceil(Math.max(...extents.map(value => textWidth(withUnit(value, unit), LABEL)))) + 14
+  const labelW = Math.min(width * 0.38, Math.ceil(Math.max(...categories.map(label => textWidth(label, LABEL)), 0)) + 12)
+  const valueW = Math.ceil(Math.max(...extents.map(value => textWidth(withUnit(value, unit), LABEL)), 0)) + 14
   const barH = 18
-  const rowH = stacked ? 12 + barH : 12 + barSeries.length * barH + (barSeries.length - 1) * 3
+  const rowH = stacked || barSeries.length === 0 ? 12 + barH : 12 + barSeries.length * barH + (barSeries.length - 1) * 3
   const top = 6
   const height = top + rowH * categories.length + 26
   const plot = { x: labelW, y: top, w: Math.max(40, width - labelW - valueW), h: rowH * categories.length }
@@ -633,6 +633,8 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
   const [hidden, setHidden] = useState<number[]>([])
   const [asTable, setAsTable] = useState(false)
   const [copied, setCopied] = useState(false)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => { if (copyTimer.current !== undefined) clearTimeout(copyTimer.current) }, [])
   const labelId = useId()
   const gradientId = useId().replace(/:/g, '')
   const menuKey = useId()
@@ -651,46 +653,49 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
     if (!isScatter || !editable || !node.id || !setInput || selectedList.length === 0) return
     setInput(node.id, [])
   }
-  const shown = series.map((_, index) => !hidden.includes(index))
+  const validHidden = hidden.filter(index => index < series.length)
+  const shown = series.map((_, index) => !validHidden.includes(index))
+  if (series.length > 0 && !shown.some(Boolean)) shown.fill(true)
   const label = typeof node.caption === 'string' && node.caption !== '' ? node.caption : t('Chart')
   const isDonut = kind === 'donut'
   const legendBeside = isDonut && width >= 360
   const count = isScatter ? scatter.points.length : categories.length
-  const drawn = isScatter ? scatterPlot(scatter, width, active, selectedList, editable, setActive, toggleCategory)
-    : isDonut ? donut(data, legendBeside ? width - 200 : width, active, setActive)
+  const safeActive = active !== null && active >= 0 && active < count ? active : null
+  const drawn = isScatter ? scatterPlot(scatter, width, safeActive, selectedList, editable, setActive, toggleCategory)
+    : isDonut ? donut(data, legendBeside ? width - 200 : width, safeActive, setActive)
       : kind === 'sparkline' ? sparkline(data, width)
-        : kind === 'hbar' ? rows(data, width, active, shown)
-          : kind === 'waterfall' ? waterfall(data, width, active)
-            : columns(data, width, active, shown, gradientId)
+        : kind === 'hbar' ? rows(data, width, safeActive, shown)
+          : kind === 'waterfall' ? waterfall(data, width, safeActive)
+            : columns(data, width, safeActive, shown, gradientId)
   const svgWidth = isDonut ? drawn.size! : width
   const move = (event: KeyboardEvent<SVGSVGElement>) => {
     const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
     if (event.key === 'Escape') {
-      if (active !== null) setActive(null)
+      if (safeActive !== null) setActive(null)
       else clearSelection()
       return
     }
-    if (isScatter && (event.key === 'Enter' || event.key === ' ') && active !== null && scatter.points[active]) {
+    if (isScatter && (event.key === 'Enter' || event.key === ' ') && safeActive !== null && scatter.points[safeActive]) {
       event.preventDefault()
-      toggleCategory(scatter.points[active]!.rawCategory)
+      toggleCategory(scatter.points[safeActive]!.rawCategory)
       return
     }
     if (keys[event.key] === undefined || count === 0) return
     event.preventDefault()
-    setActive(current => current === null ? 0 : (current + keys[event.key]! + count) % count)
+    setActive(current => current === null || current < 0 || current >= count ? 0 : (current + keys[event.key]! + count) % count)
   }
-  const point = active === null ? null : drawn.points[active]
-  const scatterPoint = isScatter && active !== null ? scatter.points[active] : undefined
+  const point = safeActive === null ? null : drawn.points[safeActive]
+  const scatterPoint = isScatter && safeActive !== null ? scatter.points[safeActive] : undefined
   const share = (at: number) => unit === '%' ? withUnit(drawn.values![at]!, unit) : `${withUnit(drawn.values![at]!, unit)} · ${drawn.total! > 0 ? Math.round((drawn.values![at]! / drawn.total!) * 100) : 0}%`
-  const tipRows = active === null || isDonut ? []
+  const tipRows = safeActive === null || isDonut ? []
     : isScatter && scatterPoint ? [
       { color: scatterPoint.color, name: scatter.xKey, value: formatNumber(scatterPoint.x) },
       { color: scatterPoint.color, name: scatter.yKey, value: formatNumber(scatterPoint.y) },
     ]
-      : series.filter((_, index) => shown[index]).map(item => ({ color: item.color, name: item.name, value: withUnit(item.values[active]!, unit) }))
-  const tipTitle = active === null ? ''
+      : series.filter((_, index) => shown[index]).map(item => ({ color: item.color, name: item.name, value: withUnit(item.values[safeActive]!, unit) }))
+  const tipTitle = safeActive === null ? ''
     : isScatter && scatterPoint ? (scatter.colorKey ? `${scatter.colorKey}: ${scatterPoint.category}` : scatterPoint.category)
-      : categories[active] ?? ''
+      : categories[safeActive] ?? ''
   const tipStyle: CSSProperties | undefined = point
     ? {
       left: point.x,
@@ -700,7 +705,11 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
     } as CSSProperties
     : undefined
   const copy = () => {
-    void navigator.clipboard?.writeText(chartCsv(data, t)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200) }).catch(() => {})
+    void navigator.clipboard?.writeText(chartCsv(data, t)).then(() => {
+      if (copyTimer.current !== undefined) clearTimeout(copyTimer.current)
+      setCopied(true)
+      copyTimer.current = setTimeout(() => { copyTimer.current = undefined; setCopied(false) }, 1200)
+    }).catch(() => {})
   }
   const toggleTable = () => { table.current = !table.current; setAsTable(table.current) }
   const action = useRef<ChartHandle>({ label: null, asTable: false, toggleTable, copy })
@@ -715,8 +724,8 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
         : <span key={`${index}-${group.label}`} className="dvui-chart-key"><i style={{ background: group.color }} />{group.label}</span>
     })}</div> : null)
     : isDonut
-      ? <div className="dvui-chart-legend dvui-chart-legend-list">{categories.map((name, at) => <div key={`${at}-${name}`} className="dvui-chart-key" data-dim={active !== null && active !== at ? '' : undefined} onPointerEnter={() => setActive(at)} onPointerLeave={() => setActive(null)}><i style={{ background: colorAt(at) }} /><span className="dvui-chart-key-name">{name}</span><span className="dvui-chart-key-value">{share(at)}</span></div>)}</div>
-      : series.length > 1 ? <div className="dvui-chart-legend">{series.map((item, index) => <button key={`${index}-${item.name}`} type="button" className="dvui-chart-key" aria-pressed={shown[index]} onClick={() => setHidden(before => before.includes(index) ? before.filter(item => item !== index) : shown.filter(Boolean).length > 1 ? [...before, index] : before)}><i style={{ background: item.color }} />{item.name || `${t('Series')} ${index + 1}`}</button>)}</div> : null
+      ? <div className="dvui-chart-legend dvui-chart-legend-list">{categories.map((name, at) => <div key={`${at}-${name}`} className="dvui-chart-key" data-dim={safeActive !== null && safeActive !== at ? '' : undefined} onPointerEnter={() => setActive(at)} onPointerLeave={() => setActive(null)}><i style={{ background: colorAt(at) }} /><span className="dvui-chart-key-name">{name}</span><span className="dvui-chart-key-value">{share(at)}</span></div>)}</div>
+      : series.length > 1 ? <div className="dvui-chart-legend">{series.map((item, index) => <button key={`${index}-${item.name}`} type="button" className="dvui-chart-key" aria-pressed={shown[index]} onClick={() => setHidden(before => { const clean = before.filter(i => i < series.length); return clean.includes(index) ? clean.filter(i => i !== index) : shown.filter(Boolean).length > 1 ? [...clean, index] : clean })}><i style={{ background: item.color }} />{item.name || `${t('Series')} ${index + 1}`}</button>)}</div> : null
   const askElement = (at: number): FollowupElement => ({
     label: isDonut ? categories[at] ?? '' : tipTitle,
     value: isDonut ? share(at) : tipRows.map(row => `${row.name ? `${row.name} ` : ''}${row.value}`).join(' · '),
@@ -724,14 +733,14 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
   const plot = <div className="dvui-chart-plot" style={isDonut ? { width: svgWidth } : undefined} onPointerLeave={() => setActive(null)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setActive(null) }}>
     <svg className="dvui-chart-svg" width={svgWidth} height={drawn.height} viewBox={`0 0 ${svgWidth} ${drawn.height}`} role="img" aria-labelledby={labelId} tabIndex={0} onKeyDown={move} onDoubleClick={isScatter ? clearSelection : undefined}>
       {drawn.parts}
-      {isDonut ? (active === null
+      {isDonut ? (safeActive === null
         ? <text className="dvui-chart-center" x={svgWidth / 2} y={drawn.height / 2 + 5} textAnchor="middle">{unit === '%' ? '' : withUnit(drawn.total!, unit)}</text>
-        : <Fragment><text className="dvui-chart-center-name" x={svgWidth / 2} y={drawn.height / 2 - 4} textAnchor="middle">{fit(categories[active], drawn.size! * 0.56, LABEL)}</text><text className="dvui-chart-center" x={svgWidth / 2} y={drawn.height / 2 + 14} textAnchor="middle">{share(active)}</text></Fragment>)
+        : <Fragment><text className="dvui-chart-center-name" x={svgWidth / 2} y={drawn.height / 2 - 4} textAnchor="middle">{fit(categories[safeActive] ?? '', drawn.size! * 0.56, LABEL)}</text><text className="dvui-chart-center" x={svgWidth / 2} y={drawn.height / 2 + 14} textAnchor="middle">{share(safeActive)}</text></Fragment>)
         : drawn.hits.map((hit, at) => <rect key={`h${at}`} className="dvui-chart-hit" x={hit.x} y={hit.y} width={hit.w} height={hit.h} onPointerEnter={() => setActive(at)} />)}
     </svg>
     {point && !asTable && (!isDonut || ask !== undefined) ? <div className="dvui-chart-tip-box" style={tipStyle}>
       {!isDonut ? <div className="dvui-chart-tip" role="status"><b>{tipTitle}</b>{tipRows.map((row, index) => <span key={index}><i style={{ background: row.color }} />{row.name ? `${row.name}  ` : ''}{row.value}</span>)}</div> : null}
-      <AskButton ask={ask} element={askElement(active!)} t={t} className="dvui-chart-ask" />
+      <AskButton ask={ask} element={askElement(safeActive!)} t={t} className="dvui-chart-ask" />
     </div> : null}
   </div>
   const scatterStatus = isScatter

@@ -24,6 +24,8 @@ export type DvBridgeOptions = {
   readonly iframeRef: RefObject<HTMLIFrameElement | null>
   /** Per-load token the parent minted; messages with another nonce are dropped. */
   readonly nonce: string | undefined
+  /** Distinct host→sandbox token so outgoing host messages never leak `nonce`. */
+  readonly hostNonce?: string
   /** True while the frame this bridge owns is mounted and current. */
   readonly live: boolean
   readonly input: InputSnapshot
@@ -55,9 +57,8 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
   const draft = useComposerDraftFill(options.input, options.inputActions)
   const optionsRef = useRef(options)
   const draftRef = useRef(draft)
-  useEffect(() => { optionsRef.current = options })
-  useEffect(() => { draftRef.current = draft })
-
+  optionsRef.current = options
+  draftRef.current = draft
   const handle = useCallback(async (request: DvRequest): Promise<DvReply> => {
     const options = optionsRef.current
     if (request.method === 'ask') {
@@ -78,7 +79,8 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
       return refuse('unavailable', 'The composer cannot take a draft right now')
     }
     if (request.method === 'reportError') {
-      const message = dvTextOf(request.params.message, DV_ERROR_MAX_CHARS)
+      const raw = typeof request.params.message === 'string' ? request.params.message.trim() : ''
+      const message = raw !== '' ? raw.slice(0, DV_ERROR_MAX_CHARS) : undefined
       options.reportError({ kind: 'error', message: message ?? 'Unknown sandbox error' })
       return { ok: true, value: { reported: true } }
     }
@@ -90,34 +92,32 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
     return { ok: true, value: { opened: true } }
   }, [])
 
-  const { live, nonce } = options
+  const { live, nonce, hostNonce } = options
+  const outNonce = hostNonce ?? nonce
   useEffect(() => {
-    if (!live || nonce === undefined) return
+    if (!live || nonce === undefined || outNonce === undefined) return
+    const postReply = (target: Window, id: string, reply: DvReply) => {
+      const current = optionsRef.current
+      if (!current.live || current.nonce !== nonce || current.iframeRef.current?.contentWindow !== target) return
+      try {
+        target.postMessage(dvResponseMessage(outNonce, id, reply), '*')
+      } catch {
+        // Ignore transient detached frame states.
+      }
+    }
     const listener = (event: MessageEvent) => {
       const target = optionsRef.current.iframeRef.current?.contentWindow
       if (!target || event.source !== target) return
       const request = dvRequestOf(event.data, nonce)
       if (request === undefined) return
       void handle(request).then(
-        reply => {
-          try {
-            target.postMessage(dvResponseMessage(nonce, request.id, reply), '*')
-          } catch {
-            // Ignore transient detached frame states.
-          }
-        },
-        error => {
-          try {
-            target.postMessage(dvResponseMessage(nonce, request.id, refuse('internal', error instanceof Error ? error.message : String(error))), '*')
-          } catch {
-            // Ignore transient detached frame states.
-          }
-        },
+        reply => { postReply(target, request.id, reply) },
+        error => { postReply(target, request.id, refuse('internal', error instanceof Error ? error.message : String(error))) },
       )
     }
     window.addEventListener('message', listener)
     return () => window.removeEventListener('message', listener)
-  }, [live, nonce, handle])
+  }, [live, nonce, outNonce, handle])
 
   const resolveDraft = useCallback((replace: boolean): boolean => {
     const accepted = draftRef.current.resolve(replace)

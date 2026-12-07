@@ -24,8 +24,46 @@ function parseLegacyInput(input: ViewNode, raw: string): { ok: true; value: unkn
   const unit = input.unit ? ` ${input.unit}` : ''
   if (unit && !raw.endsWith(unit)) return { ok: false }
   const value = unit ? raw.slice(0, -unit.length) : raw
-  if (input.type === 'input') return { ok: true, value }
-  return { ok: true, value: Number(value) }
+  switch (input.type) {
+    case 'input': return { ok: true, value }
+    case 'flow': {
+      if (value === 'No selection') return { ok: true, value: '' }
+      const nodes = (Array.isArray(input.nodes) ? input.nodes : []) as { id: string; label: string }[]
+      const matches = nodes.filter(item => item.label === value)
+      return matches.length === 1 ? { ok: true, value: matches[0]!.id } : { ok: false }
+    }
+    case 'map': {
+      if (value === 'No selection') return { ok: true, value: '' }
+      const locations = (Array.isArray(input.locations) ? input.locations : []) as { id: string; label: string }[]
+      const matches = locations.filter(item => item.label === value)
+      return matches.length === 1 ? { ok: true, value: matches[0]!.id } : { ok: false }
+    }
+    case 'math': {
+      const points = (Array.isArray(input.mathPoints) ? input.mathPoints : []) as { id: string; label?: string }[]
+      const result: Record<string, [number, number]> = {}
+      const parts = value.split('), ')
+      if (parts.length !== points.length) return { ok: false }
+      for (let idx = 0; idx < points.length; idx += 1) {
+        const point = points[idx]!
+        const label = point.label || point.id
+        const entry = idx < parts.length - 1 ? `${parts[idx]!})` : parts[idx]!
+        const prefix = `${label}=(`
+        if (!entry.startsWith(prefix) || !entry.endsWith(')')) return { ok: false }
+        const coords = entry.slice(prefix.length, -1).split(', ')
+        if (coords.length !== 2) return { ok: false }
+        const x = Number(coords[0]), y = Number(coords[1])
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return { ok: false }
+        result[point.id] = [x, y]
+      }
+      return { ok: true, value: result }
+    }
+    case 'chart': {
+      if (input.kind !== 'scatter') return { ok: true, value: Number(value) }
+      // Point-mode summary only carries a count (`N selected`), unambiguous only for 0 selected.
+      return value === '0 selected' ? { ok: true, value: [] } : { ok: false }
+    }
+    default: return { ok: true, value: Number(value) }
+  }
 }
 
 export function legacyAnswer(card: Card, text: string): ViewAnswer | null {

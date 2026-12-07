@@ -58,6 +58,8 @@ export const richStyles = `
 .dvui-root .dvui-map .maplibregl-map { font-family: inherit; }
 .dvui-root .dvui-map .maplibregl-ctrl-group { background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-stroke); }
 .dvui-root .dvui-map .maplibregl-ctrl-group button { color: var(--dsw-alias-label-primary); }
+.dvui-root .dvui-map .maplibregl-ctrl-group button + button { border-top-color: var(--dsw-alias-border-l2); }
+.dvui-root[data-dvui-scheme=dark] .dvui-map .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1); }
 .dvui-root .dvui-map .maplibregl-ctrl-attrib { background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-tertiary); }
 .dvui-root .dvui-map-pin { display: block; width: 16px; height: 16px; padding: 0; border: 2px solid var(--dsw-alias-bg-base); border-radius: 50%; background: var(--dvui-accent-fg); box-shadow:0 0 12px var(--dvui-accent-glow),var(--dsw-elevation-panel); cursor: pointer; }
 .dvui-root .dvui-map-pin[aria-pressed=true] { background: var(--dvui-good-fg); box-shadow:0 0 14px var(--dvui-good-glow),var(--dsw-elevation-panel); transform: scale(1.18); }

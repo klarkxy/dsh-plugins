@@ -204,4 +204,17 @@ describe('chart review fixes', () => {
     expect(document.querySelector('.dvui-chart-annotation')!.getAttribute('text-anchor')).toBe('end')
     await act(async () => root.unmount())
   })
+
+  it('handles hbar with all bar series hidden', async () => {
+    const hbarRoot = await render({
+      type: 'chart',
+      kind: 'hbar',
+      categories: ['Q1', 'Q2'],
+      series: [{ name: 'Bars', values: [10, 20] }, { name: 'Trend', values: [15, 25], type: 'line' }],
+    })
+    const barLegendBtn = [...document.querySelectorAll<HTMLButtonElement>('.dvui-chart-key')][0]!
+    await act(async () => barLegendBtn.click())
+    expect(Number(document.querySelector('.dvui-chart-svg')!.getAttribute('height'))).toBeGreaterThan(50)
+    await act(async () => hbarRoot.unmount())
+  })
 })

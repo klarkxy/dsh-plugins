@@ -51,6 +51,7 @@ export function SelectionPopover(props: SelectionPopoverProps) {
     }
     const outcome = fill.request(text)
     if (outcome === 'filled') close()
+    else if (outcome === 'conflict') setFailed(false)
     else if (outcome === 'rejected') setFailed(true)
   }
   const resolve = (replace: boolean) => {

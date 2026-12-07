@@ -20,7 +20,7 @@
 //  8. a statement nothing reaches is ignored.
 
 import {
-  ANSWER_TYPES, DSL_COMPONENTS, FORMULA_FUNCTIONS, INPUT_SET, MATH_CONSTANTS,
+  ANSWER_TYPES, compileFormula, DSL_COMPONENTS, FORMULA_FUNCTIONS, INPUT_SET, MATH_CONSTANTS,
   REQUIRED_PROPS, SKELETON_SHAPES,
 } from '../core/index.js'
 import { literalValue, walkAST, type ArrNode, type ASTNode, type CompNode, type ObjNode } from './ast.ts'
@@ -91,7 +91,6 @@ type Failed = { ok: false; placeholder?: SkeletonShape }
 type Maybe = { ok: true; value: unknown } | Failed
 const OK = (value: unknown): Maybe => ({ ok: true, value })
 const SKIP: Maybe = { ok: false }
-
 type Terminal = { id: string; expr: ASTNode; line: number }
 type Kind = 'literal' | 'component' | 'item' | 'formula' | 'collection'
 
@@ -580,6 +579,11 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
       return lowerItems(ctx, 'Edge', expr, line)
     case 'options':
       return lowerItems(ctx, 'Option', expr, line, type === 'options' ? 'description' : 'value')
+    case 'curves': {
+      const lowered = lowerValue(ctx, expr, line)
+      if (lowered.ok && type === 'math') recordCurveRefs(ctx, lowered.value)
+      return lowered
+    }
     case 'columns':
       return lowerItems(ctx, 'Col', expr, line)
     case 'series':
@@ -798,6 +802,31 @@ function lowerScalars(ctx: Ctx, expr: ASTNode, line: number): Maybe {
   return OK(out)
 }
 
+/** Record formula identifier references inside math curve expressions or string let entries. */
+function recordFormulaStringRefs(ctx: Ctx, source: unknown): void {
+  if (typeof source !== 'string' || source.trim() === '') return
+  const compiled = compileFormula(source)
+  if ('names' in compiled && Array.isArray(compiled.names)) {
+    for (const name of compiled.names) {
+      if (ctx.parse.statements.has(name)) ctx.referenced.add(name)
+    }
+  }
+}
+
+function recordCurveRefs(ctx: Ctx, curves: unknown): void {
+  const list = Array.isArray(curves) ? curves : [curves]
+  for (const item of list) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
+    const curve = item as Record<string, unknown>
+    recordFormulaStringRefs(ctx, curve.expression)
+    if (curve.parametric !== null && typeof curve.parametric === 'object' && !Array.isArray(curve.parametric)) {
+      const parametric = curve.parametric as Record<string, unknown>
+      recordFormulaStringRefs(ctx, parametric.x)
+      recordFormulaStringRefs(ctx, parametric.y)
+    }
+  }
+}
+
 /** `let` written as a property: every value is a formula string. */
 function lowerLetProp(ctx: Ctx, expr: ASTNode, line: number): Maybe {
   if (expr.k !== 'Obj') {
@@ -809,7 +838,10 @@ function lowerLetProp(ctx: Ctx, expr: ASTNode, line: number): Maybe {
     const literal = literalValue(value)
     if (typeof literal?.v === 'string') {
       if (FORBIDDEN_KEYS.has(name)) problem(ctx, line, `"${name}" cannot be a let name`)
-      else out[name] = literal.v
+      else {
+        out[name] = literal.v
+        recordFormulaStringRefs(ctx, literal.v)
+      }
       continue
     }
     const text = formulaText(ctx, value, line)
@@ -858,7 +890,7 @@ function collectLets(ctx: Ctx): Map<string, string> {
 }
 
 /** `let` belongs to the outermost layout; anything else is wrapped in a stack. */
-function withLets(view: unknown, lets: Map<string, string>): unknown {
+function withLets(view: unknown, lets: Map<string, string>, skeletons: LangSkeleton[]): unknown {
   if (lets.size === 0) return view
   const entries = Object.fromEntries(lets)
   const node = view as Record<string, unknown>
@@ -868,6 +900,10 @@ function withLets(view: unknown, lets: Map<string, string>): unknown {
       : {}
     node.let = { ...existing, ...entries }
     return node
+  }
+  // Wrapping the root moves every previously recorded skeleton one level deeper under children[0].
+  for (let i = 0; i < skeletons.length; i += 1) {
+    skeletons[i] = { ...skeletons[i]!, path: [0, ...skeletons[i]!.path] }
   }
   return { type: 'stack', let: entries, children: [view] }
 }
@@ -898,7 +934,7 @@ export function lowerDeepUiLang(parse: LangParse, placeholders = false): Lowered
     release(ctx, 'root')
     if (lowered.ok) view = lowered.value
   }
-  if (view !== undefined) view = withLets(view, collectLets(ctx))
+  if (view !== undefined) view = withLets(view, collectLets(ctx), ctx.skeletons)
   return {
     view,
     title,

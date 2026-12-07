@@ -172,6 +172,20 @@ describe('deepui-lang streaming skeletons', () => {
     // A closed fence in a reply is compiled as final, so it stays Markdown.
     expect(parseDeepUi(`\`\`\`deepui\n${source}\n\`\`\``).map(part => part.kind)).toEqual(['markdown'])
   })
+
+  it('shifts streaming skeleton paths when root lets wrap a non-stack container', () => {
+    const { shown, skeletons } = streaming(lines(
+      'root = Tabs("Summary", [p1, p2, p3])',
+      'p1 = Stack([Metric("Total", total)], { label: "A" })',
+      'p2 = Stack([Text("B")], { label: "B" })',
+      'total = 40 + 2',
+    ))
+    // `withLets` wraps the Tabs root in a Stack carrying `let`, so the Tabs lives
+    // at path [0] and the missing `p3` skeleton must target path [0], index 2.
+    expect(shown.view.type).toBe('stack')
+    expect(shown.view.children?.[0]?.type).toBe('tabs')
+    expect(skeletons).toEqual([{ path: [0], index: 2, shape: 'block' }])
+  })
 })
 
 describe('streaming skeleton styles', () => {
