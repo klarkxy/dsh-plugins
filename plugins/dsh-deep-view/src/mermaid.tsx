@@ -18,11 +18,23 @@ type MermaidApi = {
  * diagram is on screen. A source Mermaid cannot parse, or a runtime that fails
  * to load, stays inside this node and never takes the rest of the card down.
  */
+/**
+ * Mermaid draws into a temporary element it appends to the body, and leaves it
+ * there when a render throws. Remove whatever an attempt may have left.
+ */
+function removeMermaidTemp(renderId: string): void {
+  if (typeof document === 'undefined') return
+  for (const candidate of [renderId, `d${renderId}`, `i${renderId}`]) {
+    document.getElementById(candidate)?.remove()
+  }
+}
+
 export function MermaidView({ node, t = english }: { node: ViewNode; t?: ViewT }) {
   const code = typeof node.code === 'string' ? node.code : ''
   const box = useRef<HTMLDivElement>(null)
   const id = useId().replace(/:/g, '')
   const [state, setState] = useState<{ svg?: string; error?: string }>({})
+  const attempt = useRef(0)
   // The host rewrites `data-dvui-scheme` on the card root when the theme
   // changes, and switching the theme inside the app never moves the system
   // preference, so both are watched: a diagram drawn once keeps the palette it
@@ -53,6 +65,11 @@ export function MermaidView({ node, t = english }: { node: ViewNode; t?: ViewT }
   useEffect(() => {
     let cancelled = false
     setState({})
+    // Every attempt draws under its own id: Mermaid removes the element a
+    // render with the same id is still drawing into, so two renders in flight
+    // would break each other and leave their debris in the body.
+    attempt.current += 1
+    const renderId = `dvui-mermaid-${id}-${attempt.current}`
     void (async () => {
       try {
         const module = await import('mermaid')
@@ -63,13 +80,26 @@ export function MermaidView({ node, t = english }: { node: ViewNode; t?: ViewT }
         // Follow the host scheme the card root already carries, so a diagram
         // does not paint a light palette onto a dark card.
         const scheme = box.current?.closest('.dvui-root')?.getAttribute('data-dvui-scheme')
-        // `strict` keeps Mermaid's own sanitising on, so model-written labels
-        // cannot smuggle markup into the rendered SVG.
-        api.initialize({ startOnLoad: false, securityLevel: 'strict', theme: scheme === 'dark' ? 'dark' : 'default' })
-        const { svg } = await api.render(`dvui-mermaid-${id}`, code)
+        api.initialize({
+          startOnLoad: false,
+          // `strict` keeps Mermaid's own sanitising on, so model-written labels
+          // cannot smuggle markup into the rendered SVG.
+          securityLevel: 'strict',
+          // A source Mermaid cannot parse must not paint its own error diagram
+          // into the page; this node reports the reason inside the card.
+          suppressErrorRendering: true,
+          // Mermaid lays flowcharts out with ELK by default, and elkjs is a
+          // licence this package does not ship; dagre draws every diagram that
+          // does not ask for ELK itself.
+          layout: 'dagre',
+          theme: scheme === 'dark' ? 'dark' : 'default',
+        })
+        const { svg } = await api.render(renderId, code)
         if (!cancelled) setState({ svg })
       } catch (error) {
         if (!cancelled) setState({ error: error instanceof Error ? error.message : String(error) })
+      } finally {
+        removeMermaidTemp(renderId)
       }
     })()
     return () => { cancelled = true }

@@ -128,6 +128,36 @@ describe('mermaid diagram node', () => {
     expect(document.querySelector('.dvui-mermaid-svg svg')!.id).toBe('drawn')
     await act(async () => root.unmount())
   })
+  it('lays diagrams out with dagre and keeps the Mermaid error diagram out of the page', async () => {
+    mocks.render.mockResolvedValue({ svg: '<svg></svg>' })
+    const root = await mount({ code: 'graph TD; A-->B' })
+    await settle(() => { expect(mocks.initialize).toHaveBeenCalled() })
+    // Mermaid's default layout is ELK, and elkjs is a licence this package
+    // does not ship, so a diagram that does not ask for ELK itself gets dagre.
+    expect(mocks.initialize).toHaveBeenCalledWith(expect.objectContaining({ layout: 'dagre', suppressErrorRendering: true }))
+    await act(async () => root.unmount())
+  })
+  it('removes the element Mermaid leaves behind when a render throws', async () => {
+    const drawn: string[] = []
+    mocks.render.mockImplementation(async (renderId: string) => {
+      const holder = document.createElement('div')
+      holder.id = `d${renderId}`
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.id = renderId
+      holder.appendChild(svg)
+      document.body.appendChild(holder)
+      drawn.push(renderId)
+      throw new Error('Parse error on line 2')
+    })
+    const root = await mount({ code: 'graph TD; A--' })
+    await settle(() => { expect(document.querySelector('.dvui-mermaid-error')).not.toBeNull() })
+    expect(drawn.length).toBeGreaterThan(0)
+    for (const renderId of drawn) {
+      expect(document.getElementById(renderId)).toBeNull()
+      expect(document.getElementById(`d${renderId}`)).toBeNull()
+    }
+    await act(async () => root.unmount())
+  })
   it('translates the loading, failure and diagram labels', async () => {
     const zh = (key: string, params?: Record<string, unknown>) => (
       key === 'Drawing the diagram…' ? '正在绘制图表…'
