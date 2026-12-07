@@ -94,6 +94,13 @@ type SchemeStore = {
 
 const schemeStores = new WeakMap<Document, SchemeStore>()
 
+/** Return the cached scheme while a subscription is active; otherwise read the host document. */
+export function getDocumentColorSchemeSnapshot(doc: Document): 'light' | 'dark' {
+  const store = schemeStores.get(doc)
+  if (store?.cleanup) return store.scheme
+  return readDocumentColorScheme(doc)
+}
+
 /**
  * Subscribe to host color-scheme changes for `doc`. Observes only
  * `doc.documentElement` theme attributes and `prefers-color-scheme`, never
@@ -116,7 +123,10 @@ export function subscribeDocumentColorScheme(doc: Document, listener: () => void
         try { fn() } catch { /* isolate subscriber failures */ }
       }
     }
-    const observer = typeof MutationObserver === 'function' ? new MutationObserver(notify) : undefined
+    const Observer = typeof MutationObserver === 'function'
+      ? MutationObserver
+      : doc.defaultView?.MutationObserver
+    const observer = typeof Observer === 'function' ? new Observer(notify) : undefined
     observer?.observe(doc.documentElement, {
       attributes: true,
       attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'],
@@ -144,9 +154,11 @@ export function subscribeDocumentColorScheme(doc: Document, listener: () => void
 /** Tag a `.dvui-root` with the host's light/dark scheme so `--dvui-*` follow it. */
 export function applyDvuiColorScheme(root: Element, doc: Document = root.ownerDocument ?? document): 'light' | 'dark' {
   const scheme = readDocumentColorScheme(doc)
-  root.setAttribute('data-dvui-scheme', scheme)
+  if (root.getAttribute('data-dvui-scheme') !== scheme) {
+    root.setAttribute('data-dvui-scheme', scheme)
+  }
   const style = (root as { style?: CSSStyleDeclaration }).style
-  if (style) style.colorScheme = scheme
+  if (style && style.colorScheme !== scheme) style.colorScheme = scheme
   return scheme
 }
 /**

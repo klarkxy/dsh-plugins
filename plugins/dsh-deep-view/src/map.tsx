@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MapLocation, MapRoute } from './contracts.ts'
 import type { RichNodeProps } from './rich-types.ts'
-import { resolveCssColor } from './css-color.ts'
+import { resolveCssColors } from './css-color.ts'
 import { AskButton } from './ask.tsx'
 import { english, useDvuiColorScheme } from './ui.tsx'
 
@@ -121,8 +121,9 @@ export function routesToGeoJSON(routes: MapRoute[]): RouteGeoJSON {
 
 // Canvas paint cannot read CSS custom properties, so the route colour is
 // resolved once from the card element where the scoped palette is defined.
+const ROUTE_LINE_COLOR: readonly (readonly [string, string])[] = [['--dvui-accent-fg', '#2563eb']]
 function lineColor(element?: HTMLElement | null): string {
-  return resolveCssColor(element, '--dvui-accent-fg', '#2563eb')
+  return resolveCssColors(element, ROUTE_LINE_COLOR)[0]!
 }
 
 import { loadMapLibre } from './map-loader.ts'

@@ -53,6 +53,10 @@ export type LangParse = {
   count: number
 }
 
+export type StreamStep =
+  | { unchanged: true }
+  | { unchanged: false; parse: LangParse; cacheable: boolean; version: number; incomplete: boolean; pendingKey: string }
+
 export interface StreamParser {
   /** Feed the next chunk and get the latest parse. Pass `complete` once the stream has ended. */
   push(chunk: string, complete?: boolean): LangParse
@@ -60,42 +64,50 @@ export interface StreamParser {
   set(fullText: string, complete?: boolean): LangParse
   /** Get the latest parse without consuming new data. */
   getResult(complete?: boolean): LangParse
+  /** Incremental streaming step that skips rebuilding when the pending tail changes no statements. */
+  stepStreaming?(fullText: string, cachedVersion: number, cachedIncomplete: boolean, cachedPendingKey: string): StreamStep
+}
+
+function stripLineComment(line: string): string {
+  let inStr: false | '"' | "'" = false
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]
+    if (inStr) {
+      if (c === '\\' && i + 1 < line.length) {
+        i++
+        continue
+      }
+      if (c === inStr) inStr = false
+      continue
+    }
+    if (c === '"' || c === "'") {
+      inStr = c
+      continue
+    }
+    if (c === '/' && line[i + 1] === '/') {
+      return line.substring(0, i).trimEnd()
+    }
+    if (c === '#') {
+      return line.substring(0, i).trimEnd()
+    }
+  }
+  return line
 }
 
 /** Strip // and # line comments outside of strings (handles both " and ' delimiters). */
 function stripComments(input: string): string {
-  return input
-    .split('\n')
-    .map(line => {
-      // Strings in deepui-lang never span lines, so an unclosed quote on one
-      // line must not invert quote parity on later lines (e.g. `https://`).
-      let inStr: false | '"' | "'" = false
-      for (let i = 0; i < line.length; i++) {
-        const c = line[i]
-        if (inStr) {
-          if (c === '\\' && i + 1 < line.length) {
-            i++ // skip escaped char
-            continue
-          }
-          if (c === inStr) inStr = false
-          continue
-        }
-        if (c === '"' || c === "'") {
-          inStr = c
-          continue
-        }
-        // // style comments
-        if (c === '/' && line[i + 1] === '/') {
-          return line.substring(0, i).trimEnd()
-        }
-        // # style comments (Python/YAML style — LLMs sometimes use these)
-        if (c === '#') {
-          return line.substring(0, i).trimEnd()
-        }
-      }
-      return line
-    })
-    .join('\n')
+  let out = ''
+  let pos = 0
+  while (pos <= input.length) {
+    const nl = input.indexOf('\n', pos)
+    if (nl === -1) {
+      out += stripLineComment(input.slice(pos))
+      break
+    }
+    out += stripLineComment(input.slice(pos, nl)) + '\n'
+    pos = nl + 1
+  }
+  return out
 }
 
 /** True when the next non-empty line of `text` from `from` opens a `name =` statement. */
@@ -124,31 +136,34 @@ export function preprocess(input: string): string {
  * behind a watermark, so a growing fence only re-parses its tail.
  */
 export function createStreamParser(): StreamParser {
-  let buf = '' // raw accumulated input (kept for set() diffing)
-  // Preprocessed view of `buf` (comments stripped, same as preprocess()).
-  // The completed-statement scan runs over THIS, never the raw buffer.
+  let buf = ''
+  let rawCleanedEnd = 0
+  let cleanedPrefix = ''
   let cleaned = ''
-  let completedEnd = 0 // watermark: how far into `cleaned` is already completed
+  let completedEnd = 0
+  let completedLine = 1
+  let completedVersion = 0
   const completed = new Map<string, LangStatement>()
   let completedDropped: LangDropped[] = []
 
   function lineAt(offset: number): number {
-    let line = 1
-    for (let index = 0; index < offset && index < cleaned.length; index += 1) {
+    const start = offset >= completedEnd ? completedEnd : 0
+    let line = offset >= completedEnd ? completedLine : 1
+    const limit = offset < cleaned.length ? offset : cleaned.length
+    for (let index = start; index < limit; index += 1) {
       if (cleaned[index] === '\n') line += 1
     }
     return line
   }
 
   /** Read every statement in `text` (a slice of `cleaned` starting at `base`). */
-  function addStatements(text: string, base: number, into: Map<string, LangStatement>, dropped: LangDropped[]): void {
-    if (text.trim() === '') return
+  function addStatements(text: string, base: number, into: Map<string, LangStatement>, dropped: LangDropped[]): number {
+    if (text.trim() === '') return 0
+    let added = 0
     const skipped: SkippedLine[] = []
     for (const stmt of split(tokenize(text), skipped)) {
       const line = lineAt(base + (stmt.start ?? 0))
       const source = text.slice(stmt.start ?? 0, stmt.end ?? text.length)
-      // A statement that still needs closing is either broken or still being
-      // written; either way it is dropped rather than half-rendered.
       if (autoClose(source).wasIncomplete) {
         dropped.push({ line, id: stmt.id, reason: 'unclosed string or bracket' })
         continue
@@ -159,22 +174,32 @@ export function createStreamParser(): StreamParser {
         continue
       }
       into.set(stmt.id, { id: stmt.id, expr: parsed.node, line })
+      added += 1
     }
     for (const skip of skipped) dropped.push({ line: lineAt(base + (skip.start ?? 0)), reason: skip.reason })
+    return added
   }
 
-  // Recompute `cleaned` from `buf`. If the already-completed prefix is no longer
-  // a prefix of the new cleaned text the watermark + cache are stale, so reset
-  // and re-scan. When the prefix is stable (the common streaming case) the cache
-  // is kept.
   function refreshCleaned(): void {
-    const next = preprocess(buf)
-    if (!next.startsWith(cleaned.slice(0, completedEnd))) {
-      completedEnd = 0
-      completed.clear()
-      completedDropped = []
+    const lastNl = buf.lastIndexOf('\n')
+    if (lastNl >= rawCleanedEnd) {
+      let pos = rawCleanedEnd
+      while (pos <= lastNl) {
+        const nl = buf.indexOf('\n', pos)
+        cleanedPrefix += stripLineComment(buf.slice(pos, nl)) + '\n'
+        pos = nl + 1
+      }
+      rawCleanedEnd = lastNl + 1
     }
-    cleaned = next
+    const tail = rawCleanedEnd < buf.length ? stripLineComment(buf.slice(rawCleanedEnd)) : ''
+    cleaned = tail === '' ? cleanedPrefix : cleanedPrefix + tail
+  }
+
+  function advanceCompletedWatermark(nextEnd: number): void {
+    for (let index = completedEnd; index < nextEnd; index += 1) {
+      if (cleaned[index] === '\n') completedLine += 1
+    }
+    completedEnd = nextEnd
   }
 
   function scanNewCompleted(complete: boolean): number {
@@ -193,10 +218,6 @@ export function createStreamParser(): StreamParser {
           inStr = false
           continue
         }
-        // An unclosed quote must not swallow the statements after it: cut the
-        // string at a newline whose next non-empty line starts `name =`, the
-        // same recovery an unclosed bracket already gets, and let the newline
-        // below end the statement.
         if (c === '\n' && nextLineStartsStatement(cleaned, i + 1)) {
           inStr = false
         } else {
@@ -210,34 +231,30 @@ export function createStreamParser(): StreamParser {
 
       if (c === '(' || c === '[' || c === '{') depth++
       else if (c === ')' || c === ']' || c === '}') depth = Math.max(0, depth - 1)
-      // Track ternary ? and : at bracket depth 0 (colons inside {} are object key separators)
       else if (c === '?' && depth === 0) ternaryDepth++
       else if (c === ':' && depth === 0 && ternaryDepth > 0) ternaryDepth--
       else if (c === '\n' && depth <= 0 && ternaryDepth <= 0) {
-        // Before splitting, look ahead past whitespace to see if the next
-        // meaningful character is `?` or `:` — ternary continuation.
         let peek = i + 1
         while (
           peek < cleaned.length &&
           (cleaned[peek] === ' ' || cleaned[peek] === '\t' || cleaned[peek] === '\r' || cleaned[peek] === '\n')
         )
           peek++
-        // While streaming, do not lock the watermark at a trailing newline with
-        // nothing after it yet: the next chunk may begin with `?` or `:`.
         if (!complete && peek >= cleaned.length) {
           break
         }
         if (peek < cleaned.length && (cleaned[peek] === '?' || cleaned[peek] === ':')) {
-          continue // ternary continuation — don't split
+          continue
         }
-        // Depth-0 newline = end of a statement
-        addStatements(cleaned.slice(stmtStart, i), stmtStart, completed, completedDropped)
-        stmtStart = i + 1 // next statement begins after this newline
-        completedEnd = i + 1 // advance the "already processed" watermark
+        const droppedBefore = completedDropped.length
+        const added = addStatements(cleaned.slice(stmtStart, i), stmtStart, completed, completedDropped)
+        if (added > 0 || completedDropped.length !== droppedBefore) completedVersion += 1
+        stmtStart = i + 1
+        advanceCompletedWatermark(i + 1)
       }
     }
 
-    return stmtStart // start of the current pending (incomplete) statement
+    return stmtStart
   }
 
   function currentResult(complete = false): LangParse {
@@ -252,8 +269,6 @@ export function createStreamParser(): StreamParser {
       if (autoClose(pendingText).wasIncomplete) incomplete = true
       const before = dropped.length
       addStatements(pendingText, pendingStart, statements, dropped)
-      // The tail is the line still being written: dropping it must keep the
-      // result partial so a streaming card never flashes a finished state.
       for (let index = before; index < dropped.length; index += 1) {
         if (dropped[index].reason === 'unclosed string or bracket') incomplete = true
       }
@@ -264,10 +279,70 @@ export function createStreamParser(): StreamParser {
 
   function reset(): void {
     buf = ''
+    rawCleanedEnd = 0
+    cleanedPrefix = ''
     cleaned = ''
     completedEnd = 0
+    completedLine = 1
+    completedVersion += 1
     completed.clear()
     completedDropped = []
+  }
+
+  function stepStreaming(fullText: string, cachedVersion: number, cachedIncomplete: boolean, cachedPendingKey: string): StreamStep {
+    if (fullText.length < buf.length || !fullText.startsWith(buf)) reset()
+    buf = fullText
+    refreshCleaned()
+    const pendingStart = scanNewCompleted(false)
+    const pendingText = cleaned.slice(pendingStart)
+    const pendingTrimmed = pendingText.trim()
+    if (pendingTrimmed === '') {
+      if (completedVersion === cachedVersion && !cachedIncomplete && cachedPendingKey === '') return { unchanged: true }
+      const statements = new Map(completed)
+      return {
+        unchanged: false,
+        parse: { statements, dropped: [...completedDropped], incomplete: false, count: statements.size },
+        cacheable: true,
+        version: completedVersion,
+        incomplete: false,
+        pendingKey: '',
+      }
+    }
+    const closed = autoClose(pendingText)
+    if (closed.wasIncomplete && pendingText.indexOf('\n') === -1) {
+      if (completedVersion === cachedVersion && cachedIncomplete && cachedPendingKey === '') return { unchanged: true }
+      const statements = new Map(completed)
+      return {
+        unchanged: false,
+        parse: { statements, dropped: [...completedDropped], incomplete: true, count: statements.size },
+        cacheable: true,
+        version: completedVersion,
+        incomplete: true,
+        pendingKey: '',
+      }
+    }
+    if (completedVersion === cachedVersion && pendingTrimmed === cachedPendingKey) {
+      return { unchanged: true }
+    }
+    const statements = new Map(completed)
+    const dropped = [...completedDropped]
+    let incomplete = closed.wasIncomplete
+    const before = dropped.length
+    const added = addStatements(pendingText, pendingStart, statements, dropped)
+    for (let index = before; index < dropped.length; index += 1) {
+      if (dropped[index].reason === 'unclosed string or bracket') incomplete = true
+    }
+    if (added === 0 && completedVersion === cachedVersion && incomplete === cachedIncomplete && cachedPendingKey === '') {
+      return { unchanged: true }
+    }
+    return {
+      unchanged: false,
+      parse: { statements, dropped, incomplete, count: statements.size },
+      cacheable: true,
+      version: completedVersion,
+      incomplete,
+      pendingKey: added === 0 ? '' : pendingTrimmed,
+    }
   }
 
   return {
@@ -281,5 +356,6 @@ export function createStreamParser(): StreamParser {
       return currentResult(complete)
     },
     getResult: currentResult,
+    stepStreaming,
   }
 }

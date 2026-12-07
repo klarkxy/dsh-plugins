@@ -26,15 +26,14 @@ export {
 export { autoClose, split, type RawStmt, type SkippedLine } from './statements.ts'
 export { T, type Token } from './tokens.ts'
 
-// One parser for the module: `set` keeps the completed-statement cache while a
-// fence grows and resets it when the text is replaced, so streaming a card
-// parses each finished line once.
 const stream = createStreamParser()
+let streamCompileCache: { version: number; incomplete: boolean; pendingKey: string; result: DeepUiCompile } | undefined
 
 /** Parse a fence body into its statement table. */
 export function parseDeepUiLang(source: string, strict = false): LangParse {
-  // A final strict compile parses fresh so no earlier streaming watermark can leak into it.
-  return strict ? createStreamParser().set(source, true) : stream.set(source, false)
+  if (strict) return createStreamParser().set(source, true)
+  streamCompileCache = undefined
+  return stream.set(source, false)
 }
 
 function uniqueProblems(problems: readonly LangProblem[]): LangProblem[] {
@@ -49,21 +48,8 @@ function uniqueProblems(problems: readonly LangProblem[]): LangProblem[] {
   return out
 }
 
-/**
- * Compile one deepui-lang fence body. `strict` marks a final body: an
- * unresolved name or a rejected view is then an error with its line, while a
- * streaming body keeps the part that already resolves as `partial` and never
- * renders a half-written node.
- */
-export function compileDeepUiLang(source: string, strict: boolean): DeepUiCompile {
-  if (source.length > LANG_SOURCE_MAX_CHARS) {
-    return strict
-      ? { state: 'invalid', error: `Deep View Lang source exceeds limit of ${LANG_SOURCE_MAX_CHARS} characters` }
-      : { state: 'partial' }
-  }
-  // Only a streaming body gets placeholders: a final body must keep #75's
-  // rules exactly, so an unresolved name stays an error with its line.
-  const lowered: LoweredLang = lowerDeepUiLang(parseDeepUiLang(source, strict), !strict)
+function finalizeCompiled(parse: LangParse, strict: boolean): DeepUiCompile {
+  const lowered: LoweredLang = lowerDeepUiLang(parse, !strict)
   const problems = uniqueProblems(lowered.errors)
   const message = problems.map(problem => `${problem.message} (line ${problem.line})`).join('; ')
   if (lowered.view === undefined) {
@@ -80,4 +66,38 @@ export function compileDeepUiLang(source: string, strict: boolean): DeepUiCompil
     return { state: 'partial', shown: checked, title: checked.title, skeletons: lowered.skeletons }
   }
   return { state: 'complete', shown: checked }
+}
+
+/**
+ * Compile one deepui-lang fence body. `strict` marks a final body: an
+ * unresolved name or a rejected view is then an error with its line, while a
+ * streaming body keeps the part that already resolves as `partial` and never
+ * renders a half-written node.
+ */
+export function compileDeepUiLang(source: string, strict: boolean): DeepUiCompile {
+  if (source.length > LANG_SOURCE_MAX_CHARS) {
+    return strict
+      ? { state: 'invalid', error: `Deep View Lang source exceeds limit of ${LANG_SOURCE_MAX_CHARS} characters` }
+      : { state: 'partial' }
+  }
+  if (strict || !stream.stepStreaming) {
+    return finalizeCompiled(parseDeepUiLang(source, strict), strict)
+  }
+  const step = stream.stepStreaming(
+    source,
+    streamCompileCache ? streamCompileCache.version : -1,
+    streamCompileCache ? streamCompileCache.incomplete : false,
+    streamCompileCache ? streamCompileCache.pendingKey : '\0',
+  )
+  if (step.unchanged && streamCompileCache !== undefined) {
+    return streamCompileCache.result
+  }
+  if (step.unchanged) {
+    return finalizeCompiled(stream.set(source, false), false)
+  }
+  const result = finalizeCompiled(step.parse, false)
+  streamCompileCache = step.cacheable
+    ? { version: step.version, incomplete: step.incomplete, pendingKey: step.pendingKey, result }
+    : undefined
+  return result
 }

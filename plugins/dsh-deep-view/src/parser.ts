@@ -59,10 +59,19 @@ export type DeepUiCompile =
  * comments is still recognised as JSON or deepui-lang.
  */
 function fenceHead(body: string): string {
-  const lines = body.split('\n')
-  let index = 0
-  while (index < lines.length && (lines[index]!.trim() === '' || /^\s*(?:#|\/\/)/.test(lines[index]!))) index += 1
-  return lines.slice(index).join('\n').trimStart()
+  let pos = 0
+  while (pos < body.length) {
+    const nl = body.indexOf('\n', pos)
+    const end = nl === -1 ? body.length : nl
+    let i = pos
+    while (i < end && (body[i] === ' ' || body[i] === '\t' || body[i] === '\r')) i += 1
+    if (i < end && body[i] !== '#' && !(body[i] === '/' && body[i + 1] === '/')) {
+      return body.slice(i, Math.min(body.length, i + 128))
+    }
+    if (nl === -1) break
+    pos = nl + 1
+  }
+  return ''
 }
 
 /**

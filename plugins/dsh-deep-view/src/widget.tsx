@@ -393,23 +393,42 @@ function WidgetProgress({ node, lookup, t }: { node: ViewNode; lookup: (name: st
 }
 
 function useMetricCountUp(value: number, enabled: boolean) {
-  const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-  const canAnimate = enabled && !reduce && typeof requestAnimationFrame === 'function'
+  const canAnimate = enabled
+    && typeof requestAnimationFrame === 'function'
+    && !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [shown, setShown] = useState(canAnimate ? 0 : value)
-  const displayed = useRef(canAnimate ? 0 : value)
+  const renderedValue = useRef(canAnimate ? 0 : value)
   useEffect(() => {
-    if (!canAnimate) { displayed.current = value; setShown(value); return undefined }
+    if (!canAnimate) {
+      if (renderedValue.current !== value) {
+        renderedValue.current = value
+        setShown(value)
+      }
+      return undefined
+    }
+    const from = renderedValue.current
+    if (from === value) return undefined
     const decimals = Math.min(6, (String(value).split('.')[1] ?? '').length)
-    const from = displayed.current
+    const factor = decimals === 0 ? 1 : 10 ** decimals
     const started = performance.now()
     let frame = 0
     const tick = (now: number) => {
       const ratio = Math.min(1, (now - started) / 600)
+      if (ratio >= 1) {
+        if (renderedValue.current !== value) {
+          renderedValue.current = value
+          setShown(value)
+        }
+        return
+      }
       const eased = 1 - (1 - ratio) ** 3
-      if (ratio >= 1) { displayed.current = value; setShown(value); return }
-      const next = Number((from + (value - from) * eased).toFixed(decimals))
-      displayed.current = next
-      setShown(next)
+      const raw = from + (value - from) * eased
+      const rounded = decimals === 0 ? Math.round(raw) : Math.round(raw * factor) / factor
+      const next = rounded === 0 ? 0 : rounded
+      if (next !== renderedValue.current) {
+        renderedValue.current = next
+        setShown(next)
+      }
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)

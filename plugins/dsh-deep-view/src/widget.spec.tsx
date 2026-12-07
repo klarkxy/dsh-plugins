@@ -284,6 +284,13 @@ describe('widget interactions without a browser', () => {
       await pump(600)
       expect(text()).toBe('200')
       await act(async () => root.unmount())
+
+      const zeroRoot = createRoot(document.getElementById('root')!)
+      const rafBefore = nextId
+      await act(async () => zeroRoot.render(card(0)))
+      expect(nextId).toBe(rafBefore)
+      expect(text()).toBe('0')
+      await act(async () => zeroRoot.unmount())
     } finally {
       restore()
     }

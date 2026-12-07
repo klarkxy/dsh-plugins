@@ -81,6 +81,17 @@ describe('deepui-lang streaming', () => {
     expect(view.children?.map(child => child.type)).toEqual(['slider', 'metric'])
     expect(view.children?.[1]?.label).toBe('合计')
   })
+
+  it('reuses the compiled result across incomplete mid-line chunks while streaming', () => {
+    const prefix = 'root = Stack([a, b])\na = Text("A")\n'
+    const first = compileDeepUiLang(`${prefix}b = Text("Hel`, false)
+    const second = compileDeepUiLang(`${prefix}b = Text("Hello wor`, false)
+    expect(first.state).toBe('partial')
+    expect(second).toBe(first)
+    const done = compileDeepUiLang(`${prefix}b = Text("Hello world")\n`, false)
+    expect(done.state).toBe('complete')
+    expect(viewOf(done).children?.[1]?.text).toBe('Hello world')
+  })
 })
 
 describe('deepui-lang formulas', () => {

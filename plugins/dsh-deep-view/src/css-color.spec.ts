@@ -1,6 +1,6 @@
 import { JSDOM } from 'jsdom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { resolveCssColor } from './css-color.ts'
+import { resolveCssColor, resolveCssColors } from './css-color.ts'
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
 vi.stubGlobal('document', dom.window.document)
@@ -49,5 +49,35 @@ describe('resolveCssColor', () => {
     expect(resolveCssColor(undefined, '--dvui-accent-fg', '#2563eb')).toBe('#2563eb')
     vi.stubGlobal('getComputedStyle', () => { throw new Error('no layout') })
     expect(resolveCssColor(host(), '--dvui-accent-fg', '#2563eb')).toBe('#2563eb')
+  })
+})
+
+describe('resolveCssColors', () => {
+  it('reads concrete hex/rgb custom properties without appending DOM probes', () => {
+    const element = host()
+    const appendSpy = vi.spyOn(element, 'appendChild')
+    const values: Record<string, string> = {
+      '--dvui-accent-fg': '#60a5fa',
+      '--dsw-alias-border-l2': 'rgba(255, 255, 255, 0.12)',
+    }
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: (name: string) => values[name] ?? '' }))
+    expect(resolveCssColors(element, [
+      ['--dvui-accent-fg', '#2563eb'],
+      ['--dsw-alias-border-l2', '#e2e8f0'],
+    ])).toEqual(['#60a5fa', 'rgba(255, 255, 255, 0.12)'])
+    expect(appendSpy).not.toHaveBeenCalled()
+    expect(element.childNodes).toHaveLength(0)
+  })
+  it('batches probe resolution for non-concrete tokens and removes all probes', () => {
+    const element = host()
+    vi.stubGlobal('getComputedStyle', (target: Element) => {
+      if (target === element) return { getPropertyValue: () => 'light-dark(#111, #eee)' }
+      return { color: 'rgb(238, 238, 238)' }
+    })
+    expect(resolveCssColors(element, [
+      ['--dsw-alias-border-l2', '#e2e8f0'],
+      ['--dsw-alias-label-secondary', '#475569'],
+    ])).toEqual(['rgb(238, 238, 238)', 'rgb(238, 238, 238)'])
+    expect(element.childNodes).toHaveLength(0)
   })
 })
