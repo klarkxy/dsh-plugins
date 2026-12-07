@@ -94,20 +94,30 @@ const TONE_FILL: Record<string, string> = {
 }
 const toneFill = (tone: string) => TONE_FILL[tone] ?? 'var(--dvui-accent-fg)'
 const csvCell = (value: string) => /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
-export function chartCsv({ categories, series, unit, kind, boxes, links, tasks }: ChartData, t: ViewT = english) {
+/** The chart as a header row plus its data rows; every copy path reads this. */
+function chartCells({ categories, series, unit, kind, boxes, links, tasks }: ChartData, t: ViewT): string[][] {
   if (kind === 'sankey') {
-    return [[t('source'), t('target'), t('value')], ...links.map(link => [link.source, link.target, String(link.value)])].map(row => row.map(cell => csvCell(String(cell))).join(',')).join('\n')
+    return [[t('source'), t('target'), t('value')], ...links.map(link => [link.source, link.target, String(link.value)])]
   }
   if (kind === 'gantt') {
-    return [[t('label'), t('start'), t('end'), t('detail')], ...tasks.map(task => [task.label, task.start, task.end, task.detail])].map(row => row.map(cell => csvCell(String(cell))).join(',')).join('\n')
+    return [[t('label'), t('start'), t('end'), t('detail')], ...tasks.map(task => [task.label, task.start, task.end, task.detail])]
   }
   if (kind === 'boxplot') {
-    const rows = boxes.map(box => [box.label, ...BOX_FIELDS.map(field => String(box[field]))])
-    return [['', ...BOX_FIELDS], ...rows].map(row => row.map(cell => csvCell(String(cell))).join(',')).join('\n')
+    return [['', ...BOX_FIELDS], ...boxes.map(box => [box.label, ...BOX_FIELDS.map(field => String(box[field]))])]
   }
   const head = ['', ...series.map((item, index) => item.name || (series.length === 1 ? unit || t('Value') : `${t('Series')} ${index + 1}`))]
   const rows = categories.map((label, at) => [label, ...series.map(item => String(item.values[at]))])
-  return [head, ...rows].map(row => row.map(cell => csvCell(String(cell))).join(',')).join('\n')
+  return [head, ...rows]
+}
+export function chartCsv(data: ChartData, t: ViewT = english) {
+  return chartCells(data, t).map(row => row.map(cell => csvCell(String(cell))).join(',')).join('\n')
+}
+const mdCell = (value: string) => value.replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
+/** The same data as a GitHub-flavoured Markdown table, for copying a card as a table. */
+export function chartMarkdown(data: ChartData, t: ViewT = english) {
+  const [head, ...rows] = chartCells(data, t)
+  const line = (cells: string[]) => '| ' + cells.map(cell => mdCell(String(cell))).join(' | ') + ' |'
+  return [line(head), line(head.map(() => '---')), ...rows.map(line)].join('\n')
 }
 
 type Point = { x: number; y: number }

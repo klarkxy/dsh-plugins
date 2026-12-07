@@ -21,6 +21,7 @@ import { uiEn, uiZh } from './copy.ts'
 import { BATCH_TWO_VIEW_KEYS } from './view-keys.ts'
 import { createWorkspaceImageResolver, disposeWorkspaceImageResolvers, getWorkspaceImageReader, setWorkspaceImageReader } from './workspace-image.ts'
 import { createViewStateStore, useLatestPending, useLiveSnapshot, useViewPending, useViewProgress, useViewStatus, useViewT, useViewValues } from './client-state.ts'
+import { BOARD_TAB_KIND, createBoardClient, registerBoardTab, useBoard, type BoardClient, type BoardTabDefinition } from './board-client.tsx'
 import { answerText } from './answer-text.ts'
 import { fillComposerDraft, type ComposerActions, type FillDraft, type InputSnapshot } from './draft.ts'
 import { ComposerDraftChoice, useComposerDraftFill } from './draft-fill.tsx'
@@ -57,6 +58,9 @@ export const viewT = (t: UiT): ((key: string, params?: Record<string, unknown>) 
     Details: 'details', Trend: 'trend', 'Segmented bar': 'segmentedBar', '{percent}% of {target}': 'attainment',
     'About {label} in {title} ({detail}):': 'followupTitleDetail', 'About {label} in {title}:': 'followupTitle',
     'About {label} ({detail}):': 'followupDetail', 'About {label}:': 'followupPlain', 'Ask this': 'askThis', 'Ask about {label}': 'askAbout',
+    'Pin to board': 'pinToBoard', 'Unpin from board': 'unpinFromBoard', 'Export PNG': 'exportPng', 'Exported': 'exported',
+    'Export failed': 'exportFailed', 'Copy as Markdown table': 'copyMarkdown', 'Copy failed': 'copyFailed',
+    'This card has no table data to copy.': 'copyEmpty', 'Interactive view is not included in the image.': 'exportNote',
   }
   return keys[key] ? t(keys[key], params) : key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
 }
@@ -131,6 +135,10 @@ type SharedViewProps = ToolViewProps & {
   /** Display views keep the first message position and read the latest snapshot. */
   liveSnapshot?: boolean
   fillDraft?: FillDraft
+  /** Session board mirror; without it the card offers no pin action. */
+  board?: BoardClient
+  /** Reveal the board tab after a successful pin. */
+  openBoard?: () => void
 }
 export function ToolCallView(props: SharedViewProps) {
   const t = useViewT(props.store, props.t) as UiT
@@ -150,6 +158,23 @@ export function ToolCallView(props: SharedViewProps) {
   const snapshotId = live?.id ?? requestedId
   const sharedValues = useViewValues(props.store, props.sessionId, snapshotId)
   const onValuesChange = useCallback((values: Record<string, unknown>) => props.store.setValues(props.sessionId, snapshotId, values), [props.store, props.sessionId, snapshotId])
+  const boardCards = useBoard(props.board, props.sessionId)
+  const pinned = boardCards?.some(card => card.id === snapshotId) ?? false
+  const [boardStatus, setBoardStatus] = useState<string | undefined>()
+  const togglePin = useCallback(() => {
+    const board = props.board
+    if (board === undefined || !shown) return
+    const request = pinned
+      ? board.unpin(props.sessionId, snapshotId)
+      : board.pin(props.sessionId, {
+        id: snapshotId, title: shown.title, view: shown.view, interactive: shown.interactive,
+        ...(shown.revision !== undefined ? { revision: shown.revision } : {}),
+      })
+    void request.then(result => {
+      setBoardStatus(result.ok ? undefined : result.message)
+      if (result.ok && !pinned) props.openBoard?.()
+    })
+  }, [props.board, props.sessionId, props.openBoard, snapshotId, pinned, shown])
   useEffect(() => {
     if (!shown || shown.revision === undefined) return
     props.store.setSnapshot({ id: snapshotId, sessionId: props.sessionId, title: shown.title, view: shown.view,
@@ -294,7 +319,9 @@ export function ToolCallView(props: SharedViewProps) {
       settled={answer !== null || inactive} answer={answer} t={viewT(t)} labels={labels} Markdown={ViewMarkdown}
       localOnly={answer === null && shown.interactive && !canAnswer}
       localNote={pending && !editable && running ? t('waitingDock') : undefined}
-      values={sharedValues} onValuesChange={onValuesChange} resolveImage={resolveImage} />
+      values={sharedValues} onValuesChange={onValuesChange} resolveImage={resolveImage}
+      actions={{ ...(props.board ? { pin: { pinned, onToggle: togglePin } } : {}), exportPng: true, copyMarkdown: true }} />
+    {boardStatus ? <p className="dvui-tool-error" role="alert">{boardStatus}</p> : null}
     {status ? <p className={status.state === 'failed' ? 'dvui-tool-error' : 'dvui-status'} role={status.state === 'failed' ? 'alert' : 'status'}>{status.copyKey ? t(status.copyKey) : status.text}</p> : null}
     {askStatus ? <p className={askStatus === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={askStatus === 'filled' ? 'status' : 'alert'}>{t(askStatus)}</p> : null}
     {askFill.pending !== undefined ? <ComposerDraftChoice t={t as (key: string, params?: Record<string, unknown>) => string} onReplace={() => { settleAsk(true) }} onAppend={() => { settleAsk(false) }} onCancel={() => { askFill.cancel(); setAskStatus(undefined) }} /> : null}
@@ -312,7 +339,7 @@ export function isActivityView(view: ViewNode): boolean {
   return view.type === 'progress' || view.type === 'steps' || (view.children ?? []).some(isActivityView)
 }
 
-export function ActivityDock(props: ToolViewProps & { call(endpoint: string, payload: unknown): Promise<unknown>; store: ViewStore }) {
+export function ActivityDock(props: ToolViewProps & { call(endpoint: string, payload: unknown): Promise<unknown>; store: ViewStore; board?: BoardClient }) {
   const pending = useLatestPending(props.store, props.sessionId)
   const progress = useViewProgress(props.store, props.sessionId)
   const running = props.useSession?.(snapshot => snapshot.running) ?? true
@@ -391,7 +418,7 @@ const sameCards = (left: ToolViewProps['block'][], right: ToolViewProps['block']
 
 /** Native turn surface: answers and revised final snapshots settle at the tail;
  * initial display views stay at their tool position while work is running. */
-export function ReplyView(props: ReplyViewProps & { store: ViewStore }) {
+export function ReplyView(props: ReplyViewProps & { store: ViewStore; board?: BoardClient }) {
   const cards = props.useChat(snapshot => {
     const latest = new Map<string, ToolViewProps['block']>()
     for (const block of replyCards(snapshot, props.turn.turn)) {
@@ -413,11 +440,12 @@ export function ReplyView(props: ReplyViewProps & { store: ViewStore }) {
     <ToolCallView key={`${props.sessionId}:${block.callId}`} sessionId={props.sessionId} callId={block.callId}
       phase="result" block={block} t={props.t} call={props.call} store={props.store} surface="history"
       inputActions={props.inputActions} useInput={props.useInput} useSession={props.useSession} useChat={props.useChat}
+      board={props.board}
       restoredAnswer={isRecord(block.meta) && typeof block.meta.viewId === 'string' ? answers.get(block.meta.viewId) : undefined} />)}</div>
 }
 
 /** While the turn is running the real card lives here; the tail owns settled history. */
-export function ToolCallStatus(props: ToolViewProps & { store: ViewStore; call(endpoint: string, payload: unknown): Promise<unknown> }) {
+export function ToolCallStatus(props: ToolViewProps & { store: ViewStore; call(endpoint: string, payload: unknown): Promise<unknown>; board?: BoardClient; openBoard?: () => void }) {
   const t = useViewT(props.store, props.t)
   const read = useMemo(() => readToolCall(props), [props.block, props.phase])
   const running = props.useSession?.(snapshot => snapshot.running) ?? props.phase !== 'result'
@@ -631,7 +659,7 @@ export type DeveloperToolsEnabled = {
 }
 
 export type CanvasRuntimeSnapshot = {
-  readonly sidebarRight?: { openResource(address: string, options?: { preferNewPane?: boolean }): void }
+  readonly sidebarRight?: { openResource(address: string, options?: { preferNewPane?: boolean }): void; openTab?(kind: string, options?: Record<string, unknown>): void }
   readonly developerTools?: DeveloperToolsEnabled
   readonly readCanvasBytes?: ReadWorkspaceCanvasBytes
   readonly subscribeResource?: SubscribeCanvasResource
@@ -889,7 +917,9 @@ type Client = Context & {
   }
   locale: { register(namespace: string, dictionaries: { zh: Record<string, string>; en: Record<string, string> }): () => void; getSnapshot?(): { active?: string }; subscribe?(listener: () => void): () => void; bind?(namespace: string): (key: string, params?: Record<string, unknown>) => string }
   provide(name: string, value: unknown): void
-  sidebarRight?: { openResource(address: string, options?: { preferNewPane?: boolean }): void }
+  sidebarRight?: { openResource(address: string, options?: { preferNewPane?: boolean }): void; openTab?(kind: string, options?: Record<string, unknown>): void }
+  /** Stage one of the Sidebar's tab registration; absent on a host without it. */
+  sidebarRightTabs?: { register(definition: BoardTabDefinition): () => void }
   /** Optional text-gesture registry; a host without it gets no selection popover. */
   uiConversation?: { interactions?: { register(definition: { id: string; onInteraction(request: SelectionGesture & { open(): void }): void }): () => void } }
 }
@@ -953,9 +983,29 @@ export function apply(ctx: Context): void {
   installClientPluginLogger(ctx, PLUGIN_NAME)
   const call = (endpoint: string, payload: unknown) => client.connection.rpc.call(RPC_CHANNEL, endpoint, payload)
   const canvasRuntime = createCanvasRuntimeStore()
-  ctx.inject?.(['sidebarRight'], injected => {
+  const board = createBoardClient(call)
+  // Revealing the board is a navigation gesture: a host with no session surface
+  // mounted refuses it, and a pin that succeeded must not fail because of that.
+  const openBoard = () => {
+    try { canvasRuntime.getSnapshot().sidebarRight?.openTab?.(BOARD_TAB_KIND) } catch { /* nothing on screen to open into */ }
+  }
+  ctx.inject?.(['sidebarRight', 'sidebarRightTabs'], injected => {
     const scope = injected as unknown as Client
     canvasRuntime.update({ sidebarRight: scope.sidebarRight })
+    scope.effect(() => {
+      const dispose = registerBoardTab({
+        sidebarRightTabs: scope.sidebarRightTabs,
+        slots: scope.slots,
+        locale: LOCALE,
+        board,
+        ...(typeof client.locale.bind === 'function' ? { t: client.locale.bind(LOCALE) } : {}),
+        useT: () => useViewT(cards.store, key => key),
+        viewT: translate => viewT(translate as UiT),
+        useLabels: translate => useMarkdownLabels(translate as UiT),
+        Markdown: ViewMarkdown,
+      })
+      return () => { dispose() }
+    }, 'deep-view.board')
     scope.effect(() => () => { canvasRuntime.update({ sidebarRight: undefined }) })
   })
   const reportFirstPaint = (address: string, report: CanvasFirstPaintReport) => {
@@ -1045,7 +1095,7 @@ export function apply(ctx: Context): void {
   }, 'deep-view.styles')
   for (const toolName of ['show_view', 'ask_view']) ctx.effect(() => client.slots.inject('tool.call.toolview', () => client.slots.register({
     name: 'tool.call.toolview', key: toolName, locale: LOCALE,
-    inject: () => ({ call, store }),
+    inject: () => ({ call, store, board, openBoard }),
   }, ToolCallStatus)), `deep-view.tool.${toolName}`)
   ctx.effect(() => client.slots.inject('tool.call.toolview', () => client.slots.register({
     name: 'tool.call.toolview', key: 'show_canvas', locale: LOCALE,
@@ -1057,6 +1107,7 @@ export function apply(ctx: Context): void {
   }, WidgetToolCall)), 'deep-view.widget-tool')
   for (const language of DEEP_VIEW_FENCE_LANGUAGES) ctx.effect(() => client.slots.inject('conversation.chat.markdown.fence', () => client.slots.register({
     name: 'conversation.chat.markdown.fence', id: 'deep-view', key: language, locale: LOCALE,
+    inject: () => ({ board }),
   }, DeepViewFenceSlot)), `deep-view.fence.${language}`)
   for (const language of DEEP_VIEW_HTML_FENCE_LANGUAGES) ctx.effect(() => client.slots.inject('conversation.chat.markdown.fence', () => client.slots.register({
     name: 'conversation.chat.markdown.fence', id: 'deep-view', key: language, locale: LOCALE,
@@ -1079,11 +1130,11 @@ export function apply(ctx: Context): void {
   })
   ctx.effect(() => client.slots.inject('conversation.input.dock', () => client.slots.register({
     name: 'conversation.input.dock', id: 'deep-view', order: 12, locale: LOCALE,
-    inject: () => ({ call, store }),
+    inject: () => ({ call, store, board, openBoard }),
   }, ActivityDock)), 'deep-view.dock')
   ctx.effect(() => client.slots.inject('conversation.chat.turnTail', () => client.slots.register({
     name: 'conversation.chat.turnTail', id: 'deep-view', order: 20, locale: LOCALE,
-    inject: () => ({ call, store }),
+    inject: () => ({ call, store, board, openBoard }),
   }, ReplyView)), 'deep-view.reply')
 }
 export { notifyInlineCanvasResource, notifySessionInlineCanvases }

@@ -7,7 +7,8 @@ import { asText, choiceValue, hasInputs, inputDefault, inputsSummary, mathDefaul
 import { isRankItem, isRecord, isSourceItem, isStepItem, type FlashcardItem, type KanbanColumn, type QuizQuestion, type SourceItem, type StepperItem, type TimelineItem, type TreeNode, type ViewNode } from './contracts.ts'
 import { subscribeWorkspaceImageReader } from './workspace-image.ts'
 import { PALETTE, WidgetChart, formatNumber, sparkline, type ChartHandle } from './chart.tsx'
-import { CheckIcon, CopyIcon, DotsIcon, InfoIcon, LinkIcon, Segmented, TableIcon, english, keyLetter, type ViewT } from './ui.tsx'
+import { CheckIcon, CopyIcon, DotsIcon, ImageIcon, InfoIcon, LinkIcon, PinIcon, Segmented, TableIcon, english, keyLetter, type ViewT } from './ui.tsx'
+import { cardMarkdown, exportCardPng, exportFileName, hasTabular, sanitizeViewForExport } from './export.ts'
 import { RichNode } from './rich-lazy.tsx'
 import { AskButton } from './ask.tsx'
 import { followupText, type AskHandler, type FollowupElement } from './followup.ts'
@@ -22,6 +23,17 @@ export type ViewLabels = {
   footnotes: string
 }
 export type Answer = { id: string; action: string; values: Record<string, unknown>; revision?: number }
+/** Board and export affordances in the card title bar; each one is optional. */
+export type WidgetCardActions = {
+  /** Pin this card to the session board, or unpin a pinned card. */
+  pin?: { pinned: boolean; onToggle(): void }
+  /** Offer a PNG export of this card, rendered from its declared view. */
+  exportPng?: boolean
+  /** Offer a Markdown table copy while the card holds a table or a chart. */
+  copyMarkdown?: boolean
+}
+/** Width of the offscreen card a PNG export renders at. */
+const EXPORT_WIDTH = 640
 export type WidgetCardProps = {
   title?: string
   view: ViewNode
@@ -59,6 +71,8 @@ export type WidgetCardProps = {
   streaming?: boolean
   /** Resolve a workspace image path to a loadable URL; without it such a path shows its alt fallback. */
   resolveImage?: (src: string) => Promise<string | undefined>
+  /** Title-bar affordances for the board and the two exports. */
+  actions?: WidgetCardActions
 }
 type Ctx = {
   values: Record<string, unknown>
@@ -1700,7 +1714,7 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
     default: return null
   }
 }
-export function WidgetView({ view, onSubmit, onFillDraft, settled = false, closed = false, answer = null, busy = false, ButtonComponent, registerChart, refreshCharts, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, values: controlled, onValuesChange, skeletons, resolveImage, ask }: Omit<WidgetCardProps, 'title' | 'onAsk'> & { registerChart: Ctx['registerChart']; refreshCharts: () => void; ask?: AskHandler }) {
+export function WidgetView({ view, onSubmit, onFillDraft, settled = false, closed = false, answer = null, busy = false, ButtonComponent, registerChart, refreshCharts, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, values: controlled, onValuesChange, skeletons, resolveImage, ask, scopeRef }: Omit<WidgetCardProps, 'title' | 'onAsk'> & { registerChart: Ctx['registerChart']; refreshCharts: () => void; ask?: AskHandler; /** Receives the live value scope, so a card-level copy reads current values. */ scopeRef?: { current: ((name: string) => unknown) | undefined } }) {
   const skeletonAt = useMemo(() => skeletonLookup(skeletons), [skeletons])
   const inputs = useMemo(() => viewInputs(view) as ViewNode[], [view])
   const [localValues, setLocalValues] = useState<Record<string, unknown>>(() => Object.fromEntries(inputs.map(node => [node.id, inputDefault(node)])))
@@ -1782,6 +1796,9 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
     locked: settled || closed || busy, answerLocked: settled || busy || submit === undefined, fillLocked: settled || busy || fill === undefined,
     setInput, registerChart, refreshCharts, resolveImage, ask,
   }
+  // Written during render, like the value ref above: the card's own actions read
+  // it later, and a state update here would re-render on every keystroke.
+  if (scopeRef !== undefined) scopeRef.current = ctx.lookup
   return <WidgetNode node={view} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={ROOT_PATH} skeletons={skeletonAt} />
 }
 function useChartHandles() {
@@ -1808,9 +1825,36 @@ function ViewMenu({ charts, t }: { charts: ChartHandle[]; t: ViewT }) {
   }, [open])
   return <div ref={root} className="dvui-tools" data-open={open ? '' : undefined}><button type="button" className="dvui-more" aria-label={t('Chart options')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><DotsIcon /></button>{open ? <div className="dvui-menu" role="menu">{charts.map((chart, index) => <Fragment key={`${chart.label}-${index}`}>{charts.length > 1 ? <div className="dvui-menu-label">{chart.label ?? t('Chart {n}', { n: index + 1 })}</div> : null}<button type="button" role="menuitem" onClick={() => { setOpen(false); chart.toggleTable() }}><TableIcon />{chart.asTable ? t('View as chart') : t('View as table')}</button><button type="button" role="menuitem" onClick={() => { setOpen(false); chart.copy() }}><CopyIcon />{t('Copy data')}</button></Fragment>)}</div> : null}</div>
 }
-export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onDismiss, busy = false, settled = false, closed = false, embedded = false, answer = null, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, localOnly = false, localNote, ButtonComponent, values, onValuesChange, skeletons, streaming = false, resolveImage }: WidgetCardProps) {
+export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onDismiss, busy = false, settled = false, closed = false, embedded = false, answer = null, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, localOnly = false, localNote, ButtonComponent, values, onValuesChange, skeletons, streaming = false, resolveImage, actions }: WidgetCardProps) {
   const titleId = useId()
   const { charts, registerChart, refreshCharts } = useChartHandles()
+  const scopeRef = useRef<((name: string) => unknown) | undefined>(undefined)
+  const [note, setNote] = useState<string | undefined>()
+  const [exporting, setExporting] = useState(false)
+  const exportHost = useRef<HTMLDivElement>(null)
+  // The export effect must not re-run when a caller passes a fresh translator.
+  const tRef = useRef(t)
+  tRef.current = t
+  const pin = actions?.pin
+  const exportable = actions?.exportPng === true
+  const copyable = actions?.copyMarkdown === true && hasTabular(view)
+  const flash = (text: string) => { setNote(text); setTimeout(() => { setNote(undefined) }, 1600) }
+  const copyMarkdown = () => {
+    const text = cardMarkdown(view, t, scopeRef.current ?? viewScope(view))
+    if (text === '') { flash(t('This card has no table data to copy.')); return }
+    const written = navigator.clipboard?.writeText(text)
+    if (written === undefined) { flash(t('Copy failed')); return }
+    void written.then(() => { flash(t('Copied')) }).catch(() => { flash(t('Copy failed')) })
+  }
+  useEffect(() => {
+    if (!exporting) return undefined
+    const host = exportHost.current
+    if (host === null) { setExporting(false); return undefined }
+    let cancelled = false
+    void exportCardPng(host, { fileName: exportFileName(title), note: tRef.current('Interactive view is not included in the image.') })
+      .then(result => { if (!cancelled) { setExporting(false); flash(tRef.current(result === 'exported' ? 'Exported' : 'Export failed')) } })
+    return () => { cancelled = true }
+  }, [exporting, title])
   // The title lives on the card, so the element-level follow-up text is built here.
   const ask = useMemo<AskHandler | undefined>(() => onAsk === undefined ? undefined : element => {
     const text = followupText(title, element, t)
@@ -1823,7 +1867,7 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onD
   // Single standalone callouts or source strips already draw their own shell, so
   // they omit a redundant outer card box when untitled.
   const selfFramed = !title && !onDismiss && (view.type === 'callout' || view.type === 'sources')
-  const showHead = Boolean(title || onDismiss || charts.length > 0)
+  const showHead = Boolean(title || onDismiss || charts.length > 0 || pin || exportable || copyable)
   const toolsOnlyHead = !title && !onDismiss && charts.length > 0
   // A latch, not a prop: the stagger stays cancelled after the fence finishes,
   // so no child ever sees its animation-delay go from 0 back to a positive
@@ -1836,8 +1880,12 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onD
       <span className="dvui-settled-text">{settledCardSummary(title, view, answer, t)}</span>
       <span className="dvui-settled-toggle">{expanded ? t('Collapse') : t('Expand')}</span>
     </button> : null}
-    {showHead ? <div className={`dvui-head${toolsOnlyHead ? ' dvui-head-tools-only' : ''}`}>{title ? <p className="dvui-title" id={titleId}>{title}</p> : null}{charts.length > 0 ? <ViewMenu charts={charts} t={t} /> : null}{onDismiss ? <button type="button" className="dvui-dismiss" aria-label={t('Dismiss view')} onClick={onDismiss} disabled={busy}>×</button> : null}</div> : null}
-    <div className="dvui-body"><WidgetView view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} ask={ask} settled={settled} closed={closed} answer={answer} busy={busy} ButtonComponent={ButtonComponent} registerChart={registerChart} refreshCharts={refreshCharts} t={t} labels={labels} Markdown={Markdown} values={values} onValuesChange={onValuesChange} skeletons={skeletons} resolveImage={resolveImage} /></div>
+    {showHead ? <div className={`dvui-head${toolsOnlyHead ? ' dvui-head-tools-only' : ''}`}>{title ? <p className="dvui-title" id={titleId}>{title}</p> : null}{pin ? <button type="button" className="dvui-icon-action" aria-pressed={pin.pinned} aria-label={t(pin.pinned ? 'Unpin from board' : 'Pin to board')} onClick={pin.onToggle}><PinIcon /></button> : null}{exportable ? <button type="button" className="dvui-icon-action" aria-label={t('Export PNG')} disabled={exporting} onClick={() => { setExporting(true) }}><ImageIcon /></button> : null}{copyable ? <button type="button" className="dvui-icon-action" aria-label={t('Copy as Markdown table')} onClick={copyMarkdown}><CopyIcon /></button> : null}{charts.length > 0 ? <ViewMenu charts={charts} t={t} /> : null}{onDismiss ? <button type="button" className="dvui-dismiss" aria-label={t('Dismiss view')} onClick={onDismiss} disabled={busy}>×</button> : null}</div> : null}
+    <div className="dvui-body"><WidgetView view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} ask={ask} settled={settled} closed={closed} answer={answer} busy={busy} ButtonComponent={ButtonComponent} registerChart={registerChart} refreshCharts={refreshCharts} t={t} labels={labels} Markdown={Markdown} values={values} onValuesChange={onValuesChange} skeletons={skeletons} resolveImage={resolveImage} scopeRef={scopeRef} /></div>
+    {exporting ? <div ref={exportHost} className="dvui-root dvui-export-host" aria-hidden="true" style={{ position: 'fixed', left: '-10000px', top: 0, width: EXPORT_WIDTH, opacity: 0, pointerEvents: 'none' }}>
+      <WidgetCard title={title} view={sanitizeViewForExport(view)} t={t} labels={labels} Markdown={Markdown} localOnly />
+    </div> : null}
+    {note ? <p className="dvui-card-note" role="status">{note}</p> : null}
     {(localOnly || closed) && hasType(view, new Set(['options', 'confirm', 'form', 'submit', 'actions', 'wizard', 'suggestions', 'quiz', 'flashcard', 'stepper'])) ? <p className="dvui-local-note" role="note">{localNote ?? t('Local preview only; this card does not send an answer.')}</p> : null}
   </div>
 }

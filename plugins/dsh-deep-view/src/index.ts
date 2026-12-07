@@ -41,6 +41,7 @@ import { fileAddressFor, isAbsoluteWorkspacePath, sessionFileAddress, sessionFil
 import { precheckCanvasHtml, type CanvasPrecheckFinding } from './canvas/precheck.ts'
 import { DV_CARD_KEY_MAX_CHARS, DV_STATE_MAX_CHARS, dvCardKeyOf } from './canvas/dv-protocol.ts'
 import { createDvStateStore, type DvStateStore } from './dv-state.ts'
+import { createBoardStore, type BoardStore } from './board.ts'
 
 export const name = 'deep-view'
 export const inject = ['tools', 'systemPrompt', 'skills', 'sessionController', 'sessions', 'agents', 'connection', 'webServer'] as const
@@ -935,6 +936,7 @@ export function createRpc(
   latest: Map<string, ViewSnapshot> = new Map(),
   canvasProbes: Map<string, CanvasProbeWaiter> = new Map(),
   cardStates: DvStateStore = createDvStateStore(),
+  board: BoardStore = createBoardStore(),
 ) {
   const claims = new Set<string>()
   return async (endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult> => {
@@ -1005,6 +1007,40 @@ export function createRpc(
           : fail('invalid', 'A JSON object patch is required')
       }
       return ok({ state: merged.state })
+    }
+    // Pinned board: per-session card snapshots, bounded in count and size. A
+    // refused pin leaves the board exactly as it was.
+    if (endpoint === 'board.list') return ok({ cards: board.list(sessionId) })
+    if (endpoint === 'board.pin') {
+      const card = payload.card
+      if (!isRecord(card) || !short(card.id, 160)) return fail('bad-request', 'A pinned card needs an id of at most 160 characters')
+      const shown = checkedShown(card.title, card.view)
+      if (!isShown(shown)) return fail('invalid', shown.error)
+      const pinned = board.pin(sessionId, {
+        id: card.id,
+        title: shown.title,
+        view: shown.view,
+        interactive: shown.interactive,
+        ...(typeof card.revision === 'number' && Number.isSafeInteger(card.revision) && card.revision > 0 ? { revision: card.revision } : {}),
+      })
+      if (!pinned.ok) {
+        logger?.debug('board.pin-refused', 'Refused a Deep View board pin.', { sessionId, cardId: card.id, code: pinned.code })
+        return fail(pinned.code, pinned.message)
+      }
+      logger?.info('board.pinned', 'Pinned a Deep View card to the session board.', { sessionId, cardId: card.id })
+      return ok({ cards: pinned.cards })
+    }
+    if (endpoint === 'board.unpin') {
+      if (!short(payload.id, 160)) return fail('bad-request', 'A pinned card id of at most 160 characters is required')
+      const result = board.unpin(sessionId, payload.id)
+      return ok({ cards: result.ok ? result.cards : [] })
+    }
+    if (endpoint === 'board.move') {
+      if (!short(payload.id, 160)) return fail('bad-request', 'A pinned card id of at most 160 characters is required')
+      const index = typeof payload.index === 'number' && Number.isSafeInteger(payload.index) ? payload.index : undefined
+      if (index === undefined) return fail('bad-request', 'A whole-number board position is required')
+      const moved = board.move(sessionId, payload.id, index)
+      return moved.ok ? ok({ cards: moved.cards }) : fail(moved.code, moved.message)
     }
     const record = pending.get(sessionId)
     if (endpoint === 'pending') return ok(record?.callId === payload.callId || payload.callId === undefined ? record ?? null : null)
@@ -1158,6 +1194,7 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
   const waiters = new Map<string, PendingWaiter>()
   const canvasProbes = new Map<string, CanvasProbeWaiter>()
   const cardStates = createDvStateStore()
+  const board = createBoardStore()
   const canvasServices: { current: CanvasServices } = { current: {} }
   // Optional host services arrive through their own inject scopes so a missing
   // workspace file service or sandbox policy never blocks this bundle loading.
@@ -1309,5 +1346,5 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
     pending.delete(resolvedId)
     supersedeSessionWaiters(waiters, resolvedId, 'The question card was superseded by a new user message.')
   }), 'deep-view.close-pending')
-  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes, cardStates), { maxBodyBytes: DV_STATE_RPC_MAX_BODY_BYTES, logger }), 'deep-view.rpc')
+  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes, cardStates, board), { maxBodyBytes: DV_STATE_RPC_MAX_BODY_BYTES, logger }), 'deep-view.rpc')
 }
