@@ -407,6 +407,89 @@ describe('deepui-lang lowering', () => {
     expect(table?.columns).toEqual([{ key: 'c0', label: '方案' }, { key: 'c1', label: '耗时' }])
     expect(chart?.series).toEqual([{ name: '收入', values: [1] }])
   })
+  it('lowers tabs, accordion, grid and suggestions', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([tabs, grid, next])',
+      'tabs = Tabs("方案", [overview, details])',
+      'overview = Stack([Text("概览")], {label: "概览"})',
+      'details = Stack([Text("细节")], {label: "细节"})',
+      'grid = Grid(3, [wide, narrow])',
+      'wide = Stack([Metric("宽", 1)], {span: 2})',
+      'narrow = Metric("窄", 2)',
+      'next = Suggestions("继续", [Suggestion("展开配置项"), Suggestion("生成脚本", "生成隔离验收脚本")])',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    const [tabs, grid, next] = view.children ?? []
+    expect(tabs?.type).toBe('tabs')
+    expect(tabs?.children?.map(child => child.label)).toEqual(['概览', '细节'])
+    expect(grid?.cols).toBe(3)
+    expect(grid?.children?.[0]?.span).toBe(2)
+    // A suggestions statement names its own id, so an answer can target it.
+    expect(next?.id).toBe('next')
+    expect(next?.items).toEqual([{ label: '展开配置项' }, { label: '生成脚本', prompt: '生成隔离验收脚本' }])
+  })
+  it('lowers timeline and diff, and takes tree and kanban as objects', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([timeline, diff, tree, board])',
+      'timeline = Timeline([Milestone("提交", "09:30", "合并到主干", "success"), Milestone("发布")], "发布记录")',
+      'diff = Diff("a", "b", "ts")',
+      'tree = Tree({items: [{label: "根", children: [{label: "子"}]}]})',
+      'board = Kanban({columns: [{label: "待办", cards: [{label: "写文档"}]}]})',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    const [timeline, diff, tree, board] = view.children ?? []
+    expect(timeline?.items).toEqual([
+      { label: '提交', time: '09:30', detail: '合并到主干', tone: 'success' },
+      { label: '发布' },
+    ])
+    expect(timeline?.caption).toBe('发布记录')
+    expect(diff?.original).toBe('a')
+    expect(diff?.modified).toBe('b')
+    expect(diff?.language).toBe('ts')
+    // A tree keeps its nesting, and a board keeps its cards inside the column.
+    expect(tree?.items).toEqual([{ label: '根', children: [{ label: '子' }] }])
+    expect(board?.columns).toEqual([{ label: '待办', cards: [{ label: '写文档' }] }])
+  })
+  it('lowers a mermaid diagram from its own source', () => {
+    const compiled = compileDeepUiLang(lines('root = Mermaid("graph TD; A-->B", "调用链")'), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    expect(view.type).toBe('mermaid')
+    expect(view.code).toBe('graph TD; A-->B')
+    expect(view.caption).toBe('调用链')
+  })
+  it('lowers sankey and gantt from their own named props', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([flow, plan])',
+      'flow = Chart("sankey", {links: [{source: "访问", target: "注册", value: 120}, {source: "注册", target: "付费", value: 40}]})',
+      'plan = Chart("gantt", {tasks: [{label: "设计", start: "2026-01-01", end: "2026-01-10"}]})',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    const [flow, plan] = view.children ?? []
+    expect(flow?.kind).toBe('sankey')
+    expect(flow?.links).toEqual([{ source: '访问', target: '注册', value: 120 }, { source: '注册', target: '付费', value: 40 }])
+    expect(plan?.kind).toBe('gantt')
+    expect(plan?.tasks).toEqual([{ label: '设计', start: '2026-01-01', end: '2026-01-10' }])
+  })
+  it('lowers a flashcard deck and a stepper, and takes a quiz as an object', () => {
+    const compiled = compileDeepUiLang(lines(
+      'root = Stack([deck, walk, quiz])',
+      'deck = Flashcard("单词卡", [Card("术语", "解释", "补充"), Card("二", "二释")])',
+      'walk = Stepper("推导", [Stage("第一步", "说明"), Stage("第二步")])',
+      'quiz = Quiz({questions: [{id: "q1", label: "哪个更省", options: [{label: "A", value: "a"}, {label: "B", value: "b"}], answer: "b"}]})',
+    ), true)
+    expect(compiled.state).toBe('complete')
+    const view = viewOf(compiled)
+    const [deck, walk, quiz] = view.children ?? []
+    expect(deck?.cards).toEqual([{ front: '术语', back: '解释', detail: '补充' }, { front: '二', back: '二释' }])
+    expect(walk?.items).toEqual([{ label: '第一步', detail: '说明' }, { label: '第二步' }])
+    expect(quiz?.questions).toEqual([{ id: 'q1', label: '哪个更省', options: [{ label: 'A', value: 'a' }, { label: 'B', value: 'b' }], answer: 'b' }])
+    // The statement name is the id an answer targets.
+    expect(quiz?.id).toBe('quiz')
+  })
   it('rejects an unknown component', () => {
     const compiled = compileDeepUiLang(lines('root = Stack([x])', 'x = Widget("nope")'), true)
     expect(compiled.state).toBe('invalid')

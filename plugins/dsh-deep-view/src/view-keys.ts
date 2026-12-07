@@ -44,4 +44,10 @@ export const BATCH_TWO_VIEW_KEYS: Record<string, keyof typeof uiZh> = {
   median: 'boxMedian',
   q3: 'boxQ3',
   max: 'boxMax',
+  // Native component set (#80): the Mermaid card and the sankey/gantt table heads.
+  Diagram: 'diagram',
+  'Drawing the diagram…': 'diagramDrawing',
+  'The diagram could not be drawn: {reason}': 'diagramFailed',
+  source: 'sankeySource', target: 'sankeyTarget', value: 'value',
+  label: 'ganttLabel', start: 'ganttStart', end: 'ganttEnd', detail: 'ganttDetail',
 }

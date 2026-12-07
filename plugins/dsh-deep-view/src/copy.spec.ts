@@ -21,8 +21,9 @@ describe('deep-view copy tables', () => {
       expect(Object.hasOwn(uiEn, key), `${english} -> en.${key}`).toBe(true)
     }
   })
-  it('translates the strings the second component batch shows or announces', () => {
-    // Every widget string the batch added, as the widget layer writes it.
+  it('translates every widget string the shared key table maps', () => {
+    // Every widget string the table maps, as the widget layer writes it: the
+    // second component batch first, then the native component set (#80).
     const shown = [
       'Actions', 'Move {label} up', 'Move {label} down', '{label} minimum', '{label} maximum', '{point} of {max}',
       '{label} start', '{label} end', 'Question', 'Gauge', 'Recommended', 'Best for', 'Image unavailable',
@@ -30,6 +31,8 @@ describe('deep-view copy tables', () => {
       'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun',
       'Page {n} of {total}', 'Page {n}', 'Previous', 'Next', 'Carousel',
       'min', 'q1', 'median', 'q3', 'max',
+      'Diagram', 'Drawing the diagram…', 'The diagram could not be drawn: {reason}',
+      'source', 'target', 'value', 'label', 'start', 'end', 'detail',
     ]
     expect(Object.keys(BATCH_TWO_VIEW_KEYS).sort()).toEqual([...shown].sort())
     for (const english of shown) {
