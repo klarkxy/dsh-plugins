@@ -12,7 +12,6 @@ Mechanical constraints are enforced by `pnpm check` and `pnpm site:market:check`
 - **Shared settings sections are not plugin dependencies**: Multi-plugin settings sections belong in `plugin-kit`; enabling any participating plugin standalone must mount the section without cross-plugin dependencies or duplicate settings pages.
 - **Single source of truth for site catalog**: `site/catalog.json` is the only hand-edited catalog file; run `pnpm release:docs` and `pnpm site:market` after edits.
 
-## Acceptance & Repo Boundaries
+## UI Acceptance
 
-- **Attach real GIFs for visible UI changes**: Follow `CONTRIBUTING.md` using `.agents/skills/dsh-web-acceptance/` in an isolated environment and embed the GIF in the PR body (state reason when no UI changes apply).
-- **Write boundaries**: Implementation and review agents must not push directly to `main`, merge PRs, enable auto-merge, force-push, or delete branches; verify the PR is still open and head SHA has not drifted before pushing.
+- **Verify noticeable UI changes in an isolated DSH web**: When making noticeable UI or interaction changes, use `.agents/skills/dsh-web-acceptance/` (temporary isolated home, artifacts outside the checkout) and include screenshots, a GIF, or verification notes in the PR body as helpful; skip for docs, server-only, test, or minor copy edits.

@@ -60,7 +60,3 @@ node .agents/skills/dsh-web-acceptance/scripts/dsh-qa-harness.js \
 ```
 
 需要外部账号、搜索服务或模型的插件（例如知乎、网页搜索、模型枢纽）不要放进这条无服务冒烟里。要录它们的界面时，用假端点或本地夹具，不要把生产密钥或付费接口写进 `--allow-env`。
-
-## 4. PR 正文
-
-GIF 来自这次命令写出的文件，对应 `qa-report.json` 里的 `commit`。覆盖的操作和结果写在正文里。录制之后如果又改了界面，用新的 head 重录。文件留在临时目录，不进 git。

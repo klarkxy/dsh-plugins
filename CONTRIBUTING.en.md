@@ -2,7 +2,7 @@
 
 English / [简体中文](CONTRIBUTING.md)
 
-This repository is a DeepSeek Harness plugin monorepo. Build and test the package you changed. Record interface acceptance with the repo-level `dsh-web-acceptance` skill. Do not reuse another repository's single-package paths.
+This repository is a DeepSeek Harness plugin monorepo. Build and test the package you changed. Record interface acceptance with the repo-level `dsh-web-acceptance` skill.
 
 ## Before pushing
 
@@ -18,35 +18,19 @@ Do not bump plugin versions or publish from a feature PR. Release rules are in [
 
 Open the pull request against `main`. Keep it to one change. Write the title as a sentence someone can review.
 
-A maintainer merges. Automation that implements or reviews the change does not merge, enable auto-merge, push `main`, delete the branch, or force-push.
-
 ## User-visible interface
 
-Authors follow this rule. Reviewers compare the body with the diff. CI does not look for the GIF.
+When a PR introduces noticeable UI or interaction changes, use `.agents/skills/dsh-web-acceptance/` to verify them in an isolated DeepSeek Harness instance and include screenshots, a GIF, or verification notes (scenarios and results) in the PR body as helpful.
 
-When a pull request changes what a person sees or does in DeepSeek Harness, the body contains a real GIF recorded from **this pull request's code** before it is merged. That includes client components, interface copy, icons, and any other diff that changes the interaction or the picture.
+The script starts an isolated `dsh web` in a temporary home, exchanges the launch token for an HttpOnly cookie, and writes screenshots and GIFs outside the checkout. Do not use a personal home, keys, accounts, production, or paid APIs, and keep temporary capture files off the code branch. `--mock-shell` is the no-service shell smoke.
 
-The GIF shows the changed action and the result on screen, and the body names:
-
-- the commit that was recorded (`git rev-parse HEAD`)
-- the scenarios it covers
-- what differs when that commit is not the current head. Record again after a later interface change
-
-Embed the GIF, or link an image URL that renders in the body. Leave the file off the branch.
-
-A generated animation, a static mock, a fixture page, a sentence that says a recording exists, or a recording from an older commit does not meet the rule.
-
-Record with `.agents/skills/dsh-web-acceptance/`. The script starts an isolated `dsh web` in a temporary home, exchanges the launch token for an HttpOnly cookie, and writes screenshots and GIFs outside the checkout. Do not use a personal home, keys, accounts, production, or a paid API. `--mock-shell` is the no-service shell smoke.
-
-When the interface is unchanged, say why — documentation, server behavior, or tests. Do not add a GIF that shows nothing relevant. A note that the change is small, internal, or easy to miss does not replace the GIF when the interface did change.
-
-The GIF does not replace automated tests or an independent review.
+Docs, server-only, test, or minor copy changes do not need a recording.
 
 ## Plugin READMEs and the site
 
 This rule covers each plugin's bilingual README and its page on the plugin site. New plugins meet it before merging; maintainers backfill older ones.
 
-**Every README carries a demo image.** A plugin with a user-visible interface places at least one real screenshot or GIF that shows what it does right after the overview, in both the Chinese and English README. Sources follow the same standard as the previous section: interface-acceptance captures recorded from the plugin's own code in an isolated `dsh web`. Generated animations, static mocks, claims without artifacts, and stale recordings do not count. Replace the image after a major interface change. Pure shared libraries with no interface may state that in the README instead.
+**READMEs should carry a real demo image.** A plugin with a user-visible interface places at least one real screenshot or GIF right after the overview in both the Chinese and English README, captured from the plugin's own code in an isolated `dsh web` via `.agents/skills/dsh-web-acceptance/`. Update the image after major interface changes. Pure shared libraries with no interface may state that in the README instead.
 
 **Images stay out of the npm package.** GIFs and large images live on the `docs/demo-assets` branch (file names carry the plugin name or PR number), and READMEs reference them by absolute URL:
 

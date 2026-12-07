@@ -9,11 +9,11 @@ description: "在临时 home 里启动与维护者日常配置隔离的 DeepSeek
 
 ## 何时使用
 
-- 改了用户在 DeepSeek Harness 里看得见或点得到的界面（客户端组件、文案、图标、会改变操作结果的样式），合并前要在 PR 正文附上真实 GIF
+- 改了用户在 DeepSeek Harness 里看得见或点得到的界面，需要实际验收、截图或录 GIF
 - 要确认某个插件在真实 `dsh web` 里的入口、布局、语言或主题，而不是只跑该包的单元测试
 - 本机已经有一个日常 `dsh web` 或 Desktop，需要再拉起一个互不干扰的实例
 
-纯文档、发布脚本、服务端逻辑且界面不变时，不要为了凑 GIF 去录。PR 正文写明原因。GIF 不能代替 `pnpm check` 和独立审查。
+纯文档、发布脚本、服务端逻辑且界面不变时无需使用。
 
 ## 1. 先构建要挂的插件
 
@@ -79,15 +79,3 @@ node .agents/skills/dsh-web-acceptance/scripts/dsh-qa-harness.js \
 3. 确认进程退出之后再删除临时 home。进程在强制结束后仍活着时，保留临时目录并报错，不要在进程还在时删目录。
 
 `dsh-hmr` 会监听 profile。进程还活着就删 `DSH_HOME`，可能留下空转的 `node`。
-
-## 5. PR 里的 GIF
-
-改变用户可见界面的 PR，在合并前把这次运行写出的 GIF 放进 PR 正文，或放一个能在正文里渲染的图片地址。文件不要提交进分支。正文写上：
-
-- 录制时的 commit（`git rev-parse HEAD`）
-- 这段 GIF 覆盖的操作和结果
-- 若录制 commit 不是当前 head：差了什么；和界面有关的后续改动要重录
-
-不接受生成动画、静态 mock 页面、夹具里的假页面，或旧 head 的录屏。`qa-report.json` 里的 `commit` 是这次隔离进程看到的 HEAD。
-
-报告写在 PR 正文里。不要把验收过程写进插件 README。
