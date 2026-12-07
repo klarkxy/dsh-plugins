@@ -12,7 +12,7 @@ import type { MapLocation, MapRoute } from './contracts.ts'
 import type { RichNodeProps } from './rich-types.ts'
 import { resolveCssColor } from './css-color.ts'
 import { AskButton } from './ask.tsx'
-import { english } from './ui.tsx'
+import { english, useDvuiColorScheme } from './ui.tsx'
 
 // The only basemaps this component will ever request: the public OpenFreeMap
 // styles, one per theme. They are constants so the model cannot smuggle a
@@ -188,32 +188,21 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
     } catch { /* a source race must never break the card; the list below still works */ }
   }
 
-  // The basemap follows the host theme: rebuild the map when the scheme changes.
-  // `.dvui-root` pins the card's colour scheme, so the host signals
-  // `watchDvuiColorScheme` reads have to be watched as well as the system
-  // preference — switching the theme inside the app never moves that preference.
-  const [themeTick, setThemeTick] = useState(0)
+  const docScheme = useDvuiColorScheme()
+  const [cardThemeTick, setCardThemeTick] = useState(0)
   useEffect(() => {
-    const root = typeof document === 'undefined' ? null : document.documentElement
     const card = hostRef.current?.closest?.('.dvui-root') ?? null
-    // Only rebuild MapLibre when the effective colour scheme actually flips;
-    // unrelated class/style mutations on <html> must not tear down the map.
+    if (card === null) return undefined
     let scheme = mapColorScheme(hostRef.current)
-    const onSchemeCheck = () => {
+    const onChange = () => {
       const next = mapColorScheme(hostRef.current)
       if (next === scheme) return
       scheme = next
-      setThemeTick(tick => tick + 1)
+      setCardThemeTick(tick => tick + 1)
     }
-    const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
-    query?.addEventListener?.('change', onSchemeCheck)
-    const observer = typeof MutationObserver === 'function' ? new MutationObserver(onSchemeCheck) : undefined
-    if (root !== null) observer?.observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'] })
-    if (card !== null) observer?.observe(card, { attributes: true, attributeFilter: ['data-dvui-scheme', 'style'] })
-    return () => {
-      query?.removeEventListener?.('change', onSchemeCheck)
-      observer?.disconnect()
-    }
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(onChange) : undefined
+    observer?.observe(card, { attributes: true, attributeFilter: ['data-dvui-scheme', 'style'] })
+    return () => { observer?.disconnect() }
   }, [])
 
   useEffect(() => {
@@ -294,9 +283,9 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
       mapRef.current = null
       if (map) { try { map.remove() } catch { /* noop */ } }
     }
-  // Rebuild the map for a new model snapshot or a change in edit permission;
+  // Rebuild the map for a new model snapshot, edit permission, or theme change;
   // selection remains in the view scope and is restored by selectedRef.
-  }, [data, editable, themeTick])
+  }, [data, editable, docScheme, cardThemeTick])
 
   // Keep route geometry and marker selection state in sync with the view
   // scope; both are idempotent on an unmounted or unready map.

@@ -1,53 +1,107 @@
 import type { uiZh } from './copy.ts'
+import type { ViewT } from './ui.tsx'
+
+export type UiKey = keyof typeof uiZh
 
 /**
- * Widget-layer English strings the second component batch (#85) added, mapped
- * to the deep-view locale keys both copy tables define. client.tsx and
- * fence.tsx spread this into their own maps, so one table feeds the tool-card
- * surface and the inline fence surface alike.
+ * Unified English-key -> Deep View locale-key table shared by tool cards
+ * (`client.tsx`) and inline Markdown fences (`fence.tsx`).
  */
-export const BATCH_TWO_VIEW_KEYS: Record<string, keyof typeof uiZh> = {
-  Actions: 'actions',
-  'Move {label} up': 'moveUp',
-  'Move {label} down': 'moveDown',
-  '{label} minimum': 'rangeMinimum',
-  '{label} maximum': 'rangeMaximum',
-  '{point} of {max}': 'ratingPoint',
-  '{label} start': 'dateStart',
-  '{label} end': 'dateEnd',
-  Question: 'question',
-  Gauge: 'gauge',
-  Recommended: 'recommended',
-  'Best for': 'bestFor',
+export const VIEW_KEYS: Record<string, UiKey> = {
+  Copy: 'copy',
+  Copied: 'copied',
+  Footnotes: 'footnotes',
+  Chart: 'chart',
+  'Chart options': 'chartOptions',
+  'View as chart': 'viewAsChart',
+  'View as table': 'viewAsTable',
+  'Copy data': 'copyData',
+  'Chart {n}': 'chartNumber',
+  Value: 'value',
+  Series: 'series',
+  View: 'view',
+  Sources: 'sources',
+  Progress: 'progress',
+  'Your answer': 'yourAnswer',
+  'Local preview only; this card does not send an answer.': 'local',
+  Options: 'options',
+  Submit: 'submit',
+  Cancel: 'cancel',
+  Confirm: 'confirm',
+  Send: 'send',
+  Selected: 'selected',
+  'Other…': 'otherPlaceholder',
+  'Type your own…': 'customOptionPlaceholder',
+  Expand: 'expand',
+  Collapse: 'collapse',
+  sending: 'sending',
+  filling: 'filling',
+  filled: 'filled',
+  fillFailed: 'fillFailed',
+  fillDraft: 'fillDraft',
+  waitingDock: 'waitingDock',
+  expired: 'expired',
+  dismissFailed: 'dismissFailed',
+  'Dismiss view': 'dismissView',
+  draftConflict: 'draftConflict',
+  replaceDraft: 'replaceDraft',
+  appendDraft: 'appendDraft',
+  'Fill composer': 'fillDraft',
+  Steps: 'steps',
+  'Composing interface…': 'composing',
+  'Point values': 'pointValues',
+  'Node graph': 'nodeGraph',
+  'Select a node': 'selectNode',
+  'tone.neutral': 'toneNeutral',
+  'tone.accent': 'toneAccent',
+  'tone.success': 'toneSuccess',
+  'tone.warn': 'toneWarn',
+  'tone.bad': 'toneBad',
+  '{n} selected: {values}': 'selectedValues',
+  'Click points to select; double-click to clear': 'scatterPointHint',
+  'Data: {n} rows': 'dataRows',
+  'Showing {shown} of {n} rows': 'dataTruncated',
+  Map: 'map',
+  'Map marker': 'mapMarker',
+  'Zoom in': 'zoomIn',
+  'Zoom out': 'zoomOut',
+  'Reset bearing to north': 'resetBearing',
+  'Map is unavailable in this environment.': 'mapUnavailable',
+  'Map failed to load.': 'mapFailed',
+  'You can still pick a location below.': 'mapFallback',
+  Locations: 'locations',
   'Image unavailable': 'imageUnavailable',
-  Comparison: 'comparison',
-  Before: 'before',
-  After: 'after',
-  Option: 'option',
-  Score: 'score',
-  '{label} weight': 'criterionWeight',
-  Best: 'best',
-  Mon: 'weekdayMon',
-  Tue: 'weekdayTue',
-  Wed: 'weekdayWed',
-  Thu: 'weekdayThu',
-  Fri: 'weekdayFri',
-  Sat: 'weekdaySat',
-  Sun: 'weekdaySun',
-  'Page {n} of {total}': 'pageOf',
-  'Page {n}': 'page',
-  Previous: 'previous',
-  Next: 'next',
-  Carousel: 'carousel',
-  min: 'boxMin',
-  q1: 'boxQ1',
-  median: 'boxMedian',
-  q3: 'boxQ3',
-  max: 'boxMax',
-  // Native component set (#80): the Mermaid card and the sankey/gantt table heads.
-  Diagram: 'diagram',
-  'Drawing the diagram…': 'diagramDrawing',
-  'The diagram could not be drawn: {reason}': 'diagramFailed',
-  source: 'sankeySource', target: 'sankeyTarget', value: 'value',
-  label: 'ganttLabel', start: 'ganttStart', end: 'ganttEnd', detail: 'ganttDetail',
+  Tabs: 'tabs',
+  Details: 'details',
+  Trend: 'trend',
+  'Segmented bar': 'segmentedBar',
+  '{percent}% of {target}': 'attainment',
+  'About {label} in {title} ({detail}):': 'followupTitleDetail',
+  'About {label} in {title}:': 'followupTitle',
+  'About {label} ({detail}):': 'followupDetail',
+  'About {label}:': 'followupPlain',
+  'Ask this': 'askThis',
+  'Ask about {label}': 'askAbout',
+  'Copy as Markdown table': 'copyMarkdown',
+  'Copy failed': 'copyFailed',
+  'This card has no table data to copy.': 'copyEmpty',
+  'Legacy component card': 'legacyCard',
+  'This card uses a retired component and is shown as a read-only summary.': 'legacyNotice',
+  'View original source': 'legacySource',
+}
+
+/** Build a widget-layer translator over the host's scoped `t(localeKey, params)`. */
+export function createViewT(
+  t: (key: string, params?: Record<string, unknown>) => string,
+  fallbackOnUntranslated = false,
+): ViewT {
+  return (key, params) => {
+    const mapped = VIEW_KEYS[key]
+    if (!mapped) return key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+    const translated = t(mapped, params)
+    if (fallbackOnUntranslated && translated === mapped) {
+      return key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+    }
+    return translated
+  }
 }

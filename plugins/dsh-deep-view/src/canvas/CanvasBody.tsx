@@ -10,9 +10,9 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { sessionFileAddress, sessionFileOf } from '../file-address.ts'
 import { fillComposerDraft, type ComposerActions, type InputSnapshot } from '../draft.ts'
 import { ComposerDraftChoice } from '../draft-fill.tsx'
+import { DvuiRoot } from '../ui.tsx'
 import { createHtmlDocument } from './bootstrap.ts'
-import { loadDvCardState, useDvBridge, type DvCall } from './dv-bridge.tsx'
-import { dvContentKey } from './dv-protocol.ts'
+import { useDvBridge } from './dv-bridge.tsx'
 import { packCanvasHtml, type CanvasFileBytes } from './pack.ts'
 import { createReadCanvasRelative, type ReadCanvasRelated, type RemoteResult } from './read-relative.ts'
 import { serializeHostThemeDeclarations } from './theme-bridge.ts'
@@ -78,11 +78,7 @@ export type CanvasBodyProps = {
   readonly t: (key: string, params?: Record<string, unknown>) => string
   readonly inputActions?: ComposerActions
   readonly useInput?: <T>(selector: (snapshot: InputSnapshot) => T, equal?: (left: T, right: T) => boolean) => T
-  /** RPC bridge for the sandbox \`window.dv\` runtime; absent keeps it read-only. */
-  readonly call?: DvCall
-  /** Stable card identity for \`dv.state\`; defaults to the previewed resource. */
-  readonly cardKey?: string
-  /** Opens this preview in the right sidebar; absent refuses \`dv.openSidebar()\`. */
+  /** Opens this preview in the right sidebar; absent refuses `dv.openSidebar()`. */
   readonly openSidebar?: () => void
   /** Focuses a resource in the right sidebar; the sidebar slot injects it. */
   readonly openResource?: (address: string) => void
@@ -246,18 +242,10 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
   const rootRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
-  // A hashed key keeps card state addressable when the resource address is
-  // long: `show_canvas` accepts paths of up to 1024 characters, while a state
-  // key is bounded.
-  const cardKey = props.cardKey ?? dvContentKey('canvas', resourceAddress)
   // The sidebar slot renders inside the right sidebar, so it always has a
   // target: it focuses the resource through the sidebar service.
   const openSidebar = props.openSidebar
     ?? (props.openResource !== undefined ? () => { props.openResource?.(resourceAddress) } : undefined)
-  // Read by the frame builder without joining its dependency list: a new
-  // callback identity must never rebuild the document.
-  const dvFactsRef = useRef({ call: props.call, sessionId: props.sessionId, cardKey })
-  useEffect(() => { dvFactsRef.current = { call: props.call, sessionId: props.sessionId, cardKey } })
 
   useEffect(() => {
     const getter = (expectedByteLength?: number): CanvasFirstPaintReport | undefined => {
@@ -304,13 +292,9 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
         const themeDeclarations = typeof document === 'undefined'
           ? ''
           : serializeHostThemeDeclarations(document, rootRef.current)
-        // The card's own scripts read \`dv.state\` while the document parses, so
-        // the stored state is baked into the bootstrap instead of pushed later.
-        const loaded = await loadDvCardState(dvFactsRef.current.call, dvFactsRef.current.sessionId, dvFactsRef.current.cardKey)
-        controller.signal.throwIfAborted()
         const html = createHtmlDocument(
           bundle,
-          createCaptureScript(nonce, { sizing, themeDeclarations, state: loaded.state, hostNonce }),
+          createCaptureScript(nonce, { sizing, themeDeclarations, hostNonce }),
           {
             rootPath: displayPath(resourceAddress),
             ensureDoctype: sizing === 'content',
@@ -319,9 +303,6 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
         )
         url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
         setFrame({ data, reloadNonce, url, nonce, hostNonce })
-        // A refused read is never an empty state: the card says so (except a
-        // passive mount read against a non-live history session).
-        if (!loaded.ok && loaded.code !== 'stale') dv.noteStateFailure(loaded.code)
       } catch (packError) {
         if (!controller.signal.aborted) {
           setFrame({ data, reloadNonce, url: undefined, nonce, hostNonce })
@@ -348,9 +329,6 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
     nonce: frame?.nonce,
     hostNonce: frame?.hostNonce,
     live: bridgeLive,
-    sessionId: props.sessionId,
-    cardKey,
-    ...(props.call !== undefined ? { call: props.call } : {}),
     input,
     ...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {}),
     ...(openSidebar !== undefined ? { openSidebar } : {}),
@@ -407,7 +385,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
   const frameStyle: CSSProperties | undefined = sizing === 'content'
     ? { height: `${inlineHeight}px`, ...(inlineOverflow ? { overflowY: 'auto' } : {}) }
     : undefined
-  return <div ref={rootRef} className={sizing === 'content' ? 'dvui-root dvui-canvas dvui-canvas-inline' : 'dvui-root dvui-canvas'}>
+  return <DvuiRoot ref={rootRef} className={sizing === 'content' ? 'dvui-canvas dvui-canvas-inline' : 'dvui-canvas'}>
     {!live ? <p className="dvui-canvas-status" role="status">{t('canvasLoading')}</p>
       : frame.url === undefined ? <p className="dvui-canvas-status" role="alert">{t('canvasFailed')}</p>
       : <iframe
@@ -429,7 +407,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
       onReplace={() => { dv.resolveDraft(true) }}
       onAppend={() => { dv.resolveDraft(false) }}
       onCancel={dv.cancelDraft} /> : null}
-  </div>
+  </DvuiRoot>
 }
 
 export type ReadWorkspaceCanvasBytes = (
@@ -454,9 +432,7 @@ export type InlineCanvasCardProps = {
   readonly t: (key: string, params?: Record<string, unknown>) => string
   readonly inputActions?: ComposerActions
   readonly useInput?: <T>(selector: (snapshot: InputSnapshot) => T, equal?: (left: T, right: T) => boolean) => T
-  /** RPC bridge for the sandbox \`window.dv\` runtime; absent keeps it read-only. */
-  readonly call?: DvCall
-  /** Opens this card in the right sidebar; absent refuses \`dv.openSidebar()\`. */
+  /** Opens this card in the right sidebar; absent refuses `dv.openSidebar()`. */
   readonly openSidebar?: () => void
 }
 
@@ -589,7 +565,6 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
           {...(reportFirstPaint !== undefined ? { reportFirstPaint } : {})}
           sessionId={sessionId}
           t={t}
-          {...(props.call !== undefined ? { call: props.call } : {})}
           {...(props.openSidebar !== undefined ? { openSidebar: props.openSidebar } : {})}
           {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})}
           {...(props.useInput !== undefined ? { useInput: props.useInput } : {})}

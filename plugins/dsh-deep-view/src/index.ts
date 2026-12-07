@@ -18,8 +18,6 @@ import {
   RPC_CHANNEL,
   VIEW_OWNER,
   CANVAS_OWNER,
-  WIDGET_OWNER,
-  INLINE_HTML_MAX_CHARS,
   isRecord,
   clampCanvasPreferredWidth,
   type CanvasHealthReport,
@@ -35,13 +33,9 @@ import {
   type ViewPresentation,
   type ViewAnswerMetadata,
   type ViewSnapshot,
-  type WidgetPresentation,
 } from './contracts.ts'
 import { fileAddressFor, isAbsoluteWorkspacePath, sessionFileAddress, sessionFileOf } from './file-address.ts'
 import { precheckCanvasHtml, type CanvasPrecheckFinding } from './canvas/precheck.ts'
-import { DV_CARD_KEY_MAX_CHARS, DV_STATE_MAX_CHARS, dvCardKeyOf } from './canvas/dv-protocol.ts'
-import { createDvStateStore, type DvStateStore } from './dv-state.ts'
-import { createBoardStore, type BoardStore } from './board.ts'
 
 export const name = 'deep-view'
 export const inject = ['tools', 'systemPrompt', 'skills', 'sessionController', 'sessions', 'agents', 'connection', 'webServer'] as const
@@ -53,13 +47,6 @@ declare module '@deepseek-ai/cordis' {
 const MAX_REDIRECTS = 256
 const MAX_PRECHECK_BYTES = 4 * 1024 * 1024
 export const CANVAS_PROBE_TIMEOUT_MS = 1200
-/**
- * RPC body ceiling. One card's state is capped at `DV_STATE_MAX_CHARS`
- * characters, which cost up to three UTF-8 bytes each, plus the
- * client-request envelope; a lower ceiling answers 413 before the handler
- * can validate the patch and return `too-large`.
- */
-export const DV_STATE_RPC_MAX_BODY_BYTES = 32 * 1024
 
 export type PendingWaiter = {
   id: string
@@ -103,18 +90,12 @@ export function handoffPendingSession(
   toSessionId: string,
   waiters?: Map<string, PendingWaiter>,
   canvasProbes?: Map<string, CanvasProbeWaiter>,
-  cardStates?: DvStateStore,
-  board?: BoardStore,
 ): boolean {
   if (!short(fromSessionId, 200) || !short(toSessionId, 200) || fromSessionId === toSessionId) return false
   const source = resolveSessionId(redirects, fromSessionId)
   const target = resolveSessionId(redirects, toSessionId)
   if (source === target) return false
   redirects.set(source, target)
-  // Stored card state and pinned board follow the session even when no pending
-  // card moves, so neither vanishes across a segment handoff.
-  cardStates?.migrate(source, target)
-  board?.migrate(source, target)
   if (fromSessionId !== source) redirects.set(fromSessionId, target)
   while (redirects.size > MAX_REDIRECTS) {
     const oldest = redirects.keys().next().value
@@ -306,7 +287,7 @@ export function createShowViewTool(
 ): Record<string, unknown> {
   return {
     name: 'show_view',
-    description: 'Display or update a live native progress/status card during multi-step work, or present a non-blocking interactive card (options, confirm, actions, form, submit) left open for an optional user answer after the turn ends. Use ask_view instead when execution must pause for the user\'s answer first; for charts, architecture flows, tables and local estimates inside the reply text itself, emit a ```deepui block directly.',
+    description: 'Display or update a live native progress/status card during multi-step work, or present a non-blocking interactive card (options or a submit card) left open for an optional user answer after the turn ends. Use ask_view instead when execution must pause for the user\'s answer first; for charts, architecture flows, tables and local estimates inside the reply text itself, emit a ```deepui block directly.',
     // tools.register() takes raw JSON Schema; the per-field DSL is only for defineTool().
     parameters: {
       type: 'object',
@@ -314,12 +295,12 @@ export function createShowViewTool(
         title: { type: 'string', description: 'Optional short card heading; include when the surrounding prose leaves the subject unnamed.' },
         view: {
           oneOf: [
-            { type: 'object', additionalProperties: true, description: 'One ViewNode object following the Deep View protocol (e.g. steps, progress, options, confirm, actions, form, stack, flow, chart).' },
+            { type: 'object', additionalProperties: true, description: 'One ViewNode object following the Deep View protocol (e.g. steps, progress, options, submit, stack, flow, chart).' },
             { type: 'string', description: 'The same card as Deep View Lang lines (title = "...", root = ..., one statement per line); with view_id, only the statements that changed.' },
           ],
           description: 'One ViewNode object following the Deep View protocol, or the same card written as a Deep View Lang string.',
         },
-        await_reply: { type: 'boolean', description: 'Optional boolean; automatically inferred from whether the view contains answer controls (options, confirm, actions, form, submit).' },
+        await_reply: { type: 'boolean', description: 'Optional boolean; automatically inferred from whether the view contains answer controls (options or submit).' },
         view_id: { type: 'string', description: 'Existing viewId to update in place within this session; omit to create a new card.' },
         base_revision: { type: 'integer', description: 'Latest positive revision being replaced; required when view_id is set.' },
       },
@@ -415,14 +396,14 @@ export function createAskViewTool(
 ): Record<string, unknown> {
   return {
     name: 'ask_view',
-    description: 'Present a blocking interactive Deep View card (single/multi-select options, custom text input, confirm, form, or multi-question stack of choice/slider/number/toggle inputs + submit/form) and wait for the user\'s validated answer inside the current turn. Prefer ask_view over ask_user_question whenever execution depends on user choices or parameters.',
+    description: 'Present a blocking interactive Deep View card (single-click options, multi-select choice, custom text input, or multi-question stack of choice/slider/number/toggle inputs + submit) and wait for the user\'s validated answer inside the current turn. Prefer ask_view over ask_user_question whenever ask_view is available.',
     parameters: {
       type: 'object',
       properties: {
         title: { type: 'string', description: 'Optional short card heading summarizing the question or form.' },
         view: {
           oneOf: [
-            { type: 'object', additionalProperties: true, description: 'Interactive ViewNode containing at least one answer control (options, confirm, actions, form, or submit).' },
+            { type: 'object', additionalProperties: true, description: 'Interactive ViewNode containing at least one answer control (options or submit).' },
             { type: 'string', description: 'The same interactive card as Deep View Lang lines (title = "...", root = ..., one statement per line).' },
           ],
           description: 'Interactive ViewNode containing at least one answer control, or the same card written as a Deep View Lang string.',
@@ -467,7 +448,7 @@ export function createAskViewTool(
           owner: VIEW_OWNER,
           status: 'invalid',
           awaitReply: false,
-          summary: 'ask_view requires at least one interactive answer control (options, confirm, actions, form, or submit). Use show_view or a ```deepui fence for display-only cards.',
+          summary: 'ask_view requires at least one interactive answer control (options or submit). Use show_view or a ```deepui fence for display-only cards.',
         }
       }
       const id = exec.agent?.id
@@ -632,93 +613,6 @@ function canvasPresentation(_args: unknown, value: unknown): CanvasPresentation 
     ...(short(value.title, 120) ? { title: value.title } : {}),
     ...(value.surface === 'inline' ? { surface: 'inline' as const } : {}),
     ...(preferredWidth !== undefined ? { preferredWidth } : {}),
-  }
-}
-
-/** presentationMeta only for a shown widget: the client card keys on `owner`. */
-function widgetPresentation(_args: unknown, value: unknown): WidgetPresentation | null {
-  if (!isRecord(value) || value.owner !== WIDGET_OWNER || value.status !== 'shown') return null
-  if (typeof value.html !== 'string' || value.html === '' || value.html.length > INLINE_HTML_MAX_CHARS) return null
-  return {
-    owner: WIDGET_OWNER,
-    ...(short(value.title, 120) ? { title: value.title } : {}),
-    html: value.html,
-  }
-}
-
-/**
- * `show_widget`: mount a self-contained HTML fragment as an inline sandboxed
- * card without writing a workspace file. The card is drawn from the settled
- * result, so it appears when the tool result arrives; the streaming form is the
- * `deepui-html` fence in the reply body.
- */
-export function createShowWidgetTool(host: Host, logger?: PluginLogger): Record<string, unknown> {
-  return {
-    name: 'show_widget',
-    description: 'Render a self-contained HTML fragment as an auto-resizing sandboxed card in the chat stream, with no workspace file and no network access. The card appears when this result arrives; to let a card grow while you write it, emit a ```deepui-html fence in the reply instead.',
-    parameters: {
-      type: 'object',
-      properties: {
-        title: { type: 'string', description: 'Optional short label for the card.' },
-        html: { type: 'string', description: 'Self-contained HTML fragment: inline <style> and <script> only, no external URLs and no local file references. Scripts run once after the card mounts.' },
-      },
-      required: ['html'],
-    } satisfies ObjectJsonSchema,
-    output: {
-      schema: { type: 'object', properties: { owner: { type: 'string', const: WIDGET_OWNER }, status: { type: 'string' }, title: { type: 'string' }, html: { type: 'string' }, summary: { type: 'string' } }, required: ['owner', 'status', 'summary'], additionalProperties: false },
-      render: (_args: unknown, value: { summary?: string }) => [{ type: 'text', text: String(value.summary ?? '') }],
-      presentationMeta: widgetPresentation,
-    },
-    async execute(args: unknown, exec: { agent?: AgentLike; callId?: string; signal?: AbortSignal; concludeTurn(): void }) {
-      const input = isRecord(args) ? args : {}
-      if (typeof input.html !== 'string' || input.html.trim() === '') {
-        return { owner: WIDGET_OWNER, status: 'invalid', summary: 'html: expected a non-empty HTML fragment' }
-      }
-      if (input.html.length > INLINE_HTML_MAX_CHARS) {
-        return { owner: WIDGET_OWNER, status: 'invalid', summary: `html: expected at most ${INLINE_HTML_MAX_CHARS} characters; write a workspace .html file and use show_canvas for a larger page` }
-      }
-      if (input.title !== undefined && !short(input.title, 120)) {
-        return { owner: WIDGET_OWNER, status: 'invalid', summary: 'title: expected a string of at most 120 characters' }
-      }
-      const id = exec.agent?.id
-      const agent = id === undefined ? undefined : host.agents.get(id)
-      if (!isLiveRoot(host, agent)) {
-        logger?.debug('widget.non-root-rejected', 'Rejected show_widget outside a live root session.', { sessionId: id ?? null })
-        return { owner: WIDGET_OWNER, status: 'invalid', summary: 'Inline HTML cards require a live root session; state the content directly in your reply.' }
-      }
-      if (exec.signal?.aborted) {
-        return { owner: WIDGET_OWNER, status: 'cancelled', summary: 'The inline HTML card was cancelled before it could be shown.' }
-      }
-      const html = input.html
-      const findings = await precheckCanvasHtml(html, 'inline-widget.html', undefined, { surface: 'inline' })
-      const hasErrors = findings.some(item => item.severity === 'error')
-      const hasWarnings = findings.some(item => item.severity === 'warn')
-      const sections: string[] = [
-        'Inline sandboxed HTML card queued for the reply stream. Its scripts run when the client mounts the card, so a runtime error appears only in the card error bar and not in this result.',
-      ]
-      if (findings.length > 0) {
-        sections.push(`Static precheck diagnostics:\n${findings.map((item, idx) => `${idx + 1}. [${item.severity}] ${item.message}`).join('\n')}`)
-      }
-      sections.push(
-        hasErrors
-          ? 'Fix the errors above by calling show_widget again with corrected HTML, then finish with a concise final answer.'
-          : hasWarnings
-            ? 'Review the warnings above and resend corrected HTML if unintended, then finish with a concise final answer.'
-            : 'Finish with a concise final answer.',
-      )
-      logger?.info('widget.shown', 'Mounted an inline HTML widget card.', {
-        sessionId: agent.id,
-        staticIssues: findings.length,
-      })
-      return {
-        owner: WIDGET_OWNER,
-        status: 'shown',
-        ...(typeof input.title === 'string' ? { title: input.title } : {}),
-        html,
-        summary: sections.join('\n\n'),
-      }
-    },
-    isConcurrencySafe: () => false,
   }
 }
 
@@ -929,8 +823,6 @@ export function createRpc(
   waiters: Map<string, PendingWaiter> = new Map(),
   latest: Map<string, ViewSnapshot> = new Map(),
   canvasProbes: Map<string, CanvasProbeWaiter> = new Map(),
-  cardStates: DvStateStore = createDvStateStore(),
-  board: BoardStore = createBoardStore(),
 ) {
   const claims = new Set<string>()
   return async (endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult> => {
@@ -983,58 +875,6 @@ export function createRpc(
         errorCount: errors.length,
       })
       return ok({ accepted: true })
-    }
-    // Card state of the sandbox runtime SDK: session-scoped, bounded per card
-    // and evicted oldest-write-first, so a client reload restores what a card stored.
-    if (endpoint === 'dv.state.get' || endpoint === 'dv.state.set') {
-      const cardKey = dvCardKeyOf(payload.cardKey)
-      if (cardKey === undefined) return fail('bad-request', `A cardKey of at most ${DV_CARD_KEY_MAX_CHARS} characters is required`)
-      // Card state is not a cross-session primitive: only the session that
-      // owns it may read or write it, exactly as an answer must come from a
-      // live root session.
-      if (!isLiveRoot(host, host.agents.get(sessionId))) return fail('stale', 'The session is not a live root session')
-      if (endpoint === 'dv.state.get') return ok({ state: cardStates.get(sessionId, cardKey) })
-      const merged = cardStates.set(sessionId, cardKey, payload.patch)
-      if ('error' in merged) {
-        return merged.error === 'too-large'
-          ? fail('too-large', `The card state exceeds its ${DV_STATE_MAX_CHARS}-character limit`)
-          : fail('invalid', 'A JSON object patch is required')
-      }
-      return ok({ state: merged.state })
-    }
-    // Pinned board: per-session card snapshots, bounded in count and size. A
-    // refused pin leaves the board exactly as it was.
-    if (endpoint === 'board.list') return ok({ cards: board.list(sessionId) })
-    if (endpoint === 'board.pin') {
-      const card = payload.card
-      if (!isRecord(card) || !short(card.id, 160)) return fail('bad-request', 'A pinned card needs an id of at most 160 characters')
-      const shown = checkedShown(card.title, card.view)
-      if (!isShown(shown)) return fail('invalid', shown.error)
-      const pinned = board.pin(sessionId, {
-        id: card.id,
-        title: shown.title,
-        view: shown.view,
-        interactive: shown.interactive,
-        ...(typeof card.revision === 'number' && Number.isSafeInteger(card.revision) && card.revision > 0 ? { revision: card.revision } : {}),
-      })
-      if (!pinned.ok) {
-        logger?.debug('board.pin-refused', 'Refused a Deep View board pin.', { sessionId, cardId: card.id, code: pinned.code })
-        return fail(pinned.code, pinned.message)
-      }
-      logger?.info('board.pinned', 'Pinned a Deep View card to the session board.', { sessionId, cardId: card.id })
-      return ok({ cards: pinned.cards })
-    }
-    if (endpoint === 'board.unpin') {
-      if (!short(payload.id, 160)) return fail('bad-request', 'A pinned card id of at most 160 characters is required')
-      const result = board.unpin(sessionId, payload.id)
-      return ok({ cards: result.ok ? result.cards : [] })
-    }
-    if (endpoint === 'board.move') {
-      if (!short(payload.id, 160)) return fail('bad-request', 'A pinned card id of at most 160 characters is required')
-      const index = typeof payload.index === 'number' && Number.isSafeInteger(payload.index) ? payload.index : undefined
-      if (index === undefined) return fail('bad-request', 'A whole-number board position is required')
-      const moved = board.move(sessionId, payload.id, index)
-      return moved.ok ? ok({ cards: moved.cards }) : fail(moved.code, moved.message)
     }
     const record = pending.get(sessionId)
     if (endpoint === 'pending') return ok(record?.callId === payload.callId || payload.callId === undefined ? record ?? null : null)
@@ -1187,8 +1027,6 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
   const latest = new Map<string, ViewSnapshot>()
   const waiters = new Map<string, PendingWaiter>()
   const canvasProbes = new Map<string, CanvasProbeWaiter>()
-  const cardStates = createDvStateStore()
-  const board = createBoardStore()
   const canvasServices: { current: CanvasServices } = { current: {} }
   // Optional host services arrive through their own inject scopes so a missing
   // workspace file service or sandbox policy never blocks this bundle loading.
@@ -1212,7 +1050,7 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
   }), 'deep-view.skill')
   ctx.provide(HOST_SERVICE, {
     handoffSession: (fromSessionId, toSessionId) => {
-      const moved = handoffPendingSession(pending, redirects, fromSessionId, toSessionId, waiters, canvasProbes, cardStates, board)
+      const moved = handoffPendingSession(pending, redirects, fromSessionId, toSessionId, waiters, canvasProbes)
       if (moved) {
         const current = pending.get(toSessionId)
         if (current) latest.set(current.id, current)
@@ -1318,21 +1156,6 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
       return () => {}
     }
   }, 'deep-view.canvas')
-  ctx.effect(() => {
-    if (host.tools.get('show_widget')) {
-      logger.warn('tool.already-registered', 'show_widget is already registered by another plugin; skipping registration.')
-      host.logger?.warn('deep-view: show_widget is already registered by another plugin; this bundle stays disabled for the widget tool')
-      return () => {}
-    }
-    try {
-      return host.tools.register(createShowWidgetTool(host, logger))
-    }
-    catch (error) {
-      logger.warn('tool.register-failed', 'show_widget tool registration failed.', error)
-      host.logger?.warn('deep-view: show_widget registration skipped: %s', error instanceof Error ? error.message : String(error))
-      return () => {}
-    }
-  }, 'deep-view.widget')
   // Only admission events are observed, never scanned. A new human message closes a stale card.
   ctx.effect(() => ctx.on('session/event', (session: { id: string }, event: { type: string; data?: unknown }) => {
     if (event.type !== 'user/message' || !isRecord(event.data) || !isRecord(event.data.source) || event.data.source.kind !== 'user') return
@@ -1340,5 +1163,5 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
     pending.delete(resolvedId)
     supersedeSessionWaiters(waiters, resolvedId, 'The question card was superseded by a new user message.')
   }), 'deep-view.close-pending')
-  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes, cardStates, board), { maxBodyBytes: DV_STATE_RPC_MAX_BODY_BYTES, logger }), 'deep-view.rpc')
+  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes), { logger }), 'deep-view.rpc')
 }

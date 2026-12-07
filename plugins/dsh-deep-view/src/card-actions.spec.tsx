@@ -28,25 +28,10 @@ describe('card title-bar actions', () => {
     const root = createRoot(document.getElementById('root')!)
     await act(async () => root.render(<WidgetCard title="Budget" view={view} t={t} labels={labels} />))
     expect(document.querySelectorAll('.dvui-icon-action')).toHaveLength(0)
-    await act(async () => root.render(<WidgetCard title="Budget" view={view} t={t} labels={labels} actions={{ exportPng: true, copyMarkdown: true }} />))
-    expect(action('Export PNG')).toBeTruthy()
+    await act(async () => root.render(<WidgetCard title="Budget" view={view} t={t} labels={labels} actions={{ copyMarkdown: true }} />))
     expect(action('Copy as Markdown table')).toBeTruthy()
-    expect(action('Pin to board')).toBeUndefined()
-    await act(async () => root.render(<WidgetCard title="Note" view={{ type: 'text', text: 'plain' }} t={t} labels={labels} actions={{ exportPng: true, copyMarkdown: true }} />))
+    await act(async () => root.render(<WidgetCard title="Note" view={{ type: 'text', text: 'plain' }} t={t} labels={labels} actions={{ copyMarkdown: true }} />))
     expect(action('Copy as Markdown table')).toBeUndefined()
-    await act(async () => root.unmount())
-  })
-
-  it('pins and unpins through the title bar', async () => {
-    const onToggle = vi.fn()
-    const root = createRoot(document.getElementById('root')!)
-    await act(async () => root.render(<WidgetCard title="Budget" view={view} t={t} labels={labels} actions={{ pin: { pinned: false, onToggle } }} />))
-    const pin = action('Pin to board')!
-    expect(pin.getAttribute('aria-pressed')).toBe('false')
-    await act(async () => pin.click())
-    expect(onToggle).toHaveBeenCalledOnce()
-    await act(async () => root.render(<WidgetCard title="Budget" view={view} t={t} labels={labels} actions={{ pin: { pinned: true, onToggle } }} />))
-    expect(action('Unpin from board')?.getAttribute('aria-pressed')).toBe('true')
     await act(async () => root.unmount())
   })
 
@@ -70,24 +55,6 @@ describe('card title-bar actions', () => {
     await act(async () => root.render(<WidgetCard title="Budget" view={view} t={t} labels={labels} actions={{ copyMarkdown: true }} />))
     await act(async () => { action('Copy as Markdown table')!.click() })
     expect(document.querySelector('.dvui-card-note')?.textContent).toBe('Copy failed')
-    await act(async () => root.unmount())
-  })
-
-  it('renders the PNG export from the declared card, without the current input values or the answer controls', async () => {
-    const root = createRoot(document.getElementById('root')!)
-    await act(async () => root.render(<WidgetCard title="Budget" view={view} t={t} labels={labels} actions={{ exportPng: true }} />))
-    const input = document.querySelector('input[type=number]') as HTMLInputElement
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
-    await act(async () => { setter.call(input, '5'); input.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
-    expect([...document.querySelectorAll('.dvui-metric-value')].map(node => node.textContent)).toEqual(['15'])
-    await act(async () => { action('Export PNG')!.click() })
-    const host = document.querySelector('.dvui-export-host') as HTMLElement
-    expect(host).toBeTruthy()
-    // The offscreen card is the declared one: the live 5 and the answer options are not in it.
-    expect([...host.querySelectorAll('.dvui-metric-value')].map(node => node.textContent)).toEqual(['6'])
-    expect([...host.querySelectorAll('.dvui-table td')].map(node => node.textContent)).toEqual(['2'])
-    expect(host.querySelector('.dvui-option')).toBeNull()
-    expect((host.querySelector('input[type=number]') as HTMLInputElement).value).toBe('2')
     await act(async () => root.unmount())
   })
 })

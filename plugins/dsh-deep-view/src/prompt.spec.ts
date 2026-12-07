@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { Script } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { compileDeepUi, parseDeepUi } from './parser.ts'
-import { resolve, viewScope } from './core/index.js'
+import { CHART_KINDS, COMPONENTS, REMOVED_CHART_KINDS, REMOVED_COMPONENT_TYPES, resolve, viewScope } from './core/index.js'
 import { DEEP_VIEW_POLICY, DEEP_VIEW_PROMPT } from './prompt.ts'
 import { DEEP_VIEW_SKILL } from './skill.ts'
 
@@ -15,7 +15,7 @@ describe('model-facing Deep View protocols', () => {
     ['reference skill', DEEP_VIEW_SKILL],
   ])('compiles every example in the %s through the real reply parser', (_name, text) => {
     const bodies = examples(text)
-    expect(bodies.length).toBeGreaterThanOrEqual(3)
+    expect(bodies.length).toBeGreaterThanOrEqual(2)
     for (const body of bodies) {
       const compiled = compileDeepUi(body)
       expect(compiled, body).toMatchObject({ state: 'complete' })
@@ -32,7 +32,7 @@ describe('model-facing Deep View protocols', () => {
     const rows = [DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]
       .flatMap(text => text.split('\n'))
       .filter(line => line.startsWith('| ' + tick))
-    expect(rows.length).toBeGreaterThan(20)
+    expect(rows.length).toBeGreaterThanOrEqual(15)
     for (const row of rows) {
       const signature = row.split(tick)[1] ?? ''
       const inside = signature.slice(signature.indexOf('(') + 1, signature.lastIndexOf(')'))
@@ -42,41 +42,57 @@ describe('model-facing Deep View protocols', () => {
       if (optional !== -1 && required !== -1) expect(optional, row).toBeGreaterThan(required)
     }
   })
-  it('keeps the always-injected prompt lean and avoids duplicating it inside the skill', () => {
-    expect(DEEP_VIEW_PROMPT.length).toBeLessThan(16_000)
+
+  it('keeps the always-injected prompt under 9 KB and avoids duplicating it inside the skill', () => {
+    expect(Buffer.byteLength(DEEP_VIEW_PROMPT, 'utf8')).toBeLessThanOrEqual(9000)
     expect(DEEP_VIEW_SKILL).not.toContain(DEEP_VIEW_PROMPT)
-    expect(DEEP_VIEW_SKILL).not.toContain('### When to reach for Deep View')
+    expect(DEEP_VIEW_SKILL).not.toContain('### When to use Deep View')
   })
-  it('tells the model that an image source may be a workspace path', () => {
-    expect(DEEP_VIEW_SKILL).toContain('relative image path inside the workspace')
-    expect(DEEP_VIEW_SKILL).toContain('beforeAfter' + String.fromCharCode(96) + ' still takes https only')
+
+  it('teaches embedding workspace-local images via Image(src, alt, caption?)', () => {
+    expect(DEEP_VIEW_PROMPT).toContain('workspace image paths')
+    expect(DEEP_VIEW_SKILL).toContain('workspace-relative image path')
+    expect(DEEP_VIEW_SKILL).toContain('Image("docs/perf-flamegraph.png"')
   })
+
   it('keeps canvas visual and motion rules in the on-demand skill only', () => {
-    for (const expected of ['Canvas visual and motion discipline', 'prefers-reduced-motion: reduce', 'tabular-nums', '140–240ms', '`transition: all`', 'WCAG AA', 'segmented toggle']) {
+    for (const expected of ['Canvas visual and motion discipline', 'prefers-reduced-motion: reduce', 'tabular-nums', '140–240ms', '`transition: all`', 'WCAG AA']) {
       expect(DEEP_VIEW_SKILL).toContain(expected)
     }
-    expect(DEEP_VIEW_PROMPT).toContain('before writing a Tier 2 or Tier 3 card, load the `deep-view` skill')
+    expect(DEEP_VIEW_PROMPT).toContain('Load the `deep-view` skill')
     for (const unexpected of ['tabular-nums', 'prefers-reduced-motion', 'Canvas visual and motion discipline']) {
       expect(DEEP_VIEW_PROMPT).not.toContain(unexpected)
     }
   })
 
-  it('routes the inline HTML card tier between the zero-script cards and show_canvas', () => {
-    for (const text of [DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]) {
-      expect(text).toContain('deepui-html')
-      expect(text).toContain('show_widget')
-    }
-    expect([...DEEP_VIEW_PROMPT.matchAll(/\*\*[^*]*\([^)]*Tier (\d)/g)].map(match => Number(match[1]))).toEqual([1, 2, 3])
-    expect(DEEP_VIEW_PROMPT).toContain('runs once after the fence closes')
-    // The fence streams; a tool argument cannot be drawn before its result arrives.
-    expect(DEEP_VIEW_PROMPT).toContain('a tool argument cannot be drawn before its result arrives')
-    expect(DEEP_VIEW_SKILL).toContain('Inline HTML card rules')
-    // The sandbox runtime SDK and the preset stylesheet are announced where the
-    // card is written, while their reference stays in the on-demand skill.
-    expect(DEEP_VIEW_PROMPT).toContain('The sandboxed page already carries `window.dv` and a preset stylesheet')
-    expect(DEEP_VIEW_PROMPT).toContain('load the `deep-view` skill for the SDK and component reference')
+  it('documents Tier 1 native cards and Tier 2 deepui-html/show_canvas cleanly without retired tools or SDK methods', () => {
+    expect(DEEP_VIEW_PROMPT).toContain('Tier 1')
+    expect(DEEP_VIEW_PROMPT).toContain('Tier 2')
+    expect(DEEP_VIEW_PROMPT).toContain('deepui-html')
+    expect(DEEP_VIEW_PROMPT).toContain('show_canvas')
+    expect(DEEP_VIEW_PROMPT).toContain('window.dv')
     expect(DEEP_VIEW_SKILL).toContain('Sandbox runtime SDK')
     expect(DEEP_VIEW_SKILL).toContain('dv-btn')
+    for (const text of [DEEP_VIEW_POLICY, DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]) {
+      for (const removed of ['show_widget', 'dv.state', 'dv.setState', 'dv.answer', 'Pin to board', 'Export PNG']) {
+        expect(text, removed).not.toContain(removed)
+      }
+      for (const component of REMOVED_COMPONENT_TYPES) {
+        expect(text, component).not.toMatch(new RegExp('`' + component + '`'))
+      }
+      for (const chart of REMOVED_CHART_KINDS) {
+        expect(text, chart).not.toMatch(new RegExp('`' + chart + '`'))
+      }
+    }
+    const tick = String.fromCharCode(96)
+    for (const kind of CHART_KINDS) {
+      expect(DEEP_VIEW_PROMPT).toContain(kind)
+    }
+    for (const comp of COMPONENTS) {
+      expect(DEEP_VIEW_PROMPT.toLowerCase()).toContain(comp.toLowerCase())
+    }
+    expect(DEEP_VIEW_PROMPT).not.toContain(tick + 'interval' + tick)
+    expect(DEEP_VIEW_SKILL).toContain('click-to-select categories')
   })
 
   it('keeps the inline card example script parseable', () => {
@@ -87,153 +103,40 @@ describe('model-facing Deep View protocols', () => {
     for (const code of scripts) expect(() => new Script(code)).not.toThrow()
   })
 
-  it('limits the streaming claim to the fence and states the two size limits separately', () => {
-    expect(DEEP_VIEW_POLICY).toContain('write the HTML fragment in a ```deepui-html fence and the card grows in place while you write it')
-    expect(DEEP_VIEW_POLICY).toContain('`show_widget` mounts the same card once the tool result returns')
-    expect(DEEP_VIEW_POLICY).not.toContain('(or call `show_widget`) and the card grows in place')
-
-    expect(DEEP_VIEW_SKILL).toContain('a ```deepui-html fence renders the HTML that has arrived while you write it')
-    expect(DEEP_VIEW_SKILL).toContain('`show_widget` mounts the card when its result returns and runs its scripts once at that mount')
-    expect(DEEP_VIEW_SKILL).toContain('`XMLHttpRequest` and remote `@import` are blocked silently, with no report')
-    expect(DEEP_VIEW_SKILL).not.toContain('and surface in its error bar')
-
+  it('states the 131072-char inline HTML limit without retired features in READMEs', () => {
     const packageDir = fileURLToPath(new URL('../', import.meta.url))
     const zh = readFileSync(`${packageDir}README.md`, 'utf8')
     const en = readFileSync(`${packageDir}README.en.md`, 'utf8')
     for (const text of [zh, en]) {
       expect(text).toContain('131072')
-      expect(text).not.toContain('128 KiB')
-    }
-    expect(zh).toContain('不是 UTF-8 字节')
-    expect(en).toContain('not UTF-8 bytes')
-  })
-  it('stops recommending the deprecated components, the JSON form and the inline canvas surface', () => {
-    for (const text of [DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]) {
-      for (const name of ['confirm', 'form', 'explore']) {
-        expect(text, name).not.toMatch(new RegExp('`' + name + '`'))
-      }
-      for (const call of ['Confirm(', 'Form(', 'Field(', 'Explore(']) {
-        expect(text, call).not.toContain(call)
-      }
-      // The JSON form is no longer recommended: no JSON example and no JSON node protocol.
-      for (const body of examples(text)) expect(body.trim().startsWith('{'), body).toBe(false)
-      for (const jsonProp of ['"type":"', '"multi"', '"allowCustom"']) {
-        expect(text, jsonProp).not.toContain(jsonProp)
-      }
-      // The inline show_canvas surface and its workspace-file cache are no longer recommended.
-      expect(text).not.toContain('.dsh/deep-view/')
-      expect(text).not.toContain('surface: "inline"')
-      // Only the standard fence tags are taught.
-      expect(text).not.toMatch(/```(?:deep-ui|deep_ui|deepview|deep-view|deep_view)/)
-      // The recommended replacements stay.
-      expect(text).toContain('actions')
-      expect(text).toContain('submit')
-    }
-    expect(DEEP_VIEW_PROMPT).toContain('{multi: true}')
-    const packageDir = fileURLToPath(new URL('../', import.meta.url))
-    for (const readme of ['README.md', 'README.en.md']) {
-      const text = readFileSync(`${packageDir}${readme}`, 'utf8')
-      for (const name of ['confirm', 'form', 'explore']) {
-        expect(text, `${readme} ${name}`).not.toMatch(new RegExp('`' + name + '`'))
-      }
-      expect(text, readme).not.toContain('.dsh/deep-view/')
-      expect(text, readme).not.toContain('surface: "inline"')
+      expect(text).not.toContain('show_widget')
+      expect(text).not.toContain('Pin to board')
+      expect(text).not.toContain('Export PNG')
+      expect(text).not.toContain('dv.state')
+      expect(text).not.toContain('dv.answer')
     }
   })
-  it('provides comparison and architecture examples without loading a skill', () => {
+
+  it('provides architecture, comparison, and recalculating estimate examples', () => {
     const views = examples(DEEP_VIEW_PROMPT).map(body => compileDeepUi(body))
-    const types = views.flatMap(result => result.state === 'complete' ? [result.shown.view.type] : [])
-    expect(types).toContain('table')
-    expect(types).toContain('flow')
-  })
-
-  it('documents the Deep View Lang tool argument and statement patches in the prompt and both READMEs', () => {
-    for (const text of [DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]) {
-      expect(text).toContain('Deep View Lang string')
-      expect(text).toContain('only the statements that changed')
-    }
-    const packageDir = fileURLToPath(new URL('../', import.meta.url))
-    const zh = readFileSync(`${packageDir}README.md`, 'utf8')
-    const en = readFileSync(`${packageDir}README.en.md`, 'utf8')
-    expect(zh).toContain('deepui-lang')
-    expect(zh).toContain('只发送变化的语句')
-    expect(en).toContain('deepui-lang')
-    expect(en).toContain('only the statements that changed')
-  })
-
-  it('recalculates the directly supplied estimate with changed local inputs', () => {
-    const compiled = examples(DEEP_VIEW_PROMPT).map(body => compileDeepUi(body))
-      .find(result => result.state === 'complete' && result.shown.view.type === 'stack')
-    expect(compiled?.state).toBe('complete')
-    if (compiled?.state !== 'complete') throw new Error('Missing valid local estimate example')
-    const view = compiled.shown.view
+    expect(views.every(res => res.state === 'complete')).toBe(true)
+    const hasSlider = (node: unknown): boolean => Boolean(node && typeof node === 'object' && ((node as { type?: string }).type === 'slider' || ((node as { children?: unknown[] }).children?.some(hasSlider) ?? false)))
+    const estimate = views.find(res => res.state === 'complete' && hasSlider(res.shown.view))
+    expect(estimate?.state).toBe('complete')
+    if (estimate?.state !== 'complete') throw new Error('Missing estimate example')
+    const view = estimate.shown.view
     const metric = view.children?.find(node => node.type === 'metric')
     expect(metric).toBeDefined()
-    expect(resolve(metric!.value, viewScope(view))).toBe(20)
-    expect(resolve(metric!.value, viewScope(view, { quantity: 3 }))).toBe(30)
-    // Local input changes must not turn a display into a direct-answer request.
-    expect(compiled.shown.interactive).toBe(false)
+    expect(resolve(metric!.value, viewScope(view))).toBe(480)
+    expect(resolve(metric!.value, viewScope(view, { nodes: 3 }))).toBe(360)
+    expect(estimate.shown.interactive).toBe(false)
   })
 })
 
-const JSON_EXAMPLES = [
-  '{"title":"执行架构对比","view":{"type":"table","columns":[{"key":"option","label":"方案"},{"key":"execution","label":"执行位置"},{"key":"needs","label":"运行条件"}],"rows":[["本地进程","宿主机工作区","Node.js 运行时"],["远程服务","独立容器集群","网络连通与鉴权凭据"]]}}',
-  // The flow node carries "id":"root" because the deepui-lang form names it after its statement.
-  '{"title":"请求调用链","view":{"type":"flow","id":"root","nodes":[{"id":"client","label":"客户端","detail":"发起请求","tone":"accent"},{"id":"gateway","label":"API 网关","detail":"鉴权与限流"},{"id":"worker","label":"执行节点","detail":"异步任务","tone":"success","emphasis":true}],"edges":[{"source":"client","target":"gateway","label":"HTTPS"},{"source":"gateway","target":"worker","label":"RPC 调度","tone":"accent","flow":"forward"}]}}',
-  '{"title":"资源估算","view":{"type":"stack","children":[{"type":"row","children":[{"type":"slider","id":"quantity","label":"实例数量","min":1,"max":100,"step":1,"value":2,"unit":"台"},{"type":"number","id":"price","label":"单台月费","min":0,"max":10000,"step":1,"value":10,"unit":"元"}]},{"type":"metric","label":"预计月度总计","value":{"=":"quantity * price"},"tone":"accent"}]}}',
-]
-
-describe('deepui-lang prompt examples', () => {
+describe('deepui-lang prompt and skill examples', () => {
   it('compiles every deepui-lang example to a complete card', () => {
     const bodies = [...examples(DEEP_VIEW_PROMPT), ...examples(DEEP_VIEW_SKILL)].filter(body => /^[A-Za-z_]\w*\s*=/.test(body.trim()))
-    expect(bodies.length).toBeGreaterThanOrEqual(7)
+    expect(bodies.length).toBeGreaterThanOrEqual(6)
     for (const body of bodies) expect(compileDeepUi(body), body).toMatchObject({ state: 'complete' })
-  })
-
-  it('compiles the three prompt examples to the same cards as their JSON versions', () => {
-    const bodies = examples(DEEP_VIEW_PROMPT)
-    expect(bodies).toHaveLength(3)
-    bodies.forEach((body, index) => {
-      const fromLang = compileDeepUi(body)
-      const fromJson = compileDeepUi(JSON_EXAMPLES[index]!)
-      expect(fromLang.state, body).toBe('complete')
-      expect(fromJson.state).toBe('complete')
-      expect(fromLang.state === 'complete' && fromLang.shown).toEqual(fromJson.state === 'complete' && fromJson.shown)
-    })
-  })
-})
-
-describe('component review protocol text', () => {
-  it('names the constraints the validator enforces on the reviewed props', () => {
-    const tick = String.fromCharCode(96)
-    // deltaTone takes its own three values, not the metric tone set.
-    expect(DEEP_VIEW_PROMPT).toContain(tick + 'deltaTone' + tick + ' itself takes only ' + tick + 'good' + tick + ', ' + tick + 'bad' + tick + ' or ' + tick + 'neutral' + tick)
-    // A group id has to be a safe identifier, so a hyphen or a Chinese id is refused.
-    expect(DEEP_VIEW_PROMPT).toContain('a group ' + tick + 'id' + tick + ' must match ' + tick + '[A-Za-z_][A-Za-z0-9_]*' + tick)
-    // highlightRows is a 0-based data-row index.
-    expect(DEEP_VIEW_PROMPT).toContain('marks rows by their 0-based data-row index')
-    // A funnel or histogram series starts at zero.
-    expect(DEEP_VIEW_SKILL).toContain('series takes values from 0 up')
-    // A target line and an annotation need a value axis.
-    expect(DEEP_VIEW_PROMPT).toContain('Both need a value axis')
-  })
-
-  it('names every chart kind the runtime accepts', () => {
-    const tick = String.fromCharCode(96)
-    // The kind list has to name sparkline and every extended kind.
-    expect(DEEP_VIEW_PROMPT).toContain(tick + 'scatter' + tick + ' and ' + tick + 'sparkline' + tick)
-    expect(DEEP_VIEW_PROMPT).toContain(tick + 'funnel' + tick + ', ' + tick + 'waterfall' + tick + ', ' + tick + 'histogram' + tick + ', ' + tick + 'boxplot' + tick)
-    expect(DEEP_VIEW_PROMPT).toContain(tick + 'radar' + tick + ', ' + tick + 'heatmap' + tick + ', ' + tick + 'sankey' + tick + ', ' + tick + 'gantt' + tick)
-  })
-
-  it('names every control whose id a submit collects', () => {
-    const tick = String.fromCharCode(96)
-    expect(DEEP_VIEW_SKILL).toContain(tick + 'rank' + tick + ', ' + tick + 'range' + tick + ', ' + tick + 'rating' + tick + ', ' + tick + 'date' + tick + ', ' + tick + 'likert' + tick)
-    expect(DEEP_VIEW_SKILL).toContain(tick + 'map' + tick + ', ' + tick + 'calendar' + tick + ', scatter ' + tick + 'chart' + tick)
-  })
-  it('names the real field names a scatter interval answer uses', () => {
-    const tick = String.fromCharCode(96)
-    expect(DEEP_VIEW_SKILL).toContain(tick + '{day: [1, 3], cost: [10, 40]}' + tick)
-    expect(DEEP_VIEW_SKILL).toContain('never the literal keys ' + tick + 'xKey' + tick + ' / ' + tick + 'yKey' + tick)
   })
 })

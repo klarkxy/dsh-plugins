@@ -78,30 +78,25 @@ describe('deepui-lang streaming skeletons', () => {
     expect(skeletons).toEqual([{ path: [], index: 1, shape: 'chart' }])
   })
 
-  it('holds a box plot as a skeleton until every box is written', () => {
+  it('holds a scatter chart as a skeleton until all rows are written', () => {
     const source = lines(
       'root = Stack([intro, plot])',
       'intro = Text("概览")',
-      'plot = Chart("boxplot", { boxes: [a, b], caption: "分布" })',
+      'plot = Chart("scatter", { data: [a, b], xKey: "x", yKey: "y", caption: "分布" })',
     )
     const { shown, skeletons } = streaming(source)
     expect(shown.view.children?.map(child => child.type)).toEqual(['text'])
     expect(skeletons).toEqual([{ path: [], index: 1, shape: 'chart' }])
-    // One written box is still not a chart: the missing box keeps the slot.
-    const oneBox = streaming(source + '\na = Box("A", 1, 3, 5, 7, 9)')
-    expect(oneBox.shown.view.children?.map(child => child.type)).toEqual(['text'])
-    expect(oneBox.skeletons).toEqual([{ path: [], index: 1, shape: 'chart' }])
-    const complete = compileDeepUiLang(source + '\na = Box("A", 1, 3, 5, 7, 9)\nb = Box("B", 2, 4, 6, 8, 10)', false)
+    const complete = compileDeepUiLang(source + '\na = { x: 1, y: 2 }\nb = { x: 2, y: 4 }', false)
     expect(complete.state).toBe('complete')
   })
 
-  it('holds a wizard as one skeleton until two pages are written', () => {
+  it('holds a Tabs container as one skeleton until two panels are written', () => {
     const { shown, skeletons } = streaming(lines(
-      'root = Stack([intro, survey])',
+      'root = Stack([intro, tabs])',
       'intro = Text("开始")',
-      'survey = Wizard("问卷", [page1, page2])',
-      'page1 = Stack([name])',
-      'name = Input("姓名")',
+      'tabs = Tabs("视图", [p1, p2])',
+      'p1 = Stack([Text("A")], {label: "一"})',
     ))
     expect(shown.view.children?.map(child => child.type)).toEqual(['text'])
     expect(skeletons).toEqual([{ path: [], index: 1, shape: 'block' }])
@@ -180,15 +175,16 @@ describe('deepui-lang streaming skeletons', () => {
 
   it('shifts streaming skeleton paths when root lets wrap a non-stack container', () => {
     const { shown, skeletons } = streaming(lines(
-      'root = Grid(2, [m1, m2])',
-      'm1 = Metric("Total", total)',
+      'root = Tabs("Summary", [p1, p2, p3])',
+      'p1 = Stack([Metric("Total", total)], { label: "A" })',
+      'p2 = Stack([Text("B")], { label: "B" })',
       'total = 40 + 2',
     ))
-    // `withLets` wraps the Grid root in a Stack carrying `let`, so the Grid lives
-    // at path [0] and the missing `m2` skeleton must target path [0], index 1.
+    // `withLets` wraps the Tabs root in a Stack carrying `let`, so the Tabs lives
+    // at path [0] and the missing `p3` skeleton must target path [0], index 2.
     expect(shown.view.type).toBe('stack')
-    expect(shown.view.children?.[0]?.type).toBe('grid')
-    expect(skeletons).toEqual([{ path: [0], index: 1, shape: 'block' }])
+    expect(shown.view.children?.[0]?.type).toBe('tabs')
+    expect(skeletons).toEqual([{ path: [0], index: 2, shape: 'block' }])
   })
 })
 

@@ -4,8 +4,9 @@ export const PLUGIN_NAME = '@klarkxy/dsh-deep-view'
 export const RPC_CHANNEL = '/dsh-deep-view'
 export const VIEW_OWNER = 'dsh-deep-view'
 export const CANVAS_OWNER = 'deep-view/canvas'
+/** Historical `show_widget` owner kept for read-only rendering of past tool results. */
 export const WIDGET_OWNER = 'deep-view/widget'
-/** Upper bound for one inline HTML card body (a `deepui-html` fence prefix or a `show_widget` argument). */
+/** Upper bound for one inline HTML card body (a `deepui-html` fence prefix). */
 export const INLINE_HTML_MAX_CHARS = 128 * 1024
 export const HOST_SERVICE = 'dshDeepView'
 export type DeepViewConfig = {
@@ -26,46 +27,7 @@ export type StepStatus = 'done' | 'active' | 'pending' | 'blocked'
 export type ProgressSegment = { label?: string; value: Value; tone?: 'good' | 'warn' | 'bad' | 'accent' | 'neutral' }
 export type SourceItem = { label: string; url: string }
 export type StepItem = { label: string; detail?: Value; status?: Value; time?: Value }
-export type FormField = { id: string; label: string; placeholder?: string; value?: string; multiline?: boolean; readOnly?: boolean }
 export type MathPoint = { id: string; label?: string; x: number; y: number; constrain?: 'free' | 'horizontal' | 'vertical' }
-/** One entry of a `rank` list; the answer is the ordered array of these ids. */
-export type RankItem = { id: string; label: string; detail?: string }
-/** One point of a `likert` scale, shared by every question of that matrix. */
-export type LikertPoint = { label: string; value?: number }
-export type LikertQuestion = { id: string; label: string }
-/** One button of an `actions` group; the answer is the clicked button's value. */
-export type ActionItem = { label: string; value?: Scalar; tone?: 'primary' | 'secondary' | 'danger' }
-/** One column of a `compare` card. */
-export type CompareColumn = { label: string; highlight?: string; pros?: string[]; cons?: string[]; fit?: string; recommended?: boolean }
-export type GalleryImage = { src: string; alt: string; caption?: string }
-/** One follow-up chip of a `suggestions` row; `prompt` is the text the composer receives, defaulting to the label. */
-export type SuggestionItem = { label: string; prompt?: string }
-/** One entry of a `timeline`; `time` is the marker shown beside the entry. */
-export type TimelineItem = { label: string; time?: string; detail?: string; tone?: ItemTone }
-/** One node of a `tree`; `children` nests up to the validator's depth limit. */
-export type TreeNode = { label: string; detail?: string; tone?: ItemTone; children?: TreeNode[] }
-export type KanbanCard = { label: string; detail?: string; tone?: ItemTone }
-/** One column of a read-only `kanban` board. */
-export type KanbanColumn = { label: string; tone?: ItemTone; cards?: KanbanCard[] }
-export type ItemTone = 'neutral' | 'accent' | 'success' | 'warn' | 'bad'
-/** The picture of an `entity` card; it is only ever fetched from an https address. */
-export type EntityImage = { src: string; alt: string }
-export type EntityRating = { value: number; max?: number }
-/** One flow of a `sankey` chart; its nodes are the endpoints the links name. */
-export type SankeyLink = { source: string; target: string; value: number }
-/** One bar of a `gantt` chart; `start` and `end` are ISO dates. */
-export type GanttTask = { label: string; start: string; end: string; detail?: string; tone?: ItemTone }
-/** One option of a `quiz` question; the answer is the correct option's value. */
-export type QuizOption = { label: string; value?: Scalar }
-export type QuizQuestion = { id: string; label: string; options: QuizOption[]; answer: Scalar; explanation?: string }
-/** One card of a `flashcard` deck. */
-export type FlashcardItem = { front: string; back: string; detail?: string }
-/** One step of a `stepper` walkthrough. */
-export type StepperItem = { label: string; detail?: string; tone?: ItemTone }
-/** One side of a `beforeAfter` slider: a picture with its alt text, or a block of text. */
-export type BeforeAfterSide = { src?: string; alt?: string; text?: string; label?: string }
-/** One entry of a `calendar` schedule; picking it answers with its id. */
-export type CalendarEvent = { id: string; label: string; date: string; time?: string; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad'; detail?: string }
 /** A curve is either `y = f(x)` or a parametric pair `x(t)`, `y(t)`. */
 export type MathParametric = { x: string; y: string; t?: [number, number] }
 export type MathCurve = { label?: string; expression?: string; parametric?: MathParametric }
@@ -77,14 +39,16 @@ export type FlowNode = { id: string; label: string; detail?: string; x?: number;
 export type FlowEdge = { id?: string; source: string; target: string; label?: string; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad'; style?: 'solid' | 'dashed' | 'dotted'; flow?: 'forward' | 'reverse' | 'none'; width?: number }
 /** A sub-graph frame: its members come from `nodes` and from each node's `group`. */
 export type FlowGroup = { id: string; label?: string; nodes?: string[]; x?: number; y?: number; width?: number; height?: number }
-export type ExploreDatum = Record<string, Scalar>
+export type ScatterDatum = Record<string, Scalar>
+export type ExploreDatum = ScatterDatum
 /** How a table column renders its cells. */
 export type TableFormat = 'number' | 'currency' | 'percent' | 'badge' | 'bar' | 'sparkline'
 /** A labelled point on a chart: `category` pins it to a category, `value` to a value. */
 export type ChartAnnotation = { label: string; value?: number; category?: string }
 export type MapLocation = { id: string; label: string; detail?: string; coordinates: [number, number] }
 export type MapRoute = { label?: string; coordinates: [number, number][] }
-export type ViewBinding = { id: string; value: unknown; kind?: 'input' | 'math' | 'flow' | 'explore' | 'map'; node?: ViewNode }
+export type ViewBinding = { id: string; value: unknown; kind?: 'input' | 'math' | 'flow' | 'scatter' | 'map'; node?: ViewNode }
+
 // The wire shares `items` between sources ({label,url}) and steps
 // ({label,detail?,status?}); the validator enforces the shape per node type.
 // Narrow with `isSourceItem`/`isStepItem` before reading `url` or `status`.
@@ -94,30 +58,24 @@ export function isSourceItem(item: unknown): item is SourceItem {
 export function isStepItem(item: unknown): item is StepItem {
   return item !== null && typeof item === 'object' && !('url' in item)
 }
-/** `rank` shares the `items` key with sources and steps; its entries carry an `id`. */
-export function isRankItem(item: unknown): item is RankItem {
-  return item !== null && typeof item === 'object' && 'id' in item && 'label' in item
-}
+
 export type ViewNode = {
-  type: 'stack' | 'row' | 'text' | 'metric' | 'table' | 'chart' | 'progress' | 'callout' | 'sources' | 'steps'
-    | 'slider' | 'number' | 'choice' | 'toggle' | 'options' | 'confirm' | 'form' | 'submit'
-    | 'input' | 'rank' | 'range' | 'rating' | 'date' | 'likert' | 'actions'
-    | 'badge' | 'gauge' | 'compare' | 'decision' | 'image' | 'gallery' | 'beforeAfter'
-    | 'wizard' | 'carousel' | 'tabs' | 'accordion' | 'grid' | 'suggestions'
-    | 'timeline' | 'tree' | 'kanban' | 'diff' | 'entity' | 'mermaid'
-    | 'quiz' | 'flashcard' | 'stepper'
-    | 'math' | 'flow' | 'explore' | 'map' | 'calendar'
+  type: 'stack' | 'row' | 'tabs'
+    | 'text' | 'callout' | 'badge' | 'metric' | 'progress' | 'table' | 'chart' | 'steps' | 'sources' | 'image'
+    | 'flow' | 'math' | 'map'
+    | 'slider' | 'number' | 'choice' | 'toggle' | 'input'
+    | 'options' | 'submit'
   id?: string
   children?: ViewNode[]
   let?: Record<string, string>
   text?: Value
   label?: string
-  value?: Value | Scalar[] | Record<string, Scalar>
+  value?: Value | Scalar[]
   tone?: Value
   caption?: Value
-  columns?: { key: string; label: string; format?: TableFormat; currency?: string }[] | CompareColumn[] | KanbanColumn[]
+  columns?: { key: string; label: string; format?: TableFormat; currency?: string }[]
   rows?: Value[][]
-  kind?: 'bar' | 'hbar' | 'line' | 'area' | 'donut' | 'funnel' | 'waterfall' | 'histogram' | 'boxplot' | 'scatter' | 'sparkline' | 'radar' | 'heatmap' | 'sankey' | 'gantt'
+  kind?: 'bar' | 'hbar' | 'line' | 'area' | 'donut' | 'scatter' | 'sparkline' | 'histogram' | 'waterfall'
   categories?: Scalar[]
   series?: { name?: string; values: (number | Formula)[]; type?: 'bar' | 'line' }[]
   unit?: string
@@ -146,66 +104,22 @@ export type ViewNode = {
   percent?: Value
   max?: Value
   valueLabel?: Value
-  items?: SourceItem[] | StepItem[] | RankItem[] | SuggestionItem[] | TimelineItem[] | TreeNode[] | StepperItem[]
-  /** `slider`/`number`/`range` bounds are numbers; `date` bounds are ISO date strings. */
-  min?: number | string
+  items?: SourceItem[] | StepItem[]
+  /** `slider` / `number` bounds. */
+  min?: number
   step?: number
   options?: ChoiceOption[] | { label: string; description?: string }[]
   multi?: boolean
   allowCustom?: boolean
   customPlaceholder?: string
-  confirmLabel?: string
-  cancelLabel?: string
-  fields?: FormField[]
-  submitLabel?: string
   /** `input`: single-line or multiline local text bound to the node id. */
   placeholder?: string
   multiline?: boolean
   readOnly?: boolean
   maxLength?: number
-  /** `entity`: the card's own picture, score, tags and source list. */
-  subtitle?: string
-  summary?: string
-  image?: EntityImage
-  rating?: EntityRating
-  tags?: string[]
-  sources?: SourceItem[]
-  /** `chart` sankey and gantt: their own data, in place of categories and series. */
-  links?: SankeyLink[]
-  tasks?: GanttTask[]
-  /** `mermaid`: the Mermaid source the card draws. */
-  code?: string
-  /** `diff`: the two sides of a code comparison, and the language label shown above it. */
-  original?: string
-  modified?: string
-  language?: string
-  /** `grid`: the column count; a `stack`/`row` child may take `span` columns of it. */
-  cols?: number
-  span?: number
-  /** `actions`: one button per entry; the clicked value answers the card. */
-  actions?: ActionItem[]
-  /** `likert`: one shared scale and the questions rated against it. */
-  scale?: LikertPoint[]
-  questions?: LikertQuestion[] | QuizQuestion[]
-  /** `flashcard`: the deck the card steps through. */
-  cards?: FlashcardItem[]
-  /** `chart` boxplot: the five-number summary of each box, in place of categories and series. */
-  boxes?: { label: string; min: number; q1: number; median: number; q3: number; max: number }[]
-  /** `calendar`: the week or month view, the first day shown and the declared events. */
-  view?: 'week' | 'month'
-  start?: string
-  events?: CalendarEvent[]
-  /** `decision`: the weighted criteria and the option × criterion scores. */
-  criteria?: { id: string; label: string; weight?: number }[]
-  scores?: Record<string, Record<string, number>>
-  /** `gauge`: a full ring or a half ring. */
-  shape?: 'ring' | 'arc'
-  /** `image` / `gallery` / `beforeAfter`: an https source and the alt text its fallback shows. */
+  /** `image`: https URL or workspace-relative path and alt fallback text. */
   src?: string
   alt?: string
-  images?: GalleryImage[]
-  before?: BeforeAfterSide
-  after?: BeforeAfterSide
   /** Interactive math: point ids expose `<id>X` and `<id>Y` bindings. */
   mathPoints?: MathPoint[]
   curves?: MathCurve[]
@@ -221,12 +135,12 @@ export type ViewNode = {
   /** `flow`: the layout direction, and the sub-graph frames the layout clusters. */
   direction?: 'LR' | 'TB'
   groups?: FlowGroup[]
-  /** Bounded data exploration: id receives selected category values or an x/y interval. */
-  data?: ExploreDatum[]
+  /** Scatter chart (`chart` with `kind: "scatter"`): id receives selected category values. */
+  data?: ScatterDatum[]
   xKey?: string
   yKey?: string
   colorKey?: string
-  select?: 'point' | 'interval'
+  select?: 'point'
   /** Map: id receives the selected location id. */
   center?: [number, number]
   zoom?: number
@@ -271,7 +185,7 @@ export type CanvasPresentation = {
   surface?: CanvasSurface
   preferredWidth?: number
 }
-/** Persisted `show_widget` result metadata the client tool card renders. */
+/** Historical `show_widget` result metadata kept for read-only rendering. */
 export type WidgetPresentation = {
   owner: typeof WIDGET_OWNER
   title?: string

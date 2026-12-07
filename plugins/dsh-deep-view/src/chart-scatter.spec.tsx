@@ -3,16 +3,10 @@ import { compileDeepUi } from './parser.ts'
 import { checkShownView, inputDefault, validateView, validateViewAnswer, viewBindings } from './core/index.js'
 import type { ShownView, ViewNode } from './contracts.ts'
 
-// `chart` with kind "scatter" absorbs the deprecated `explore` component: it
-// normalises to the same card, so bindings, answers and rendering are shared.
-
 const DATA = '[{"day": 1, "cost": 12, "team": "A"}, {"day": 2, "cost": 18, "team": "B"}]'
-const card = (type: string, extra = '') =>
-  `{"type":"stack","children":[{"type":"${type}","id":"plot","data":${DATA},"xKey":"day","yKey":"cost"${extra}},{"type":"submit","id":"send","label":"提交选择"}]}`
-const SCATTER = card('chart', ',"kind":"scatter","colorKey":"team"')
-const EXPLORE = card('explore', ',"colorKey":"team"')
-const SCATTER_INTERVAL = card('chart', ',"kind":"scatter","select":"interval"')
-const EXPLORE_INTERVAL = card('explore', ',"select":"interval"')
+const card = (extra = '') =>
+  `{"type":"stack","children":[{"type":"chart","kind":"scatter","id":"plot","data":${DATA},"xKey":"day","yKey":"cost"${extra}},{"type":"submit","id":"send","label":"提交选择"}]}`
+const SCATTER = card(',"colorKey":"team"')
 
 function shown(body: string): ShownView {
   const result = checkShownView(undefined, JSON.parse(body))
@@ -22,28 +16,21 @@ function shown(body: string): ShownView {
 const plotOf = (view: ShownView): ViewNode => view.view.children![0] as ViewNode
 
 describe('chart scatter', () => {
-  it('normalises a scatter chart to the same card as the deprecated explore card', () => {
-    expect(shown(SCATTER)).toEqual(shown(EXPLORE))
-    expect(plotOf(shown(SCATTER)).type).toBe('explore')
-    expect(validateView(shown(SCATTER).view)).toMatchObject({ ok: true })
+  it('normalises and validates a native SVG scatter chart directly', () => {
+    const view = shown(SCATTER)
+    expect(plotOf(view).type).toBe('chart')
+    expect(plotOf(view).kind).toBe('scatter')
+    expect(validateView(view.view)).toMatchObject({ ok: true })
+    expect(viewBindings(view.view).map(binding => [binding.id, binding.kind])).toEqual([['plot', 'scatter']])
+    expect(inputDefault(plotOf(view))).toEqual([])
+    const accepted = validateViewAnswer(view.view, 'send', { inputs: { plot: ['A'] } })
+    expect(accepted.error).toBeUndefined()
+    expect(accepted).toEqual({ inputs: { plot: ['A'] } })
   })
 
-  it('produces the same binding value structure for point and interval selections', () => {
-    for (const [chart, explore, point] of [[SCATTER, EXPLORE, ['A']], [SCATTER_INTERVAL, EXPLORE_INTERVAL, { day: [1, 2], cost: [10, 20] }]] as const) {
-      const fromChart = shown(chart)
-      const fromExplore = shown(explore)
-      expect(viewBindings(fromChart.view).map(binding => [binding.id, binding.kind]))
-        .toEqual(viewBindings(fromExplore.view).map(binding => [binding.id, binding.kind]))
-      expect(inputDefault(plotOf(fromChart))).toEqual(inputDefault(plotOf(fromExplore)))
-      const values = { inputs: { plot: point } }
-      expect(validateViewAnswer(fromChart.view, 'send', values)).toEqual(validateViewAnswer(fromExplore.view, 'send', values))
-      expect(validateViewAnswer(fromChart.view, 'send', values).error).toBeUndefined()
-    }
-    // A point value on an interval card stays rejected, exactly as before.
-    expect(validateViewAnswer(shown(SCATTER_INTERVAL).view, 'send', { inputs: { plot: ['A'] } }).error).toBeDefined()
-  })
-
-  it('rejects a scatter chart with unusable data and keeps other chart kinds strict', () => {
+  it('rejects interval selection, unusable data, and keeps other chart kinds strict', () => {
+    const interval = card(',"select":"interval"')
+    expect('error' in checkShownView(undefined, JSON.parse(interval))).toBe(true)
     const badKeys = '{"type":"chart","kind":"scatter","id":"plot","data":' + DATA + ',"xKey":"day","yKey":"missing"}'
     expect('error' in checkShownView(undefined, JSON.parse(badKeys))).toBe(true)
     const noData = '{"type":"chart","kind":"scatter","id":"plot","xKey":"day","yKey":"cost"}'

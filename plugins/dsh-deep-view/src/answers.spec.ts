@@ -143,92 +143,26 @@ describe('durable card answers', () => {
     const next = replyAnswers(take(['a1', 'm1', 'a2', 'm2']))
     expect(next.get('a')).toEqual(later.get('a'))
   })
-  it('round-trips legacy confirm, form, submit and scalar input replies', () => {
+  it('round-trips submit and scalar/text input replies', () => {
     const cases: { view: ViewNode; action: string; values: Record<string, unknown> }[] = [
-      { view: { type: 'confirm', id: 'confirm' }, action: 'confirm', values: { confirmed: false } },
-      { view: { type: 'form', id: 'form', fields: [{ id: 'name', label: 'Name' }] }, action: 'form', values: { fields: { name: 'Ada' } } },
       { view: { type: 'stack', children: [
         { type: 'toggle', id: 'on', label: 'Enabled', value: false },
         { type: 'choice', id: 'color', label: 'Color', options: [{ label: 'Red', value: 'red' }], value: 'red' },
-        { type: 'submit', id: 'send', label: 'Send' },
-      ] }, action: 'send', values: { inputs: { on: true, color: 'red' } } },
-    ]
-    for (const item of cases) {
-      const card = { id: 'v', title: 'Title', view: item.view }
-      expect(legacyAnswer(card, answerText(card, item.action, item.values))).toEqual({ id: 'v', action: item.action, values: item.values })
-    }
-  })
-  it('round-trips actions and batch-two input replies', () => {
-    const cases: { view: ViewNode; action: string; values: Record<string, unknown> }[] = [
-      { view: { type: 'actions', id: 'go', actions: [{ label: 'Continue', value: 'yes', tone: 'primary' }, { label: 'Not now', value: 'no' }] }, action: 'go', values: { chosen: 'yes' } },
-      { view: { type: 'stack', children: [
         { type: 'input', id: 'note', label: 'Note', value: '' },
-        { type: 'rank', id: 'order', label: 'Order', items: [{ id: 'a', label: 'Alpha' }, { id: 'b', label: 'Beta' }] },
-        { type: 'range', id: 'budget', label: 'Budget', min: 0, max: 100, value: [20, 60], unit: '元' },
-        { type: 'rating', id: 'score', label: 'Score', value: 3 },
-        { type: 'date', id: 'when', label: 'When', value: ['2026-01-01', '2026-01-31'] },
-        { type: 'likert', id: 'survey', label: 'Survey', scale: [{ label: 'Low', value: 1 }, { label: 'High', value: 5 }], questions: [{ id: 'q1', label: 'Speed' }] },
-        { type: 'submit', id: 'send' },
-      ] }, action: 'send', values: { inputs: { note: 'ship it', order: ['b', 'a'], budget: [30, 70], score: 4, when: ['2026-02-01', '2026-02-28'], survey: { q1: 5 } } } },
+        { type: 'submit', id: 'send', label: 'Send' },
+      ] }, action: 'send', values: { inputs: { on: true, color: 'red', note: 'ship it' } } },
     ]
     for (const item of cases) {
       const card = { id: 'v', title: 'Title', view: item.view }
       expect(legacyAnswer(card, answerText(card, item.action, item.values))).toEqual({ id: 'v', action: item.action, values: item.values })
     }
-    // An unknown button label must never be guessed back into an answer.
-    const actions = { id: 'v', title: 'Title', view: cases[0]!.view }
-    expect(legacyAnswer(actions, 'Title\nMaybe')).toBeNull()
-  })
-  it('round-trips a wizard reply', () => {
-    const view: ViewNode = { type: 'wizard', id: 'survey', label: 'Send', children: [
-      { type: 'stack', children: [{ type: 'input', id: 'name', label: 'Name', value: '' }] },
-      { type: 'stack', children: [{ type: 'toggle', id: 'fast', label: 'Fast', value: false }] },
-    ] }
-    const card = { id: 'v', title: 'Title', view }
-    const values = { inputs: { name: 'Ada', fast: true } }
-    expect(answerText(card, 'survey', values)).toBe('Title\nName=Ada; Fast=on\nSend')
-    expect(legacyAnswer(card, answerText(card, 'survey', values))).toEqual({ id: 'v', action: 'survey', values })
-  })
-  it('reads a control nested in a wizard page and restores it from plain text', () => {
-    const view: ViewNode = { type: 'wizard', id: 'w', children: [
-      { type: 'stack', children: [{ type: 'actions', id: 'page1', actions: [{ label: 'Delete file', value: 'delete' }, { label: 'Keep', value: 'keep' }] }] },
-      { type: 'stack', children: [{ type: 'confirm', id: 'page2', confirmLabel: '删除文件', cancelLabel: '保留' }] },
-    ] }
-    const card = { id: 'v', title: 'Title', view }
-    const text = answerText(card, 'page1', { chosen: 'delete' })
-    expect(text).toBe('Title\nDelete file')
-    expect(legacyAnswer(card, text)).toEqual({ id: 'v', action: 'page1', values: { chosen: 'delete' } })
-    const confirmText = answerText(card, 'page2', { confirmed: true })
-    expect(confirmText).toBe('Title\n删除文件')
-    expect(legacyAnswer(card, confirmText)).toEqual({ id: 'v', action: 'page2', values: { confirmed: true } })
-    // A wizard's own last-page submit still restores as the wizard.
-    const plain: ViewNode = { type: 'wizard', id: 'w', children: [{ type: 'stack', children: [{ type: 'text', text: 'A' }] }, { type: 'stack', children: [{ type: 'text', text: 'B' }] }] }
-    const wizardCard = { id: 'v', title: 'Title', view: plain }
-    expect(legacyAnswer(wizardCard, answerText(wizardCard, 'w', {}))).toEqual({ id: 'v', action: 'w', values: {} })
-    // An option whose label equals the wizard's submit text stays ambiguous
-    // instead of being recorded as an empty wizard submission.
-    const ambiguous: ViewNode = { type: 'wizard', id: 'w', children: [{ type: 'stack', children: [{ type: 'options', id: 'pick', options: [{ label: 'Submit' }, { label: 'Cancel' }] }] }, { type: 'stack', children: [{ type: 'text', text: 'B' }] }] }
-    expect(legacyAnswer({ id: 'v', title: 'Title', view: ambiguous }, 'Title\nSubmit')).toBeNull()
-  })
-  it('restores a calendar selection from plain text', () => {
-    const view: ViewNode = { type: 'stack', children: [
-      { type: 'calendar', id: 'plan', label: '日程', events: [{ id: 'review', label: '评审', date: '2026-01-07' }] },
-      { type: 'input', id: 'note', label: '备注', value: '' },
-      { type: 'submit', id: 'send' },
-    ] }
-    const card = { id: 'v', title: 'Title', view }
-    const values = { inputs: { plan: 'review', note: 'ok' } }
-    expect(answerText(card, 'send', values)).toBe('Title\n日程=评审; 备注=ok\nSubmit')
-    expect(legacyAnswer(card, answerText(card, 'send', values))).toEqual({ id: 'v', action: 'send', values })
-    const empty = { inputs: { plan: '', note: '' } }
-    expect(legacyAnswer(card, answerText(card, 'send', empty))).toEqual({ id: 'v', action: 'send', values: empty })
   })
   it('restores synchronous ask_view answers from tool-result meta and multi-select legacy text', () => {
     const multiView: ViewNode = { type: 'stack', children: [
       { type: 'choice', id: 'mods', label: '模块', multi: true, allowCustom: true, options: [{ label: '缓存', value: 'cache' }, { label: '日志', value: 'log' }] },
-      { type: 'options', id: 'pick', multi: true, allowCustom: true, options: [{ label: '通过' }, { label: '复核' }] },
+      { type: 'submit', id: 'send', label: '提交' },
     ] }
-    const directAnswer = { id: 'ask-1', action: 'pick', values: { selected: ['通过', '补测'], inputs: { mods: ['cache', '告警'] } }, revision: 1 }
+    const directAnswer = { id: 'ask-1', action: 'send', values: { inputs: { mods: ['cache', '告警'] } }, revision: 1 }
     const toolNode = { kind: 'tool-call', data: { root: { kind: 'tool-result', callId: 'c-ask', meta: {
       owner: 'dsh-deep-view', viewId: 'ask-1', title: '评审', view: multiView, interactive: true, awaitReply: true, revision: 1, answer: directAnswer,
     } } } }
@@ -236,40 +170,12 @@ describe('durable card answers', () => {
     expect(checkedAnswer(replyAnswers(snap).get('ask-1'), 'ask-1', multiView, 1)).toEqual(directAnswer)
 
     const card = { id: 'ask-1', title: '评审', view: multiView }
-    const text = answerText(card, 'pick', directAnswer.values)
-    expect(text).toBe('评审\n通过, 补测\n模块=缓存, 告警')
-    expect(legacyAnswer(card, text)).toEqual({ id: 'ask-1', action: 'pick', values: directAnswer.values })
+    const text = answerText(card, 'send', directAnswer.values)
+    expect(text).toBe('评审\n模块=缓存, 告警\n提交')
+    expect(legacyAnswer(card, text)).toEqual({ id: 'ask-1', action: 'send', values: directAnswer.values })
   })
 
-  it('round-trips quiz, flashcard, stepper, and rich input answers through legacyAnswer', () => {
-    const quizCard = {
-      id: 'q1',
-      title: 'Check',
-      view: {
-        type: 'quiz',
-        id: 'quiz',
-        questions: [
-          { id: 'a', label: 'Capital', options: [{ label: 'Paris', value: 'paris' }, { label: 'Rome', value: 'rome' }], answer: 'paris' },
-        ],
-      } as ViewNode,
-    }
-    const quizValues = { answers: { a: 'paris' } }
-    expect(legacyAnswer(quizCard, answerText(quizCard, 'quiz', quizValues))).toEqual({ id: 'q1', action: 'quiz', values: quizValues })
-
-    const deckCard = {
-      id: 'f1',
-      title: 'Deck',
-      view: { type: 'flashcard', id: 'deck', cards: [{ front: 'A', back: '1' }, { front: 'B', back: '2' }] } as ViewNode,
-    }
-    expect(legacyAnswer(deckCard, answerText(deckCard, 'deck', { seen: 2 }))).toEqual({ id: 'f1', action: 'deck', values: { seen: 2 } })
-
-    const walkCard = {
-      id: 's1',
-      title: 'Walk',
-      view: { type: 'stepper', id: 'walk', items: [{ label: 'One' }, { label: 'Two' }] } as ViewNode,
-    }
-    expect(legacyAnswer(walkCard, answerText(walkCard, 'walk', { reached: 2 }))).toEqual({ id: 's1', action: 'walk', values: { reached: 2 } })
-
+  it('round-trips rich input answers through legacyAnswer', () => {
     const richCard = {
       id: 'r1',
       title: 'Rich',

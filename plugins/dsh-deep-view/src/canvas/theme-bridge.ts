@@ -1,6 +1,6 @@
 // Read-only bridge serializing the host's active official `--dsw-*` CSS custom
-// properties and `color-scheme` into the opaque sandboxed canvas document so
-// inline and sidebar HTML/SVG cards adapt seamlessly to light and dark themes.
+// properties and `color-scheme` into the opaque sandboxed canvas document, plus
+// a singleton document color-scheme store for React `<DvuiRoot>` components.
 import { OFFICIAL_THEME_TOKEN_NAMES } from '@klarkxy/dsh-plugin-kit/official-ui'
 
 function parseColorRgb(raw: string): [number, number, number] | undefined {
@@ -75,78 +75,80 @@ function safeCssValue(value: string): boolean {
   return value.length > 0 && value.length <= 240 && !/[{};<>\\\r\n]/u.test(value)
 }
 
-function stampDvuiScheme(root: Element, scheme: 'light' | 'dark'): void {
-  if (root.getAttribute('data-dvui-scheme') !== scheme) root.setAttribute('data-dvui-scheme', scheme)
-  const style = (root as { style?: CSSStyleDeclaration }).style
-  if (style && style.colorScheme !== scheme) style.colorScheme = scheme
-}
-
-function readHostColorScheme(doc: Document): 'light' | 'dark' {
+/** Read the host document's active light/dark scheme without mutating DOM. */
+export function readDocumentColorScheme(doc: Document): 'light' | 'dark' {
+  if (!doc?.documentElement) return 'light'
   const view = doc.defaultView
   const compute = typeof view?.getComputedStyle === 'function'
     ? view.getComputedStyle.bind(view)
     : (typeof getComputedStyle === 'function' ? getComputedStyle : undefined)
   const rootStyle = compute ? compute(doc.documentElement) : undefined
-  // Infer from the host document, not the widget: `.dvui-root { color-scheme: light }`
-  // is the default we are about to override.
   return inferColorScheme(doc, rootStyle)
+}
+
+type SchemeStore = {
+  listeners: Set<() => void>
+  scheme: 'light' | 'dark'
+  cleanup?: () => void
+}
+
+const schemeStores = new WeakMap<Document, SchemeStore>()
+
+/**
+ * Subscribe to host color-scheme changes for `doc`. Observes only
+ * `doc.documentElement` theme attributes and `prefers-color-scheme`, never
+ * `document.body`, and tears down once the last subscriber leaves.
+ */
+export function subscribeDocumentColorScheme(doc: Document, listener: () => void): () => void {
+  let store = schemeStores.get(doc)
+  if (!store) {
+    store = { listeners: new Set(), scheme: readDocumentColorScheme(doc) }
+    schemeStores.set(doc, store)
+  }
+  store.listeners.add(listener)
+  if (!store.cleanup && doc.documentElement) {
+    store.scheme = readDocumentColorScheme(doc)
+    const notify = () => {
+      const next = readDocumentColorScheme(doc)
+      if (next === store!.scheme) return
+      store!.scheme = next
+      for (const fn of [...store!.listeners]) {
+        try { fn() } catch { /* isolate subscriber failures */ }
+      }
+    }
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(notify) : undefined
+    observer?.observe(doc.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'],
+    })
+    const view = doc.defaultView
+    const matchMediaFn = typeof view?.matchMedia === 'function'
+      ? view.matchMedia.bind(view)
+      : (typeof globalThis.matchMedia === 'function' ? globalThis.matchMedia.bind(globalThis) : undefined)
+    const mq = matchMediaFn?.('(prefers-color-scheme: dark)')
+    mq?.addEventListener?.('change', notify)
+    store.cleanup = () => {
+      observer?.disconnect()
+      mq?.removeEventListener?.('change', notify)
+    }
+  }
+  return () => {
+    store!.listeners.delete(listener)
+    if (store!.listeners.size === 0 && store!.cleanup) {
+      store!.cleanup()
+      store!.cleanup = undefined
+    }
+  }
 }
 
 /** Tag a `.dvui-root` with the host's light/dark scheme so `--dvui-*` follow it. */
 export function applyDvuiColorScheme(root: Element, doc: Document = root.ownerDocument ?? document): 'light' | 'dark' {
-  const scheme = readHostColorScheme(doc)
-  stampDvuiScheme(root, scheme)
+  const scheme = readDocumentColorScheme(doc)
+  root.setAttribute('data-dvui-scheme', scheme)
+  const style = (root as { style?: CSSStyleDeclaration }).style
+  if (style) style.colorScheme = scheme
   return scheme
 }
-
-/** Keep every `.dvui-root` in `doc` in sync with host theme changes. */
-export function watchDvuiColorScheme(doc: Document): () => void {
-  const syncAll = () => {
-    const roots = doc.querySelectorAll('.dvui-root')
-    if (roots.length === 0) return
-    const scheme = readHostColorScheme(doc)
-    for (const root of roots) stampDvuiScheme(root, scheme)
-  }
-  syncAll()
-  const onMutation = (records: MutationRecord[]) => {
-    let themeChanged = false
-    const addedRoots: Element[] = []
-    for (const record of records) {
-      if (record.type === 'attributes') {
-        themeChanged = true
-        break
-      }
-      if (record.type === 'childList') {
-        for (const node of record.addedNodes) {
-          if (node.nodeType !== 1) continue
-          const el = node as Element
-          if (el.classList?.contains('dvui-root')) addedRoots.push(el)
-          if (typeof el.querySelectorAll === 'function') {
-            for (const nested of el.querySelectorAll('.dvui-root')) addedRoots.push(nested)
-          }
-        }
-      }
-    }
-    if (themeChanged) {
-      syncAll()
-    } else if (addedRoots.length > 0) {
-      const scheme = readHostColorScheme(doc)
-      for (const root of addedRoots) stampDvuiScheme(root, scheme)
-    }
-  }
-  const observer = typeof MutationObserver === 'function' ? new MutationObserver(onMutation) : undefined
-  observer?.observe(doc.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'] })
-  if (doc.body) observer?.observe(doc.body, { childList: true, subtree: true })
-  const mq = typeof doc.defaultView?.matchMedia === 'function'
-    ? doc.defaultView.matchMedia('(prefers-color-scheme: dark)')
-    : undefined
-  mq?.addEventListener?.('change', syncAll)
-  return () => {
-    observer?.disconnect()
-    mq?.removeEventListener?.('change', syncAll)
-  }
-}
-
 /**
  * Snapshot computed official DSH theme tokens and `color-scheme` from the host DOM
  * as semicolon-delimited CSS declarations suitable for `html { ... }` inside the sandbox.

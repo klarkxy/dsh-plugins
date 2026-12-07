@@ -44,59 +44,7 @@ describe('steps node protocol', () => {
   })
 })
 
-describe('form field extensions', () => {
-  it('accepts value, multiline, readOnly and cancelLabel, and keeps a numeric-looking initial value as text', () => {
-    const sent = { type: 'form', id: 'f', cancelLabel: '放弃', fields: [
-      { id: 'name', label: 'Name', value: '42', readOnly: true },
-      { id: 'note', label: 'Note', value: 'line1\nline2', multiline: true },
-    ] }
-    const shown = checkShownView('', sent)
-    expect(shown).not.toHaveProperty('error')
-    expect(shown.view.fields[0].value).toBe('42')
-    // Outside form fields a numeric string still normalizes to a number.
-    const normalized = normalizeView({ type: 'number', id: 'n', label: 'N', value: '42' })
-    expect(normalized.value).toBe(42)
-    expect(normalizeView(sent).fields[0].value).toBe('42')
-  })
-  it('rejects wrong field types', () => {
-    const base = { type: 'form', id: 'f', fields: [{ id: 'a', label: 'A' }] }
-    expect(validateView({ ...base, fields: [{ id: 'a', label: 'A', value: 42 }] }).error).toContain('value')
-    expect(validateView({ ...base, fields: [{ id: 'a', label: 'A', multiline: 'yes' }] }).error).toContain('multiline')
-    expect(validateView({ ...base, fields: [{ id: 'a', label: 'A', readOnly: 1 }] }).error).toContain('readOnly')
-    expect(validateView({ ...base, cancelLabel: 3 }).error).toContain('cancelLabel')
-  })
-  it('validates canceled answers and snaps readOnly fields to declared values', () => {
-    const view = { type: 'form', id: 'f', fields: [
-      { id: 'name', label: 'Name', value: 'seed', readOnly: true },
-      { id: 'note', label: 'Note' },
-    ] }
-    expect(validateViewAnswer(view, 'f', { canceled: true })).toEqual({ canceled: true })
-    expect(validateViewAnswer(view, 'f', { fields: { name: 'forged', note: 'typed' } }))
-      .toEqual({ fields: { name: 'seed', note: 'typed' } })
-    // Cancel is a form answer only; other controls still take their own shape.
-    const confirm = { type: 'confirm', id: 'c' }
-    expect(validateViewAnswer(confirm, 'c', { canceled: true }).error).toContain('confirmed')
-  })
-})
-
-describe('answer text and legacy restore for cancels', () => {
-  const card = { id: 'v', title: '订单', view: { type: 'form', id: 'f', cancelLabel: '放弃', fields: [{ id: 'name', label: 'Name' }] } }
-  it('renders and restores a canceled form answer', () => {
-    const values = { canceled: true }
-    const text = answerText(card, 'f', values)
-    expect(text).toBe('订单\n放弃')
-    expect(legacyAnswer(card, text)).toEqual({ id: 'v', action: 'f', values })
-  })
-  it('keeps the ordinary field-lines restore intact', () => {
-    const values = { fields: { name: 'Ada' } }
-    const text = answerText(card, 'f', values)
-    expect(text).toBe('订单\nName: Ada')
-    expect(legacyAnswer(card, text)).toEqual({ id: 'v', action: 'f', values })
-    expect(legacyAnswer(card, '订单\nCancel')).toBeNull()
-  })
-})
-
-describe('widget rendering for steps and forms', () => {
+describe('widget rendering for steps and submit', () => {
   it('renders steps with dots, a rail and aria-current on the active step', async () => {
     const root = createRoot(document.getElementById('root')!)
     const view = { type: 'steps' as const, items: [
@@ -131,79 +79,24 @@ describe('widget rendering for steps and forms', () => {
     expect(document.querySelector('.dvui-metric-value')?.textContent).toBe('1,152 元')
     await act(async () => root.unmount())
   })
-  it('fills initial values, renders multiline and readOnly fields, and cancels', async () => {
-    const root = createRoot(document.getElementById('root')!)
-    const onSubmit = vi.fn()
-    const view = { type: 'form' as const, id: 'f', cancelLabel: '放弃', fields: [
-      { id: 'name', label: 'Name', value: 'seed', readOnly: true },
-      { id: 'note', label: 'Note', value: 'l1\nl2', multiline: true },
-      { id: 'city', label: 'City', placeholder: 'Where' },
-    ] }
-    await act(async () => root.render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} />))
-    const inputs = [...document.querySelectorAll('input.dvui-input')] as HTMLInputElement[]
-    const area = document.querySelector('textarea.dvui-input') as HTMLTextAreaElement
-    expect(area.value).toBe('l1\nl2')
-    const name = inputs.find(input => input.getAttribute('aria-label') === 'Name')!
-    const city = inputs.find(input => input.getAttribute('aria-label') === 'City')!
-    expect(name.value).toBe('seed')
-    expect(name.readOnly).toBe(true)
-    // Type into the editable field and submit: readOnly keeps its declared value.
-    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
-    await act(async () => { setter.call(city, 'Shanghai'); city.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
-    await act(async () => (document.querySelector('button.dvui-submit') as HTMLButtonElement).click())
-    expect(onSubmit).toHaveBeenCalledWith('f', { fields: { name: 'seed', note: 'l1\nl2', city: 'Shanghai' } })
-    // Cancel sends its own value shape.
-    await act(async () => [...document.querySelectorAll('button')].find(b => b.textContent === '放弃')!.click())
-    expect(onSubmit).toHaveBeenLastCalledWith('f', { canceled: true })
-    await act(async () => root.unmount())
-  })
-  it('restores multiline form answers filled through the composer', () => {
-    const card = { id: 'v', title: '反馈', view: { type: 'form' as const, id: 'f', fields: [
-      { id: 'name', label: '姓名' },
-      { id: 'note', label: '备注', multiline: true },
-      { id: 'city', label: '城市' },
-    ] } }
-    const values = { fields: { name: 'Ada', note: '第一行\n第二行\n第三行', city: '上海' } }
-    const text = answerText(card, 'f', values)
-    expect(text).toBe('反馈\n姓名: Ada\n备注: 第一行\n第二行\n第三行\n城市: 上海')
-    expect(legacyAnswer(card, text)).toEqual({ id: 'v', action: 'f', values })
-  })
-  it('shows a compact receipt once a form is settled', async () => {
-    const root = createRoot(document.getElementById('root')!)
-    const view = { type: 'form' as const, id: 'f', cancelLabel: '放弃', submitLabel: '发送', fields: [{ id: 'name', label: 'Name', value: 'seed' }] }
-    const answer = { id: 'v', action: 'f', values: { fields: { name: 'seed' } } }
-    await act(async () => root.render(<WidgetCard view={view} settled answer={answer} t={t} labels={labels} />))
-    expect(document.querySelector('input')).toBeNull()
-    expect(document.body.textContent).toContain('发送')
-    await act(async () => root.unmount())
-    const root2 = createRoot(document.getElementById('root')!)
-    await act(async () => root2.render(<WidgetCard view={view} settled answer={{ ...answer, values: { canceled: true } }} t={t} labels={labels} />))
-    expect(document.body.textContent).toContain('放弃')
-    await act(async () => root2.unmount())
-  })
   it('offers a fill-composer action separate from submit', async () => {
     const root = createRoot(document.getElementById('root')!)
     const onSubmit = vi.fn(), onFillDraft = vi.fn()
     const view = { type: 'stack' as const, children: [
       { type: 'options' as const, id: 'pick', options: [{ label: 'One' }, { label: 'Two' }] },
-      { type: 'confirm' as const, id: 'ok', confirmLabel: 'Go', cancelLabel: 'Stop' },
-      { type: 'form' as const, id: 'f', fields: [{ id: 'a', label: 'A' }] },
+      { type: 'input' as const, id: 'note', label: 'Note', value: 'seed' },
       { type: 'submit' as const, id: 'send', label: 'Send' },
     ] }
     await act(async () => root.render(<WidgetCard view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} t={t} labels={labels} />))
     const fills = [...document.querySelectorAll('button')].filter(b => b.textContent === 'Fill composer')
-    expect(fills.length).toBe(4)
+    expect(fills.length).toBe(2)
     // Options become pick-then-act when filling is possible.
     await act(async () => (document.querySelector('button.dvui-option') as HTMLButtonElement).click())
     expect(onSubmit).not.toHaveBeenCalled()
     await act(async () => fills[0].click())
-    expect(onFillDraft).toHaveBeenCalledWith('pick', { selected: ['One'] })
+    expect(onFillDraft).toHaveBeenCalledWith('pick', { selected: ['One'], inputs: { note: 'seed' } })
     await act(async () => fills[1].click())
-    expect(onFillDraft).toHaveBeenCalledWith('ok', { confirmed: true })
-    await act(async () => fills[2].click())
-    expect(onFillDraft).toHaveBeenCalledWith('f', { fields: { a: '' } })
-    await act(async () => fills[3].click())
-    expect(onFillDraft).toHaveBeenCalledWith('send', {})
+    expect(onFillDraft).toHaveBeenCalledWith('send', { inputs: { note: 'seed' } })
     await act(async () => root.unmount())
   })
 })
@@ -318,7 +211,8 @@ describe('component review fixes', () => {
     for (const kind of ['Scatter', ' SCATTER ', 'scatter']) {
       const shown = checkShownView('', { type: 'chart', kind, id: 'plot', data: [{ day: 1, cost: 12 }], xKey: 'day', yKey: 'cost' })
       expect(shown, kind).not.toHaveProperty('error')
-      expect(shown.view.type, kind).toBe('explore')
+      expect(shown.view.type, kind).toBe('chart')
+      expect(shown.view.kind, kind).toBe('scatter')
       expect(shown.view.data, kind).toHaveLength(1)
     }
   })

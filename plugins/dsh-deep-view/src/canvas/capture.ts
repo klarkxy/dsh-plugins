@@ -35,8 +35,6 @@ export type CanvasSizingMode = 'content' | 'viewport'
 export type CaptureScriptOptions = {
   readonly sizing?: CanvasSizingMode
   readonly themeDeclarations?: string
-  /** Card state the sandbox \`window.dv\` runtime starts with. */
-  readonly state?: Record<string, unknown>
   /** Distinct host→sandbox token so host postMessages never leak the sandbox→host nonce. */
   readonly hostNonce?: string
 }
@@ -229,7 +227,6 @@ export function createCaptureScript(nonce: string, options?: CaptureScriptOption
       themeEvent: CANVAS_THEME_EVENT,
       themeDeclarations,
       hostNonce,
-      ...(options?.state !== undefined ? { state: options.state } : {}),
     }),
   ].join('')
 }

@@ -39,7 +39,7 @@ describe('Deep View skill', () => {
       name: 'deep-view', description: DEEP_VIEW_SKILL_DESCRIPTION, content: DEEP_VIEW_SKILL,
       source: 'runtime', invocation: { modelInvocable: true, userInvocable: true },
     })
-    expect(DEEP_VIEW_SKILL).toContain('Render specialized rich canvases')
+    expect(DEEP_VIEW_SKILL).toContain('# Deep View incremental reference')
     expect(registrations[0]!.description).not.toContain('ViewNode')
     const tool = createShowViewTool(host, new Map())
     expect(JSON.stringify(tool)).not.toContain('For a workflow')
@@ -363,17 +363,18 @@ describe('final-reply handoff', () => {
     // The host snapshots presentationMeta as JSON on every result; undefined would fail the call.
     expect(tool.output.presentationMeta(args, { ...value, status: 'invalid' })).toBeNull()
   })
-  it('sends only readable, validated field and input values', async () => {
+  it('sends only readable, validated input values', async () => {
     const { host, messages } = hostFixture()
     const view = { type: 'stack' as const, children: [
+      { type: 'input' as const, id: 'name', label: '姓名' },
       { type: 'number' as const, id: 'price', label: '单价', value: 4 },
-      { type: 'form' as const, id: 'order', fields: [{ id: 'name', label: '姓名' }] },
+      { type: 'submit' as const, id: 'order', label: '提交' },
     ] }
     const pending = new Map([['session-test', { id: 'v', sessionId: 'session-test', title: '订单', view }]])
     const rpc = createRpc(host, pending)
     expect(await rpc('reply', { sessionId: 'session-test', viewId: 'v', action: 'order',
-      values: { fields: { name: '张三' }, inputs: { price: 8 } } }, new AbortController().signal)).toMatchObject({ ok: true })
-    expect(messages[0]).toMatchObject({ content: [{ text: '订单\n姓名: 张三\n单价=8' }] })
+      values: { inputs: { name: '张三', price: 8 } } }, new AbortController().signal)).toMatchObject({ ok: true })
+    expect(messages[0]).toMatchObject({ content: [{ text: '订单\n姓名=张三; 单价=8\n提交' }] })
   })
   it('hands an unanswered card over across chained segment rollovers and routes stale or current session replies', async () => {
     const messages: unknown[] = []

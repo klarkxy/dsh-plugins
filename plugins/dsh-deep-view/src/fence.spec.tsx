@@ -60,14 +60,14 @@ describe('deepui fence layer', () => {
       URL.createObjectURL = original
     }
   })
-  it('translates a batch-two widget string through the plugin copy tables', async () => {
+  it('translates kept widget strings through the plugin copy tables', async () => {
     const { uiZh } = await import('./copy.ts')
     const table = uiZh as Record<string, string>
     const zh = (key: string, params?: Record<string, unknown>) => (table[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
     const view = fenceViewT(zh)
-    expect(view('Move {label} up', { label: 'Alpha' })).toBe('上移 Alpha')
-    expect(view('Page {n} of {total}', { n: 2, total: 3 })).toBe('第 2 / 3 页')
-    expect(view('median')).toBe('中位数')
+    expect(view('Tabs')).toBe('标签页')
+    expect(view('Image unavailable')).toBe('图片无法显示')
+    expect(view('Details')).toBe('详情')
     // An unmapped string still falls back to the widget-layer English.
     expect(view('Not a key')).toBe('Not a key')
   })
@@ -411,18 +411,17 @@ describe('streamTitle', () => {
   })
   it('maps rich view copy onto the fence locale', () => {
     const zh: Record<string, string> = {
-      nothingToExplore: '没有可探索的数据', nodeGraph: '节点关系图', selectNode: '请选择一个节点',
+      scatterPointHint: '点击数据点按类别筛选；双击清除', nodeGraph: '节点关系图', selectNode: '点击节点查看详情',
       map: '地图', zoomIn: '放大', selectedValues: '已选择 {n} 项：{values}',
-      mapFailed: '地图加载失败。', explorePointHint: '点击数据点进行选择；双击清除', toneNeutral: '中性', toneAccent: '强调', toneSuccess: '成功', toneWarn: '警告', toneBad: '风险',
+      mapFailed: '地图加载失败。', toneNeutral: '中性', toneAccent: '强调', toneSuccess: '成功', toneWarn: '警告', toneBad: '风险',
     }
     const viewT = fenceViewT((key, params) => (zh[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`)))
-    expect(viewT('Nothing to explore')).toBe('没有可探索的数据')
+    expect(viewT('Click points to select; double-click to clear')).toBe('点击数据点按类别筛选；双击清除')
     expect(viewT('Node graph')).toBe('节点关系图')
-    expect(viewT('Select a node')).toBe('请选择一个节点')
+    expect(viewT('Select a node')).toBe('点击节点查看详情')
     expect(viewT('Map')).toBe('地图')
     expect(viewT('Zoom in')).toBe('放大')
     expect(viewT('Map failed to load.')).toBe('地图加载失败。')
-    expect(viewT('Click points to select; double-click to clear')).toBe('点击数据点进行选择；双击清除')
     expect(viewT('{n} selected: {values}', { n: 2, values: 'A, B' })).toBe('已选择 2 项：A, B')
     expect(viewT('tone.accent')).toBe('强调')
     expect(viewT('tone.neutral')).toBe('中性')
