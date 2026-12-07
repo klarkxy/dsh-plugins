@@ -7,16 +7,7 @@
 
 ## 用户可见界面
 
-本 PR 是否改变用户在 DeepSeek Harness 里看得见或点得到的界面？
-
-- 否。原因：
-
-- 是。用本 PR 代码在隔离的 DeepSeek Harness 里录的真实 GIF（不是生成动画、静态 mock 或旧录屏）：
-  - 录制 commit：
-  - 覆盖场景：
-  - 与当前 head 的差异（没有则写「与 head 一致」）：
-
-GIF 不代替自动测试和独立审查。录制 commit 之后如果又改了相关界面，需要重录。
+- 如涉及明显界面或交互改动，可附截图、GIF 或隔离 `dsh web` 验收说明（临时产物不提交进分支）：
 
 ## 文档
 
@@ -38,16 +29,7 @@ GIF 不代替自动测试和独立审查。录制 commit 之后如果又改了�
 
 ## User-visible interface
 
-Does this PR change what a person sees or does in DeepSeek Harness?
-
-- No. Reason:
-
-- Yes. Real GIF recorded from this PR's code in an isolated DeepSeek Harness (not a generated animation, static mock, or older recording):
-  - Recorded commit:
-  - Scenarios covered:
-  - Difference from the current head (or "matches head"):
-
-The GIF does not replace automated tests or independent review. Re-record after any later interface change.
+- If this PR makes noticeable UI or interaction changes, attach screenshots, a GIF, or isolated `dsh web` verification notes (keep capture files off the branch):
 
 ## Documentation
 

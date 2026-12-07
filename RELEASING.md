@@ -60,4 +60,4 @@ Plans capture `sourceHashes` for packages and their local dependency closure, re
 
 All local dependency fields participate in the closure check: public dependencies must be `published` or explicitly selected in `first_release` in the same batch; private `testing` development dependencies may be built, checked, and bundled with their consumer; public packages may depend only on public runtime, optional, and peer packages. A held dependency supplying an npm version must already have that exact version published, and its bundled source is checked against the current plan.
 
-Commits, pushes, npm publication, and site deployment require explicit user authorization.
+Manually running `publish-npm.mjs publish` or triggering a `workflow_dispatch` `first_release` requires explicit user authorization; routine updates to already-published packages are published automatically by CI after merging to `main`.

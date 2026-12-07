@@ -60,4 +60,4 @@ pnpm release:fingerprint @klarkxy/dsh-example  # 诊断当前归档内容（只�
 
 所有本仓库依赖字段都参与闭包检查：公共依赖须为 `published` 或同批列入 `first_release`；私有的 `testing` 开发依赖允许随使用方构建、检查与打包；公开包的运行时、可选和 peer 依赖须全部为公开包。暂缓依赖若提供 npm 版本，该确切版本须已存在于 npm，且打包源码同样接受当前计划的内容检查。
 
-提交、推送、npm 发布和站点部署均需用户明确授权。
+手动执行 `publish-npm.mjs publish` 或手动触发 `first_release` 首次发布需用户明确授权；合并到 `main` 后，已发布包的常规更新由 CI 自动完成。

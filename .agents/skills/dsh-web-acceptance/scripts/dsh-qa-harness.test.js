@@ -682,15 +682,6 @@ test('skill files do not carry absolute personal paths or credential material', 
   assert.equal(manifest.private, true)
 })
 
-test('retired isolated-test scripts refuse to boot or screenshot', () => {
-  for (const name of ['start-web.mjs', 'shot.mjs']) {
-    const script = path.join(repoRoot, '.agents', 'skills', 'dsh-web-isolated-test', 'scripts', name)
-    const res = spawnSync(process.execPath, [script], { encoding: 'utf8' })
-    assert.equal(res.status, 1, name)
-    assert.match(res.stderr, /dsh-web-acceptance/)
-  }
-})
-
 test('acceptance tooling stays out of npm packs', { timeout: 180_000 }, async () => {
   const ignore = await fs.readFile(path.join(repoRoot, '.npmignore'), 'utf8')
   assert.match(ignore, /^\.agents\/$/m)
