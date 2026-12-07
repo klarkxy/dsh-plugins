@@ -8,6 +8,12 @@
 
 ## 演示
 
+![逐行 deepui-lang 流式生成卡片：未写到的引用以对应形状骨架占位并在定义到达后原位替换](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-issue77-skeleton-76182d7.gif)
+
+![正文内联 deepui-html 沙箱卡片随流式输出原地生长，闭合后执行脚本](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-issue78-inline-html-9e49b03.gif)
+
+![将卡片钉到右侧栏 Deep View 看板并导出为 PNG 或 Markdown 表格](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-issue82-board-c7be50c.gif)
+
 ![节点图卡片：连线流动动画与语气色发光，悬停节点时其余部分变暗](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-flow-3d8d582.gif)
 
 ![模型写出 HTML 并打开 Deep View 画布，预览报错后填入输入框并修复](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-canvas-live.gif)
@@ -32,7 +38,7 @@ dsh plugin --profile web add @klarkxy/dsh-deep-view
 
 同一 profile 启用插件后，所有预设的面向用户会话共用这套界面协议，包括普通聊天、计划模式、PTC 代码执行模式，以及使用自定义完整提示词或关闭可选上下文的模式。切换模式无需重新配置。工具不可用时仍可在回复正文中生成常用视图；计划模式的执行限制、用户指定格式和严格结构化输出要求仍然有效。
 
-常用关系图、图表、对比表、步骤、可调估算（含 `slider`、`number`、`choice`、`toggle`、`input`）以及快捷选项、按钮组与提交（`options`、`actions`、`submit`）无需先加载 skill。`deep-view` skill 保留为互动数学坐标系（`math`）与地图（`map`）的参考。你也可以明确要求「用纯文本回答」「只输出 Markdown」或指定其他格式；简短事实与纯代码任务不会被强行套上卡片。委派子代理不会收到这套主动选用提示，汇总答案的主会话负责组织最终界面。
+常用关系图、核心图表、对比表、步骤、指标、可调估算（含 `slider`、`number`、`choice`、`toggle`、`input`）以及快捷选项、按钮组、追问芯片与提交（`options`、`actions`、`suggestions`、`submit`）无需先加载 skill。`deep-view` skill 按需提供扩展原生组件（如 `tabs`、`wizard`、`decision`、`compare`、`diff`、`mermaid`、`quiz` 等）、特种图表、互动数学坐标系（`math`）、地图（`map`）、沙箱 SDK（`window.dv`）与画布视觉动效规范。你也可以明确要求「用纯文本回答」「只输出 Markdown」或指定其他格式；简短事实与纯代码任务不会被强行套上卡片。委派子代理不会收到这套主动选用提示，汇总答案的主会话负责组织最终界面。
 
 ### 界面入口与提问模式
 
@@ -102,7 +108,7 @@ dsh plugin --profile web add @klarkxy/dsh-deep-view
 
 ## 署名
 
-上游来源与第三方组件声明见 [NOTICE](NOTICE)。画布静态凭据脱敏预检、`data-card-sizing` 双尺寸体制防自激及断链图片 `alt` 占位垫层的设计灵感参考了 [liliMozi/showcard](https://github.com/liliMozi/showcard)（Agent Showcard 1.0 规范）。画布视觉与动效规则凝练自 [google-gemini/demolab](https://github.com/google-gemini/demolab)（Apache-2.0）。内联卡片的流式 DOM diff 使用 [morphdom](https://github.com/patrick-steele-idem/morphdom)（MIT），已随包内置并登记在 [NOTICE](NOTICE)。
+上游来源与第三方组件声明见 [NOTICE](NOTICE)。逐行流式 `deepui-lang` 词法、语法解析与语句合并核心移植自 [OpenUI Lang](https://github.com/thesysdev/openui)（MIT），画布静态凭据脱敏预检、`data-card-sizing` 双尺寸体制防自激及断链图片 `alt` 占位垫层的设计灵感参考了 [liliMozi/showcard](https://github.com/liliMozi/showcard)（Agent Showcard 1.0 规范），画布视觉与动效规则凝练自 [google-gemini/demolab](https://github.com/google-gemini/demolab)（Apache-2.0），内联卡片的流式 DOM diff 使用 [morphdom](https://github.com/patrick-steele-idem/morphdom)（MIT），均已登记在 [NOTICE](NOTICE)。
 
 ## 许可证
 

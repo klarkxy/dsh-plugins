@@ -16,7 +16,7 @@ was present in the inspected deep-view 0.1.0 package.
 
 Changes for this package include TypeScript React migration, dvui-* scoped class
 names, direct official --dsw-* theme token references, locale and Slot/RPC
-integration, removal of the html component and PNG export, and a non-persistent
+integration, removal of the html component, and a non-persistent
 validated answer channel. Original icons in icon.svg are new artwork for this
 package, not upstream artwork.
 

@@ -29,7 +29,9 @@ describe('model-facing Deep View protocols', () => {
 
   it('documents no optional DSL argument in front of a required one', () => {
     const tick = String.fromCharCode(96)
-    const rows = DEEP_VIEW_PROMPT.split('\n').filter(line => line.startsWith('| ' + tick))
+    const rows = [DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]
+      .flatMap(text => text.split('\n'))
+      .filter(line => line.startsWith('| ' + tick))
     expect(rows.length).toBeGreaterThan(20)
     for (const row of rows) {
       const signature = row.split(tick)[1] ?? ''
@@ -40,9 +42,14 @@ describe('model-facing Deep View protocols', () => {
       if (optional !== -1 && required !== -1) expect(optional, row).toBeGreaterThan(required)
     }
   })
+  it('keeps the always-injected prompt lean and avoids duplicating it inside the skill', () => {
+    expect(DEEP_VIEW_PROMPT.length).toBeLessThan(16_000)
+    expect(DEEP_VIEW_SKILL).not.toContain(DEEP_VIEW_PROMPT)
+    expect(DEEP_VIEW_SKILL).not.toContain('### When to reach for Deep View')
+  })
   it('tells the model that an image source may be a workspace path', () => {
-    expect(DEEP_VIEW_PROMPT).toContain('relative image path inside the workspace')
-    expect(DEEP_VIEW_PROMPT).toContain('beforeAfter' + String.fromCharCode(96) + ' still takes https only')
+    expect(DEEP_VIEW_SKILL).toContain('relative image path inside the workspace')
+    expect(DEEP_VIEW_SKILL).toContain('beforeAfter' + String.fromCharCode(96) + ' still takes https only')
   })
   it('keeps canvas visual and motion rules in the on-demand skill only', () => {
     for (const expected of ['Canvas visual and motion discipline', 'prefers-reduced-motion: reduce', 'tabular-nums', '140–240ms', '`transition: all`', 'WCAG AA', 'segmented toggle']) {
@@ -73,13 +80,11 @@ describe('model-facing Deep View protocols', () => {
   })
 
   it('keeps the inline card example script parseable', () => {
-    for (const text of [DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]) {
-      const bodies = [...text.matchAll(/```deepui-html\n([\s\S]*?)\n```/g)].map(match => match[1]!)
-      expect(bodies.length).toBeGreaterThan(0)
-      const scripts = bodies.flatMap(body => [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]!))
-      expect(scripts.length).toBeGreaterThan(0)
-      for (const code of scripts) expect(() => new Script(code)).not.toThrow()
-    }
+    const bodies = [...DEEP_VIEW_PROMPT.matchAll(/```deepui-html\n([\s\S]*?)\n```/g)].map(match => match[1]!)
+    expect(bodies.length).toBeGreaterThan(0)
+    const scripts = bodies.flatMap(body => [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]!))
+    expect(scripts.length).toBeGreaterThan(0)
+    for (const code of scripts) expect(() => new Script(code)).not.toThrow()
   })
 
   it('limits the streaming claim to the fence and states the two size limits separately', () => {
@@ -208,19 +213,22 @@ describe('component review protocol text', () => {
     // highlightRows is a 0-based data-row index.
     expect(DEEP_VIEW_PROMPT).toContain('marks rows by their 0-based data-row index')
     // A funnel or histogram series starts at zero.
-    expect(DEEP_VIEW_PROMPT).toContain('series takes values from 0 up')
+    expect(DEEP_VIEW_SKILL).toContain('series takes values from 0 up')
     // A target line and an annotation need a value axis.
     expect(DEEP_VIEW_PROMPT).toContain('Both need a value axis')
   })
 
   it('names every chart kind the runtime accepts', () => {
     const tick = String.fromCharCode(96)
-    // The kind list has to name sparkline, not only describe it further down.
-    expect(DEEP_VIEW_PROMPT).toContain(tick + 'boxplot' + tick + ', ' + tick + 'scatter' + tick + ' or ' + tick + 'sparkline' + tick)
+    // The kind list has to name sparkline and every extended kind.
+    expect(DEEP_VIEW_PROMPT).toContain(tick + 'scatter' + tick + ' and ' + tick + 'sparkline' + tick)
+    expect(DEEP_VIEW_PROMPT).toContain(tick + 'funnel' + tick + ', ' + tick + 'waterfall' + tick + ', ' + tick + 'histogram' + tick + ', ' + tick + 'boxplot' + tick)
+    expect(DEEP_VIEW_PROMPT).toContain(tick + 'radar' + tick + ', ' + tick + 'heatmap' + tick + ', ' + tick + 'sankey' + tick + ', ' + tick + 'gantt' + tick)
   })
 
   it('names every control whose id a submit collects', () => {
     const tick = String.fromCharCode(96)
+    expect(DEEP_VIEW_SKILL).toContain(tick + 'rank' + tick + ', ' + tick + 'range' + tick + ', ' + tick + 'rating' + tick + ', ' + tick + 'date' + tick + ', ' + tick + 'likert' + tick)
     expect(DEEP_VIEW_SKILL).toContain(tick + 'map' + tick + ', ' + tick + 'calendar' + tick + ', scatter ' + tick + 'chart' + tick)
   })
   it('names the real field names a scatter interval answer uses', () => {

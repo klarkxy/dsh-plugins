@@ -6,7 +6,7 @@ import { answerText } from './answer-text.ts'
 import type { ViewNode } from './contracts.ts'
 import { checkShownView, validateViewAnswer } from './core/index.js'
 import { compileDeepUiLang } from './lang/index.ts'
-import { DEEP_VIEW_PROMPT } from './prompt.ts'
+import { DEEP_VIEW_SKILL } from './skill.ts'
 
 const lines = (...rows: string[]) => rows.join('\n')
 
@@ -141,7 +141,7 @@ describe('native component set: answer text', () => {
 
 describe('native component set: protocol text', () => {
   it('states the diff character limit and the tree root limit the validator enforces', () => {
-    expect(DEEP_VIEW_PROMPT).toContain('at most 120 lines and at most 4000 characters each')
-    expect(DEEP_VIEW_PROMPT).toContain('at most 8 roots and 8 children per node')
+    expect(DEEP_VIEW_SKILL).toContain('at most 120 lines and at most 4000 characters each')
+    expect(DEEP_VIEW_SKILL).toContain('at most 8 roots and 8 children per node')
   })
 })

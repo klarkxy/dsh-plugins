@@ -8,6 +8,12 @@ Compose native charts, comparisons, workflow steps, metrics, adjustable estimate
 
 ## Demo
 
+![Line-by-line deepui-lang streaming: unresolved references hold shape-matched skeletons and settle in place as definitions arrive](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-issue77-skeleton-76182d7.gif)
+
+![Inline deepui-html sandboxed card streaming in place and running its script once the fence closes](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-issue78-inline-html-9e49b03.gif)
+
+![Pin cards to the right-sidebar Deep View board and export them as PNG or Markdown tables](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-issue82-board-c7be50c.gif)
+
 ![Flow card: animated tone-coloured edges and glowing nodes; hovering a node dims everything unrelated](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-flow-3d8d582.gif)
 
 ![The model writes HTML and opens a Deep View canvas, then fills the composer with a preview error and fixes it](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/deep-view-canvas-live.gif)
@@ -32,7 +38,7 @@ Ask naturally for an architecture breakdown, call path, trend, option comparison
 
 Once enabled in a profile, the interface protocol applies to user-facing conversations across all its presets: ordinary chat, plan mode, PTC code execution, and modes with a complete custom prompt or optional runtime context disabled. Switching modes needs no extra configuration. Common views can still appear directly in replies when tools are unavailable; plan-mode execution restrictions, user-requested formats, and strict structured-output requirements remain in effect.
 
-Common node graphs, charts, comparison tables, steps, adjustable estimates (including `slider`, `number`, `choice`, `toggle`, and `input`), and quick answer controls (`options`, `actions`, and `submit`) do not require a skill call first. The `deep-view` skill remains a reference for interactive math planes (`math`) and maps (`map`). You can request plain text, Markdown only, or another specific format; short facts and code-only tasks are not forced into cards. Delegated subagents do not receive this proactive interface guidance; the main conversation composes the final answer.
+Common node graphs, core charts, comparison tables, steps, metrics, adjustable estimates (including `slider`, `number`, `choice`, `toggle`, and `input`), and quick answer controls (`options`, `actions`, `suggestions`, and `submit`) do not require a skill call first. The `deep-view` skill supplies on-demand reference for extended native components (such as `tabs`, `wizard`, `decision`, `compare`, `diff`, `mermaid`, and `quiz`), specialized chart kinds, interactive math planes (`math`), maps (`map`), the sandbox runtime SDK (`window.dv`), and canvas visual/motion rules. You can request plain text, Markdown only, or another specific format; short facts and code-only tasks are not forced into cards. Delegated subagents do not receive this proactive interface guidance; the main conversation composes the final answer.
 
 ### Interface Surfaces and Question Modes
 
@@ -102,7 +108,7 @@ All surfaces share the same component set and reactive card state:
 
 ## Attribution
 
-See [NOTICE](NOTICE) for upstream attribution and bundled third-party component notices. Redacted static credential precheck, `data-card-sizing` dual sizing regime, and broken-image `alt` placeholder design are inspired by [liliMozi/showcard](https://github.com/liliMozi/showcard) (Agent Showcard 1.0 Specification). The canvas visual and motion rules are condensed from [google-gemini/demolab](https://github.com/google-gemini/demolab) (Apache-2.0). The streaming DOM diff for inline cards uses [morphdom](https://github.com/patrick-steele-idem/morphdom) (MIT), vendored with this package and registered in [NOTICE](NOTICE).
+See [NOTICE](NOTICE) for upstream attribution and bundled third-party component notices. The line-by-line `deepui-lang` lexer, parser, and statement merge core are vendored from [OpenUI Lang](https://github.com/thesysdev/openui) (MIT); redacted static credential precheck, `data-card-sizing` dual sizing regime, and broken-image `alt` placeholder design are inspired by [liliMozi/showcard](https://github.com/liliMozi/showcard) (Agent Showcard 1.0 Specification); the canvas visual and motion rules are condensed from [google-gemini/demolab](https://github.com/google-gemini/demolab) (Apache-2.0); and the streaming DOM diff for inline cards uses [morphdom](https://github.com/patrick-steele-idem/morphdom) (MIT), all registered in [NOTICE](NOTICE).
 
 ## License
 
