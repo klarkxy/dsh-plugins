@@ -11,7 +11,11 @@ const MapView = lazy(() => import('./map.tsx').then(module => ({ default: module
 
 export function RichNode(props: RichNodeProps & { editable?: boolean }) {
   const { node, t = english } = props
-  const Component = node.type === 'math' ? MathView : node.type === 'flow' ? FlowView : node.type === 'explore' ? ExploreView : node.type === 'map' ? MapView : null
+  const Component = node.type === 'math' ? MathView
+    : node.type === 'flow' ? FlowView
+      : (node.type === 'explore' || (node.type === 'chart' && (node.kind as string | undefined) === 'scatter')) ? ExploreView
+        : node.type === 'map' ? MapView
+          : null
   if (!Component) return null
   return <Suspense fallback={<div className="dvui-tool-loading" role="status">{t('Composing interface…')}</div>}>
     <Component {...props} />

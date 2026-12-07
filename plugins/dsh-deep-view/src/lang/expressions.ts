@@ -42,6 +42,7 @@ const PREC_EQ = 4
 const PREC_CMP = 5
 const PREC_ADD = 6
 const PREC_MUL = 7
+const MAX_EXPR_DEPTH = 64
 
 export type ParsedExpression = { node: ASTNode; problem?: string }
 
@@ -137,13 +138,24 @@ export function parseExpressionChecked(tokens: Token[]): ParsedExpression {
     }
   }
 
+  let depth = 0
   // ── Main Pratt loop ─────────────────────────────────────────────────────
   function parseExpr(minPrec = 0): ASTNode {
-    let left = parsePrefix()
-    while (getInfixPrec(cur()) > minPrec) {
-      left = parseInfix(left)
+    if (depth >= MAX_EXPR_DEPTH) {
+      fail(`expression nesting exceeds limit of ${MAX_EXPR_DEPTH}`)
+      pos = tokens.length
+      return { k: 'Null' }
     }
-    return left
+    depth += 1
+    try {
+      let left = parsePrefix()
+      while (getInfixPrec(cur()) > minPrec) {
+        left = parseInfix(left)
+      }
+      return left
+    } finally {
+      depth -= 1
+    }
   }
 
   // ── Prefix / atoms ─────────────────────────────────────────────────────
@@ -154,18 +166,21 @@ export function parseExpressionChecked(tokens: Token[]): ParsedExpression {
   // Unary binds looser than exponentiation, as in the formula interpreter:
   // `-x ^ 2` is `-(x ^ 2)` while `2 ^ -3` still accepts a signed exponent.
   function parseUnary(): ASTNode {
+    if (depth >= MAX_EXPR_DEPTH) {
+      fail(`expression nesting exceeds limit of ${MAX_EXPR_DEPTH}`)
+      pos = tokens.length
+      return { k: 'Null' }
+    }
     const tok = cur()
-    if (tok.t === T.Not) {
+    if (tok.t === T.Not || tok.t === T.Minus || tok.t === T.Plus) {
+      const op = tok.t === T.Not ? '!' : tok.t === T.Minus ? '-' : '+'
       adv()
-      return { k: 'UnaryOp', op: '!', operand: parseUnary() }
-    }
-    if (tok.t === T.Minus) {
-      adv()
-      return { k: 'UnaryOp', op: '-', operand: parseUnary() }
-    }
-    if (tok.t === T.Plus) {
-      adv()
-      return { k: 'UnaryOp', op: '+', operand: parseUnary() }
+      depth += 1
+      try {
+        return { k: 'UnaryOp', op, operand: parseUnary() }
+      } finally {
+        depth -= 1
+      }
     }
     // The lexer folds a leading `-` into the number literal, so `-1 ** n` arrives
     // as a single token. In a unary position it still reads as `-(1 ** n)`, the

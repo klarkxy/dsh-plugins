@@ -13,7 +13,7 @@ import { PLUGIN_NAME, type ViewNode } from './contracts.ts'
 import { english, type ViewT } from './ui.tsx'
 
 /** Answer controls: dropped from an export, because their values are the user's. */
-const ANSWER_TYPES = new Set(['options', 'confirm', 'form', 'submit'])
+const ANSWER_TYPES = new Set(['options', 'confirm', 'form', 'submit', 'actions', 'wizard', 'suggestions', 'quiz', 'flashcard', 'stepper'])
 
 /**
  * The declared view without its answer controls. Local inputs stay, so a card
@@ -35,15 +35,22 @@ export function sanitizeViewForExport(view: ViewNode): ViewNode {
 
 /** Whether the card holds anything a Markdown table can carry. */
 export function hasTabular(view: ViewNode): boolean {
-  if (view.type === 'table' || view.type === 'chart') return true
+  if (view.type === 'table' || view.type === 'chart' || view.type === 'explore') return true
   return (view.children ?? []).some(hasTabular)
 }
 
 const mdCell = (value: unknown): string => asText(value).replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
 
+function cellMarkdownValue(cell: unknown, lookup: (name: string) => unknown): unknown {
+  if (cell !== null && typeof cell === 'object' && !Array.isArray(cell) && (cell as { type?: unknown }).type === 'badge') {
+    return resolve((cell as { text?: unknown }).text, lookup, '')
+  }
+  return resolve(cell, lookup, '')
+}
+
 function tableMarkdown(node: ViewNode, lookup: (name: string) => unknown): string | undefined {
   const columns = (Array.isArray(node.columns) ? node.columns : []) as { key?: string; label: string }[]
-  const rows = (Array.isArray(node.rows) ? node.rows : []).map(row => (Array.isArray(row) ? row : []).map(cell => resolve(cell, lookup, '')))
+  const rows = (Array.isArray(node.rows) ? node.rows : []).map(row => (Array.isArray(row) ? row : []).map(cell => cellMarkdownValue(cell, lookup)))
   if (columns.length === 0 && rows.length === 0) return undefined
   const width = Math.max(columns.length, ...rows.map(row => row.length), 1)
   const line = (cells: string[]) => '| ' + Array.from({ length: width }, (_, index) => cells[index] ?? '').join(' | ') + ' |'
@@ -51,6 +58,28 @@ function tableMarkdown(node: ViewNode, lookup: (name: string) => unknown): strin
     line(columns.map(column => mdCell(column.label ?? column.key))),
     line(Array.from({ length: width }, () => '---')),
     ...rows.map(row => line(row.map(mdCell))),
+  ].join('\n')
+}
+
+function dataRowsMarkdown(data: unknown): string | undefined {
+  if (!Array.isArray(data) || data.length === 0) return undefined
+  const keys: string[] = []
+  const seen = new Set<string>()
+  for (const row of data) {
+    if (row === null || typeof row !== 'object' || Array.isArray(row)) continue
+    for (const key of Object.keys(row)) {
+      if (!seen.has(key)) { seen.add(key); keys.push(key) }
+    }
+  }
+  if (keys.length === 0) return undefined
+  const line = (cells: string[]) => '| ' + cells.join(' | ') + ' |'
+  return [
+    line(keys.map(mdCell)),
+    line(keys.map(() => '---')),
+    ...data.map(row => {
+      const rec = row !== null && typeof row === 'object' && !Array.isArray(row) ? row as Record<string, unknown> : {}
+      return line(keys.map(key => mdCell(rec[key] ?? '')))
+    }),
   ].join('\n')
 }
 
@@ -66,6 +95,9 @@ export function cardMarkdown(view: ViewNode, t: ViewT = english, lookup: (name: 
   const walk = (node: ViewNode) => {
     if (node.type === 'table') {
       const table = tableMarkdown(node, lookup)
+      if (table !== undefined) sections.push(table)
+    } else if (node.type === 'explore' || (node.type === 'chart' && node.kind === 'scatter')) {
+      const table = dataRowsMarkdown(node.data)
       if (table !== undefined) sections.push(table)
     } else if (node.type === 'chart') {
       const data = chartData(node, lookup)
@@ -114,6 +146,11 @@ export function readPluginCss(doc: Document): string {
  */
 export function prepareExportNode(host: HTMLElement, doc: Document, note: string): HTMLElement {
   const clone = host.cloneNode(true) as HTMLElement
+  // Strip offscreen hiding/positioning styles (e.g. opacity:0; left:-10000px) so
+  // the serialized markup renders visibly inside the SVG foreignObject viewport.
+  clone.removeAttribute('style')
+  clone.removeAttribute('aria-hidden')
+  for (const localNote of [...clone.querySelectorAll('.dvui-local-note')]) localNote.remove()
   for (const canvas of [...clone.querySelectorAll('canvas')]) {
     const placeholder = doc.createElement('p')
     placeholder.className = 'dvui-export-note'
@@ -216,13 +253,14 @@ export type ExportPngResult = 'exported' | 'empty' | 'failed'
  */
 export async function exportCardPng(
   host: HTMLElement,
-  options: { fileName?: string; scale?: number; settleMs?: number; note?: string } = {},
+  options: { fileName?: string; scale?: number; settleMs?: number; note?: string; signal?: AbortSignal } = {},
 ): Promise<ExportPngResult> {
   const doc = host.ownerDocument
   if (!doc?.body) return 'failed'
   try {
     const scheme = applyDvuiColorScheme(host, doc)
     await settle(options.settleMs ?? 350)
+    if (options.signal?.aborted) return 'failed'
     const rect = host.getBoundingClientRect()
     const width = Math.round(rect.width || host.scrollWidth)
     const height = Math.round(host.scrollHeight || rect.height)
@@ -233,7 +271,7 @@ export async function exportCardPng(
     const markup = new Serializer().serializeToString(prepareExportNode(host, doc, options.note ?? 'Interactive view is not included in the image.'))
     const svg = buildExportSvg({ markup, css: readPluginCss(doc), declarations: serializeHostThemeDeclarations(doc, host), scheme, width, height })
     const png = await rasterize(svg, width, height, options.scale ?? 2, doc)
-    if (png === undefined) return 'failed'
+    if (png === undefined || options.signal?.aborted) return 'failed'
     return download(png, options.fileName ?? 'deep-view-card.png', doc) ? 'exported' : 'failed'
   } catch {
     return 'failed'

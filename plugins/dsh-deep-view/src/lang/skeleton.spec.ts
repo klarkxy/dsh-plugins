@@ -177,6 +177,19 @@ describe('deepui-lang streaming skeletons', () => {
     // A closed fence in a reply is compiled as final, so it stays Markdown.
     expect(parseDeepUi(`\`\`\`deepui\n${source}\n\`\`\``).map(part => part.kind)).toEqual(['markdown'])
   })
+
+  it('shifts streaming skeleton paths when root lets wrap a non-stack container', () => {
+    const { shown, skeletons } = streaming(lines(
+      'root = Grid(2, [m1, m2])',
+      'm1 = Metric("Total", total)',
+      'total = 40 + 2',
+    ))
+    // `withLets` wraps the Grid root in a Stack carrying `let`, so the Grid lives
+    // at path [0] and the missing `m2` skeleton must target path [0], index 1.
+    expect(shown.view.type).toBe('stack')
+    expect(shown.view.children?.[0]?.type).toBe('grid')
+    expect(skeletons).toEqual([{ path: [0], index: 1, shape: 'block' }])
+  })
 })
 
 describe('streaming skeleton styles', () => {

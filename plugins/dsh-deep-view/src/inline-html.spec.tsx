@@ -211,6 +211,26 @@ describe('inline HTML card sandbox shell', () => {
     page.window.close()
   })
 
+  it('strips iframe srcdoc, SVG SMIL javascript links, and forged data-dvui-type on JSON scripts', async () => {
+    const { page } = openSandbox()
+    const body = '<div id="wrap">'
+      + '<iframe id="nested" srcdoc="<script>window.__smuggled=1</script>"></iframe>'
+      + '<object data="https://evil.example/x"></object>'
+      + '<base href="https://evil.example/">'
+      + '<svg><a><set attributeName="href" to="javascript:window.__smil=1" begin="0s"/><text>x</text></a></svg>'
+      + '<script type="application/json" data-dvui-type="text/javascript">window.__jsonRan=1</script>'
+      + '</div>'
+    feed(page, body, false)
+    await waitFor(page, () => rootOf(page).querySelector('#wrap') !== null)
+    expect(rootOf(page).querySelector('iframe,object,base,set')).toBeNull()
+    feed(page, body, true)
+    await pause(page)
+    expect(rootOf(page).querySelector('iframe,object,base,set')).toBeNull()
+    expect(counters(page).__jsonRan).toBeUndefined()
+    expect(createStreamingHtmlDocument({ nonce: NONCE })).toContain("form-action 'none'")
+    page.window.close()
+  })
+
   it('holds an unfinished image or stylesheet source until the body is final', async () => {
     const { page } = openSandbox()
     const body = '<img id="pic" src="data:image/png;base64,iVBOR" alt="Chart">'
@@ -355,7 +375,11 @@ describe('inline HTML card in the reply stream', () => {
     expect(frame.getAttribute('data-card-sizing')).toBe('content')
     expect(frame.getAttribute('src')).toMatch(/^blob:/)
     const { nonce, fed } = await handshake()
-    expect(fed).toEqual([{ type: CANVAS_HTML_EVENT, nonce, html: '<p>a</p>', final: false }])
+    // Host→iframe feeds carry a distinct hostNonce and never transmit the iframe→host auth nonce.
+    expect(fed).toHaveLength(1)
+    expect(fed[0]).toMatchObject({ type: CANVAS_HTML_EVENT, html: '<p>a</p>', final: false })
+    expect((fed[0] as { nonce?: string }).nonce).toBeTruthy()
+    expect((fed[0] as { nonce?: string }).nonce).not.toBe(nonce)
 
     await act(async () => root.render(<DeepViewHtmlFenceSlot code="<p>a</p><p>b</p>" streaming t={t} />))
     expect(fed.at(-1)).toMatchObject({ html: '<p>a</p><p>b</p>', final: false })
@@ -438,6 +462,26 @@ describe('inline HTML card in the reply stream', () => {
     await act(async () => { await new Promise<void>(resolve => setTimeout(resolve, INLINE_HTML_RESTORE_GRACE_MS + 150)) })
     expect(frameOf()).not.toBe(frame)
     expect(frameOf().getAttribute('src')).toBe(src)
+    await act(async () => root.unmount())
+  })
+
+  it('never leaks the iframe auth nonce on load ping and caps frame restore retries', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code="<p>a</p>" streaming t={t} />))
+    const frame = frameOf()
+    const sent: Record<string, unknown>[] = []
+    frame.contentWindow!.postMessage = ((msg: unknown) => { sent.push(msg as Record<string, unknown>) }) as typeof frame.contentWindow.postMessage
+    const nonce = shellNonce()
+    await act(async () => { post({ type: CANVAS_HTML_READY_EVENT, nonce }, frame.contentWindow!) })
+    sent.length = 0
+    await act(async () => { frame.dispatchEvent(new dom.window.Event('load')) })
+    const ping = sent.find(m => m.type === CANVAS_HTML_PING_EVENT)
+    expect(ping).toBeDefined()
+    expect(ping?.nonce).not.toBe(nonce)
+    // An attacker that echoes the ping's hostNonce cannot satisfy the auth nonce check.
+    await act(async () => { post({ type: CANVAS_HTML_READY_EVENT, nonce: ping?.nonce, pingId: ping?.pingId }, frame.contentWindow!) })
+    await act(async () => { await new Promise<void>(resolve => setTimeout(resolve, INLINE_HTML_RESTORE_GRACE_MS + 120)) })
+    expect(frameOf()).not.toBe(frame)
     await act(async () => root.unmount())
   })
 

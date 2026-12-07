@@ -75,8 +75,13 @@ function safeCssValue(value: string): boolean {
   return value.length > 0 && value.length <= 240 && !/[{};<>\\\r\n]/u.test(value)
 }
 
-/** Tag a `.dvui-root` with the host's light/dark scheme so `--dvui-*` follow it. */
-export function applyDvuiColorScheme(root: Element, doc: Document = root.ownerDocument ?? document): 'light' | 'dark' {
+function stampDvuiScheme(root: Element, scheme: 'light' | 'dark'): void {
+  if (root.getAttribute('data-dvui-scheme') !== scheme) root.setAttribute('data-dvui-scheme', scheme)
+  const style = (root as { style?: CSSStyleDeclaration }).style
+  if (style && style.colorScheme !== scheme) style.colorScheme = scheme
+}
+
+function readHostColorScheme(doc: Document): 'light' | 'dark' {
   const view = doc.defaultView
   const compute = typeof view?.getComputedStyle === 'function'
     ? view.getComputedStyle.bind(view)
@@ -84,29 +89,61 @@ export function applyDvuiColorScheme(root: Element, doc: Document = root.ownerDo
   const rootStyle = compute ? compute(doc.documentElement) : undefined
   // Infer from the host document, not the widget: `.dvui-root { color-scheme: light }`
   // is the default we are about to override.
-  const scheme = inferColorScheme(doc, rootStyle)
-  root.setAttribute('data-dvui-scheme', scheme)
-  const style = (root as { style?: CSSStyleDeclaration }).style
-  if (style) style.colorScheme = scheme
+  return inferColorScheme(doc, rootStyle)
+}
+
+/** Tag a `.dvui-root` with the host's light/dark scheme so `--dvui-*` follow it. */
+export function applyDvuiColorScheme(root: Element, doc: Document = root.ownerDocument ?? document): 'light' | 'dark' {
+  const scheme = readHostColorScheme(doc)
+  stampDvuiScheme(root, scheme)
   return scheme
 }
 
 /** Keep every `.dvui-root` in `doc` in sync with host theme changes. */
 export function watchDvuiColorScheme(doc: Document): () => void {
-  const sync = () => {
-    for (const root of doc.querySelectorAll('.dvui-root')) applyDvuiColorScheme(root, doc)
+  const syncAll = () => {
+    const roots = doc.querySelectorAll('.dvui-root')
+    if (roots.length === 0) return
+    const scheme = readHostColorScheme(doc)
+    for (const root of roots) stampDvuiScheme(root, scheme)
   }
-  sync()
-  const observer = typeof MutationObserver === 'function' ? new MutationObserver(sync) : undefined
+  syncAll()
+  const onMutation = (records: MutationRecord[]) => {
+    let themeChanged = false
+    const addedRoots: Element[] = []
+    for (const record of records) {
+      if (record.type === 'attributes') {
+        themeChanged = true
+        break
+      }
+      if (record.type === 'childList') {
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== 1) continue
+          const el = node as Element
+          if (el.classList?.contains('dvui-root')) addedRoots.push(el)
+          if (typeof el.querySelectorAll === 'function') {
+            for (const nested of el.querySelectorAll('.dvui-root')) addedRoots.push(nested)
+          }
+        }
+      }
+    }
+    if (themeChanged) {
+      syncAll()
+    } else if (addedRoots.length > 0) {
+      const scheme = readHostColorScheme(doc)
+      for (const root of addedRoots) stampDvuiScheme(root, scheme)
+    }
+  }
+  const observer = typeof MutationObserver === 'function' ? new MutationObserver(onMutation) : undefined
   observer?.observe(doc.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'] })
   if (doc.body) observer?.observe(doc.body, { childList: true, subtree: true })
   const mq = typeof doc.defaultView?.matchMedia === 'function'
     ? doc.defaultView.matchMedia('(prefers-color-scheme: dark)')
     : undefined
-  mq?.addEventListener?.('change', sync)
+  mq?.addEventListener?.('change', syncAll)
   return () => {
     observer?.disconnect()
-    mq?.removeEventListener?.('change', sync)
+    mq?.removeEventListener?.('change', syncAll)
   }
 }
 

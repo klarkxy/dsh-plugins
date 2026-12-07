@@ -328,6 +328,21 @@ describe('MapView', () => {
     expect(fake.state.maps.length).toBeGreaterThan(1)
     await act(async () => root.unmount())
   })
+
+  it('ignores unrelated class or style mutations on documentElement without rebuilding the map', async () => {
+    vi.stubGlobal('MutationObserver', dom.window.MutationObserver)
+    const { root } = await render({ node: mapNode() })
+    expect(fake.state.maps).toHaveLength(1)
+    await act(async () => {
+      document.documentElement.classList.add('modal-open')
+      document.documentElement.style.setProperty('--unrelated', '1')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(fake.state.maps).toHaveLength(1)
+    document.documentElement.classList.remove('modal-open')
+    document.documentElement.style.removeProperty('--unrelated')
+    await act(async () => root.unmount())
+  })
 })
 
 describe('map element follow-ups', () => {

@@ -153,7 +153,7 @@ export function exploreFollowup(meta: ExploreMeta, value: unknown, rows: readonl
   return { label: ranges.map(([key, range]) => `${key} ${formatNumber(range[0])} – ${formatNumber(range[1])}`).join(' · '), value: t('Data: {n} rows', { n: count }) }
 }
 
-function selectionText(meta: ExploreMeta, value: unknown, t: ViewT): string | null {
+function selectionText(meta: ExploreMeta, value: unknown, xKey: string, yKey: string, t: ViewT): string | null {
   if (value === null) return null
   if (meta.mode === 'point') {
     const values = Array.isArray(value) ? value : []
@@ -161,9 +161,22 @@ function selectionText(meta: ExploreMeta, value: unknown, t: ViewT): string | nu
     const shown = values.slice(0, 4).map(item => asText(item)).join(', ')
     return t('{n} selected: {values}', { n: values.length, values: values.length > 4 ? `${shown}, …` : shown })
   }
-  const ranges = isRecord(value) ? Object.entries(value) : []
+  const ranges = Object.entries(intervalSelection(value, xKey, yKey))
   if (ranges.length === 0) return null
-  return ranges.map(([key, range]) => `${key} ${formatNumber((range as [number, number])[0])} – ${formatNumber((range as [number, number])[1])}`).join(' · ')
+  return ranges.map(([key, range]) => `${key} ${formatNumber(range[0])} – ${formatNumber(range[1])}`).join(' · ')
+}
+
+function exploreColorScheme(element?: HTMLElement | null): 'light' | 'dark' {
+  const tagged = element?.closest?.('.dvui-root')?.getAttribute('data-dvui-scheme')
+  if (tagged === 'dark' || tagged === 'light') return tagged
+  if (typeof window === 'undefined') return 'light'
+  try {
+    const probe = element ?? (typeof document === 'undefined' ? null : document.documentElement)
+    const declared = probe === null ? '' : String(getComputedStyle(probe).colorScheme ?? '')
+    if (/\bdark\b/.test(declared)) return 'dark'
+    if (/\blight\b/.test(declared)) return 'light'
+  } catch { /* fall through */ }
+  try { return window.matchMedia?.('(prefers-color-scheme: dark)').matches === true ? 'dark' : 'light' } catch { return 'light' }
 }
 
 export function ExploreView({ node, lookup, setInput, t = english, editable = true, ask }: RichNodeProps & { editable?: boolean }) {
@@ -197,6 +210,25 @@ export function ExploreView({ node, lookup, setInput, t = english, editable = tr
     setSeeded(count => count + 1)
   }, [restored, meta.mode])
   const spec = useMemo(() => exploreSpec(node, editable, latest.current), [node, editable, seeded])
+  const [themeTick, setThemeTick] = useState(0)
+  useEffect(() => {
+    const card = host.current?.closest?.('.dvui-root') ?? null
+    let scheme = exploreColorScheme(host.current)
+    const check = () => {
+      const next = exploreColorScheme(host.current)
+      if (next === scheme) return
+      scheme = next
+      setThemeTick(tick => tick + 1)
+    }
+    const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
+    query?.addEventListener?.('change', check)
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(check) : undefined
+    if (card !== null) observer?.observe(card, { attributes: true, attributeFilter: ['data-dvui-scheme'] })
+    return () => {
+      query?.removeEventListener?.('change', check)
+      observer?.disconnect()
+    }
+  }, [])
   useEffect(() => {
     const element = host.current
     if (spec === null || element === null) return undefined
@@ -228,9 +260,9 @@ export function ExploreView({ node, lookup, setInput, t = english, editable = tr
       done = true
       result?.finalize()
     }
-  }, [spec, meta, xKey, yKey, node, editable])
+  }, [spec, meta, xKey, yKey, node, editable, themeTick])
   if (spec === null || rows.length === 0) return <div className="dvui-explore"><span className="dvui-muted">{t('Nothing to explore')}</span></div>
-  const summary = selectionText(meta, picked, t)
+  const summary = selectionText(meta, picked, xKey ?? '', yKey ?? '', t)
   const element = exploreFollowup(meta, picked, rows, xKey ?? '', yKey ?? '', t)
   const hint = meta.mode === 'interval' ? t('Drag to select a range; double-click to clear') : t('Click points to select; double-click to clear')
   const shown = rows.slice(0, TABLE_ROWS)

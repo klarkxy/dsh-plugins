@@ -19,7 +19,7 @@
 //     (see skeleton.ts); an unresolved root leaves the result partial;
 //  8. a statement nothing reaches is ignored.
 
-import { FORMULA_FUNCTIONS, MATH_CONSTANTS } from '../core/index.js'
+import { compileFormula, FORMULA_FUNCTIONS, MATH_CONSTANTS } from '../core/index.js'
 import { literalValue, walkAST, type ArrNode, type ASTNode, type CompNode, type ObjNode } from './ast.ts'
 import { printFormula } from './formula-print.ts'
 import type { LangDropped, LangParse, LangStatement } from './parser.ts'
@@ -176,7 +176,7 @@ const REQUIRED_PROPS: Record<string, readonly string[]> = {
   metric: ['label', 'value'],
   table: ['columns', 'rows'],
   chart: ['categories', 'series'],
-  progress: ['percent', 'value', 'max'],
+  progress: ['percent', 'value', 'max', 'segments'],
   sources: ['items'], steps: ['items'],
   slider: ['min', 'max', 'value'], number: ['value'],
   choice: ['options'], options: ['options'], form: ['fields'],
@@ -639,7 +639,7 @@ function lowerComponent(ctx: Ctx, call: CompNode, line: number, self: string | u
     // The chart kinds that bring their own list hold the whole chart as a
     // skeleton while that list still misses a name, exactly like a box plot.
     const kind = signature.type === 'chart' ? chartKindOf(ctx.parse, call) : undefined
-    const ownList = (key === 'boxes' && kind === 'boxplot') || (key === 'links' && kind === 'sankey') || (key === 'tasks' && kind === 'gantt')
+    const ownList = (key === 'boxes' && kind === 'boxplot') || (key === 'links' && kind === 'sankey') || (key === 'tasks' && kind === 'gantt') || (key === 'data' && kind === 'scatter')
     const required = REQUIRED_PROPS[signature.type]?.includes(key) === true || ownList
     if (ctx.placeholders && ctx.unresolved.length > before && required && (!lowered.ok || key !== 'children')) {
       pending ??= SKELETON_SHAPES[signature.type] ?? 'block'
@@ -680,8 +680,6 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
         : lowerItems(ctx, type === 'sources' ? 'Source' : type === 'rank' ? 'RankItem' : type === 'suggestions' ? 'Suggestion' : type === 'timeline' ? 'Milestone' : type === 'stepper' ? 'Stage' : 'Step', expr, line)
     case 'scale':
       return lowerItems(ctx, 'Point', expr, line)
-    case 'questions':
-      return lowerItems(ctx, 'Question', expr, line)
     case 'actions':
       return lowerItems(ctx, 'Action', expr, line)
     case 'nodes':
@@ -706,6 +704,11 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
       // An entity's sources are the same items a `Sources` card lists, so
       // `Source(label, url)` and a plain { label, url } are both accepted.
       return lowerItems(ctx, 'Source', expr, line)
+    case 'curves': {
+      const lowered = lowerValue(ctx, expr, line)
+      if (lowered.ok && type === 'math') recordCurveRefs(ctx, lowered.value)
+      return lowered
+    }
     case 'columns':
       return type === 'kanban' ? lowerValue(ctx, expr, line) : lowerItems(ctx, type === 'compare' ? 'Candidate' : 'Col', expr, line)
     case 'images':
@@ -926,6 +929,31 @@ function lowerScalars(ctx: Ctx, expr: ASTNode, line: number): Maybe {
   return OK(out)
 }
 
+/** Record formula identifier references inside math curve expressions or string let entries. */
+function recordFormulaStringRefs(ctx: Ctx, source: unknown): void {
+  if (typeof source !== 'string' || source.trim() === '') return
+  const compiled = compileFormula(source)
+  if ('names' in compiled && Array.isArray(compiled.names)) {
+    for (const name of compiled.names) {
+      if (ctx.parse.statements.has(name)) ctx.referenced.add(name)
+    }
+  }
+}
+
+function recordCurveRefs(ctx: Ctx, curves: unknown): void {
+  const list = Array.isArray(curves) ? curves : [curves]
+  for (const item of list) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
+    const curve = item as Record<string, unknown>
+    recordFormulaStringRefs(ctx, curve.expression)
+    if (curve.parametric !== null && typeof curve.parametric === 'object' && !Array.isArray(curve.parametric)) {
+      const parametric = curve.parametric as Record<string, unknown>
+      recordFormulaStringRefs(ctx, parametric.x)
+      recordFormulaStringRefs(ctx, parametric.y)
+    }
+  }
+}
+
 /** `let` written as a property: every value is a formula string. */
 function lowerLetProp(ctx: Ctx, expr: ASTNode, line: number): Maybe {
   if (expr.k !== 'Obj') {
@@ -937,7 +965,10 @@ function lowerLetProp(ctx: Ctx, expr: ASTNode, line: number): Maybe {
     const literal = literalValue(value)
     if (typeof literal?.v === 'string') {
       if (FORBIDDEN_KEYS.has(name)) problem(ctx, line, `"${name}" cannot be a let name`)
-      else out[name] = literal.v
+      else {
+        out[name] = literal.v
+        recordFormulaStringRefs(ctx, literal.v)
+      }
       continue
     }
     const text = formulaText(ctx, value, line)
@@ -986,7 +1017,7 @@ function collectLets(ctx: Ctx): Map<string, string> {
 }
 
 /** `let` belongs to the outermost layout; anything else is wrapped in a stack. */
-function withLets(view: unknown, lets: Map<string, string>): unknown {
+function withLets(view: unknown, lets: Map<string, string>, skeletons: LangSkeleton[]): unknown {
   if (lets.size === 0) return view
   const entries = Object.fromEntries(lets)
   const node = view as Record<string, unknown>
@@ -996,6 +1027,10 @@ function withLets(view: unknown, lets: Map<string, string>): unknown {
       : {}
     node.let = { ...existing, ...entries }
     return node
+  }
+  // Wrapping the root moves every previously recorded skeleton one level deeper under children[0].
+  for (let i = 0; i < skeletons.length; i += 1) {
+    skeletons[i] = { ...skeletons[i]!, path: [0, ...skeletons[i]!.path] }
   }
   return { type: 'stack', let: entries, children: [view] }
 }
@@ -1026,7 +1061,7 @@ export function lowerDeepUiLang(parse: LangParse, placeholders = false): Lowered
     release(ctx, 'root')
     if (lowered.ok) view = lowered.value
   }
-  if (view !== undefined) view = withLets(view, collectLets(ctx))
+  if (view !== undefined) view = withLets(view, collectLets(ctx), ctx.skeletons)
   return {
     view,
     title,

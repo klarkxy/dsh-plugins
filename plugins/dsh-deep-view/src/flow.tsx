@@ -76,12 +76,12 @@ export function flowGraph(node: ViewNode, selectedId?: unknown): { nodes: FlowGr
   const positionById = new Map(nodes.map(item => [item.id, item.position]))
   const edges = (Array.isArray(node.edges) ? node.edges : [])
     .filter(item => item !== null && typeof item === 'object')
-    .map(item => {
+    .map((item, index) => {
       const source = asText(item.source)
       const target = asText(item.target)
       const handles = edgeHandles(positionById.get(source), positionById.get(target))
       return {
-        id: asText(item.id) || `${source}→${target}`,
+        id: asText(item.id) || `${source}→${target}#${index}`,
         type: 'dvui-flow-edge' as const,
         source,
         target,
@@ -170,14 +170,15 @@ const NODE_TYPES = { [FLOW_NODE_TYPE]: DvuiFlowNode, [FLOW_GROUP_TYPE]: DvuiFlow
 // SMIL animateMotion ignores the CSS reduced-motion rules, so the beam and the
 // travelling dot are left out of the tree entirely when the user asks for less.
 function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const [reduced, setReduced] = useState(() => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)')?.matches === true)
   useEffect(() => {
     if (typeof matchMedia !== 'function') return undefined
     const query = matchMedia('(prefers-reduced-motion: reduce)')
-    const update = () => setReduced(query.matches)
+    if (!query) return undefined
+    const update = () => setReduced(query.matches === true)
     update()
-    query.addEventListener('change', update)
-    return () => query.removeEventListener('change', update)
+    query.addEventListener?.('change', update)
+    return () => query.removeEventListener?.('change', update)
   }, [])
   return reduced
 }
@@ -212,8 +213,11 @@ function flowCanvasHeight(nodes: readonly FlowGraphNode[]): number {
 }
 
 export function FlowView({ node, lookup, setInput, t = english, editable = true, ask }: RichNodeProps & { editable?: boolean }) {
-  const selectedId = (() => { try { return node.id ? lookup(node.id) : '' } catch { return '' } })()
-  const graph = useMemo(() => flowGraph(node, selectedId), [node.nodes, node.edges, node.groups])
+  const rawSelected = (() => { try { return node.id ? lookup(node.id) : '' } catch { return '' } })()
+  const selectedId = typeof rawSelected === 'string' ? rawSelected : ''
+  const selectedIdRef = useRef(selectedId)
+  selectedIdRef.current = selectedId
+  const graph = useMemo(() => flowGraph(node, selectedIdRef.current), [node.nodes, node.edges, node.groups])
   const [rfNodes, setRfNodes] = useState<FlowGraphNode[]>(graph.nodes)
   const [rfEdges, setRfEdges] = useState<FlowGraphEdge[]>(graph.edges)
   const bind = typeof node.id === 'string' && node.id !== '' ? node.id : undefined
@@ -221,7 +225,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
   // re-rendered card never leaves a stale setInput captured in the canvas.
   const emit = useRef<(id: string) => void>(() => {})
   emit.current = (id: string) => { if (editable && bind !== undefined) setInput(bind, id) }
-  const lastSelected = useRef('')
+  const lastSelected = useRef(selectedId)
   const onNodesChange = useCallback((changes: NodeChange<FlowGraphNode>[]) => setRfNodes(before => applyFlowNodeChanges(before, changes)), [])
   const onEdgesChange = useCallback((changes: EdgeChange<FlowGraphEdge>[]) => setRfEdges(before => applyFlowEdgeChanges(before, changes)), [])
   const onSelectionChange = useCallback<OnSelectionChangeFunc<FlowGraphNode, FlowGraphEdge>>(selection => {
@@ -240,31 +244,43 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
       emit.current('')
     }
   }, [graph])
+  // Keep external selection changes (restored answers, parent resets) in sync
+  // without discarding the user's dragged node positions.
+  useEffect(() => {
+    if (selectedId === lastSelected.current) return
+    lastSelected.current = selectedId
+    setRfNodes(before => before.map(item => {
+      const next = selectedId !== '' && item.id === selectedId
+      return item.selected === next ? item : { ...item, selected: next }
+    }))
+  }, [selectedId])
   const [hovered, setHovered] = useState('')
   const selectedIdNow = selectedFlowNodeId(rfNodes)
   // A hover outlives its node when the payload changes under the pointer: fall
   // back to the selection instead of focusing a node that no longer exists.
   const focusId = hovered !== '' && rfNodes.some(item => item.id === hovered) ? hovered : selectedIdNow
-  const focused = focusId === '' ? undefined : rfNodes.find(item => item.id === focusId)
-  const connected = focused === undefined ? [] : getConnectedEdges([focused], rfEdges)
-  const connectedEdgeIds = new Set(connected.map(item => item.id))
-  const relatedNodeIds = new Set<string>(focused === undefined ? [] : [focusId, ...connected.flatMap(item => [item.source, item.target])])
-  const shownNodes = useMemo(() => focusId === ''
-    ? rfNodes
-    : rfNodes.map(item => ({
-      ...item,
-      className: `${item.className ?? ''} ${relatedNodeIds.has(item.id) ? 'dvui-flow-related' : 'dvui-flow-dim'}`,
-    })), [rfNodes, focusId, connectedEdgeIds.size, relatedNodeIds.size])
-  const shownEdges = useMemo(() => focusId === ''
-    ? rfEdges
-    : rfEdges.map(item => {
-      const related = connectedEdgeIds.has(item.id)
-      return {
+  const { shownNodes, shownEdges } = useMemo(() => {
+    if (focusId === '') return { shownNodes: rfNodes, shownEdges: rfEdges }
+    const focused = rfNodes.find(item => item.id === focusId)
+    const connected = focused === undefined ? [] : getConnectedEdges([focused], rfEdges)
+    const connectedEdgeIds = new Set(connected.map(item => item.id))
+    const relatedNodeIds = new Set<string>(focused === undefined ? [] : [focusId, ...connected.flatMap(item => [item.source, item.target])])
+    return {
+      shownNodes: rfNodes.map(item => ({
         ...item,
-        data: { tone: item.data?.tone ?? 'neutral', style: item.data?.style ?? 'solid', flow: item.data?.flow ?? 'none', width: item.data?.width ?? 2, focus: related ? 'related' as const : 'dim' as const },
-        className: `${item.className ?? ''} ${related ? 'dvui-flow-related' : 'dvui-flow-dim'}`,
-      }
-    }), [rfEdges, focusId, connectedEdgeIds.size])
+        className: `${item.className ?? ''} ${relatedNodeIds.has(item.id) ? 'dvui-flow-related' : 'dvui-flow-dim'}`,
+      })),
+      shownEdges: rfEdges.map(item => {
+        const related = connectedEdgeIds.has(item.id)
+        return {
+          ...item,
+          data: { tone: item.data?.tone ?? 'neutral', style: item.data?.style ?? 'solid', flow: item.data?.flow ?? 'none', width: item.data?.width ?? 2, focus: related ? 'related' as const : 'dim' as const },
+          className: `${item.className ?? ''} ${related ? 'dvui-flow-related' : 'dvui-flow-dim'}`,
+        }
+      }),
+    }
+  }, [rfNodes, rfEdges, focusId])
+  const allNodes = useMemo(() => [...graph.groups, ...shownNodes] as unknown as FlowGraphNode[], [graph.groups, shownNodes])
   const selected = useMemo(() => {
     const id = selectedFlowNodeId(rfNodes)
     return id === '' ? undefined : rfNodes.find(item => item.id === id)
@@ -278,7 +294,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
       <ReactFlow
         // Group frames ride along as non-interactive nodes; React Flow only needs
         // the node shape, and their data is a label rather than a flow node's.
-        nodes={[...graph.groups, ...shownNodes] as unknown as FlowGraphNode[]}
+        nodes={allNodes}
         edges={shownEdges}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}

@@ -1,6 +1,6 @@
 // Chart layout and interaction adapted from deep-view/src/react/chart.js (Apache-2.0).
 // SVG is responsive, keyboard navigable, and uses the plugin's scoped --dvui-chart-* palette.
-import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent } from 'react'
 import { asText, resolve } from './core/index.js'
 import type { ViewNode } from './contracts.ts'
@@ -64,9 +64,10 @@ export function chartData(node: ViewNode, lookup: (name: string) => unknown): Ch
       return Number.isFinite(value) ? value : 0
     }),
   }))
+  const finiteOrZero = (raw: unknown) => { const n = Number(raw); return Number.isFinite(n) ? n : 0 }
   const boxes = (Array.isArray(node.boxes) ? node.boxes : []).map(box => ({
     label: asText(box?.label),
-    min: Number(box?.min) || 0, q1: Number(box?.q1) || 0, median: Number(box?.median) || 0, q3: Number(box?.q3) || 0, max: Number(box?.max) || 0,
+    min: finiteOrZero(box?.min), q1: finiteOrZero(box?.q1), median: finiteOrZero(box?.median), q3: finiteOrZero(box?.q3), max: finiteOrZero(box?.max),
   }))
   const annotations = (Array.isArray(node.annotations) ? node.annotations : []).map(item => ({
     label: asText(item?.label),
@@ -74,7 +75,7 @@ export function chartData(node: ViewNode, lookup: (name: string) => unknown): Ch
     category: item?.category === undefined ? undefined : asText(item.category),
   }))
   const links = (Array.isArray(node.links) ? node.links : []).map(link => ({
-    source: asText(link?.source), target: asText(link?.target), value: Number(link?.value) || 0,
+    source: asText(link?.source), target: asText(link?.target), value: finiteOrZero(link?.value),
   }))
   const tasks = (Array.isArray(node.tasks) ? node.tasks : []).map(task => ({
     label: asText(task?.label), start: asText(task?.start), end: asText(task?.end),
@@ -308,7 +309,7 @@ function columns(data: ChartData, width: number, active: number | null, shown: b
   const bottom = 28
   const plot = { x: left, y: top, w: Math.max(40, width - left - 6), h: height - top - bottom }
   const y = (value: number) => plot.y + plot.h - ((value - lo) / (hi - lo)) * plot.h
-  const band = plot.w / categories.length
+  const band = plot.w / Math.max(1, categories.length)
   const xs = categories.map((_, at) => plot.x + band * at + band / 2)
   const parts: React.ReactNode[] = []
   for (const tick of ticks) {
@@ -452,10 +453,10 @@ function rows(data: ChartData, width: number, active: number | null, shown: bool
   const ticks = valueAxis(extents, true)
   const lo = ticks[0]
   const hi = ticks.at(-1)!
-  const labelW = Math.min(width * 0.38, Math.ceil(Math.max(...categories.map(label => textWidth(label, LABEL)))) + 12)
-  const valueW = Math.ceil(Math.max(...extents.map(value => textWidth(withUnit(value, unit), LABEL)))) + 14
+  const labelW = Math.min(width * 0.38, Math.ceil(Math.max(...categories.map(label => textWidth(label, LABEL)), 0)) + 12)
+  const valueW = Math.ceil(Math.max(...extents.map(value => textWidth(withUnit(value, unit), LABEL)), 0)) + 14
   const barH = 18
-  const rowH = stacked ? 12 + barH : 12 + barSeries.length * barH + (barSeries.length - 1) * 3
+  const rowH = stacked || barSeries.length === 0 ? 12 + barH : 12 + barSeries.length * barH + (barSeries.length - 1) * 3
   const top = 6
   const height = top + rowH * categories.length + 26
   const plot = { x: labelW, y: top, w: Math.max(40, width - labelW - valueW), h: rowH * categories.length }
@@ -589,9 +590,10 @@ function radar({ categories, series }: ChartData, width: number, active: number 
   const rows = visible.map(item => item.values.map(value => Math.max(0, value)))
   const max = Math.max(...rows.flat(), 1)
   const axes = categories.length
-  const labelW = Math.ceil(Math.max(...categories.map(label => textWidth(label, LABEL)), 0)) + 16
+  const rawLabelW = Math.ceil(Math.max(...categories.map(label => textWidth(label, LABEL)), 0)) + 16
+  const labelW = Math.min(rawLabelW, Math.max(36, Math.floor((width - 120) / 2)))
   const size = Math.max(120, Math.min(width - labelW * 2, 260))
-  const cx = size / 2 + labelW
+  const cx = width / 2
   const cy = size / 2 + 10
   const radius = size / 2 - 6
   const at = (index: number, value: number) => {
@@ -711,13 +713,16 @@ function sankey({ links, unit }: ChartData, width: number, active: number | null
   }
   const flow = (name: string) => Math.max(inflow.get(name) ?? 0, outflow.get(name) ?? 0)
   const gap = 6
-  let tallest = 1
-  for (const list of columns.values()) {
-    tallest = Math.max(tallest, list.reduce((sum, name) => sum + Math.max(2, flow(name)), 0) + (list.length - 1) * gap)
-  }
   const top = 8
   const height = 216
-  const scale = (height - top - 24) / tallest
+  const available = height - top - 24
+  let scale = Number.POSITIVE_INFINITY
+  for (const list of columns.values()) {
+    const totalFlow = list.reduce((sum, name) => sum + flow(name), 0)
+    const usable = Math.max(20, available - Math.max(0, list.length - 1) * gap)
+    if (totalFlow > 0) scale = Math.min(scale, usable / totalFlow)
+  }
+  if (!Number.isFinite(scale)) scale = 1
   const band = Math.max(48, width - 24) / Math.max(1, columns.size)
   const nodeW = Math.min(14, band * 0.3)
   const geometry = new Map<string, { x: number; y: number; h: number; inAt: number; outAt: number }>()
@@ -759,6 +764,7 @@ function sankey({ links, unit }: ChartData, width: number, active: number | null
 
 // A schedule: one row per task, its bar running from start to end on a date axis.
 function gantt({ tasks }: ChartData, width: number, active: number | null): Drawn {
+  if (tasks.length === 0) return { parts: [], height: 48, points: [], hits: [] }
   const starts = tasks.map(task => isoMs(task.start))
   const ends = tasks.map(task => isoMs(task.end))
   const low = Math.min(...starts, ...ends)
@@ -832,50 +838,55 @@ export function WidgetChart({ node, lookup, registerChart, refreshCharts, t = en
   const [hidden, setHidden] = useState<number[]>([])
   const [asTable, setAsTable] = useState(false)
   const [copied, setCopied] = useState(false)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => { if (copyTimer.current !== undefined) clearTimeout(copyTimer.current) }, [])
   const labelId = useId()
   const gradientId = useId().replace(/:/g, '')
   const menuKey = useId()
   const table = useRef(asTable)
   table.current = asTable
-  const shown = series.map((_, index) => !hidden.includes(index))
+  const validHidden = hidden.filter(index => index < series.length)
+  const shown = series.map((_, index) => !validHidden.includes(index))
+  if (series.length > 0 && !shown.some(Boolean)) shown.fill(true)
   const label = typeof node.caption === 'string' && node.caption !== '' ? node.caption : t('Chart')
   const isDonut = kind === 'donut'
   const legendBeside = isDonut && width >= 360
   // A box plot walks its boxes, a sankey its links and a gantt its tasks; every other kind walks the categories.
   const count = kind === 'boxplot' ? data.boxes.length : kind === 'sankey' ? data.links.length : kind === 'gantt' ? data.tasks.length : categories.length
-  const drawn = isDonut ? donut(data, legendBeside ? width - 200 : width, active, setActive)
-    : kind === 'hbar' ? rows(data, width, active, shown)
-      : kind === 'funnel' ? funnel(data, width, active)
-        : kind === 'waterfall' ? waterfall(data, width, active)
-          : kind === 'boxplot' ? boxplot(data, width, active)
+  const safeActive = active !== null && active >= 0 && active < count ? active : null
+  const drawn = isDonut ? donut(data, legendBeside ? width - 200 : width, safeActive, setActive)
+    : kind === 'hbar' ? rows(data, width, safeActive, shown)
+      : kind === 'funnel' ? funnel(data, width, safeActive)
+        : kind === 'waterfall' ? waterfall(data, width, safeActive)
+          : kind === 'boxplot' ? boxplot(data, width, safeActive)
             : kind === 'sparkline' ? sparkline(data, width)
-              : kind === 'radar' ? radar(data, width, active, shown)
-                : kind === 'heatmap' ? heatmap(data, width, active, shown, t)
-                  : kind === 'sankey' ? sankey(data, width, active)
-                    : kind === 'gantt' ? gantt(data, width, active)
-                      : columns(data, width, active, shown, gradientId)
+              : kind === 'radar' ? radar(data, width, safeActive, shown)
+                : kind === 'heatmap' ? heatmap(data, width, safeActive, shown, t)
+                  : kind === 'sankey' ? sankey(data, width, safeActive)
+                    : kind === 'gantt' ? gantt(data, width, safeActive)
+                      : columns(data, width, safeActive, shown, gradientId)
   const svgWidth = isDonut ? drawn.size! : width
   const move = (event: KeyboardEvent<SVGSVGElement>) => {
     const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
     if (event.key === 'Escape') { setActive(null); return }
-    if (keys[event.key] === undefined) return
+    if (keys[event.key] === undefined || count === 0) return
     event.preventDefault()
-    setActive(current => current === null ? 0 : (current + keys[event.key] + count) % count)
+    setActive(current => current === null || current < 0 || current >= count ? 0 : (current + keys[event.key] + count) % count)
   }
-  const point = active === null ? null : drawn.points[active]
+  const point = safeActive === null ? null : drawn.points[safeActive]
   const share = (at: number) => unit === '%' ? withUnit(drawn.values![at], unit) : `${withUnit(drawn.values![at], unit)} · ${drawn.total! > 0 ? Math.round((drawn.values![at] / drawn.total!) * 100) : 0}%`
-  const link = kind === 'sankey' ? data.links[active ?? 0] : undefined
-  const task = kind === 'gantt' ? data.tasks[active ?? 0] : undefined
-  const tipRows = active === null || isDonut ? []
-    : kind === 'boxplot' ? BOX_FIELDS.map(field => ({ color: colorAt(0), name: t(field), value: withUnit(data.boxes[active]?.[field] ?? 0, unit) }))
+  const link = kind === 'sankey' ? data.links[safeActive ?? 0] : undefined
+  const task = kind === 'gantt' ? data.tasks[safeActive ?? 0] : undefined
+  const tipRows = safeActive === null || isDonut ? []
+    : kind === 'boxplot' ? BOX_FIELDS.map(field => ({ color: colorAt(0), name: t(field), value: withUnit(data.boxes[safeActive]?.[field] ?? 0, unit) }))
       : kind === 'sankey' ? [{ color: colorAt(0), name: '', value: withUnit(link?.value ?? 0, unit) }]
         : kind === 'gantt' ? [{ color: toneFill(task?.tone ?? 'accent'), name: '', value: task ? `${task.start} – ${task.end}` : '' }, ...(task?.detail ? [{ color: toneFill(task.tone), name: t('detail'), value: task.detail }] : [])]
-          : series.filter((_, index) => shown[index]).map(item => ({ color: item.color, name: item.name, value: withUnit(item.values[active], unit) }))
-  const tipTitle = active === null ? ''
-    : kind === 'boxplot' ? data.boxes[active]?.label ?? ''
+          : series.filter((_, index) => shown[index]).map(item => ({ color: item.color, name: item.name, value: withUnit(item.values[safeActive], unit) }))
+  const tipTitle = safeActive === null ? ''
+    : kind === 'boxplot' ? data.boxes[safeActive]?.label ?? ''
       : kind === 'sankey' ? (link ? `${link.source} → ${link.target}` : '')
         : kind === 'gantt' ? task?.label ?? ''
-          : categories[active] ?? ''
+          : categories[safeActive] ?? ''
   const tipStyle: CSSProperties | undefined = point
     ? {
       left: point.x,
@@ -885,7 +896,11 @@ export function WidgetChart({ node, lookup, registerChart, refreshCharts, t = en
     } as CSSProperties
     : undefined
   const copy = () => {
-    void navigator.clipboard?.writeText(chartCsv(data, t)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200) }).catch(() => {})
+    void navigator.clipboard?.writeText(chartCsv(data, t)).then(() => {
+      if (copyTimer.current !== undefined) clearTimeout(copyTimer.current)
+      setCopied(true)
+      copyTimer.current = setTimeout(() => { copyTimer.current = undefined; setCopied(false) }, 1200)
+    }).catch(() => {})
   }
   const toggleTable = () => { table.current = !table.current; setAsTable(table.current) }
   const action = useRef<ChartHandle>({ label: null, asTable: false, toggleTable, copy })
@@ -893,8 +908,8 @@ export function WidgetChart({ node, lookup, registerChart, refreshCharts, t = en
   useLayoutEffect(() => registerChart?.(menuKey, { get label() { return action.current.label }, get asTable() { return action.current.asTable }, toggleTable: () => action.current.toggleTable(), copy: () => action.current.copy() }), [registerChart, menuKey])
   useLayoutEffect(() => { refreshCharts?.() }, [refreshCharts, asTable, label])
   const legend = isDonut
-    ? <div className="dvui-chart-legend dvui-chart-legend-list">{categories.map((name, at) => <div key={`${at}-${name}`} className="dvui-chart-key" data-dim={active !== null && active !== at ? '' : undefined} onPointerEnter={() => setActive(at)} onPointerLeave={() => setActive(null)}><i style={{ background: colorAt(at) }} /><span className="dvui-chart-key-name">{name}</span><span className="dvui-chart-key-value">{share(at)}</span></div>)}</div>
-    : series.length > 1 ? <div className="dvui-chart-legend">{series.map((item, index) => <button key={`${index}-${item.name}`} type="button" className="dvui-chart-key" aria-pressed={shown[index]} onClick={() => setHidden(before => before.includes(index) ? before.filter(item => item !== index) : shown.filter(Boolean).length > 1 ? [...before, index] : before)}><i style={{ background: item.color }} />{item.name || `${t('Series')} ${index + 1}`}</button>)}</div> : null
+    ? <div className="dvui-chart-legend dvui-chart-legend-list">{categories.map((name, at) => <div key={`${at}-${name}`} className="dvui-chart-key" data-dim={safeActive !== null && safeActive !== at ? '' : undefined} onPointerEnter={() => setActive(at)} onPointerLeave={() => setActive(null)}><i style={{ background: colorAt(at) }} /><span className="dvui-chart-key-name">{name}</span><span className="dvui-chart-key-value">{share(at)}</span></div>)}</div>
+    : series.length > 1 ? <div className="dvui-chart-legend">{series.map((item, index) => <button key={`${index}-${item.name}`} type="button" className="dvui-chart-key" aria-pressed={shown[index]} onClick={() => setHidden(before => { const clean = before.filter(i => i < series.length); return clean.includes(index) ? clean.filter(i => i !== index) : shown.filter(Boolean).length > 1 ? [...clean, index] : clean })}><i style={{ background: item.color }} />{item.name || `${t('Series')} ${index + 1}`}</button>)}</div> : null
   // The follow-up describes what the tip itself shows, so a box plot box, a sankey
   // link and a gantt task read the same way as a category.
   const askElement = (at: number): FollowupElement => ({
@@ -906,14 +921,14 @@ export function WidgetChart({ node, lookup, registerChart, refreshCharts, t = en
   const plot = <div className="dvui-chart-plot" style={isDonut ? { width: svgWidth } : undefined} onPointerLeave={() => setActive(null)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setActive(null) }}>
     <svg className="dvui-chart-svg" width={svgWidth} height={drawn.height} viewBox={`0 0 ${svgWidth} ${drawn.height}`} role="img" aria-labelledby={labelId} tabIndex={0} onKeyDown={move}>
       {drawn.parts}
-      {isDonut ? (active === null
+      {isDonut ? (safeActive === null
         ? <text className="dvui-chart-center" x={svgWidth / 2} y={drawn.height / 2 + 5} textAnchor="middle">{unit === '%' ? '' : withUnit(drawn.total!, unit)}</text>
-        : <Fragment><text className="dvui-chart-center-name" x={svgWidth / 2} y={drawn.height / 2 - 4} textAnchor="middle">{fit(categories[active], drawn.size! * 0.56, LABEL)}</text><text className="dvui-chart-center" x={svgWidth / 2} y={drawn.height / 2 + 14} textAnchor="middle">{share(active)}</text></Fragment>)
+        : <Fragment><text className="dvui-chart-center-name" x={svgWidth / 2} y={drawn.height / 2 - 4} textAnchor="middle">{fit(categories[safeActive] ?? '', drawn.size! * 0.56, LABEL)}</text><text className="dvui-chart-center" x={svgWidth / 2} y={drawn.height / 2 + 14} textAnchor="middle">{share(safeActive)}</text></Fragment>)
         : drawn.hits.map((hit, at) => <rect key={`h${at}`} className="dvui-chart-hit" x={hit.x} y={hit.y} width={hit.w} height={hit.h} onPointerEnter={() => setActive(at)} />)}
     </svg>
     {point && !asTable && (!isDonut || ask !== undefined) ? <div className="dvui-chart-tip-box" style={tipStyle}>
       {!isDonut ? <div className="dvui-chart-tip" role="status"><b>{tipTitle}</b>{tipRows.map((row, index) => <span key={index}><i style={{ background: row.color }} />{row.name ? `${row.name}  ` : ''}{row.value}</span>)}</div> : null}
-      <AskButton ask={ask} element={askElement(active!)} t={t} className="dvui-chart-ask" />
+      <AskButton ask={ask} element={askElement(safeActive!)} t={t} className="dvui-chart-ask" />
     </div> : null}
   </div>
   return <figure ref={box} className="dvui-chart" data-kind={kind}>

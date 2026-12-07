@@ -92,6 +92,56 @@ function parseLegacyInput(input: ViewNode, raw: string): { ok: true; value: unkn
       const matches = events.filter(event => event.label === value)
       return matches.length === 1 ? { ok: true, value: matches[0]!.id } : { ok: false }
     }
+    case 'flow': {
+      if (value === 'No selection') return { ok: true, value: '' }
+      const nodes = (Array.isArray(input.nodes) ? input.nodes : []) as { id: string; label: string }[]
+      const matches = nodes.filter(item => item.label === value)
+      return matches.length === 1 ? { ok: true, value: matches[0]!.id } : { ok: false }
+    }
+    case 'map': {
+      if (value === 'No selection') return { ok: true, value: '' }
+      const locations = (Array.isArray(input.locations) ? input.locations : []) as { id: string; label: string }[]
+      const matches = locations.filter(item => item.label === value)
+      return matches.length === 1 ? { ok: true, value: matches[0]!.id } : { ok: false }
+    }
+    case 'math': {
+      const points = (Array.isArray(input.mathPoints) ? input.mathPoints : []) as { id: string; label?: string }[]
+      const result: Record<string, [number, number]> = {}
+      const parts = value.split('), ')
+      if (parts.length !== points.length) return { ok: false }
+      for (let idx = 0; idx < points.length; idx += 1) {
+        const point = points[idx]!
+        const label = point.label || point.id
+        const entry = idx < parts.length - 1 ? `${parts[idx]!})` : parts[idx]!
+        const prefix = `${label}=(`
+        if (!entry.startsWith(prefix) || !entry.endsWith(')')) return { ok: false }
+        const coords = entry.slice(prefix.length, -1).split(', ')
+        if (coords.length !== 2) return { ok: false }
+        const x = Number(coords[0]), y = Number(coords[1])
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return { ok: false }
+        result[point.id] = [x, y]
+      }
+      return { ok: true, value: result }
+    }
+    case 'explore': {
+      if (input.select === 'interval') {
+        if (value === '' || value === 'No selection') return { ok: true, value: {} }
+        const intervals: Record<string, [number, number]> = {}
+        for (const entry of value.split(', ')) {
+          const at = entry.indexOf('=')
+          if (at <= 0) return { ok: false }
+          const key = entry.slice(0, at)
+          const bounds = entry.slice(at + 1).split('–')
+          if (bounds.length !== 2) return { ok: false }
+          const low = Number(bounds[0]), high = Number(bounds[1])
+          if (!Number.isFinite(low) || !Number.isFinite(high)) return { ok: false }
+          intervals[key] = [low, high]
+        }
+        return { ok: true, value: intervals }
+      }
+      // Point-mode summary only carries a count (`N selected`), which is only unambiguous for 0 selected.
+      return value === '0 selected' ? { ok: true, value: [] } : { ok: false }
+    }
     case 'likert': {
       const questions = (Array.isArray(input.questions) ? input.questions : []) as { id: string; label: string }[]
       const answers: Record<string, number> = {}
@@ -163,6 +213,32 @@ export function legacyAnswer(card: Card, text: string): ViewAnswer | null {
       const matches = declared.filter(action => action.label === line)
       if (line === undefined || matches.length !== 1) continue
       values.chosen = choiceValue(matches[0])
+    } else if (node.type === 'quiz') {
+      const questions = (Array.isArray(node.questions) ? node.questions : []) as { id: string; label: string; options?: { label: string; value?: string | number | boolean }[] }[]
+      const answers: Record<string, unknown> = {}
+      let valid = true
+      for (const question of questions) {
+        const prefix = `${question.label}: `
+        if (rest[0] === undefined || !rest[0].startsWith(prefix)) { valid = false; break }
+        const pickedLabel = rest.shift()!.slice(prefix.length)
+        const matches = (question.options ?? []).filter(option => option.label === pickedLabel)
+        if (matches.length !== 1) { valid = false; break }
+        answers[question.id] = choiceValue(matches[0])
+      }
+      if (!valid) continue
+      values.answers = answers
+    } else if (node.type === 'flashcard') {
+      const line = rest.shift()
+      const total = Array.isArray(node.cards) ? node.cards.length : 0
+      const match = line !== undefined ? /^Reviewed (\d+) of (\d+) cards$/u.exec(line) : null
+      if (!match || Number(match[2]) !== total) continue
+      values.seen = Number(match[1])
+    } else if (node.type === 'stepper') {
+      const line = rest.shift()
+      const total = Array.isArray(node.items) ? node.items.length : 0
+      const match = line !== undefined ? /^Reached step (\d+) of (\d+)$/u.exec(line) : null
+      if (!match || Number(match[2]) !== total) continue
+      values.reached = Number(match[1])
     }
     const inputs = viewInputs(card.view) as ViewNode[]
     if (inputs.length) {

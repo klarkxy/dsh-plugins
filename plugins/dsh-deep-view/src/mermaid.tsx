@@ -29,6 +29,20 @@ function removeMermaidTemp(renderId: string): void {
   }
 }
 
+// Mermaid keeps global configuration state across initialize/render calls, so
+// concurrent diagrams serialize through one module-level queue.
+let mermaidQueue: Promise<void> = Promise.resolve()
+
+function mermaidScheme(element: HTMLElement | null): 'light' | 'dark' {
+  const tagged = element?.closest('.dvui-root')?.getAttribute('data-dvui-scheme')
+  if (tagged === 'dark' || tagged === 'light') return tagged
+  try {
+    return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches === true ? 'dark' : 'light'
+  } catch {
+    return 'light'
+  }
+}
+
 export function MermaidView({ node, t = english }: { node: ViewNode; t?: ViewT }) {
   const code = typeof node.code === 'string' ? node.code : ''
   const box = useRef<HTMLDivElement>(null)
@@ -42,23 +56,20 @@ export function MermaidView({ node, t = english }: { node: ViewNode; t?: ViewT }
   const [themeTick, setThemeTick] = useState(0)
   useEffect(() => {
     const card = box.current?.closest('.dvui-root') ?? null
-    // The host rewrites this attribute on every card render, so a write that
-    // leaves the value alone must not redraw: redrawing on each write cancels
-    // the draw in flight, and the diagram never lands.
-    let shown = card?.getAttribute('data-dvui-scheme') ?? null
+    // Only redraw when the effective light/dark scheme actually changes.
+    let shown = mermaidScheme(box.current)
     const onScheme = () => {
-      const next = card?.getAttribute('data-dvui-scheme') ?? null
+      const next = mermaidScheme(box.current)
       if (next === shown) return
       shown = next
       setThemeTick(tick => tick + 1)
     }
-    const onPreference = () => setThemeTick(tick => tick + 1)
     const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
-    query?.addEventListener?.('change', onPreference)
+    query?.addEventListener?.('change', onScheme)
     const observer = typeof MutationObserver === 'function' ? new MutationObserver(onScheme) : undefined
     if (card !== null) observer?.observe(card, { attributes: true, attributeFilter: ['data-dvui-scheme'] })
     return () => {
-      query?.removeEventListener?.('change', onPreference)
+      query?.removeEventListener?.('change', onScheme)
       observer?.disconnect()
     }
   }, [])
@@ -70,7 +81,7 @@ export function MermaidView({ node, t = english }: { node: ViewNode; t?: ViewT }
     // would break each other and leave their debris in the body.
     attempt.current += 1
     const renderId = `dvui-mermaid-${id}-${attempt.current}`
-    void (async () => {
+    const run = async () => {
       try {
         const module = await import('mermaid')
         // A card that went away while the runtime loaded must not initialize or
@@ -79,7 +90,7 @@ export function MermaidView({ node, t = english }: { node: ViewNode; t?: ViewT }
         const api = (module.default ?? module) as unknown as MermaidApi
         // Follow the host scheme the card root already carries, so a diagram
         // does not paint a light palette onto a dark card.
-        const scheme = box.current?.closest('.dvui-root')?.getAttribute('data-dvui-scheme')
+        const scheme = mermaidScheme(box.current)
         api.initialize({
           startOnLoad: false,
           // `strict` keeps Mermaid's own sanitising on, so model-written labels
@@ -101,7 +112,8 @@ export function MermaidView({ node, t = english }: { node: ViewNode; t?: ViewT }
       } finally {
         removeMermaidTemp(renderId)
       }
-    })()
+    }
+    mermaidQueue = mermaidQueue.then(run, run)
     return () => { cancelled = true }
   }, [code, id, themeTick])
   return <div className="dvui-mermaid" ref={box}>

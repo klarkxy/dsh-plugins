@@ -38,6 +38,8 @@ export type DeepViewFenceProps = {
   call?: DvCall
   /** Session board mirror; without it the card offers no pin action. */
   board?: BoardClient
+  /** Reveal the sidebar board tab after a successful pin. */
+  openBoard?: () => void
 }
 
 type FillStatus = { state: 'filled' } | { state: 'fillFailed' } | { state: 'failed'; text: string }
@@ -165,8 +167,11 @@ export function DeepViewFence(props: DeepViewFenceProps) {
     const request = pinned
       ? board.unpin(sessionId, cardId)
       : board.pin(sessionId, { id: cardId, title: shown.title, view: shown.view, interactive: shown.interactive })
-    void request.then(result => { setBoardStatus(result.ok ? undefined : result.message) })
-  }, [props.board, props.sessionId, cardId, pinned, shown])
+    void request.then(result => {
+      setBoardStatus(result.ok ? undefined : result.message)
+      if (result.ok && !pinned) props.openBoard?.()
+    })
+  }, [props.board, props.sessionId, props.openBoard, cardId, pinned, shown])
   const canFill = props.inputActions !== undefined
   const fill = useCallback((choice: DraftChoice, replace = false) => {
     if (!shown) return
@@ -223,7 +228,7 @@ export function DeepViewFence(props: DeepViewFenceProps) {
       localOnly={!canFill || props.streaming}
       skeletons={skeletons} streaming={props.streaming}
       t={viewT} labels={labels} Markdown={FenceMarkdown} resolveImage={resolveImage}
-      actions={{ ...(props.board && props.sessionId ? { pin: { pinned, onToggle: togglePin } } : {}), exportPng: true, copyMarkdown: true }} />
+      actions={{ ...(!props.streaming && props.board && props.sessionId ? { pin: { pinned, onToggle: togglePin } } : {}), exportPng: true, copyMarkdown: true }} />
     {boardStatus ? <p className="dvui-tool-error" role="alert">{boardStatus}</p> : null}
     {status ? <p className={status.state === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={status.state === 'filled' ? 'status' : 'alert'}>
       {status.state === 'filled' ? t('filled') : status.state === 'fillFailed' ? t('fillFailed') : status.text}

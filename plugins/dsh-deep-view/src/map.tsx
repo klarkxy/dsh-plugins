@@ -32,13 +32,21 @@ export function mapStyleFor(scheme: 'light' | 'dark'): string {
 
 /** The card's own colour scheme, so the basemap follows the host theme. */
 export function mapColorScheme(element?: HTMLElement | null): 'light' | 'dark' {
+  const cardScheme = element?.closest?.('.dvui-root')?.getAttribute('data-dvui-scheme')
+  if (cardScheme === 'dark' || cardScheme === 'light') return cardScheme
   if (typeof window === 'undefined') return 'light'
   try {
     const probe = element ?? (typeof document === 'undefined' ? null : document.documentElement)
     const declared = probe === null ? '' : String(getComputedStyle(probe).colorScheme ?? '')
     if (/\bdark\b/.test(declared)) return 'dark'
     if (/\blight\b/.test(declared)) return 'light'
-  } catch { /* fall through to the media query */ }
+  } catch { /* fall through */ }
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement
+    const hint = `${root.getAttribute('data-theme') ?? ''} ${root.getAttribute('data-color-scheme') ?? ''} ${root.className ?? ''}`.toLowerCase()
+    if (/\bdark\b/.test(hint)) return 'dark'
+    if (/\blight\b/.test(hint)) return 'light'
+  }
   try { return window.matchMedia?.('(prefers-color-scheme: dark)').matches === true ? 'dark' : 'light' } catch { return 'light' }
 }
 
@@ -123,7 +131,10 @@ function webglAvailable(): boolean {
   if (typeof document === 'undefined' || typeof WebGLRenderingContext === 'undefined' && typeof WebGL2RenderingContext === 'undefined') return true
   try {
     const canvas = document.createElement('canvas')
-    return canvas.getContext('webgl2') !== null || canvas.getContext('webgl') !== null
+    const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl')
+    if (gl === null) return false
+    ;(gl as WebGLRenderingContext).getExtension?.('WEBGL_lose_context')?.loseContext()
+    return true
   } catch { return false }
 }
 
@@ -185,42 +196,22 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
   useEffect(() => {
     const root = typeof document === 'undefined' ? null : document.documentElement
     const card = hostRef.current?.closest?.('.dvui-root') ?? null
-    // The host rewrites these attributes on every card render, so a write that
-    // leaves a value where it was must not rebuild: every rebuild tears the
-    // MapLibre map down and starts another one. Each watched value is
-    // remembered and only a real move bumps the tick. `style` is watched on
-    // both elements, so the key carries the source as well as the attribute.
-    const sources = [
-      { element: root, attributes: ['class', 'style', 'data-theme', 'data-color-scheme'] },
-      { element: card, attributes: ['data-dvui-scheme', 'style'] },
-    ]
-    const watched: { key: string; element: Element | null; attribute: string }[] = []
-    sources.forEach(({ element, attributes }, source) => {
-      for (const attribute of attributes) watched.push({ key: `${source}:${attribute}`, element, attribute })
-    })
-    const read = (element: Element | null, attribute: string) => element?.getAttribute(attribute) ?? null
-    const shown = new Map<string, string | null>()
-    for (const { key, element, attribute } of watched) shown.set(key, read(element, attribute))
-    const onChange = () => {
-      let moved = false
-      for (const { key, element, attribute } of watched) {
-        const next = read(element, attribute)
-        if (next === shown.get(key)) continue
-        shown.set(key, next)
-        moved = true
-      }
-      if (moved) setThemeTick(tick => tick + 1)
+    // Only rebuild MapLibre when the effective colour scheme actually flips;
+    // unrelated class/style mutations on <html> must not tear down the map.
+    let scheme = mapColorScheme(hostRef.current)
+    const onSchemeCheck = () => {
+      const next = mapColorScheme(hostRef.current)
+      if (next === scheme) return
+      scheme = next
+      setThemeTick(tick => tick + 1)
     }
-    // The system preference is not an attribute the host rewrites, so a change
-    // event there is always a real move.
-    const onPreference = () => setThemeTick(tick => tick + 1)
     const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
-    query?.addEventListener?.('change', onPreference)
-    const observer = typeof MutationObserver === 'function' ? new MutationObserver(onChange) : undefined
+    query?.addEventListener?.('change', onSchemeCheck)
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(onSchemeCheck) : undefined
     if (root !== null) observer?.observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'] })
     if (card !== null) observer?.observe(card, { attributes: true, attributeFilter: ['data-dvui-scheme', 'style'] })
     return () => {
-      query?.removeEventListener?.('change', onPreference)
+      query?.removeEventListener?.('change', onSchemeCheck)
       observer?.disconnect()
     }
   }, [])
@@ -270,8 +261,9 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
         // Before 'load' an error means the style (or WebGL) failed: the tiles
         // themselves cannot exist yet. After load, tile-level errors are
         // logged by the browser and must not blank a working map.
-        map.on('error', () => { if (!readyRef.current) { failureRef.current = 'style'; setFailure('style') } }),
+        map.on('error', () => { if (!cancelled && !readyRef.current) { failureRef.current = 'style'; setFailure('style') } }),
         map.on('load', () => {
+          if (cancelled) return
           readyRef.current = true
           try { map?.addControl(new lib.NavigationControl({ showCompass: false }), 'top-right') } catch { /* controls are decoration */ }
           syncRoutes()

@@ -26,8 +26,10 @@ export function Segmented({ label, value, className, children }: { label: string
     const measure = () => {
       const buttons = [...element.querySelectorAll<HTMLButtonElement>(':scope > button')]
       const active = buttons.find(button => button.getAttribute('aria-pressed') === 'true') ?? buttons[value]
-      if (!active) { setIndicator({ x: 0, y: 0, width: 0, height: 0 }); return }
-      setIndicator({ x: active.offsetLeft, y: active.offsetTop, width: active.offsetWidth, height: active.offsetHeight })
+      const next = active
+        ? { x: active.offsetLeft, y: active.offsetTop, width: active.offsetWidth, height: active.offsetHeight }
+        : { x: 0, y: 0, width: 0, height: 0 }
+      setIndicator(prev => prev.x === next.x && prev.y === next.y && prev.width === next.width && prev.height === next.height ? prev : next)
     }
     measure()
     if (typeof ResizeObserver !== 'function') return undefined

@@ -65,40 +65,41 @@ export type CompNode = Extract<ASTNode, { k: 'Comp' }>
 export type ObjNode = Extract<ASTNode, { k: 'Obj' }>
 export type ArrNode = Extract<ASTNode, { k: 'Arr' }>
 
-/** Visit `node` and every node below it, parents first. */
+/** Visit `node` and every node below it, parents first (iterative so deep ASTs cannot overflow the stack). */
 export function walkAST(node: ASTNode, visit: (node: ASTNode) => void): void {
-  const walk = (current: ASTNode): void => {
+  const stack: ASTNode[] = [node]
+  while (stack.length > 0) {
+    const current = stack.pop()!
     visit(current)
     switch (current.k) {
       case 'Comp':
       case 'Call':
-        current.args.forEach(walk)
+        for (let i = current.args.length - 1; i >= 0; i -= 1) stack.push(current.args[i]!)
         break
       case 'Arr':
-        current.els.forEach(walk)
+        for (let i = current.els.length - 1; i >= 0; i -= 1) stack.push(current.els[i]!)
         break
       case 'Obj':
-        current.entries.forEach(([, value]) => walk(value))
+        for (let i = current.entries.length - 1; i >= 0; i -= 1) stack.push(current.entries[i]![1])
         break
       case 'BinOp':
-        walk(current.left)
-        walk(current.right)
+        stack.push(current.right, current.left)
         break
       case 'UnaryOp':
-        walk(current.operand)
+        stack.push(current.operand)
         break
       case 'Ternary':
-        walk(current.cond)
-        walk(current.then)
-        walk(current.else)
+        stack.push(current.else, current.then, current.cond)
         break
     }
   }
-  walk(node)
 }
 
+const MAX_LITERAL_DEPTH = 64
+
 /** `{k:"Arr", els:[Num 1]}` -> `{v:[1]}`; a Ref or a call gives `undefined`. */
-export function literalValue(node: ASTNode): { v: unknown } | undefined {
+export function literalValue(node: ASTNode, depth = 0): { v: unknown } | undefined {
+  if (depth > MAX_LITERAL_DEPTH) return undefined
   switch (node.k) {
     case 'Str':
     case 'Num':
@@ -109,7 +110,7 @@ export function literalValue(node: ASTNode): { v: unknown } | undefined {
     case 'Arr': {
       const v: unknown[] = []
       for (const element of node.els) {
-        const literal = literalValue(element)
+        const literal = literalValue(element, depth + 1)
         if (!literal) return undefined
         v.push(literal.v)
       }
@@ -118,9 +119,9 @@ export function literalValue(node: ASTNode): { v: unknown } | undefined {
     case 'Obj': {
       const v: Record<string, unknown> = {}
       for (const [key, entry] of node.entries) {
-        const literal = literalValue(entry)
+        const literal = literalValue(entry, depth + 1)
         if (!literal) return undefined
-        v[key] = literal.v
+        Object.defineProperty(v, key, { value: literal.v, writable: true, enumerable: true, configurable: true })
       }
       return { v }
     }

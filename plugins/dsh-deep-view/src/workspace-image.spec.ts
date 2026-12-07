@@ -50,7 +50,7 @@ describe('workspace image resolver', () => {
     expect(await resolve('docs/shot.png')).toBe('blob:one')
     expect(await resolve('docs/shot.png')).toBe('blob:one')
     expect(read).toHaveBeenCalledTimes(1)
-    expect(read).toHaveBeenCalledWith('s1', 'docs/shot.png', undefined, expect.any(AbortSignal))
+    expect(read).toHaveBeenCalledWith('s1', 'docs/shot.png', {}, expect.any(AbortSignal))
     vi.unstubAllGlobals()
   })
   it('revokes every object URL it handed out when the resolver is disposed', async () => {

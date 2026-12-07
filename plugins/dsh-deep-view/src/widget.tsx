@@ -73,6 +73,8 @@ export type WidgetCardProps = {
   resolveImage?: (src: string) => Promise<string | undefined>
   /** Title-bar affordances for the board and the two exports. */
   actions?: WidgetCardActions
+  /** Disable count-up animations (e.g. during offscreen PNG snapshot rendering). */
+  noMotion?: boolean
 }
 type Ctx = {
   values: Record<string, unknown>
@@ -95,6 +97,7 @@ type Ctx = {
   registerChart(key: string, handle: ChartHandle): (() => void) | void
   refreshCharts(): void
   resolveImage?: (src: string) => Promise<string | undefined>
+  noMotion?: boolean
 }
 // Direct-answer controls (Submit/Confirm/Cancel) stay rendered disabled when a
 // card answers nowhere, but a fill-only card hides them: a permanently disabled
@@ -106,7 +109,16 @@ const optionsOf = (node: ViewNode) => (Array.isArray(node.options) ? node.option
 const fieldsOf = (node: ViewNode) => (Array.isArray(node.fields) ? node.fields : [])
 const sourcesOf = (node: ViewNode) => (Array.isArray(node.items) ? node.items : []).filter(isSourceItem)
 const stepsOf = (node: ViewNode) => (Array.isArray(node.items) ? node.items : []).filter(isStepItem)
-const cellText = (value: unknown) => value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : asText(value)
+const cellText = (value: unknown) => {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'object') {
+    if (!Array.isArray(value) && (value as { type?: unknown }).type === 'badge') {
+      return asText((value as { text?: unknown }).text ?? '')
+    }
+    return JSON.stringify(value)
+  }
+  return asText(value)
+}
 const NUMERIC_CELL = /^[-+]?[\d.,]+\s?(%|[a-zA-Z]{1,4})?$/
 // The number a numeric-looking cell stands for, or null when it holds none.
 const parseNumericCell = (value: unknown) => {
@@ -233,7 +245,9 @@ function OptionsInput({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) 
     : (activeCustom.length > 0 ? activeCustom : picked)
   const values = () => ({ selected: effectivePicked })
   const onKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
+    const tag = (event.target as { tagName?: string } | null)?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return
+    if (event.key.length !== 1) return
     const index = event.key.toUpperCase().charCodeAt(0) - 65
     if (index >= 0 && index < options.length && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); choose(options[index].label) }
   }
@@ -523,13 +537,13 @@ function useMetricCountUp(value: number, enabled: boolean) {
   }, [value, canAnimate])
   return shown
 }
-function WidgetMetric({ node, lookup, t = english }: { node: ViewNode; lookup: (name: string) => unknown; t?: ViewT }) {
+function WidgetMetric({ node, lookup, t = english, noMotion = false }: { node: ViewNode; lookup: (name: string) => unknown; t?: ViewT; noMotion?: boolean }) {
   const tone = resolve(node.tone, lookup)
   const caption = node.caption === undefined ? '' : asText(resolve(node.caption, lookup, ''))
   const resolved = resolve(node.value, lookup, '—')
   const unit = node.unit === undefined ? '' : asText(resolve(node.unit, lookup, ''))
   const numeric = typeof resolved === 'number' && Number.isFinite(resolved)
-  const counted = useMetricCountUp(numeric ? resolved : 0, numeric)
+  const counted = useMetricCountUp(numeric ? resolved : 0, numeric && !noMotion)
   const display = `${numeric ? grouped(counted) : asText(resolved)}${unit ? ` ${unit}` : ''}`
   // Period-over-period change: an arrow plus the size of the move, coloured by
   // direction unless the card names the tone it wants.
@@ -639,7 +653,8 @@ function SliderInput({ node, ctx }: { node: ViewNode; ctx: Ctx }) {
   // Validation guarantees numeric min/max; resolve any stray non-numeric bound defensively.
   const min = numericBound(resolve(node.min, ctx.lookup, undefined))
   const max = numericBound(resolve(node.max, ctx.lookup, undefined))
-  const percent = min !== undefined && max !== undefined && max > min ? ((value - min) / (max - min)) * 100 : 0
+  const rawPercent = min !== undefined && max !== undefined && max > min && Number.isFinite(value) ? ((value - min) / (max - min)) * 100 : 0
+  const percent = Math.max(0, Math.min(100, rawPercent))
   return <div className="dvui-input-row"><InputHead id={id} label={node.label} value={withUnit(grouped(value), node.unit)} /><input id={id} type="range" className="dvui-range" min={min} max={max} step={node.step ?? 'any'} value={value} disabled={ctx.locked} style={{ '--_dvui-fill': `${percent}%` } as React.CSSProperties} onChange={event => ctx.setInput(node.id!, Number(event.target.value))} /></div>
 }
 function NumberInput({ node, ctx }: { node: ViewNode; ctx: Ctx }) {
@@ -726,17 +741,35 @@ function ChoiceInput({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
     </div>
   }
 
+  const onRadioKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const tag = (event.target as { tagName?: string } | null)?.tagName
+    if (ctx.locked || tag === 'INPUT' || tag === 'TEXTAREA') return
+    const delta = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 0
+    if (delta === 0) return
+    const radios = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)')]
+    if (radios.length === 0) return
+    const currentIndex = radios.indexOf(event.target as HTMLButtonElement)
+    const nextIndex = ((currentIndex === -1 ? 0 : currentIndex) + delta + radios.length) % radios.length
+    event.preventDefault()
+    radios[nextIndex]?.focus()
+    if (nextIndex < options.length) ctx.setInput(node.id!, choiceValue(options[nextIndex]!))
+    else if (customDraft.trim() !== '') ctx.setInput(node.id!, customDraft.trim())
+  }
+
   if (allowCustom) {
     const isCustom = current !== undefined && !declaredValues.has(current as never)
+    const activeDeclared = options.findIndex(option => choiceValue(option) === current)
+    const focusIndex = isCustom ? options.length : (activeDeclared >= 0 ? activeDeclared : 0)
     return <div className="dvui-input-row">
       <span className="dvui-input-label" id={labelId}>{node.label}</span>
-      <div className="dvui-radios" role="radiogroup" aria-labelledby={labelId}>
-        {options.map(option => <button key={option.label} type="button" role="radio" className="dvui-radio" aria-checked={choiceValue(option) === current} disabled={ctx.locked} onClick={() => ctx.setInput(node.id!, choiceValue(option))}><span className="dvui-radio-dot" aria-hidden="true" />{option.label}</button>)}
+      <div className="dvui-radios" role="radiogroup" aria-labelledby={labelId} onKeyDown={onRadioKey}>
+        {options.map((option, index) => <button key={option.label} type="button" role="radio" className="dvui-radio" tabIndex={index === focusIndex ? 0 : -1} aria-checked={choiceValue(option) === current} disabled={ctx.locked} onClick={() => ctx.setInput(node.id!, choiceValue(option))}><span className="dvui-radio-dot" aria-hidden="true" />{option.label}</button>)}
         <div className="dvui-custom-row">
           <button
             type="button"
             role="radio"
             className="dvui-radio"
+            tabIndex={options.length === focusIndex ? 0 : -1}
             aria-checked={isCustom}
             aria-label={customPlaceholder}
             disabled={ctx.locked}
@@ -764,9 +797,10 @@ function ChoiceInput({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
   }
 
   const side = options.length <= 5 && options.every(option => [...option.label].length <= 16)
+  const activeRadio = Math.max(0, options.findIndex(option => choiceValue(option) === current))
   return <div className="dvui-input-row"><span className="dvui-input-label" id={labelId}>{node.label}</span>{side
     ? <Segmented label={node.label ?? ''} value={options.findIndex(option => choiceValue(option) === current)} className="dvui-choice-seg">{options.map(option => <button key={option.label} type="button" aria-pressed={choiceValue(option) === current} disabled={ctx.locked} onClick={() => ctx.setInput(node.id!, choiceValue(option))}>{option.label}</button>)}</Segmented>
-    : <div className="dvui-radios" role="radiogroup" aria-labelledby={labelId}>{options.map(option => <button key={option.label} type="button" role="radio" className="dvui-radio" aria-checked={choiceValue(option) === current} disabled={ctx.locked} onClick={() => ctx.setInput(node.id!, choiceValue(option))}><span className="dvui-radio-dot" aria-hidden="true" />{option.label}</button>)}</div>}</div>
+    : <div className="dvui-radios" role="radiogroup" aria-labelledby={labelId} onKeyDown={onRadioKey}>{options.map((option, index) => <button key={option.label} type="button" role="radio" className="dvui-radio" tabIndex={index === activeRadio ? 0 : -1} aria-checked={choiceValue(option) === current} disabled={ctx.locked} onClick={() => ctx.setInput(node.id!, choiceValue(option))}><span className="dvui-radio-dot" aria-hidden="true" />{option.label}</button>)}</div>}</div>
 }
 function ToggleInput({ node, ctx }: { node: ViewNode; ctx: Ctx }) {
   const on = ctx.values[node.id!] === true
@@ -850,7 +884,20 @@ function RankInput({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
   const items = rankItemsOf(node)
   const byId = new Map(items.map(item => [item.id, item]))
   const stored = ctx.values[node.id!]
-  const order = (Array.isArray(stored) ? stored : items.map(item => item.id)).filter(id => byId.has(id as string)) as string[]
+  const seen = new Set<string>()
+  const order: string[] = []
+  for (const id of Array.isArray(stored) ? stored : []) {
+    if (typeof id === 'string' && byId.has(id) && !seen.has(id)) {
+      seen.add(id)
+      order.push(id)
+    }
+  }
+  for (const item of items) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id)
+      order.push(item.id)
+    }
+  }
   const [drag, setDrag] = useState<number | null>(null)
   const move = (from: number, to: number) => {
     if (!ctx.editable || from === to || to < 0 || to >= order.length) return
@@ -1089,17 +1136,23 @@ function BeforeAfterNode({ node, lookup, t }: { node: ViewNode; lookup: (name: s
   const [split, setSplit] = useState(50)
   const before = (node.before ?? {}) as BeforeAfterSide
   const after = (node.after ?? {}) as BeforeAfterSide
+  const [brokenBefore, setBrokenBefore] = useState(false)
+  const [brokenAfter, setBrokenAfter] = useState(false)
+  useEffect(() => { setBrokenBefore(false) }, [before.src])
+  useEffect(() => { setBrokenAfter(false) }, [after.src])
   const caption = node.caption === undefined ? '' : asText(resolve(node.caption, lookup, ''))
-  const side = (part: BeforeAfterSide) => part.src !== undefined
-    ? <img className="dvui-ba-img" src={part.src} alt={part.alt ?? ''} loading="lazy" />
+  const side = (part: BeforeAfterSide, broken: boolean, onBroken: () => void) => part.src !== undefined
+    ? (broken
+      ? <div className="dvui-ba-text">{part.alt || t('Image could not be loaded.')}</div>
+      : <img className="dvui-ba-img" src={part.src} alt={part.alt ?? ''} loading="lazy" onError={onBroken} />)
     : <div className="dvui-ba-text">{part.text}</div>
   return <figure className="dvui-ba">
     <div className="dvui-ba-stage">
-      <div className="dvui-ba-layer" data-side="after">{side(after)}</div>
-      <div className="dvui-ba-layer" data-side="before" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>{side(before)}</div>
+      <div className="dvui-ba-layer" data-side="after">{side(after, brokenAfter, () => setBrokenAfter(true))}</div>
+      <div className="dvui-ba-layer" data-side="before" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>{side(before, brokenBefore, () => setBrokenBefore(true))}</div>
       <span className="dvui-ba-divider" aria-hidden="true" style={{ left: `${split}%` }} />
     </div>
-    <input type="range" className="dvui-range" min={0} max={100} step={1} value={split} aria-label={t('Comparison')} onChange={event => setSplit(Number(event.target.value))} />
+    <input type="range" className="dvui-range" min={0} max={100} step={1} value={split} style={{ '--_dvui-fill': `${split}%` } as React.CSSProperties} aria-label={t('Comparison')} onChange={event => setSplit(Number(event.target.value))} />
     <div className="dvui-ba-labels"><span>{before.label ?? t('Before')}</span><span>{after.label ?? t('After')}</span></div>
     {caption !== '' ? <figcaption className="dvui-caption">{caption}</figcaption> : null}
   </figure>
@@ -1126,7 +1179,7 @@ function DecisionNode({ node, lookup, t }: { node: ViewNode; lookup: (name: stri
   const [seen, setSeen] = useState(declared)
   if (seen !== declared) {
     setSeen(declared)
-    setWeights(current => Object.fromEntries(criteria.map(criterion => [criterion.id, dragged.current.has(criterion.id) ? current[criterion.id] ?? 0 : Number(criterion.weight) || 0])))
+    setWeights(current => Object.fromEntries(criteria.map(criterion => [criterion.id, dragged.current.has(criterion.id) && Object.hasOwn(current, criterion.id) ? current[criterion.id]! : Number(criterion.weight) || 0])))
   }
   const caption = node.caption === undefined ? '' : asText(resolve(node.caption, lookup, ''))
   const weightSum = criteria.reduce((sum, criterion) => sum + (weights[criterion.id] ?? 0), 0)
@@ -1134,18 +1187,18 @@ function DecisionNode({ node, lookup, t }: { node: ViewNode; lookup: (name: stri
     const weighted = criteria.reduce((sum, criterion) => sum + (Number(scores[option.id]?.[criterion.id]) || 0) * (weights[criterion.id] ?? 0), 0)
     return { option, index, score: weightSum > 0 ? weighted / weightSum : 0 }
   }).sort((left, right) => right.score - left.score || left.index - right.index)
-  const best = rows[0]?.score
+  const best = weightSum > 0 ? rows[0]?.score : undefined
   const span = Math.max(...rows.map(row => Math.abs(row.score)), 1)
   return <div className="dvui-decision">
     {node.label ? <span className="dvui-input-label">{node.label}</span> : null}
     <div className="dvui-table"><table>
       <thead><tr><th scope="col">{t('Option')}</th>{criteria.map(criterion => <th key={criterion.id} scope="col">
         <span className="dvui-decision-criterion">{criterion.label}</span>
-        <input type="range" className="dvui-range" min={0} max={100} step={1} value={weights[criterion.id] ?? 0} aria-label={t('{label} weight', { label: criterion.label })} onChange={event => { dragged.current.add(criterion.id); setWeights(current => ({ ...current, [criterion.id]: Number(event.target.value) })) }} />
+        <input type="range" className="dvui-range" min={0} max={100} step={1} value={weights[criterion.id] ?? 0} style={{ '--_dvui-fill': `${Math.max(0, Math.min(100, weights[criterion.id] ?? 0))}%` } as React.CSSProperties} aria-label={t('{label} weight', { label: criterion.label })} onChange={event => { dragged.current.add(criterion.id); setWeights(current => ({ ...current, [criterion.id]: Number(event.target.value) })) }} />
         <span className="dvui-decision-weight">{weights[criterion.id] ?? 0}</span>
       </th>)}<th scope="col" className="dvui-num">{t('Score')}</th></tr></thead>
-      <tbody>{rows.map(row => <tr key={row.option.id} data-best={row.score === best ? '' : undefined}>
-        <th scope="row">{row.option.label}{row.score === best ? <BadgeNode node={{ type: 'badge', text: t('Best'), tone: 'good' }} lookup={lookup} /> : null}</th>
+      <tbody>{rows.map(row => <tr key={row.option.id} data-best={best !== undefined && row.score === best ? '' : undefined}>
+        <th scope="row">{row.option.label}{best !== undefined && row.score === best ? <BadgeNode node={{ type: 'badge', text: t('Best'), tone: 'good' }} lookup={lookup} /> : null}</th>
         {criteria.map(criterion => <td key={criterion.id} className="dvui-num">{grouped(Number(scores[row.option.id]?.[criterion.id]) || 0)}</td>)}
         <td className="dvui-num"><span className="dvui-decision-total">{grouped(row.score)}</span><span className="dvui-decision-bar" aria-hidden="true" style={{ width: `${Math.round((Math.abs(row.score) / span) * 100)}%` }} /></td>
       </tr>)}</tbody>
@@ -1159,19 +1212,33 @@ const calendarEventsOf = (node: ViewNode) => (Array.isArray(node.events) ? node.
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const DAY_MS = 86400000
 // Dates are ISO days, so the arithmetic stays in UTC and never drifts with the timezone.
-const isoMs = (iso: string) => { const [year, month, day] = iso.split('-').map(Number); return Date.UTC(year, month - 1, day) }
-const msIso = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+const isoMs = (iso: string) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  if (match === null) return Number.NaN
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const ms = Date.UTC(year, month - 1, day)
+  const check = new Date(ms)
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day ? ms : Number.NaN
+}
+const msIso = (ms: number) => Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : ''
 /** The Monday-based week that holds `iso`. */
 const weekDays = (iso: string) => {
   const at = isoMs(iso)
+  if (!Number.isFinite(at)) return []
   const offset = (new Date(at).getUTCDay() + 6) % 7
   return Array.from({ length: 7 }, (_, index) => msIso(at - offset * DAY_MS + index * DAY_MS))
 }
 /** Whole weeks covering the month `iso` falls in, so the grid never starts mid-week. */
 const monthDays = (iso: string) => {
-  const [year, month] = iso.split('-').map(Number)
-  const first = Date.UTC(year, month - 1, 1)
-  const last = Date.UTC(year, month, 0)
+  const at = isoMs(iso)
+  if (!Number.isFinite(at)) return []
+  const date = new Date(at)
+  const year = date.getUTCFullYear()
+  const month = date.getUTCMonth()
+  const first = Date.UTC(year, month, 1)
+  const last = Date.UTC(year, month + 1, 0)
   const start = first - ((new Date(first).getUTCDay() + 6) % 7) * DAY_MS
   const end = last + (6 - ((new Date(last).getUTCDay() + 6) % 7)) * DAY_MS
   return Array.from({ length: Math.round((end - start) / DAY_MS) + 1 }, (_, index) => msIso(start + index * DAY_MS))
@@ -1188,7 +1255,7 @@ function CalendarNode({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) 
   for (let index = 0; index < days.length; index += 7) weeks.push(days.slice(index, index + 7))
   const selected = asText(ctx.values[node.id!] ?? '')
   const picked = events.find(event => event.id === selected) ?? null
-  const range = month ? anchor.slice(0, 7) : days.length === 7 ? `${days[0]} – ${days[6]}` : ''
+  const range = days.length === 0 ? '' : month ? anchor.slice(0, 7) : days.length === 7 ? `${days[0]} – ${days[6]}` : ''
   return <div className="dvui-calendar" data-view={month ? 'month' : 'week'}>
     {node.label ? <span className="dvui-input-label">{node.label}</span> : null}
     {range !== '' ? <span className="dvui-calendar-range">{range}</span> : null}
@@ -1223,7 +1290,8 @@ function ChildSlots({ node, ctx, Markdown, labels, t, path, skeletons }: ChildPr
       continue
     }
     const index = position - cursor
-    const child = children[index]!
+    const child = children[index]
+    if (child === undefined) continue
     // The key follows the slot the node is drawn in, not its index among
     // the validated children: a skeleton ahead of it that a later line
     // fills would move that index, and a node already on screen would
@@ -1240,6 +1308,7 @@ function WizardNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildPr
   const slots = skeletons(path)
   const total = children.length + slots.length
   const [page, setPage] = useState(0)
+  if (total === 0) return null
   const current = Math.min(page, Math.max(0, total - 1))
   const before = slots.filter(item => item.index < current).length
   const slot = slots.find(item => item.index === current)
@@ -1254,12 +1323,12 @@ function WizardNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildPr
       <span className="dvui-wizard-count">{count}</span>
     </div>
     <div className="dvui-wizard-page">
-      {slot ? <ViewSkeleton shape={slot.shape} /> : child ? <WidgetNode node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, current - before]} skeletons={skeletons} /> : null}
+      {slot ? <ViewSkeleton shape={slot.shape} /> : child ? <WidgetNode key={child.id ?? `${child.type}-${current}`} node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, current - before]} skeletons={skeletons} /> : null}
     </div>
     <div className="dvui-actions">
       <ActionButton host={ctx.ButtonComponent} disabled={current === 0} onClick={() => setPage(Math.max(0, current - 1))}>{t('Previous')}</ActionButton>
       {last
-        ? <ActionButton host={ctx.ButtonComponent} primary disabled={locked} onClick={() => act?.(node.id!, {})}>{node.label ?? t('Submit')}</ActionButton>
+        ? (!ctx.closed ? <ActionButton host={ctx.ButtonComponent} primary disabled={locked} onClick={() => act?.(node.id!, {})}>{node.label ?? t('Submit')}</ActionButton> : null)
         : <ActionButton host={ctx.ButtonComponent} primary onClick={() => setPage(Math.min(total - 1, current + 1))}>{t('Next')}</ActionButton>}
     </div>
   </div>
@@ -1283,7 +1352,8 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
       continue
     }
     const index = position - cursor
-    const child = children[index]!
+    const child = children[index]
+    if (child === undefined) continue
     // The key follows the slot, not the index among the resolved children: a
     // skeleton ahead of it that a later line fills would otherwise move the
     // index and remount a panel whose inputs are still half written.
@@ -1332,7 +1402,8 @@ function AccordionNode({ node, ctx, Markdown, labels, t, path, skeletons }: Chil
       continue
     }
     const index = position - cursor
-    const child = children[index]!
+    const child = children[index]
+    if (child === undefined) continue
     rows.push({
       key: child.id ?? `${child.type}-${position}`,
       title: child.label ?? String(index + 1),
@@ -1368,7 +1439,8 @@ function GridNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
       continue
     }
     const index = position - cursor
-    const child = children[index]!
+    const child = children[index]
+    if (child === undefined) continue
     const span = typeof child.span === 'number' ? Math.min(cols, Math.max(1, child.span)) : 1
     drawn.push(<div key={child.id ?? `${child.type}-${position}`} className="dvui-grid-cell" style={span > 1 ? { gridColumn: `span ${span}` } : undefined}>
       <WidgetNode node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, index]} skeletons={skeletons} />
@@ -1558,7 +1630,9 @@ function QuizNode({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
   const canAnswer = ctx.onSubmit !== undefined || ctx.onFillDraft !== undefined
   const recorded = recordedAnswers(node, ctx)
   if (question === undefined) return null
-  const picked = answered ? recorded[question.id] : picks[question.id]
+  const validIds = new Set(questions.map(item => item.id))
+  const activePicks = Object.fromEntries(Object.entries(picks).filter(([id]) => validIds.has(id)))
+  const picked = answered ? recorded[question.id] : activePicks[question.id]
   const last = current >= questions.length - 1
   return <div className="dvui-quiz">
     <div className="dvui-wizard-progress" role="group" aria-label={t('Question {n} of {total}', { n: current + 1, total: questions.length })}>
@@ -1581,7 +1655,7 @@ function QuizNode({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
     <div className="dvui-actions">
       <ActionButton host={ctx.ButtonComponent} disabled={current === 0} onClick={() => setPage(Math.max(0, current - 1))}>{t('Previous')}</ActionButton>
       {!last ? <ActionButton host={ctx.ButtonComponent} primary onClick={() => setPage(Math.min(questions.length - 1, current + 1))}>{t('Next')}</ActionButton> : null}
-      {last && !answered && canAnswer ? <ActionButton host={ctx.ButtonComponent} primary disabled={locked || Object.keys(picks).length === 0} onClick={() => act?.(node.id!, { answers: picks })}>{node.label ?? t('Submit')}</ActionButton> : null}
+      {last && !answered && canAnswer ? <ActionButton host={ctx.ButtonComponent} primary disabled={locked || Object.keys(activePicks).length === 0} onClick={() => act?.(node.id!, { answers: activePicks })}>{node.label ?? t('Submit')}</ActionButton> : null}
     </div>
     <Caption node={node} lookup={ctx.lookup} />
   </div>
@@ -1594,6 +1668,7 @@ function FlashcardNode({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT })
   const [flipped, setFlipped] = useState(false)
   const current = Math.min(page, Math.max(0, cards.length - 1))
   const card = cards[current]
+  useEffect(() => { setFlipped(false) }, [current, card?.front])
   const act = ctx.onSubmit ?? ctx.onFillDraft
   const locked = ctx.answerLocked && ctx.fillLocked
   const settled = ctx.settled || !ctx.onSubmit && !ctx.onFillDraft
@@ -1675,7 +1750,7 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
       const text = <Markdown text={asText(resolve(node.text, lookup, ''))} labels={labels} variant="compact" />
       return node.tone === 'muted' ? <div className="dvui-muted">{text}</div> : text
     }
-    case 'metric': return <WidgetMetric node={node} lookup={lookup} t={t} />
+    case 'metric': return <WidgetMetric node={node} lookup={lookup} t={t} noMotion={ctx.noMotion} />
     case 'badge': return <BadgeNode node={node} lookup={lookup} />
     case 'gauge': return <GaugeNode node={node} lookup={lookup} t={t} />
     case 'compare': return <CompareNode node={node} lookup={lookup} t={t} />
@@ -1685,7 +1760,7 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
     case 'beforeAfter': return <BeforeAfterNode node={node} lookup={lookup} t={t} />
     case 'table': return <WidgetTable node={node} lookup={lookup} Markdown={Markdown} labels={labels} ask={ctx.ask} t={t} />
     case 'chart': return (node.kind as string | undefined) === 'scatter'
-      ? <RichNode node={{ ...node, type: 'explore' } as ViewNode} lookup={lookup} setInput={ctx.setInput} editable={ctx.editable} t={t} ask={ctx.ask} />
+      ? <RichNode node={node} lookup={lookup} setInput={ctx.setInput} editable={ctx.editable} t={t} ask={ctx.ask} />
       : <WidgetChart node={node} lookup={lookup} registerChart={ctx.registerChart} refreshCharts={ctx.refreshCharts} t={t} ask={ctx.ask} />
     case 'progress': return <WidgetProgress node={node} lookup={lookup} t={t} />
     case 'callout': return <WidgetCallout node={node} lookup={lookup} Markdown={Markdown} labels={labels} />
@@ -1714,7 +1789,7 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
     default: return null
   }
 }
-export function WidgetView({ view, onSubmit, onFillDraft, settled = false, closed = false, answer = null, busy = false, ButtonComponent, registerChart, refreshCharts, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, values: controlled, onValuesChange, skeletons, resolveImage, ask, scopeRef }: Omit<WidgetCardProps, 'title' | 'onAsk'> & { registerChart: Ctx['registerChart']; refreshCharts: () => void; ask?: AskHandler; /** Receives the live value scope, so a card-level copy reads current values. */ scopeRef?: { current: ((name: string) => unknown) | undefined } }) {
+export function WidgetView({ view, onSubmit, onFillDraft, settled = false, closed = false, answer = null, busy = false, ButtonComponent, registerChart, refreshCharts, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, values: controlled, onValuesChange, skeletons, resolveImage, ask, scopeRef, noMotion = false }: Omit<WidgetCardProps, 'title' | 'onAsk'> & { registerChart: Ctx['registerChart']; refreshCharts: () => void; ask?: AskHandler; /** Receives the live value scope, so a card-level copy reads current values. */ scopeRef?: { current: ((name: string) => unknown) | undefined } }) {
   const skeletonAt = useMemo(() => skeletonLookup(skeletons), [skeletons])
   const inputs = useMemo(() => viewInputs(view) as ViewNode[], [view])
   const [localValues, setLocalValues] = useState<Record<string, unknown>>(() => Object.fromEntries(inputs.map(node => [node.id, inputDefault(node)])))
@@ -1756,8 +1831,11 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
     if (math?.id && point) {
       const previous = next[math.id] !== null && typeof next[math.id] === 'object' && !Array.isArray(next[math.id])
         ? next[math.id] as Record<string, unknown> : mathDefaults(math)
-      const pair: unknown[] = Array.isArray(previous[point.id]) ? [...previous[point.id] as unknown[]] : [point.x, point.y]
-      pair[`${point.id}X` === id ? 0 : 1] = value
+      const prevPair: unknown[] = Array.isArray(previous[point.id]) ? previous[point.id] as unknown[] : [point.x, point.y]
+      const axis = `${point.id}X` === id ? 0 : 1
+      if (Object.is(prevPair[axis], value)) return
+      const pair = [...prevPair]
+      pair[axis] = value
       next[math.id] = { ...previous, [point.id]: pair }
       touched.current.add(math.id)
     } else {
@@ -1794,7 +1872,7 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
   const ctx: Ctx = {
     onSubmit: submit, onFillDraft: fill, submitPrimary, settled, closed, answer, busy, editable, lookup: viewScope(view, current), values: current, ButtonComponent,
     locked: settled || closed || busy, answerLocked: settled || busy || submit === undefined, fillLocked: settled || busy || fill === undefined,
-    setInput, registerChart, refreshCharts, resolveImage, ask,
+    setInput, registerChart, refreshCharts, resolveImage, ask, noMotion,
   }
   // Written during render, like the value ref above: the card's own actions read
   // it later, and a state update here would re-render on every keystroke.
@@ -1825,11 +1903,12 @@ function ViewMenu({ charts, t }: { charts: ChartHandle[]; t: ViewT }) {
   }, [open])
   return <div ref={root} className="dvui-tools" data-open={open ? '' : undefined}><button type="button" className="dvui-more" aria-label={t('Chart options')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><DotsIcon /></button>{open ? <div className="dvui-menu" role="menu">{charts.map((chart, index) => <Fragment key={`${chart.label}-${index}`}>{charts.length > 1 ? <div className="dvui-menu-label">{chart.label ?? t('Chart {n}', { n: index + 1 })}</div> : null}<button type="button" role="menuitem" onClick={() => { setOpen(false); chart.toggleTable() }}><TableIcon />{chart.asTable ? t('View as chart') : t('View as table')}</button><button type="button" role="menuitem" onClick={() => { setOpen(false); chart.copy() }}><CopyIcon />{t('Copy data')}</button></Fragment>)}</div> : null}</div>
 }
-export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onDismiss, busy = false, settled = false, closed = false, embedded = false, answer = null, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, localOnly = false, localNote, ButtonComponent, values, onValuesChange, skeletons, streaming = false, resolveImage, actions }: WidgetCardProps) {
+export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onDismiss, busy = false, settled = false, closed = false, embedded = false, answer = null, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, localOnly = false, localNote, ButtonComponent, values, onValuesChange, skeletons, streaming = false, resolveImage, actions, noMotion = false }: WidgetCardProps) {
   const titleId = useId()
   const { charts, registerChart, refreshCharts } = useChartHandles()
   const scopeRef = useRef<((name: string) => unknown) | undefined>(undefined)
   const [note, setNote] = useState<string | undefined>()
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [exporting, setExporting] = useState(false)
   const exportHost = useRef<HTMLDivElement>(null)
   // The export effect must not re-run when a caller passes a fresh translator.
@@ -1838,7 +1917,12 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onD
   const pin = actions?.pin
   const exportable = actions?.exportPng === true
   const copyable = actions?.copyMarkdown === true && hasTabular(view)
-  const flash = (text: string) => { setNote(text); setTimeout(() => { setNote(undefined) }, 1600) }
+  const flash = (text: string) => {
+    if (flashTimer.current !== undefined) clearTimeout(flashTimer.current)
+    setNote(text)
+    flashTimer.current = setTimeout(() => { flashTimer.current = undefined; setNote(undefined) }, 1600)
+  }
+  useEffect(() => () => { if (flashTimer.current !== undefined) clearTimeout(flashTimer.current) }, [])
   const copyMarkdown = () => {
     const text = cardMarkdown(view, t, scopeRef.current ?? viewScope(view))
     if (text === '') { flash(t('This card has no table data to copy.')); return }
@@ -1850,10 +1934,10 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onD
     if (!exporting) return undefined
     const host = exportHost.current
     if (host === null) { setExporting(false); return undefined }
-    let cancelled = false
-    void exportCardPng(host, { fileName: exportFileName(title), note: tRef.current('Interactive view is not included in the image.') })
-      .then(result => { if (!cancelled) { setExporting(false); flash(tRef.current(result === 'exported' ? 'Exported' : 'Export failed')) } })
-    return () => { cancelled = true }
+    const controller = new AbortController()
+    void exportCardPng(host, { fileName: exportFileName(title), note: tRef.current('Interactive view is not included in the image.'), signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) { setExporting(false); flash(tRef.current(result === 'exported' ? 'Exported' : 'Export failed')) } })
+    return () => { controller.abort() }
   }, [exporting, title])
   // The title lives on the card, so the element-level follow-up text is built here.
   const ask = useMemo<AskHandler | undefined>(() => onAsk === undefined ? undefined : element => {
@@ -1868,7 +1952,7 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onD
   // they omit a redundant outer card box when untitled.
   const selfFramed = !title && !onDismiss && (view.type === 'callout' || view.type === 'sources')
   const showHead = Boolean(title || onDismiss || charts.length > 0 || pin || exportable || copyable)
-  const toolsOnlyHead = !title && !onDismiss && charts.length > 0
+  const toolsOnlyHead = !title && !onDismiss && (charts.length > 0 || Boolean(pin) || exportable || copyable)
   // A latch, not a prop: the stagger stays cancelled after the fence finishes,
   // so no child ever sees its animation-delay go from 0 back to a positive
   // value. A card that never streamed keeps the ordinary staggered entrance.
@@ -1881,9 +1965,9 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onD
       <span className="dvui-settled-toggle">{expanded ? t('Collapse') : t('Expand')}</span>
     </button> : null}
     {showHead ? <div className={`dvui-head${toolsOnlyHead ? ' dvui-head-tools-only' : ''}`}>{title ? <p className="dvui-title" id={titleId}>{title}</p> : null}{pin ? <button type="button" className="dvui-icon-action" aria-pressed={pin.pinned} aria-label={t(pin.pinned ? 'Unpin from board' : 'Pin to board')} onClick={pin.onToggle}><PinIcon /></button> : null}{exportable ? <button type="button" className="dvui-icon-action" aria-label={t('Export PNG')} disabled={exporting} onClick={() => { setExporting(true) }}><ImageIcon /></button> : null}{copyable ? <button type="button" className="dvui-icon-action" aria-label={t('Copy as Markdown table')} onClick={copyMarkdown}><CopyIcon /></button> : null}{charts.length > 0 ? <ViewMenu charts={charts} t={t} /> : null}{onDismiss ? <button type="button" className="dvui-dismiss" aria-label={t('Dismiss view')} onClick={onDismiss} disabled={busy}>×</button> : null}</div> : null}
-    <div className="dvui-body"><WidgetView view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} ask={ask} settled={settled} closed={closed} answer={answer} busy={busy} ButtonComponent={ButtonComponent} registerChart={registerChart} refreshCharts={refreshCharts} t={t} labels={labels} Markdown={Markdown} values={values} onValuesChange={onValuesChange} skeletons={skeletons} resolveImage={resolveImage} scopeRef={scopeRef} /></div>
+    <div className="dvui-body"><WidgetView view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} ask={ask} settled={settled} closed={closed} answer={answer} busy={busy} ButtonComponent={ButtonComponent} registerChart={registerChart} refreshCharts={refreshCharts} t={t} labels={labels} Markdown={Markdown} values={values} onValuesChange={onValuesChange} skeletons={skeletons} resolveImage={resolveImage} scopeRef={scopeRef} noMotion={noMotion} /></div>
     {exporting ? <div ref={exportHost} className="dvui-root dvui-export-host" aria-hidden="true" style={{ position: 'fixed', left: '-10000px', top: 0, width: EXPORT_WIDTH, opacity: 0, pointerEvents: 'none' }}>
-      <WidgetCard title={title} view={sanitizeViewForExport(view)} t={t} labels={labels} Markdown={Markdown} localOnly />
+      <WidgetCard title={title} view={sanitizeViewForExport(view)} t={t} labels={labels} Markdown={Markdown} localOnly noMotion resolveImage={resolveImage} />
     </div> : null}
     {note ? <p className="dvui-card-note" role="status">{note}</p> : null}
     {(localOnly || closed) && hasType(view, new Set(['options', 'confirm', 'form', 'submit', 'actions', 'wizard', 'suggestions', 'quiz', 'flashcard', 'stepper'])) ? <p className="dvui-local-note" role="note">{localNote ?? t('Local preview only; this card does not send an answer.')}</p> : null}
