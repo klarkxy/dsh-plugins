@@ -1,5 +1,5 @@
 // Widget composition adapted from deep-view/src/react/card.js (Apache-2.0).
-// DSH migration: html/PNG export/Bot persistence are excluded. Local controls
+// DSH migration: PNG export and Bot persistence are excluded. Local controls
 // remain live; only a supplied onSubmit callback may deliver an answer.
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ComponentType, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'

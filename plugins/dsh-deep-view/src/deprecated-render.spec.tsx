@@ -59,6 +59,13 @@ describe('legacy JSON forms, fence aliases, and retired components', () => {
     expect(readLegacyView('Historical', JSON.parse(body))).not.toBeNull()
   })
 
+  it('recognises retired chart kinds in both positional and object-form deepui-lang calls', () => {
+    const positional = readLegacyFence('root = Chart("sankey", { links: [] })')
+    expect(positional?.types).toEqual(['chart:sankey'])
+    const objectForm = readLegacyFence('links = []\nroot = Chart({ kind: "sankey", links: links })')
+    expect(objectForm?.types).toEqual(['chart:sankey'])
+  })
+
   it('still routes the five non-standard fence aliases to a rendered card', () => {
     for (const alias of ['deep-ui', 'deep_ui', 'deepview', 'deep-view', 'deep_view']) {
       const parts = parseDeepUi(`说明\n\n\`\`\`${alias}\n${JSON_WITH_TITLE}\n\`\`\`\n\nSource and caveat`)

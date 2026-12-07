@@ -127,9 +127,18 @@ export function readLegacyFence(code: string): LegacyViewSummary | null {
         const lower = node.name.trim().toLowerCase()
         if (REMOVED_COMPONENT_SET.has(lower)) types.add(node.name)
         else if (lower === 'chart' && node.args.length > 0) {
-          const firstLit = literalValue(node.args[0]!)
-          if (typeof firstLit?.v === 'string' && REMOVED_CHART_KIND_SET.has(firstLit.v.trim().toLowerCase())) {
-            types.add(`chart:${firstLit.v.trim().toLowerCase()}`)
+          const firstArg = node.args[0]!
+          let rawKind: string | undefined
+          const firstLit = literalValue(firstArg)
+          if (typeof firstLit?.v === 'string') {
+            rawKind = firstLit.v
+          } else if (firstArg.k === 'Obj') {
+            const kindEntry = firstArg.entries.find(([k]) => k === 'kind')
+            const kindLit = kindEntry ? literalValue(kindEntry[1]) : undefined
+            if (typeof kindLit?.v === 'string') rawKind = kindLit.v
+          }
+          if (rawKind !== undefined && REMOVED_CHART_KIND_SET.has(rawKind.trim().toLowerCase())) {
+            types.add(`chart:${rawKind.trim().toLowerCase()}`)
           }
         }
       } else if (node.k === 'Str') {
