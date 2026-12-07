@@ -1,15 +1,16 @@
-// Inline sandboxed HTML card for a `deepui-html` fence body or a `show_widget`
-// result. One opaque `sandbox="allow-scripts"` frame is mounted once and
-// patched in place while the body streams, so the card grows without a white
-// flash and scripts run only once, after the stream ends. The frame gets a
-// strict self-contained CSP (no network), reads no workspace file and never
+// Inline sandboxed HTML card for a `deepui-html` fence body (and historical
+// `show_widget` results). One opaque `sandbox="allow-scripts"` frame is mounted
+// once and patched in place while the body streams, so the card grows without a
+// white flash and scripts run only once, after the stream ends. The frame gets
+// a strict self-contained CSP (no network), reads no workspace file and never
 // gets `allow-same-origin`, so it does not depend on the host's
 // "Show coding view" switch. The card also carries the `window.dv` runtime
 // SDK: its nonce-checked messages are routed by the host bridge below.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { INLINE_HTML_MAX_CHARS } from '../contracts.ts'
 import type { ComposerActions, InputSnapshot } from '../draft.ts'
 import { ComposerDraftChoice } from '../draft-fill.tsx'
+import { DvuiRoot } from '../ui.tsx'
 import { CanvasErrorBar, useCanvasThemeBridge } from './CanvasBody.tsx'
 import {
   CANVAS_HTML_EVENT,
@@ -20,8 +21,7 @@ import {
   recordCanvasError,
   type CanvasError,
 } from './capture.ts'
-import { useDvBridge, type DvCall } from './dv-bridge.tsx'
-import { dvContentKey } from './dv-protocol.ts'
+import { useDvBridge } from './dv-bridge.tsx'
 import { createStreamingHtmlDocument } from './stream-bootstrap.ts'
 import { serializeHostThemeDeclarations } from './theme-bridge.ts'
 
@@ -46,12 +46,6 @@ export type InlineHtmlCardProps = {
   readonly inputActions?: ComposerActions
   readonly useInput?: <T>(selector: (snapshot: InputSnapshot) => T, equal?: (left: T, right: T) => boolean) => T
   readonly preferredWidth?: number
-  /** Session the card belongs to; state and answers are scoped to it. */
-  readonly sessionId?: string
-  /** Stable card identity; a fence body without one is keyed by its content. */
-  readonly cardKey?: string
-  /** RPC bridge for card state and answers; absent keeps the SDK read-only. */
-  readonly call?: DvCall
   /** Opens this card in the right sidebar; absent refuses `dv.openSidebar()`. */
   readonly openSidebar?: () => void
 }
@@ -75,11 +69,6 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
   const [restoreSeq, setRestoreSeq] = useState(0)
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
   const oversized = html.length > INLINE_HTML_MAX_CHARS
-  // Scripts only run for the final body, so the content key is only needed then.
-  const cardKey = useMemo(
-    () => props.cardKey ?? (props.streaming || oversized ? undefined : dvContentKey('fence', html)),
-    [props.cardKey, props.streaming, oversized, html],
-  )
 
   // One opaque browsing context and one nonce for the whole card: the frame is
   // never remounted while the body streams.
@@ -167,9 +156,6 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
     iframeRef,
     nonce: frame?.nonce,
     live: frame !== undefined,
-    ...(props.sessionId !== undefined ? { sessionId: props.sessionId } : {}),
-    ...(cardKey !== undefined ? { cardKey } : {}),
-    ...(props.call !== undefined ? { call: props.call } : {}),
     input,
     ...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {}),
     ...(props.openSidebar !== undefined ? { openSidebar: props.openSidebar } : {}),
@@ -179,7 +165,6 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
       setErrors(next)
     },
   })
-  const { loadState, pushState, noteStateFailure } = dv
 
   // Feed the prefix that has arrived; the sandbox coalesces patches per frame
   // and runs scripts only for the final body.
@@ -189,31 +174,12 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
     if (!target) return
     const body = oversized ? html.slice(0, INLINE_HTML_MAX_CHARS) : html
     const final = !streaming && !oversized
-    const feed = (value: string, done: boolean) => {
-      try {
-        target.postMessage({ type: CANVAS_HTML_EVENT, nonce: frame.nonce, html: value, final: done }, '*')
-      } catch {
-        // Ignore transient detached frame states.
-      }
+    try {
+      target.postMessage({ type: CANVAS_HTML_EVENT, nonce: frame.nonce, html: body, final }, '*')
+    } catch {
+      // Ignore transient detached frame states.
     }
-    if (!final) {
-      feed(body, false)
-      return
-    }
-    // The card's scripts read `dv.state` the moment the final body lands, so
-    // the stored state has to reach the frame first.
-    let cancelled = false
-    void loadState().then(result => {
-      // A newer delivery owns this frame now, so this one must not feed it.
-      if (cancelled) return
-      // A failed or timed-out read still feeds the body: the card's scripts have
-      // to run, and the card says its state could not be loaded.
-      if (result.ok) pushState(result.state)
-      else noteStateFailure(result.code)
-      feed(body, true)
-    })
-    return () => { cancelled = true }
-  }, [frame, ready, html, streaming, oversized, loadState, pushState, noteStateFailure])
+  }, [frame, ready, html, streaming, oversized])
 
   useEffect(() => {
     if (!oversized) return
@@ -237,7 +203,7 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
     ...(inlineOverflow ? { overflowY: 'auto' } : {}),
   }
   return <div className="dvui-canvas-inline-shell" {...(shellStyle !== undefined ? { style: shellStyle } : {})} data-deep-view-inline-html>
-    <div ref={rootRef} className="dvui-root dvui-canvas dvui-canvas-inline">
+    <DvuiRoot ref={rootRef} className="dvui-canvas dvui-canvas-inline">
       {frame === undefined
         ? <p className="dvui-canvas-status" role="status">{t('canvasLoading')}</p>
         : <iframe
@@ -259,6 +225,6 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
         onReplace={() => { dv.resolveDraft(true) }}
         onAppend={() => { dv.resolveDraft(false) }}
         onCancel={dv.cancelDraft} /> : null}
-    </div>
+    </DvuiRoot>
   </div>
 }

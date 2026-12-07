@@ -11,12 +11,11 @@ import type { LangSkeleton } from './lang/skeleton.ts'
 import { answerText } from './answer-text.ts'
 import { fillComposerDraft, type ComposerActions, type InputSnapshot } from './draft.ts'
 import { ComposerDraftChoice, useComposerDraftFill } from './draft-fill.tsx'
-import type { DvCall } from './canvas/dv-bridge.tsx'
-import { WidgetCard, settledCardSummary, type Answer, type ViewLabels } from './widget.tsx'
+import { readLegacyFence } from './legacy.ts'
+import { LegacyViewCard, WidgetCard, settledCardSummary, type Answer, type ViewLabels } from './widget.tsx'
 import { CheckIcon, type ViewT } from './ui.tsx'
-import { BATCH_TWO_VIEW_KEYS } from './view-keys.ts'
+import { createViewT } from './view-keys.ts'
 import { createWorkspaceImageResolver, getWorkspaceImageReader } from './workspace-image.ts'
-import { fenceCardId, useBoard, type BoardClient } from './board-client.tsx'
 
 /** Standard props a session-scoped markdown fence layer receives, plus owner content. */
 export type DeepViewFenceProps = {
@@ -34,46 +33,12 @@ export type DeepViewFenceProps = {
   useInput?<T>(selector: (snapshot: InputSnapshot) => T, equal?: (left: T, right: T) => boolean): T
   /** Session the fence belongs to; standard session-scope slot prop. */
   sessionId?: string
-  /** RPC bridge for sandboxed cards; injected by the registration layer. */
-  call?: DvCall
-  /** Session board mirror; without it the card offers no pin action. */
-  board?: BoardClient
 }
 
 type FillStatus = { state: 'filled' } | { state: 'fillFailed' } | { state: 'failed'; text: string }
 type DraftChoice = { action: string; values: Record<string, unknown> }
 
-// Mirrors client.tsx viewT: maps the widget layer's English keys onto the
-// plugin locale ids the registration's `t` speaks.
-const VIEW_KEYS: Record<string, string> = {
-  ...BATCH_TWO_VIEW_KEYS,
-  Copy: 'copy', Copied: 'copied', Footnotes: 'footnotes', Chart: 'chart', 'Chart options': 'chartOptions',
-  'View as chart': 'viewAsChart', 'View as table': 'viewAsTable', 'Copy data': 'copyData', 'Chart {n}': 'chartNumber',
-  Value: 'value', Series: 'series', View: 'view', Sources: 'sources', Progress: 'progress', 'Your answer': 'yourAnswer',
-  'Local preview only; this card does not send an answer.': 'local',
-  Options: 'options', Submit: 'submit', Cancel: 'cancel', Confirm: 'confirm', Send: 'send', Selected: 'selected',
-  'Other…': 'otherPlaceholder', 'Type your own…': 'customOptionPlaceholder', Expand: 'expand', Collapse: 'collapse',
-  'Fill composer': 'fillDraft', Steps: 'steps', 'Composing interface…': 'composing', 'Point values': 'pointValues',
-  'Node graph': 'nodeGraph', 'Select a node': 'selectNode', 'tone.neutral': 'toneNeutral', 'tone.accent': 'toneAccent', 'tone.success': 'toneSuccess', 'tone.warn': 'toneWarn', 'tone.bad': 'toneBad', 'Nothing to explore': 'nothingToExplore',
-  '{n} selected: {values}': 'selectedValues', 'Drag to select a range; double-click to clear': 'exploreIntervalHint',
-  'Click points to select; double-click to clear': 'explorePointHint', 'The chart could not be drawn.': 'exploreFailed',
-  'Data: {n} rows': 'dataRows', 'Showing {shown} of {n} rows': 'dataTruncated', Map: 'map', 'Map marker': 'mapMarker',
-  'Zoom in': 'zoomIn', 'Zoom out': 'zoomOut', 'Reset bearing to north': 'resetBearing',
-  'Map is unavailable in this environment.': 'mapUnavailable', 'Map failed to load.': 'mapFailed',
-  'You can still pick a location below.': 'mapFallback', Locations: 'locations',
-  Details: 'details', Trend: 'trend', 'Segmented bar': 'segmentedBar', '{percent}% of {target}': 'attainment',
-  'About {label} in {title} ({detail}):': 'followupTitleDetail', 'About {label} in {title}:': 'followupTitle',
-  'About {label} ({detail}):': 'followupDetail', 'About {label}:': 'followupPlain', 'Ask this': 'askThis', 'Ask about {label}': 'askAbout',
-  'Pin to board': 'pinToBoard', 'Unpin from board': 'unpinFromBoard', 'Export PNG': 'exportPng', 'Exported': 'exported',
-  'Export failed': 'exportFailed', 'Copy as Markdown table': 'copyMarkdown', 'Copy failed': 'copyFailed',
-  'This card has no table data to copy.': 'copyEmpty', 'Interactive view is not included in the image.': 'exportNote',
-}
-export const fenceViewT = (t: DeepViewFenceProps['t']): ViewT => (key, params) => {
-  const mapped = VIEW_KEYS[key] ?? key
-  return t(mapped, params) === mapped
-    ? key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
-    : t(mapped, params)
-}
+export const fenceViewT = (t: DeepViewFenceProps['t']): ViewT => createViewT(t, true)
 
 function FenceMarkdown(props: Parameters<typeof MarkdownText>[0]) {
   return <MarkdownText {...props} />
@@ -153,20 +118,6 @@ export function DeepViewFence(props: DeepViewFenceProps) {
   const [draftChoice, setDraftChoice] = useState<DraftChoice | null>(null)
   const [filledAnswer, setFilledAnswer] = useState<Answer | null>(null)
   const [collapsed, setCollapsed] = useState(false)
-  // A fence card has no host id, so its board entry is keyed by the body it shows.
-  const cardId = useMemo(() => fenceCardId(props.code), [props.code])
-  const boardCards = useBoard(props.board, props.sessionId)
-  const pinned = boardCards?.some(card => card.id === cardId) ?? false
-  const [boardStatus, setBoardStatus] = useState<string | undefined>()
-  const togglePin = useCallback(() => {
-    const board = props.board
-    const sessionId = props.sessionId
-    if (board === undefined || sessionId === undefined || !shown) return
-    const request = pinned
-      ? board.unpin(sessionId, cardId)
-      : board.pin(sessionId, { id: cardId, title: shown.title, view: shown.view, interactive: shown.interactive })
-    void request.then(result => { setBoardStatus(result.ok ? undefined : result.message) })
-  }, [props.board, props.sessionId, cardId, pinned, shown])
   const canFill = props.inputActions !== undefined
   const fill = useCallback((choice: DraftChoice, replace = false) => {
     if (!shown) return
@@ -192,7 +143,14 @@ export function DeepViewFence(props: DeepViewFenceProps) {
 
   // Final invalid bodies fall back: never blank, surface the concrete field reason,
   // and keep the raw code reachable inside a collapsible disclosure.
+  // Historical fences referencing retired components/charts degrade calmly.
   if (compiled.state !== 'complete' && !props.streaming) {
+    const legacy = readLegacyFence(props.code)
+    if (legacy) {
+      return <div className="dvui-fence">
+        <LegacyViewCard legacy={legacy} t={viewT}>{props.children}</LegacyViewCard>
+      </div>
+    }
     const detail = compiled.state === 'invalid' && compiled.error ? `${t('invalid')} — ${compiled.error}` : t('invalid')
     return <div className="dvui-fence dvui-fence-failed" role="group" aria-label={t('invalid')}>
       <p className="dvui-tool-error" role="status">{detail}</p>
@@ -223,8 +181,7 @@ export function DeepViewFence(props: DeepViewFenceProps) {
       localOnly={!canFill || props.streaming}
       skeletons={skeletons} streaming={props.streaming}
       t={viewT} labels={labels} Markdown={FenceMarkdown} resolveImage={resolveImage}
-      actions={{ ...(props.board && props.sessionId ? { pin: { pinned, onToggle: togglePin } } : {}), exportPng: true, copyMarkdown: true }} />
-    {boardStatus ? <p className="dvui-tool-error" role="alert">{boardStatus}</p> : null}
+      actions={{ copyMarkdown: true }} />
     {status ? <p className={status.state === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={status.state === 'filled' ? 'status' : 'alert'}>
       {status.state === 'filled' ? t('filled') : status.state === 'fillFailed' ? t('fillFailed') : status.text}
     </p> : null}

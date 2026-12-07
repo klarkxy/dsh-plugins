@@ -12,7 +12,7 @@ import type { MapLocation, MapRoute } from './contracts.ts'
 import type { RichNodeProps } from './rich-types.ts'
 import { resolveCssColor } from './css-color.ts'
 import { AskButton } from './ask.tsx'
-import { english } from './ui.tsx'
+import { english, useDvuiColorScheme } from './ui.tsx'
 
 // The only basemaps this component will ever request: the public OpenFreeMap
 // styles, one per theme. They are constants so the model cannot smuggle a
@@ -177,52 +177,28 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
     } catch { /* a source race must never break the card; the list below still works */ }
   }
 
-  // The basemap follows the host theme: rebuild the map when the scheme changes.
-  // `.dvui-root` pins the card's colour scheme, so the host signals
-  // `watchDvuiColorScheme` reads have to be watched as well as the system
-  // preference — switching the theme inside the app never moves that preference.
-  const [themeTick, setThemeTick] = useState(0)
+  const docScheme = useDvuiColorScheme()
+  const [cardThemeTick, setCardThemeTick] = useState(0)
   useEffect(() => {
-    const root = typeof document === 'undefined' ? null : document.documentElement
     const card = hostRef.current?.closest?.('.dvui-root') ?? null
-    // The host rewrites these attributes on every card render, so a write that
-    // leaves a value where it was must not rebuild: every rebuild tears the
-    // MapLibre map down and starts another one. Each watched value is
-    // remembered and only a real move bumps the tick. `style` is watched on
-    // both elements, so the key carries the source as well as the attribute.
-    const sources = [
-      { element: root, attributes: ['class', 'style', 'data-theme', 'data-color-scheme'] },
-      { element: card, attributes: ['data-dvui-scheme', 'style'] },
-    ]
-    const watched: { key: string; element: Element | null; attribute: string }[] = []
-    sources.forEach(({ element, attributes }, source) => {
-      for (const attribute of attributes) watched.push({ key: `${source}:${attribute}`, element, attribute })
-    })
-    const read = (element: Element | null, attribute: string) => element?.getAttribute(attribute) ?? null
+    if (card === null) return undefined
+    const watched = ['data-dvui-scheme', 'style'] as const
+    const read = (attribute: string) => card.getAttribute(attribute) ?? null
     const shown = new Map<string, string | null>()
-    for (const { key, element, attribute } of watched) shown.set(key, read(element, attribute))
+    for (const attribute of watched) shown.set(attribute, read(attribute))
     const onChange = () => {
       let moved = false
-      for (const { key, element, attribute } of watched) {
-        const next = read(element, attribute)
-        if (next === shown.get(key)) continue
-        shown.set(key, next)
+      for (const attribute of watched) {
+        const next = read(attribute)
+        if (next === shown.get(attribute)) continue
+        shown.set(attribute, next)
         moved = true
       }
-      if (moved) setThemeTick(tick => tick + 1)
+      if (moved) setCardThemeTick(tick => tick + 1)
     }
-    // The system preference is not an attribute the host rewrites, so a change
-    // event there is always a real move.
-    const onPreference = () => setThemeTick(tick => tick + 1)
-    const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
-    query?.addEventListener?.('change', onPreference)
     const observer = typeof MutationObserver === 'function' ? new MutationObserver(onChange) : undefined
-    if (root !== null) observer?.observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'] })
-    if (card !== null) observer?.observe(card, { attributes: true, attributeFilter: ['data-dvui-scheme', 'style'] })
-    return () => {
-      query?.removeEventListener?.('change', onPreference)
-      observer?.disconnect()
-    }
+    observer?.observe(card, { attributes: true, attributeFilter: [...watched] })
+    return () => { observer?.disconnect() }
   }, [])
 
   useEffect(() => {
@@ -302,9 +278,9 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
       mapRef.current = null
       if (map) { try { map.remove() } catch { /* noop */ } }
     }
-  // Rebuild the map for a new model snapshot or a change in edit permission;
+  // Rebuild the map for a new model snapshot, edit permission, or theme change;
   // selection remains in the view scope and is restored by selectedRef.
-  }, [data, editable, themeTick])
+  }, [data, editable, docScheme, cardThemeTick])
 
   // Keep route geometry and marker selection state in sync with the view
   // scope; both are idempotent on an unmounted or unready map.

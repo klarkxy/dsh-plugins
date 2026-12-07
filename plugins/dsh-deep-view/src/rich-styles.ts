@@ -52,12 +52,6 @@ export const richStyles = `
 .dvui-root .dvui-flow-detail[data-tone=bad] .dvui-flow-detail-label { color: var(--dsw-alias-state-error-primary); }
 .dvui-root .dvui-flow-canvas .react-flow__minimap { width: 96px; height: 64px; }
 .dvui-root .dvui-flow-canvas .react-flow__attribution { font-size: 10px; opacity: .55; color: var(--dsw-alias-label-tertiary); }
-.dvui-root .dvui-explore { min-width: 0; display: flex; flex-direction: column; gap: 8px; margin: 0; }
-.dvui-root .dvui-explore-host { min-width: 0; padding: 8px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-base); border: .5px solid var(--dsw-alias-border-l2); }
-.dvui-root .dvui-explore details > summary { cursor: pointer; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
-.dvui-root .dvui-explore-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-.dvui-root .dvui-explore .vega-embed { width: 100%; }
-.dvui-root .dvui-explore .vega-embed svg { max-width: 100%; height: auto; }
 .dvui-root .dvui-map { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .dvui-root .dvui-map-frame { position: relative; height: 280px; min-height: 180px; overflow: hidden; border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-base); }
 .dvui-root .dvui-map-host { position: absolute; inset: 0; }
@@ -117,7 +111,7 @@ export const richStyles = `
 .dvui-root .dvui-flow-legend-item.dvui-flow-edge-success i { background:var(--dvui-good-fg); box-shadow:0 0 8px var(--dvui-good-glow); }
 .dvui-root .dvui-flow-legend-item.dvui-flow-edge-warn i { background:var(--dvui-warn-fg); box-shadow:0 0 8px var(--dvui-warn-glow); }
 .dvui-root .dvui-flow-legend-item.dvui-flow-edge-bad i { background:var(--dvui-bad-fg); box-shadow:0 0 8px var(--dvui-bad-glow); }
-.dvui-root .dvui-explore-host,.dvui-root .dvui-map-frame { border-radius:var(--dvui-radius-card); box-shadow:var(--dvui-shadow-card); }
+.dvui-root .dvui-map-frame { border-radius:var(--dvui-radius-card); box-shadow:var(--dvui-shadow-card); }
 @media (prefers-reduced-motion:reduce) { .dvui-root .dvui-flow-canvas *,.dvui-root .dvui-flow-canvas *::before,.dvui-root .dvui-flow-canvas *::after { animation:none !important; transition:none !important } }
 
 `

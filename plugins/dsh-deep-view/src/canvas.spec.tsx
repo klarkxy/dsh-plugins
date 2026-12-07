@@ -681,7 +681,7 @@ describe('canvas preview registration', () => {
       inject(deps: string[], callback: (scope: unknown) => void) { injected.push(deps); return { dispose() {} } },
     }
     apply(ctx as never)
-    expect(injected).toEqual([['sidebarRight', 'sidebarRightTabs'], ['documentPreviews', 'configForms', 'remote', 'remote.workspaceFiles'], ['resources'], ['uiConversation']])
+    expect(injected).toEqual([['sidebarRight'], ['documentPreviews', 'configForms', 'remote', 'remote.workspaceFiles'], ['resources'], ['uiConversation']])
     expect(registrations.some(spec => spec.name === 'tool.call.toolview' && spec.key === 'show_canvas')).toBe(true)
   })
 })
@@ -906,37 +906,6 @@ describe('canvas card state key and sidebar opener', () => {
     mountCanvasPreview(bare.scope as never, 'deep-view')
     const bareInject = bare.bodies[0]!.inject as () => { openResource: (address: string) => void }
     expect(() => bareInject().openResource('dsh-resource://file/session/s1/demo.html')).not.toThrow()
-  })
-
-  it('keys canvas state by a bounded hash and says so when the host refuses the read', async () => {
-    const address = `dsh-resource://file/session/s1/${encodeURIComponent('图'.repeat(300))}.html`
-    expect(address.length).toBeGreaterThan(200)
-    const keys: string[] = []
-    const root = createRoot(document.getElementById('root')!)
-    await act(async () => root.render(<CanvasBody
-      resourceAddress={address}
-      content={{ kind: 'bytes', data: bytes('<!doctype html><html><body>ok</body></html>') }}
-      addResource={() => {}}
-      setResources={() => {}}
-      readRelated={async () => ({ ok: true, value: { data: new Uint8Array() } })}
-      sessionId="s1"
-      t={t}
-      call={async (endpoint, payload) => {
-        if (endpoint === 'dv.state.get') {
-          keys.push(String((payload as { cardKey: string }).cardKey))
-          return { ok: false, error: { code: 'bad-request', message: 'A bounded cardKey is required' } }
-        }
-        return { ok: true, value: {} }
-      }}
-      useInput={sel => sel({ draft: '', phase: 'plain' })}
-    />))
-    await act(async () => { await new Promise<void>(r => setTimeout(r, 20)) })
-    expect(keys).toHaveLength(1)
-    expect(keys[0]!.length).toBeLessThanOrEqual(200)
-    expect(keys[0]).toMatch(/^canvas:/u)
-    // A refused read is not an empty state: the card explains it.
-    expect(document.body.textContent).toContain('dvStateUnavailable')
-    await act(async () => root.unmount())
   })
 
   it('resolves dv.openSidebar() in a sidebar preview through the injected opener', async () => {

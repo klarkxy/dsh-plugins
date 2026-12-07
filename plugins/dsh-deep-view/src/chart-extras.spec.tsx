@@ -41,17 +41,6 @@ describe('chart upgrades', () => {
     await act(async () => root.unmount())
   })
 
-  it('normalises the box-plot median line so the draw animation covers it', async () => {
-    const node = { type: 'chart', kind: 'boxplot', boxes: [{ label: 'A', min: 1, q1: 3, median: 5, q3: 7, max: 9 }, { label: 'B', min: 2, q1: 4, median: 6, q3: 8, max: 10 }] }
-    expect(accepted(node)).toBe(true)
-    const root = await render(node)
-    const medians = [...document.querySelectorAll('.dvui-chart-line')]
-    expect(medians).toHaveLength(2)
-    // The stylesheet draws a line as one dash of length 1, so a line without a
-    // normalised path length would show a single 1px dash instead of the median.
-    for (const median of medians) expect(median.getAttribute('pathLength')).toBe('1')
-    await act(async () => root.unmount())
-  })
   it('keeps grouped bars side by side and draws a line series over them', async () => {
     const node = { type: 'chart', kind: 'bar', categories: ['A', 'B'], series: [{ name: 'Bars', values: [1, 2] }, { name: 'Trend', values: [3, 4], type: 'line' }] }
     expect(accepted(node)).toBe(true)
@@ -103,7 +92,7 @@ describe('chart upgrades', () => {
       { type: 'chart', kind: 'bar', categories: ['A'], series: [{ values: [1] }], annotations: Array.from({ length: 9 }, () => ({ label: 'x' })) },
       // A kind with no value axis cannot place a target line or an annotation.
       { type: 'chart', kind: 'donut', categories: ['A'], series: [{ values: [1] }], target: 1 },
-      { type: 'chart', kind: 'funnel', categories: ['A'], series: [{ values: [1] }], annotations: [{ label: 'x', value: 1 }] },
+      { type: 'chart', kind: 'sparkline', categories: ['A'], series: [{ values: [1] }], annotations: [{ label: 'x', value: 1 }] },
     ]) expect(accepted(view), JSON.stringify(view).slice(0, 60)).toBe(false)
   })
 })

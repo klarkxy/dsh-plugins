@@ -1,110 +1,31 @@
-import { choiceValue, inputsSummary, validateViewAnswer, viewInputs } from './core/index.js'
+import { ANSWER_TYPES, choiceValue, inputsSummary, validateViewAnswer, viewInputs } from './core/index.js'
 import { isRecord, type ViewAnswer, type ViewNode } from './contracts.ts'
 
 type Card = { id: string; title: string; view: ViewNode }
 function controls(view: ViewNode): ViewNode[] {
-  if (['options', 'confirm', 'form', 'submit', 'actions', 'suggestions', 'quiz', 'flashcard', 'stepper'].includes(view.type)) return [view]
-  // A wizard answers on its own last page, and a page may hold an answer control
-  // of its own, so it stays a candidate and is still walked.
-  const own = view.type === 'wizard' ? [view] : []
-  return [...own, ...(view.children ?? []).flatMap(controls)]
+  if (ANSWER_TYPES.has(view.type)) return [view]
+  return (view.children ?? []).flatMap(controls)
 }
 
 export function answerText(card: Pick<Card, 'title' | 'view'>, action: string, values: Record<string, unknown>): string {
-  const node = controls(card.view).find(node => node.id === action)
-  // A follow-up chip writes its own text into the composer and nothing else, so
-  // the card title and any inputs on the card stay out of the draft.
-  if (node?.type === 'suggestions') return String(values.chosen ?? '')
-  // Every other answer control reports the card's local inputs alongside its
-  // own sentence, so the model reads the values the user actually set.
-  const withInputs = (lines: string[]) => {
-    const inputs = inputsSummary(card.view, values.inputs)
-    return inputs ? [...lines, inputs].join('\n') : lines.join('\n')
-  }
-  if (node?.type === 'quiz' && isRecord(values.answers)) {
-    const lines = [card.title || 'Deep View']
-    // `questions` is shared with likert, so a quiz reads its own shape here.
-    const questions = (Array.isArray(node.questions) ? node.questions : []) as { id: string; label: string; options?: { label?: string; value?: string | number | boolean }[] }[]
-    for (const question of questions) {
-      const picked = values.answers[question.id]
-      if (picked === undefined) continue
-      const option = (Array.isArray(question.options) ? question.options : []).find(item => choiceValue(item) === picked)
-      lines.push(`${question.label}: ${option?.label ?? String(picked)}`)
-    }
-    return withInputs(lines)
-  }
-  if (node?.type === 'flashcard' && typeof values.seen === 'number') return withInputs([card.title || 'Deep View', `Reviewed ${values.seen} of ${(Array.isArray(node.cards) ? node.cards : []).length} cards`])
-  if (node?.type === 'stepper' && typeof values.reached === 'number') return withInputs([card.title || 'Deep View', `Reached step ${values.reached} of ${(Array.isArray(node.items) ? node.items : []).length}`])
+  const node = controls(card.view).find(item => item.id === action)
   const lines = [card.title || 'Deep View']
   if (Array.isArray(values.selected)) lines.push(values.selected.map(String).join(', '))
-  if (typeof values.confirmed === 'boolean') lines.push(values.confirmed
-    ? node?.confirmLabel ?? 'Confirm' : node?.cancelLabel ?? 'Cancel')
-  if (values.canceled === true) lines.push(node?.cancelLabel ?? 'Cancel')
-  if (values.chosen !== undefined) {
-    const actions = Array.isArray(node?.actions) ? node.actions : []
-    lines.push(actions.find(item => choiceValue(item) === values.chosen)?.label ?? String(values.chosen))
-  }
-  if (isRecord(values.fields)) {
-    for (const field of node?.fields ?? []) lines.push(`${field.label}: ${String(values.fields[field.id] ?? '')}`)
-  }
   const inputs = inputsSummary(card.view, values.inputs)
   if (inputs) lines.push(inputs)
-  if (node?.type === 'submit' || node?.type === 'wizard') lines.push(node.label ?? 'Submit')
+  if (node?.type === 'submit') lines.push(node.label ?? 'Submit')
   return lines.join('\n')
 }
 
 /** Legacy messages have no metadata. Restore only unambiguous, fully validated
  * answers that reproduce the exact text written by this plugin. Never guess
  * from ordinary prose, and never modify the stored message. */
-/** Read one `Label=value` pair of a legacy reply back into an input's value. */
 function parseLegacyInput(input: ViewNode, raw: string): { ok: true; value: unknown } | { ok: false } {
   const unit = input.unit ? ` ${input.unit}` : ''
   if (unit && !raw.endsWith(unit)) return { ok: false }
   const value = unit ? raw.slice(0, -unit.length) : raw
-  switch (input.type) {
-    case 'input': return { ok: true, value }
-    case 'rank': {
-      const items = (Array.isArray(input.items) ? input.items : []) as { id: string; label: string }[]
-      const ids: string[] = []
-      for (const label of value.split(' > ')) {
-        const matches = items.filter(item => item.label === label)
-        if (matches.length !== 1) return { ok: false }
-        ids.push(matches[0]!.id)
-      }
-      return { ok: true, value: ids }
-    }
-    case 'range': {
-      const parts = value.split('–')
-      return parts.length === 2 ? { ok: true, value: [Number(parts[0]), Number(parts[1])] } : { ok: false }
-    }
-    case 'rating': {
-      const parts = value.split(' / ')
-      return parts.length === 2 && Number(parts[1]) === (input.max ?? 5) ? { ok: true, value: Number(parts[0]) } : { ok: false }
-    }
-    case 'date': {
-      if (!Array.isArray(input.value)) return { ok: true, value }
-      const parts = value.split('–')
-      return parts.length === 2 ? { ok: true, value: parts } : { ok: false }
-    }
-    case 'calendar': {
-      if (value === 'No selection') return { ok: true, value: '' }
-      const events = (Array.isArray(input.events) ? input.events : []) as { id: string; label: string }[]
-      const matches = events.filter(event => event.label === value)
-      return matches.length === 1 ? { ok: true, value: matches[0]!.id } : { ok: false }
-    }
-    case 'likert': {
-      const questions = (Array.isArray(input.questions) ? input.questions : []) as { id: string; label: string }[]
-      const answers: Record<string, number> = {}
-      for (const entry of value === '' ? [] : value.split(', ')) {
-        const at = entry.lastIndexOf('=')
-        const matches = at > 0 ? questions.filter(question => question.label === entry.slice(0, at)) : []
-        if (matches.length !== 1) return { ok: false }
-        answers[matches[0]!.id] = Number(entry.slice(at + 1))
-      }
-      return { ok: true, value: answers }
-    }
-    default: return { ok: true, value: Number(value) }
-  }
+  if (input.type === 'input') return { ok: true, value }
+  return { ok: true, value: Number(value) }
 }
 
 export function legacyAnswer(card: Card, text: string): ViewAnswer | null {
@@ -130,39 +51,6 @@ export function legacyAnswer(card: Card, text: string): ViewAnswer | null {
       const labels = node.options?.map(option => option.label) ?? []
       if (node.multi && labels.some(label => label.includes(', '))) continue
       values.selected = node.multi ? line.split(', ') : [line]
-    } else if (node.type === 'confirm') {
-      const line = rest.shift(), yes = node.confirmLabel ?? 'Confirm', no = node.cancelLabel ?? 'Cancel'
-      if (yes === no || line !== yes && line !== no) continue
-      values.confirmed = line === yes
-    } else if (node.type === 'form') {
-      if (rest[0] !== undefined && rest[0] === (node.cancelLabel ?? 'Cancel')) {
-        rest.shift()
-        values.canceled = true
-      } else {
-        const fields: Record<string, string> = {}
-        let valid = true
-        const declared = node.fields ?? []
-        const inputs = viewInputs(card.view) as ViewNode[]
-        const inputPrefix = inputs[0] ? `${inputs[0].label || inputs[0].id}=` : undefined
-        const boundary = (line: string | undefined) => line !== undefined && (declared.some(field => line.startsWith(`${field.label}: `)) || (inputPrefix !== undefined && line.startsWith(inputPrefix)))
-        for (let index = 0; index < declared.length; index++) {
-          const field = declared[index], prefix = `${field.label}: `
-          if (rest[0] === undefined || !rest[0].startsWith(prefix)) { valid = false; break }
-          const value = [rest.shift()!.slice(prefix.length)]
-          // Only a field declared as multiline may consume continuation lines.
-          // Otherwise a malformed ordinary message must not be guessed as an answer.
-          if (field.multiline === true) while (rest[0] !== undefined && !boundary(rest[0])) value.push(rest.shift()!)
-          fields[field.id] = value.join('\n')
-        }
-        if (!valid) continue
-        values.fields = fields
-      }
-    } else if (node.type === 'actions') {
-      const line = rest.shift()
-      const declared = node.actions ?? []
-      const matches = declared.filter(action => action.label === line)
-      if (line === undefined || matches.length !== 1) continue
-      values.chosen = choiceValue(matches[0])
     }
     const inputs = viewInputs(card.view) as ViewNode[]
     if (inputs.length) {
@@ -207,7 +95,7 @@ export function legacyAnswer(card: Card, text: string): ViewAnswer | null {
       if (!valid) continue
       values.inputs = sent
     }
-    if ((node.type === 'submit' || node.type === 'wizard') && rest.shift() !== (node.label ?? 'Submit')) continue
+    if (node.type === 'submit' && rest.shift() !== (node.label ?? 'Submit')) continue
     if (rest.length || !node.id) continue
     const checked = validateViewAnswer(card.view, node.id, values)
     if (checked.error === undefined && answerText(card, node.id, checked) === text) {

@@ -35,8 +35,6 @@ export type CanvasSizingMode = 'content' | 'viewport'
 export type CaptureScriptOptions = {
   readonly sizing?: CanvasSizingMode
   readonly themeDeclarations?: string
-  /** Card state the sandbox \`window.dv\` runtime starts with. */
-  readonly state?: Record<string, unknown>
 }
 
 /** One runtime or subresource error reported by the canvas document. */
@@ -223,7 +221,6 @@ export function createCaptureScript(nonce: string, options?: CaptureScriptOption
     createDvRuntimeScript(nonce, {
       themeEvent: CANVAS_THEME_EVENT,
       themeDeclarations,
-      ...(options?.state !== undefined ? { state: options.state } : {}),
     }),
   ].join('')
 }

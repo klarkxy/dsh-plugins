@@ -1,11 +1,4 @@
 import { defineConfig } from 'tsdown'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-const require = createRequire(import.meta.url)
-const vegaCanvasBrowser = join(dirname(fileURLToPath(import.meta.url)), '../../node_modules/vega-canvas/build/vega-canvas.browser.js')
-const vegaLoaderBrowser = join(dirname(fileURLToPath(import.meta.url)), '../../node_modules/vega-loader/build/vega-loader.browser.js')
-const elkUnavailable = join(dirname(fileURLToPath(import.meta.url)), 'src/elk-unavailable.ts')
 export default defineConfig([
   {
     entry: {
@@ -32,20 +25,9 @@ export default defineConfig([
     // DSH advertises one client module per package. Inline lazy component chunks
     // into that artifact so no relative CJS requests escape its module table.
     outputOptions: options => ({ ...options, inlineDynamicImports: true }),
-    plugins: [{ name: 'deep-view-browser-canvas', resolveId(id) {
-      // vega-canvas publishes only a Node condition; Web bundles must use its
-      // shipped browser build even when Rolldown chooses the Node condition.
-      if (id === 'vega-canvas') return vegaCanvasBrowser
-      if (id === 'vega-loader') return vegaLoaderBrowser
-      // Mermaid pulls elkjs in for its ELK layout, and elkjs is EPL-2.0 OR
-      // GPL-3.0-or-later — the licence this package already refused to ship in
-      // #84. Resolving it to a stub keeps that licence out of lib/client.js; a
-      // diagram that asks for the layout reports a readable error in its card.
-      if (id === 'elkjs' || id === 'elkjs/lib/elk.bundled.js') return elkUnavailable
-    } }],
     deps: {
       neverBundle: ['react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
-      alwaysBundle: ['@dagrejs/dagre', '@klarkxy/dsh-plugin-kit/official-ui', '@klarkxy/dsh-plugin-kit/client-logger', '@klarkxy/dsh-plugin-kit/log-shared', '@xyflow/react', 'jsonrepair', 'mafs', 'maplibre-gl', 'mermaid', 'parse5', 'vega', 'vega-embed', 'vega-lite'],
+      alwaysBundle: ['@dagrejs/dagre', '@klarkxy/dsh-plugin-kit/official-ui', '@klarkxy/dsh-plugin-kit/client-logger', '@klarkxy/dsh-plugin-kit/log-shared', '@xyflow/react', 'jsonrepair', 'mafs', 'maplibre-gl', 'parse5'],
     },
     outExtensions: () => ({ dts: '.d.ts', js: '.cjs' }),
   },

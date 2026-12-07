@@ -5,37 +5,32 @@
 // nonce. String lines keep `{name:` patterns out of template literals
 // (stylesheet scope guard) — the assembled text is JavaScript inside the
 // sandboxed iframe.
-import { DV_REQUEST_EVENT, DV_RESPONSE_EVENT, DV_STATE_EVENT, dvScriptJson } from './dv-protocol.ts'
+import { DV_REQUEST_EVENT, DV_RESPONSE_EVENT } from './dv-protocol.ts'
 
 export type DvRuntimeOptions = {
   /** Message type the host uses to refresh the bridged theme tokens. */
   readonly themeEvent: string
   /** Initial bridged declarations (`color-scheme:dark;--dsw-…:…`). */
   readonly themeDeclarations?: string
-  /** Card state the card starts with; later revisions arrive as pushes. */
-  readonly state?: Record<string, unknown>
 }
 
 /**
  * Build the script that installs `window.dv` in a sandboxed card.
  *
- * `dv.ask` only fills the composer draft, `dv.answer` goes through the host's
- * answer validation, `dv.state` / `dv.setState` read and patch card state,
- * `dv.theme` / `dv.onThemeChange` expose the bridged host theme,
- * `dv.openSidebar` asks the host to expand the card, and `dv.reportError`
- * sends a message to the card's error bar. Every promise rejects with an Error
- * carrying the host's `code`.
+ * `dv.ask` only fills the composer draft, `dv.theme` / `dv.onThemeChange`
+ * expose the bridged host theme, `dv.openSidebar` asks the host to expand the
+ * card, and `dv.reportError` sends a message to the card's error bar. Every
+ * promise rejects with an Error carrying the host's `code`.
  * @param nonce - per-load token both sides check before trusting a message.
- * @param options - theme event name, initial theme declarations and initial state.
+ * @param options - theme event name and initial theme declarations.
  * @returns the complete `<script>` element text.
  */
 export function createDvRuntimeScript(nonce: string, options: DvRuntimeOptions): string {
   return [
-    '<script>(function(nonce,requestEvent,responseEvent,stateEvent,themeEvent,initTheme,initState){',
+    '<script>(function(nonce,requestEvent,responseEvent,themeEvent,initTheme){',
     'var host=parent;',
     'var seq=0;',
     'var pending={};',
-    'var state=initState&&typeof initState==="object"?initState:{};',
     'var themeSubs=[];',
     'function parseTheme(raw){',
     'var out={scheme:"light",tokens:{}};',
@@ -79,27 +74,11 @@ export function createDvRuntimeScript(nonce: string, options: DvRuntimeOptions):
     'entry.reject(err);',
     'return;',
     '}',
-    'if(d.type===stateEvent){if(d.state&&typeof d.state==="object"){state=d.state}return}',
     'if(d.type===themeEvent){if(typeof d.declarations==="string"){setTheme(parseTheme(d.declarations))}return}',
     '});',
     'var dv={};',
-    'Object.defineProperty(dv,"state",{enumerable:true,get:function(){return clone(state)}});',
     'Object.defineProperty(dv,"theme",{enumerable:true,get:function(){return clone(theme)}});',
-    'dv.setState=function(patch){',
-    'return post("setState",{patch:patch===undefined?null:patch}).then(function(value){',
-    'if(value&&typeof value.state==="object"){state=value.state}',
-    'return clone(state);',
-    '});',
-    '};',
     'dv.ask=function(text){return post("ask",{text:String(text===null||text===undefined?"":text)})};',
-    'dv.answer=function(action,values,opts){',
-    'var params={action:String(action===null||action===undefined?"":action),values:values&&typeof values==="object"?values:{}};',
-    'if(opts&&typeof opts==="object"){',
-    'if(typeof opts.viewId==="string")params.viewId=opts.viewId;',
-    'if(typeof opts.revision==="number")params.revision=opts.revision;',
-    '}',
-    'return post("answer",params);',
-    '};',
     'dv.openSidebar=function(){return post("openSidebar",{})};',
     'dv.onThemeChange=function(cb){',
     'if(typeof cb!=="function")return function(){};',
@@ -117,10 +96,8 @@ export function createDvRuntimeScript(nonce: string, options: DvRuntimeOptions):
     JSON.stringify(nonce), ',',
     JSON.stringify(DV_REQUEST_EVENT), ',',
     JSON.stringify(DV_RESPONSE_EVENT), ',',
-    JSON.stringify(DV_STATE_EVENT), ',',
     JSON.stringify(options.themeEvent), ',',
-    JSON.stringify(options.themeDeclarations ?? ''), ',',
-    dvScriptJson(options.state ?? {}),
+    JSON.stringify(options.themeDeclarations ?? ''),
     ');</script>',
   ].join('')
 }

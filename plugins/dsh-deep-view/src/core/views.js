@@ -6,95 +6,35 @@
 
 import * as dagre from '@dagrejs/dagre'
 import { compileFormula, createScope, evaluate, isName, MATH_CONSTANTS, show } from './formula.js'
+import {
+  ANSWER_TYPES, CANONICAL_TYPE, CHART_KINDS, COMPONENTS, CONTAINER_TYPES,
+  INPUT_TYPES, LAYOUT_TYPES, NEEDS_AUTO_ID, PROPS, isInputNode,
+} from './registry.js'
 
-const LAYOUT = ['stack', 'row']
-// Containers hold children the way a layout does, so inputs and answer controls
-// nested in them stay part of the view.
-const CONTAINERS = ['wizard', 'carousel', 'tabs', 'accordion', 'grid']
-const DISPLAY = ['text', 'metric', 'table', 'chart', 'progress', 'callout', 'sources', 'steps', 'badge', 'gauge', 'compare', 'decision', 'image', 'gallery', 'beforeAfter', 'timeline', 'tree', 'kanban', 'diff', 'entity', 'mermaid']
-const INPUT_TYPES = ['slider', 'choice', 'toggle', 'number', 'input', 'rank', 'range', 'rating', 'date', 'likert', 'math', 'flow', 'explore', 'map', 'calendar']
-const ANSWERS = ['options', 'confirm', 'form', 'submit', 'actions', 'wizard', 'suggestions', 'quiz', 'flashcard', 'stepper']
-const COMPONENTS = [...LAYOUT, ...CONTAINERS, ...DISPLAY, ...INPUT_TYPES, ...ANSWERS]
-const CONTAINER_TYPES = new Set([...LAYOUT, ...CONTAINERS])
-const TONES = ['good', 'warn', 'bad', 'accent']
-const TEXT_TONES = ['muted']
-const CALLOUT_TONES = ['info', 'good', 'warn', 'bad']
-export const CHART_KINDS = ['bar', 'hbar', 'line', 'area', 'donut', 'funnel', 'waterfall', 'histogram', 'boxplot', 'scatter', 'sparkline', 'radar', 'heatmap', 'sankey', 'gantt']
-// One series describes the whole shape, and a stage or a bin count cannot be negative.
-const SINGLE_SERIES_KINDS = new Set(['donut', 'funnel', 'waterfall', 'histogram'])
-const NON_NEGATIVE_KINDS = new Set(['funnel', 'histogram', 'radar', 'heatmap'])
+export { CHART_KINDS }
+
+// One series describes the whole shape, and a histogram bin count cannot be negative.
+const SINGLE_SERIES_KINDS = new Set(['donut', 'waterfall', 'histogram'])
+const NON_NEGATIVE_KINDS = new Set(['histogram'])
 // Only these kinds draw a value axis, so only they can place a target line or
 // an annotation; the others would drop them silently.
 const VALUE_AXIS_KINDS = new Set(['bar', 'hbar', 'line', 'area', 'histogram', 'waterfall'])
-const BOX_FIELDS = ['min', 'q1', 'median', 'q3', 'max']
-// Model casing varies (`Text`, `TEXT`); a camelCase name such as beforeAfter
-// has to survive the lower-casing, so every known type maps back to its own.
-const CANONICAL_TYPE = new Map(COMPONENTS.map(name => [name.toLowerCase(), name]))
-const INTERACTIVE = new Set(ANSWERS)
-const INPUTS = new Set(INPUT_TYPES)
-const PROPS = {
-  stack: ['id', 'children', 'let', 'label', 'span'],
-  row: ['id', 'children', 'let', 'label', 'span'],
-  text: ['id', 'text', 'tone'],
-  metric: ['id', 'label', 'value', 'unit', 'tone', 'caption', 'delta', 'deltaLabel', 'deltaTone', 'trend', 'target'],
-  table: ['id', 'columns', 'rows', 'caption', 'sortable', 'highlightRows', 'freezeFirstColumn'],
-  chart: ['id', 'kind', 'categories', 'series', 'unit', 'caption', 'boxes', 'links', 'tasks', 'stacked', 'target', 'annotations'],
-  progress: ['id', 'label', 'percent', 'value', 'max', 'valueLabel', 'tone', 'segments', 'variant'],
-  callout: ['id', 'text', 'tone'],
-  sources: ['id', 'items', 'numbered'],
-  steps: ['id', 'items', 'collapsible'],
-  slider: ['id', 'label', 'min', 'max', 'step', 'value', 'unit'],
-  choice: ['id', 'label', 'options', 'value', 'multi', 'allowCustom', 'customPlaceholder'],
-  toggle: ['id', 'label', 'value'],
-  number: ['id', 'label', 'min', 'max', 'step', 'value', 'unit'],
-  math: ['id', 'mathPoints', 'curves', 'domain', 'range', 'caption', 'panZoom', 'vectors', 'intervals'],
-  flow: ['id', 'nodes', 'edges', 'caption', 'direction', 'groups'],
-  explore: ['id', 'data', 'xKey', 'yKey', 'colorKey', 'select', 'caption'],
-  map: ['id', 'center', 'zoom', 'locations', 'routes', 'caption'],
-  options: ['id', 'options', 'multi', 'allowCustom', 'customPlaceholder'],
-  confirm: ['id', 'confirmLabel', 'cancelLabel'],
-  form: ['id', 'fields', 'submitLabel', 'cancelLabel'],
-  submit: ['id', 'label'],
-  input: ['id', 'label', 'placeholder', 'value', 'multiline', 'readOnly', 'maxLength'],
-  rank: ['id', 'label', 'items', 'value'],
-  range: ['id', 'label', 'min', 'max', 'step', 'value', 'unit'],
-  rating: ['id', 'label', 'max', 'value'],
-  date: ['id', 'label', 'value', 'min', 'max'],
-  likert: ['id', 'label', 'scale', 'questions', 'value'],
-  actions: ['id', 'actions'],
-  wizard: ['id', 'label', 'children'],
-  carousel: ['id', 'label', 'children'],
-  tabs: ['id', 'label', 'children'],
-  accordion: ['id', 'label', 'children'],
-  grid: ['id', 'cols', 'children'],
-  suggestions: ['id', 'label', 'items'],
-  timeline: ['id', 'items', 'caption'],
-  tree: ['id', 'items', 'caption'],
-  kanban: ['id', 'columns', 'caption'],
-  diff: ['id', 'original', 'modified', 'language', 'caption'],
-  entity: ['id', 'label', 'subtitle', 'summary', 'image', 'rating', 'tags', 'sources', 'caption'],
-  mermaid: ['id', 'code', 'caption'],
-  quiz: ['id', 'label', 'questions', 'caption'],
-  flashcard: ['id', 'label', 'cards', 'caption'],
-  stepper: ['id', 'label', 'items', 'caption'],
-  calendar: ['id', 'label', 'view', 'start', 'events', 'caption'],
-  badge: ['id', 'text', 'tone'],
-  decision: ['id', 'label', 'options', 'criteria', 'scores', 'caption'],
-  gauge: ['id', 'label', 'value', 'max', 'unit', 'tone', 'shape', 'caption'],
-  compare: ['id', 'columns', 'caption'],
-  image: ['id', 'src', 'alt', 'caption'],
-  gallery: ['id', 'images', 'caption'],
-  beforeAfter: ['id', 'before', 'after', 'caption'],
-}
+
+const TONES = ['good', 'warn', 'bad', 'accent']
+const TEXT_TONES = ['muted']
+const CALLOUT_TONES = ['info', 'good', 'warn', 'bad']
+const BADGE_TONES = ['neutral', 'good', 'warn', 'bad', 'accent']
 const TABLE_FORMATS = ['number', 'currency', 'percent', 'badge', 'bar', 'sparkline']
-const FIELD_PROPS = ['id', 'label', 'placeholder', 'value', 'multiline', 'readOnly']
 const STEP_STATUSES = ['done', 'active', 'pending', 'blocked']
+
+const INTERACTIVE = ANSWER_TYPES
+const INPUTS = new Set(INPUT_TYPES)
+const DISPLAY_TYPES = new Set([
+  ...LAYOUT_TYPES,
+  'text', 'metric', 'table', 'chart', 'progress', 'callout', 'sources', 'steps', 'badge', 'image',
+])
+
 const MAX_DEPTH = 8
-// Component nesting stops at MAX_DEPTH. This cap is separate: it bounds every
-// array and object normalizeView walks. A nested array still fits in
-// VIEW_BYTE_LIMIT at a few thousand levels, and the recursive walk overflows
-// the stack before that (sooner after this function grew a larger frame).
-// Past the cap the raw value stays in place so validation can reject it.
 const MAX_NORMALIZE_DEPTH = 64
 const MAX_NODES = 64
 const MAX_CHILDREN = 16
@@ -103,72 +43,22 @@ const MAX_CELL = 400
 const MAX_COLUMNS = 8
 const MAX_ROWS = 50
 const MAX_OPTIONS = 8
-const MAX_FIELDS = 6
-const MAX_RANK_ITEMS = 12
-const MAX_LIKERT_QUESTIONS = 8
-const MAX_SCALE_POINTS = 7
-const MAX_ACTIONS = 6
-const MAX_COMPARE_COLUMNS = 3
-const MAX_COMPARE_POINTS = 6
-const MAX_GALLERY_IMAGES = 8
-const MAX_DECISION_OPTIONS = 6
-const MAX_DECISION_CRITERIA = 6
-const MAX_CALENDAR_EVENTS = 60
-const MAX_WIZARD_PAGES = 8
-const MAX_BOXES = 12
 const MAX_PANELS = 8
-const MAX_GRID_COLS = 4
-const MIN_SUGGESTIONS = 2
-const MAX_SUGGESTIONS = 3
-const MAX_TIMELINE_ITEMS = 12
-const MAX_TREE_NODES = 24
-const MAX_TREE_DEPTH = 4
-const MAX_TREE_CHILDREN = 8
-const MAX_KANBAN_COLUMNS = 5
-const MAX_KANBAN_CARDS = 8
-const MAX_DIFF_CHARS = 4000
-const MAX_DIFF_LINES = 120
-const MAX_MARK = 40
-// A radar needs at least three axes to enclose an area, and both kinds stay
-// legible only while their grid stays small.
-const RADAR_MIN_AXES = 3
-const RADAR_MAX_AXES = 8
-const MAX_RADAR_SERIES = 3
-const MAX_HEATMAP_COLUMNS = 12
-const MAX_HEATMAP_ROWS = 8
-const MAX_ENTITY_TAGS = 8
-const MAX_ENTITY_SOURCES = 6
-const MAX_MERMAID_CHARS = 4000
-const MAX_SANKEY_LINKS = 24
-const MAX_SANKEY_NODES = 12
-const MAX_GANTT_TASKS = 20
-const MAX_QUIZ_QUESTIONS = 8
-const MAX_QUIZ_OPTIONS = 6
-const MAX_FLASHCARDS = 12
-const MAX_STEPPER_STEPS = 12
-const EVENT_TONES = ['neutral', 'accent', 'success', 'warn', 'bad']
-const EVENT_TIME = /^([01]\d|2[0-3]):[0-5]\d$/
-const BADGE_TONES = ['neutral', 'good', 'warn', 'bad', 'accent']
-// Images come from the network only: an https address the browser can fetch.
-const TRUSTED_IMAGE = /^https:\/\/[^\s]+$/i
-const isTrustedImage = value => typeof value === 'string' && TRUSTED_IMAGE.test(value)
-// A workspace image is a relative path inside the session workspace; the Host
-// resolves it, so no scheme, absolute path or parent segment is accepted here.
-const WORKSPACE_IMAGE = /^(?![/\\])(?!.*(?:^|\/)\.\.(?:\/|$))[\p{L}\p{N}._-][\p{L}\p{N}._\/-]*\.(?:png|jpe?g|gif|webp|avif)$/iu
-const isWorkspaceImage = value => typeof value === 'string' && value.length <= 200 && !value.includes('\\') && !value.includes('\0') && WORKSPACE_IMAGE.test(value)
-// image and gallery take an https address or a workspace image path; the
-// beforeAfter slider keeps https only, because it draws its own pictures.
-const isImageSource = value => isTrustedImage(value) || isWorkspaceImage(value)
 const MAX_STEPS = 12
 const SUMMARY_PART = 40
 const SUMMARY_COUNT = 8
+
+// Images come from https URLs or a relative workspace image path.
+const TRUSTED_IMAGE = /^https:\/\/[^\s]+$/i
+const isTrustedImage = value => typeof value === 'string' && TRUSTED_IMAGE.test(value)
+const WORKSPACE_IMAGE = /^(?![/\\])(?!.*(?:^|\/)\.\.(?:\/|$))[\p{L}\p{N}._-][\p{L}\p{N}._\/-]*\.(?:png|jpe?g|gif|webp|avif)$/iu
+const isWorkspaceImage = value => typeof value === 'string' && value.length <= 200 && !value.includes('\\') && !value.includes('\0') && WORKSPACE_IMAGE.test(value)
+const isImageSource = value => isTrustedImage(value) || isWorkspaceImage(value)
+
 const RESERVED = new Set(['true', 'false'])
-// An id that names a prototype member would write through an answer object, so
-// it is refused wherever a list of ids is declared.
 const isSafeId = value => isName(value) && !RESERVED.has(value) && value !== '__proto__'
-// UTF-8 bytes of the blueprint JSON plus the title. Not a wrapped document:
-// the tool rejects a show_view whose viewBytes() is over this before it
-// normalizes or validates, so the number has to be the bytes the model sent.
+
+// UTF-8 bytes of the blueprint JSON plus the title.
 export const VIEW_BYTE_LIMIT = 8192
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -218,66 +108,15 @@ const STEP_STATUS_ALIASES = {
   todo: 'pending', waiting: 'pending', queued: 'pending',
   error: 'blocked', failed: 'blocked',
 }
-const NEEDS_AUTO_ID = new Set(['slider', 'number', 'choice', 'toggle', 'input', 'rank', 'range', 'rating', 'date', 'likert', 'flow', 'map', 'explore', 'math', 'calendar', 'options', 'confirm', 'form', 'submit', 'actions', 'wizard', 'suggestions', 'quiz', 'flashcard', 'stepper'])
-const DISPLAY_TYPES = new Set([...LAYOUT, ...DISPLAY])
 const FORBIDDEN_PROPS = new Set(['__proto__', 'constructor', 'prototype'])
 const asArray = value => isRecord(value) ? [value] : value
 const boolean = value => typeof value === 'string' && /^(true|false)$/i.test(value.trim()) ? value.trim().toLowerCase() === 'true' : value
 const coordinatePair = value => Array.isArray(value) && value.length === 2 ? value.map(numeric) : value
-// Rewrite the named fields of a nested item through `fields`, leaving every
-// other key (and any item that is not a plain object) exactly as declared.
-// A tree node's own children take the same shorthand, at every level.
-const wrapTreeNode = node => mapProps(node, { children: value => (Array.isArray(value) ? value.map(wrapTreeNode) : asArray(value)) })
 const mapProps = (item, fields) => {
   if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
   const next = {}
   for (const key of Object.keys(item)) setOwn(next, key, Object.hasOwn(fields, key) ? fields[key](item[key]) : item[key])
   return next
-}
-
-// Shared readers for the batch-two components: normalization, validation, the
-// summaries and the answer checks all read the same declared lists.
-const rankItems = node => (Array.isArray(node.items) ? node.items : [])
-const likertScale = node => (Array.isArray(node.scale) ? node.scale : [])
-const likertQuestions = node => (Array.isArray(node.questions) ? node.questions : [])
-const actionsOf = node => (Array.isArray(node.actions) ? node.actions : [])
-const suggestionsOf = node => (Array.isArray(node.items) ? node.items : [])
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
-const isIsoDate = value => {
-  if (typeof value !== 'string' || !ISO_DATE.test(value)) return false
-  const [year, month, day] = value.split('-').map(Number)
-  const date = new Date(Date.UTC(year, month - 1, day))
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-}
-
-// An id list a model wrote loosely (hyphenated ids, `title` instead of `label`).
-// Returns the cleaned items and the ids that were rewritten, so a declared
-// order or answer map can follow them.
-function sanitizeIdList(list, prefix, withDetail = false) {
-  // Every id that is already valid claims its name first, so a rewritten id
-  // never collides with a later item that already spells it that way.
-  const used = new Set(list.filter(item => isRecord(item) && typeof item.id === 'string' && isName(item.id) && !RESERVED.has(item.id)).map(item => item.id))
-  const remap = new Map()
-  const items = list.map((item, index) => {
-    if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
-    const next = {}
-    for (const key of Object.keys(item)) {
-      if ((key === 'title' || key === 'name' || key === 'text') && item.label === undefined) setOwn(next, 'label', item[key])
-      else if (withDetail && key === 'description' && item.detail === undefined) setOwn(next, 'detail', item[key])
-      else setOwn(next, key, item[key])
-    }
-    if (isScalar(next.label) && typeof next.label !== 'string') setOwn(next, 'label', String(next.label))
-    const original = next.id
-    // A name the validator refuses, such as __proto__, is left in place so the
-    // card is rejected rather than silently rewritten.
-    if (typeof original !== 'string' || original.trim() === '' || !isName(original) || RESERVED.has(original)) {
-      const safe = safeIdentifier(typeof original === 'string' ? original : '', `${prefix}_${index + 1}`, used)
-      if (typeof original === 'string') remap.set(original, safe)
-      setOwn(next, 'id', safe)
-    }
-    return next
-  })
-  return { items, remap }
 }
 
 function safeIdentifier(raw, fallbackPrefix, used) {
@@ -294,17 +133,11 @@ function safeIdentifier(raw, fallbackPrefix, used) {
   return candidate
 }
 
-// Compute clean layered coordinates when the model omits node (x, y) or leaves
-// every node stacked at (0, 0). Explicit non-overlapping coords stay intact.
-// The layout is dagre's layered layout (MIT); `direction` picks LR or TB, and
-// `groups` cluster their member nodes through dagre's compound graph.
 const FLOW_NODE_WIDTH = 180
 const FLOW_NODE_HEIGHT = 64
 const FLOW_GROUP_PADDING = 26
 const FLOW_GROUP_LABEL = 20
 
-// Declared groups plus the `group` a node names, one owner per node, and only
-// the groups that actually hold a node.
 function flowGroupsOf(nodes, declared) {
   if (!Array.isArray(declared) || declared.length === 0) return []
   const groups = new Map()
@@ -314,18 +147,14 @@ function flowGroupsOf(nodes, declared) {
   }
   const member = new Set()
   for (const group of declared) {
-    // Same skip as the pass above: a group the Map never took has no target,
-    // and an empty id must reach the validator instead of throwing here.
     if (!isRecord(group) || typeof group.id !== 'string' || group.id === '') continue
     const target = groups.get(group.id)
     for (const nodeId of Array.isArray(group.nodes) ? group.nodes : []) {
       if (typeof nodeId !== 'string' || nodeId === '') continue
-      // A node listed twice stays listed twice, so the validator can reject it.
       target.nodes.push(nodeId)
       member.add(nodeId)
     }
   }
-  // A node's own `group` only fills a gap: a declared membership wins.
   for (const item of Array.isArray(nodes) ? nodes : []) {
     if (!isRecord(item) || typeof item.id !== 'string' || typeof item.group !== 'string' || member.has(item.id)) continue
     const target = groups.get(item.group)
@@ -336,8 +165,6 @@ function flowGroupsOf(nodes, declared) {
   return [...groups.values()].filter(group => group.nodes.length > 0)
 }
 
-// A group box wraps its members with room for the label, in the coordinates
-// the nodes ended up with.
 function flowGroupBoxes(groups, nodes) {
   if (groups.length === 0) return groups
   const byId = new Map((Array.isArray(nodes) ? nodes : []).filter(isRecord).map(item => [item.id, item]))
@@ -379,8 +206,6 @@ function autoLayoutFlow(nodes, edges, direction, groups) {
     links.push([edge.source, edge.target])
   }
 
-  // Longest-path ranks only pick the default direction: a wide pipeline reads
-  // better top-to-bottom in a narrow chat column.
   const rank = new Array(nodes.length).fill(0)
   const remaining = [...indegree]
   const settled = new Array(nodes.length).fill(false)
@@ -388,7 +213,6 @@ function autoLayoutFlow(nodes, edges, direction, groups) {
   while (processed < nodes.length) {
     const queue = []
     for (let index = 0; index < nodes.length; index += 1) if (!settled[index] && remaining[index] <= 0) queue.push(index)
-    // A cycle leaves no zero-indegree node: settle one node to break it.
     if (queue.length === 0) {
       const next = settled.findIndex(value => !value)
       if (next >= 0) queue.push(next)
@@ -415,8 +239,6 @@ function autoLayoutFlow(nodes, edges, direction, groups) {
     for (const [source, target] of links) if (graph.hasNode(source) && graph.hasNode(target)) graph.setEdge(source, target)
     dagre.layout(graph)
   } catch {
-    // A layout failure must never reject a card the model declared: keep the
-    // coordinates it sent and let the canvas stack what it has.
     return { nodes, groups: flowGroupBoxes(list, nodes) }
   }
 
@@ -433,27 +255,7 @@ function autoLayoutFlow(nodes, edges, direction, groups) {
   return { nodes: placed, groups: flowGroupBoxes(list, placed) }
 }
 
-// `chart` with kind "scatter" is the same card as `explore`: normalise it here,
-// before the per-type prop rules run, so validation, bindings, answers and
-// rendering stay identical for both names.
-function scatterChartAsExplore(node) {
-  const type = typeof node.type === 'string' ? node.type.trim().toLowerCase() : node.type
-  // The kind is compared before normalizeComponent folds it, so it has to be
-  // folded here too: a "Scatter" chart must keep its scatter payload rather than
-  // lose data/xKey/yKey to the chart prop table and fail validation.
-  const kind = typeof node.kind === 'string' ? node.kind.trim().toLowerCase() : node.kind
-  if (type !== 'chart' || kind !== 'scatter') return node
-  const next = {}
-  for (const key of Object.keys(node)) {
-    if (key === 'kind' || key === 'categories' || key === 'series' || key === 'boxes' || key === 'unit') continue
-    setOwn(next, key, node[key])
-  }
-  setOwn(next, 'type', 'explore')
-  return next
-}
-
-// A table cell may hold an inline badge. Cells are not components, so they miss
-// the type folding and scalar coercion a badge node gets; give them the same.
+// A table cell may hold an inline badge.
 function normalizeBadgeCell(cell) {
   if (!isRecord(cell) || Object.hasOwn(cell, '__proto__')) return cell
   const type = typeof cell.type === 'string' ? CANONICAL_TYPE.get(cell.type.trim().toLowerCase()) : undefined
@@ -477,38 +279,23 @@ function normalizeComponent(out, depth, state) {
   if (type !== out.type) setOwn(out, 'type', type)
   if (typeof type !== 'string' || !COMPONENTS.includes(type)) return out
 
+  if (type === 'chart' && typeof out.kind === 'string') {
+    const foldedKind = out.kind.trim().toLowerCase()
+    setOwn(out, 'kind', Object.hasOwn(CHART_KIND_ALIASES, foldedKind) ? CHART_KIND_ALIASES[foldedKind] : foldedKind)
+  }
+
   // Providers and models often omit brackets around a one-item collection.
   const collections = CONTAINER_TYPES.has(type) ? ['children']
     : type === 'table' ? ['columns', 'rows']
-      : type === 'chart' ? ['categories', 'series', 'boxes', 'annotations', 'links', 'tasks']
-        : type === 'steps' || type === 'sources' || type === 'timeline' || type === 'tree' ? ['items']
+      : type === 'chart' ? (out.kind === 'scatter' ? ['data'] : ['categories', 'series', 'annotations'])
+        : type === 'steps' || type === 'sources' ? ['items']
           : type === 'flow' ? ['nodes', 'edges', 'groups']
             : type === 'math' ? ['mathPoints', 'curves', 'vectors', 'intervals']
               : type === 'progress' ? ['segments']
-              : type === 'map' ? ['locations', 'routes']
-              : type === 'calendar' ? ['events']
-                : type === 'entity' ? ['sources']
-                  : type === 'compare' || type === 'kanban' ? ['columns']
-                  : type === 'decision' ? ['options', 'criteria']
-                  : type === 'gallery' ? ['images']
-                    : type === 'form' ? ['fields']
-                      : type === 'rank' ? ['items']
-                        : type === 'likert' ? ['scale', 'questions']
-                          : type === 'actions' ? ['actions']
-                            : type === 'suggestions' || type === 'stepper' ? ['items']
-                              : type === 'quiz' ? ['questions']
-                                : type === 'flashcard' ? ['cards']
-                            : type === 'choice' || type === 'options' ? ['options'] : []
+                : type === 'map' ? ['locations', 'routes']
+                  : type === 'choice' || type === 'options' ? ['options'] : []
   for (const key of collections) if (Object.hasOwn(out, key)) setOwn(out, key, asArray(out[key]))
-  // The lists nested inside a tree node and a kanban column are one-item
-  // collections as often as the top-level ones are, so they take the same
-  // shorthand: a model that omits the brackets still gets the array it meant.
-  if (type === 'tree' && Array.isArray(out.items)) setOwn(out, 'items', out.items.map(wrapTreeNode))
-  if (type === 'kanban' && Array.isArray(out.columns)) setOwn(out, 'columns', out.columns.map(column => mapProps(column, { cards: asArray })))
 
-  // Providers that serialize numbers and booleans as strings already got
-  // `value`/`percent` coerced; the props this batch added take the same route,
-  // so a card whose only fault is the provider's encoding still validates.
   for (const key of ['delta', 'target']) if (Object.hasOwn(out, key)) setOwn(out, key, numeric(out[key]))
   for (const key of ['stacked', 'sortable', 'freezeFirstColumn', 'numbered', 'collapsible', 'panZoom']) {
     if (Object.hasOwn(out, key)) setOwn(out, key, boolean(out[key]))
@@ -516,8 +303,6 @@ function normalizeComponent(out, depth, state) {
   if (Array.isArray(out.trend)) setOwn(out, 'trend', out.trend.map(numeric))
   if (Array.isArray(out.highlightRows)) setOwn(out, 'highlightRows', out.highlightRows.map(numeric))
 
-  // Models frequently attach `title` directly on a ViewNode instead of the outer
-  // { title, view } envelope, or on nested chart/table/flow blocks.
   if (typeof out.title === 'string') {
     const trimmed = out.title.trim()
     delete out.title
@@ -527,7 +312,6 @@ function normalizeComponent(out, depth, state) {
     }
   }
 
-  // Unify tone synonyms across metric/progress, callout, text and flow.
   if (typeof out.tone === 'string') {
     if (type === 'metric' || type === 'progress') {
       if (out.tone === 'neutral' || out.tone === 'default') delete out.tone
@@ -537,22 +321,19 @@ function normalizeComponent(out, depth, state) {
     } else if (type === 'text') {
       if (out.tone === 'default' || out.tone === 'neutral') delete out.tone
       else if (out.tone === 'secondary' || out.tone === 'subtle') setOwn(out, 'tone', 'muted')
-    } else if (type === 'badge' || type === 'gauge') {
-      // The batch-two components take the same tone words a metric takes.
+    } else if (type === 'badge') {
       const tone = out.tone.trim().toLowerCase()
       setOwn(out, 'tone', Object.hasOwn(METRIC_TONE_ALIASES, tone) ? METRIC_TONE_ALIASES[tone] : tone)
     }
   }
 
-  // Supply or sanitize component ids where required so hyphenated ids ("api-flow")
-  // or omitted display-only rich ids never discard a valid card.
-  if (NEEDS_AUTO_ID.has(type)) {
+  const needsAutoId = NEEDS_AUTO_ID.has(type) || (type === 'chart' && out.kind === 'scatter')
+  if (needsAutoId) {
+    const prefix = type === 'chart' ? 'scatter' : type
     if (out.id === undefined) {
-      setOwn(out, 'id', safeIdentifier('', `${type}_${++state.seq}`, state.ids))
+      setOwn(out, 'id', safeIdentifier('', `${prefix}_${++state.seq}`, state.ids))
     } else if (typeof out.id === 'string' && out.id.trim() !== '' && !isName(out.id) && !RESERVED.has(out.id)) {
-      // Only rewrite when called through checkShownView's wire normalization;
-      // direct validateView(raw) calls still enforce strict identifier syntax.
-      setOwn(out, 'id', safeIdentifier(out.id, `${type}_${++state.seq}`, state.ids))
+      setOwn(out, 'id', safeIdentifier(out.id, `${prefix}_${++state.seq}`, state.ids))
     } else if (typeof out.id === 'string' && isName(out.id)) {
       state.ids.add(out.id)
     }
@@ -566,7 +347,9 @@ function normalizeComponent(out, depth, state) {
   for (const key of ['label', 'caption', 'unit']) {
     if (isScalar(out[key]) && typeof out[key] !== 'string') setOwn(out, key, String(out[key]))
   }
-  if (['slider', 'number', 'choice', 'toggle', 'input', 'rank', 'range', 'rating', 'date', 'likert'].includes(type) && out.label === undefined && typeof out.id === 'string') setOwn(out, 'label', out.id)
+  if (['slider', 'number', 'choice', 'toggle', 'input'].includes(type) && out.label === undefined && typeof out.id === 'string') {
+    setOwn(out, 'label', out.id)
+  }
 
   if (type === 'choice' || type === 'options') {
     if (out.multi !== undefined) setOwn(out, 'multi', boolean(out.multi))
@@ -590,12 +373,7 @@ function normalizeComponent(out, depth, state) {
   if (type === 'toggle' && out.value !== undefined) setOwn(out, 'value', boolean(out.value))
 
   if (type === 'table') {
-    // Infer columns only when every row is a plain object: a single array or
-    // scalar row would silently lose its cells under the inferred columns, so
-    // mixed shapes keep `columns` undefined and let the validator complain.
     if (out.columns === undefined && Array.isArray(out.rows) && out.rows.every(row => isRecord(row) && !isFormula(row))) {
-      // Union every row's keys in first-seen order: a later row may add
-      // a column the first one lacks (an empty first row is no evidence at all).
       const keys = []
       for (const row of out.rows) {
         for (const key of Object.keys(row)) if (!FORBIDDEN_PROPS.has(key) && !keys.includes(key)) keys.push(key)
@@ -607,8 +385,6 @@ function normalizeComponent(out, depth, state) {
         if (typeof col === 'string') return { key: `col_${idx}`, label: col }
         if (!isRecord(col) || Object.hasOwn(col, '__proto__')) return col
         const keys = Object.keys(col)
-        // format and currency are legitimate column props, so a column that
-        // declares one still gets its key filled and its title folded to label.
         if (keys.some(k => !['key', 'id', 'label', 'title', 'name', 'format', 'currency'].includes(k))) return col
         const label = typeof col.label === 'string' ? col.label
           : typeof col.title === 'string' ? col.title
@@ -633,8 +409,6 @@ function normalizeComponent(out, depth, state) {
         }))
       }
     }
-    // A cell that holds a badge gets the same folding a badge node gets, and a
-    // sparkline cell's numeric strings become the numbers the validator wants.
     if (Array.isArray(out.rows)) {
       const sparklineColumns = new Set((Array.isArray(out.columns) ? out.columns : [])
         .map((col, index) => (isRecord(col) && col.format === 'sparkline' ? index : -1))
@@ -644,36 +418,33 @@ function normalizeComponent(out, depth, state) {
         : row))
     }
   } else if (type === 'chart') {
-    if (typeof out.kind === 'string') setOwn(out, 'kind', out.kind.trim().toLowerCase())
-    if (typeof out.kind === 'string' && Object.hasOwn(CHART_KIND_ALIASES, out.kind)) setOwn(out, 'kind', CHART_KIND_ALIASES[out.kind])
-    if (out.categories === undefined && Array.isArray(out.labels)) {
-      setOwn(out, 'categories', out.labels)
-      delete out.labels
-    }
-    if (Array.isArray(out.boxes)) {
-      setOwn(out, 'boxes', out.boxes.map(box => {
-        if (!isRecord(box) || Object.hasOwn(box, '__proto__')) return box
-        const next = {}
-        for (const key of Object.keys(box)) {
-          if ((key === 'title' || key === 'name') && box.label === undefined) setOwn(next, 'label', box[key])
-          else setOwn(next, key, BOX_FIELDS.includes(key) ? numeric(box[key]) : box[key])
-        }
-        if (isScalar(next.label) && typeof next.label !== 'string') setOwn(next, 'label', String(next.label))
-        return next
-      }))
-    }
-    if (Array.isArray(out.annotations)) setOwn(out, 'annotations', out.annotations.map(annotation => mapProps(annotation, { value: numeric })))
-    if (Array.isArray(out.series)) {
-      setOwn(out, 'series', out.series.map(item => {
-        if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
-        const nextSeries = {}
-        for (const k of Object.keys(item)) {
-          if (k === 'label' && item.name === undefined) setOwn(nextSeries, 'name', item.label)
-          else if (k === 'data' && item.values === undefined && Array.isArray(item.data)) setOwn(nextSeries, 'values', item.data.map(numeric))
-          else setOwn(nextSeries, k, item[k])
-        }
-        return nextSeries
-      }))
+    if (out.kind === 'scatter') {
+      if (Array.isArray(out.data)) {
+        setOwn(out, 'data', out.data.map(row => {
+          if (!isRecord(row) || Object.hasOwn(row, '__proto__')) return row
+          const next = {}
+          for (const key of Object.keys(row)) setOwn(next, key, key === out.xKey || key === out.yKey ? numeric(row[key]) : row[key])
+          return next
+        }))
+      }
+    } else {
+      if (out.categories === undefined && Array.isArray(out.labels)) {
+        setOwn(out, 'categories', out.labels)
+        delete out.labels
+      }
+      if (Array.isArray(out.annotations)) setOwn(out, 'annotations', out.annotations.map(annotation => mapProps(annotation, { value: numeric })))
+      if (Array.isArray(out.series)) {
+        setOwn(out, 'series', out.series.map(item => {
+          if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
+          const nextSeries = {}
+          for (const k of Object.keys(item)) {
+            if (k === 'label' && item.name === undefined) setOwn(nextSeries, 'name', item.label)
+            else if (k === 'data' && item.values === undefined && Array.isArray(item.data)) setOwn(nextSeries, 'values', item.data.map(numeric))
+            else setOwn(nextSeries, k, item[k])
+          }
+          return nextSeries
+        }))
+      }
     }
   } else if (type === 'progress' && Array.isArray(out.segments)) {
     setOwn(out, 'segments', out.segments.map(segment => mapProps(segment, { value: numeric })))
@@ -706,13 +477,6 @@ function normalizeComponent(out, depth, state) {
         return next
       }))
     }
-  } else if (type === 'explore' && Array.isArray(out.data)) {
-    setOwn(out, 'data', out.data.map(row => {
-      if (!isRecord(row) || Object.hasOwn(row, '__proto__')) return row
-      const next = {}
-      for (const key of Object.keys(row)) setOwn(next, key, key === out.xKey || key === out.yKey ? numeric(row[key]) : row[key])
-      return next
-    }))
   } else if (type === 'flow') {
     const nodeIds = new Set()
     const remap = new Map()
@@ -764,8 +528,6 @@ function normalizeComponent(out, depth, state) {
         })
         : out.edges
       if (normalizedEdges !== undefined) setOwn(out, 'edges', normalizedEdges)
-      // A member id follows the same rewrite its node and edges took, so a
-      // hyphenated node id does not leave the group pointing at the old name.
       const normalizedGroups = Array.isArray(out.groups)
         ? out.groups.map(group => mapProps(group, {
           nodes: value => (Array.isArray(value) ? value.map(id => (typeof id === 'string' && remap.has(id) ? remap.get(id) : id)) : value),
@@ -773,10 +535,6 @@ function normalizeComponent(out, depth, state) {
         : out.groups
       const laid = autoLayoutFlow(normalizedNodes, normalizedEdges, out.direction, flowGroupsOf(normalizedNodes, normalizedGroups))
       setOwn(out, 'nodes', laid.nodes)
-      // The layout only boxes groups it could place. When every declared id is
-      // usable the boxes replace the declarations; otherwise the declarations
-      // stay, so an empty, duplicate or unsafe group id reaches the validator
-      // instead of being merged away or dropped.
       const declaredGroups = Array.isArray(normalizedGroups) ? normalizedGroups : []
       const safeGroupIds = declaredGroups.filter(group => isRecord(group) && isSafeId(group.id)).map(group => group.id)
       const groupsUsable = safeGroupIds.length === declaredGroups.length && new Set(safeGroupIds).size === safeGroupIds.length
@@ -816,225 +574,43 @@ function normalizeComponent(out, depth, state) {
     if (out.readOnly !== undefined) setOwn(out, 'readOnly', boolean(out.readOnly))
     if (out.maxLength !== undefined) setOwn(out, 'maxLength', numeric(out.maxLength))
     if (isScalar(out.value) && typeof out.value !== 'string') setOwn(out, 'value', String(out.value))
-  } else if (type === 'rank') {
-    if (Array.isArray(out.items)) {
-      const { items, remap } = sanitizeIdList(out.items, 'item', true)
-      setOwn(out, 'items', items)
-      if (Array.isArray(out.value)) setOwn(out, 'value', out.value.map(id => (typeof id === 'string' && remap.has(id) ? remap.get(id) : id)))
-    }
-  } else if (type === 'range') {
-    if (Array.isArray(out.value)) setOwn(out, 'value', out.value.map(numeric))
-  } else if (type === 'likert') {
-    if (Array.isArray(out.scale)) {
-      setOwn(out, 'scale', out.scale.map((point, index) => {
-        if (isScalar(point)) return { label: String(point), value: index + 1 }
-        if (!isRecord(point) || Object.hasOwn(point, '__proto__')) return point
-        const next = {}
-        for (const key of Object.keys(point)) {
-          if ((key === 'title' || key === 'name' || key === 'text') && point.label === undefined) setOwn(next, 'label', point[key])
-          else setOwn(next, key, key === 'value' ? numeric(point[key]) : point[key])
-        }
-        if (isScalar(next.label) && typeof next.label !== 'string') setOwn(next, 'label', String(next.label))
-        // A scale point without a value takes its 1-based position, so a plain
-        // list of labels is already a usable scale.
-        if (next.value === undefined) setOwn(next, 'value', index + 1)
-        return next
-      }))
-    }
-    if (Array.isArray(out.questions)) {
-      const { items, remap } = sanitizeIdList(out.questions, 'question')
-      setOwn(out, 'questions', items)
-      if (isRecord(out.value)) {
-        const answers = {}
-        for (const [key, value] of Object.entries(out.value)) setOwn(answers, remap.get(key) ?? key, numeric(value))
-        setOwn(out, 'value', answers)
-      }
-    }
-  } else if (type === 'actions') {
-    if (Array.isArray(out.actions)) {
-      setOwn(out, 'actions', out.actions.map(action => {
-        if (isScalar(action)) return { label: String(action), value: numeric(action) }
-        if (!isRecord(action) || Object.hasOwn(action, '__proto__')) return action
-        const next = {}
-        for (const key of Object.keys(action)) {
-          if ((key === 'title' || key === 'name' || key === 'text') && action.label === undefined) setOwn(next, 'label', action[key])
-          else setOwn(next, key, key === 'tone' && typeof action[key] === 'string' ? action[key].trim().toLowerCase() : action[key])
-        }
-        if (isScalar(next.label) && typeof next.label !== 'string') setOwn(next, 'label', String(next.label))
-        return next
-      }))
-    }
-  } else if (type === 'quiz' && Array.isArray(out.questions)) {
-    // A question id is answered by name, so it is made safe the way the other
-    // id lists are.
-    setOwn(out, 'questions', sanitizeIdList(out.questions, 'question').items.map(question => {
-      if (!isRecord(question) || Object.hasOwn(question, '__proto__') || !Array.isArray(question.options)) return question
-      // An option's `value` was already coerced to a number above, so an answer
-      // a provider or a model wrote as the same digits no longer matches any
-      // option. Store the option's own value instead, so the validator and the
-      // card's own marking compare like with like.
-      const wanted = numeric(question.answer)
-      const option = question.options.find(item => isRecord(item) && isNumber(item.value) && item.value === wanted)
-      return option === undefined || question.answer === option.value ? question : mapProps(question, { answer: () => option.value })
-    }))
-  } else if (type === 'suggestions' && Array.isArray(out.items)) {
-    setOwn(out, 'items', out.items.map(item => {
-      if (isScalar(item)) return { label: String(item) }
-      if (!isRecord(item) || Object.hasOwn(item, '__proto__')) return item
-      const next = {}
-      for (const key of Object.keys(item)) {
-        if ((key === 'title' || key === 'name') && item.label === undefined) setOwn(next, 'label', item[key])
-        else if ((key === 'query' || key === 'question') && item.prompt === undefined) setOwn(next, 'prompt', item[key])
-        else setOwn(next, key, item[key])
-      }
-      for (const key of ['label', 'prompt']) if (isScalar(next[key]) && typeof next[key] !== 'string') setOwn(next, key, String(next[key]))
-      return next
-    }))
-  } else if (type === 'compare' && Array.isArray(out.columns)) {
-    setOwn(out, 'columns', out.columns.map(column => {
-      if (!isRecord(column) || Object.hasOwn(column, '__proto__')) return column
-      const next = {}
-      for (const key of Object.keys(column)) {
-        if ((key === 'title' || key === 'name') && column.label === undefined) setOwn(next, 'label', column[key])
-        else if (key === 'bestFor' && column.fit === undefined) setOwn(next, 'fit', column[key])
-        else if (key === 'recommended') setOwn(next, 'recommended', boolean(column[key]))
-        else setOwn(next, key, column[key])
-      }
-      if (isScalar(next.label) && typeof next.label !== 'string') setOwn(next, 'label', String(next.label))
-      for (const key of ['highlight', 'fit']) if (isScalar(next[key]) && typeof next[key] !== 'string') setOwn(next, key, String(next[key]))
-      return next
-    }))
-  } else if (type === 'gallery' && Array.isArray(out.images)) {
-    setOwn(out, 'images', out.images.map(image => {
-      if (!isRecord(image) || Object.hasOwn(image, '__proto__')) return image
-      const next = {}
-      for (const key of Object.keys(image)) {
-        if ((key === 'url' || key === 'href') && image.src === undefined) setOwn(next, 'src', image[key])
-        else if ((key === 'title' || key === 'description') && image.alt === undefined) setOwn(next, 'alt', image[key])
-        else setOwn(next, key, image[key])
-      }
-      if (isScalar(next.alt) && typeof next.alt !== 'string') setOwn(next, 'alt', String(next.alt))
-      return next
-    }))
-  } else if (type === 'beforeAfter') {
-    for (const key of ['before', 'after']) {
-      if (!isRecord(out[key]) || Object.hasOwn(out[key], '__proto__')) continue
-      const side = {}
-      for (const prop of Object.keys(out[key])) {
-        if ((prop === 'url' || prop === 'href') && out[key].src === undefined) setOwn(side, 'src', out[key][prop])
-        else if ((prop === 'title' || prop === 'description') && out[key].alt === undefined) setOwn(side, 'alt', out[key][prop])
-        else setOwn(side, prop, out[key][prop])
-      }
-      if (isScalar(side.label) && typeof side.label !== 'string') setOwn(side, 'label', String(side.label))
-      setOwn(out, key, side)
-    }
-  } else if (type === 'calendar') {
-    if (typeof out.view === 'string') setOwn(out, 'view', out.view.trim().toLowerCase())
-    if (Array.isArray(out.events)) {
-      setOwn(out, 'events', sanitizeIdList(out.events, 'event', true).items.map(event => {
-        if (!isRecord(event) || typeof event.tone !== 'string') return event
-        const tone = event.tone.trim().toLowerCase()
-        const next = {}
-        for (const key of Object.keys(event)) setOwn(next, key, key === 'tone' ? (Object.hasOwn(FLOW_TONE_ALIASES, tone) ? FLOW_TONE_ALIASES[tone] : tone) : event[key])
-        return next
-      }))
-    }
-  } else if (type === 'decision') {
-    const optionIds = Array.isArray(out.options) ? sanitizeIdList(out.options, 'option') : undefined
-    const criterionIds = Array.isArray(out.criteria) ? sanitizeIdList(out.criteria, 'criterion') : undefined
-    if (optionIds) setOwn(out, 'options', optionIds.items)
-    if (criterionIds) {
-      setOwn(out, 'criteria', criterionIds.items.map(item => {
-        if (!isRecord(item) || item.weight === undefined) return item
-        const next = {}
-        for (const key of Object.keys(item)) setOwn(next, key, key === 'weight' ? numeric(item[key]) : item[key])
-        return next
-      }))
-    }
-    if (isRecord(out.scores)) {
-      const scores = {}
-      for (const [optionId, row] of Object.entries(out.scores)) {
-        const key = optionIds?.remap.get(optionId) ?? optionId
-        if (!isRecord(row)) { setOwn(scores, key, row); continue }
-        const next = {}
-        for (const [criterionId, value] of Object.entries(row)) setOwn(next, criterionIds?.remap.get(criterionId) ?? criterionId, numeric(value))
-        setOwn(scores, key, next)
-      }
-      setOwn(out, 'scores', scores)
-    }
-  } else if (type === 'image' || type === 'gauge') {
+  } else if (type === 'image') {
     if (isScalar(out.alt) && typeof out.alt !== 'string') setOwn(out, 'alt', String(out.alt))
-    if (typeof out.shape === 'string') setOwn(out, 'shape', out.shape.trim().toLowerCase())
-  } else if (type === 'confirm' && depth < MAX_DEPTH && (typeof out.label === 'string' || typeof out.text === 'string')) {
-    // Models routinely pass `label` or `text` to `confirm`; lift it into a
-    // sibling text node instead of failing the card.
-    const promptText = String(out.label ?? out.text).trim()
-    delete out.label
-    delete out.text
-    if (promptText !== '') return { type: 'stack', children: [{ type: 'text', text: promptText }, out] }
   }
-  // A grid column count and a layout span are numbers a provider may send as
-  // strings, so they are read the way the other numeric props are.
-  if (type === 'grid' && out.cols !== undefined) setOwn(out, 'cols', numeric(out.cols))
-  if ((type === 'stack' || type === 'row') && out.span !== undefined) setOwn(out, 'span', numeric(out.span))
-  // Keep dangerous keys visible to the validator. Unknown decorative fields on
-  // inputs and answers stay strict because silently dropping one could change
-  // a formula binding or the meaning of the user's reply.
-  if (DISPLAY_TYPES.has(type)) {
+
+  if (DISPLAY_TYPES.has(type) && !(type === 'chart' && out.kind === 'scatter')) {
     for (const key of Object.keys(out)) {
-      // `span` is a layout instruction rather than decoration: dropping one a
-      // grid child declared would silently ignore what the author asked for, so
-      // it stays for the validator to refuse where a component cannot span.
-      if (key !== 'type' && !PROPS[type].includes(key) && !FORBIDDEN_PROPS.has(key) && key !== 'span') delete out[key]
+      if (key !== 'type' && !PROPS[type].includes(key) && !FORBIDDEN_PROPS.has(key)) delete out[key]
     }
   }
   return out
 }
 
-// Some providers serialize nested arrays as `{ item: [...] }` (XML-style) and
-// numbers as strings. Normalize the blueprint before validation so a model is
-// not asked to retry a call whose only fault is the provider's encoding or a
-// harmless schema alias.
-// A form field's `value` is the text the user starts with, so `value` inside a
-// `fields` array keeps its type: "42" must stay text, not become a number.
-// Returns a new object; the input is not mutated.
-export function normalizeView(value, inFormFields = false, depth = 0, state = { seq: 0, ids: new Set(), nesting: 0 }) {
-  return normalizeNode(value, inFormFields, depth, state, true)
+export function normalizeView(value, depth = 0, state = { seq: 0, ids: new Set(), nesting: 0 }) {
+  return normalizeNode(value, depth, state, true)
 }
 
-// Component normalization (type casing, auto ids, decorative-field drops)
-// applies only where the validator reads components: the root and layout
-// `children` elements. Everywhere else — table/explore data rows, form fields,
-// choice options — a `type` key is payload data, not a component marker, so
-// only the structural fixes (unwrapping, numeric coercion) still apply.
-function normalizeNode(value, inFormFields, depth, state, asComponent) {
-  // `depth` is layout nesting for normalizeComponent. `state.nesting` counts
-  // every array element and object, which is what overflows the stack.
+function normalizeNode(value, depth, state, asComponent) {
   if (state.nesting > MAX_NORMALIZE_DEPTH) return value
   state.nesting += 1
   try {
-    if (Array.isArray(value)) return value.map(item => normalizeNode(item, inFormFields, depth, state, asComponent))
+    if (Array.isArray(value)) return value.map(item => normalizeNode(item, depth, state, asComponent))
     if (!isRecord(value)) return value
     const keys = Object.keys(value)
-    // Unwrap recursively: a provider may nest the wrapper, as { item: { item: [...] } }.
     if (keys.length === 1 && keys[0] === 'item') {
-      const inner = normalizeNode(value.item, inFormFields, depth, state, asComponent)
+      const inner = normalizeNode(value.item, depth, state, asComponent)
       if (Array.isArray(inner)) return inner
     }
-    // Define own properties: an incoming "__proto__" key must become data the
-    // validator can reject, not hit the prototype setter and vanish from the JSON.
     const out = {}
     const isContainer = asComponent && typeof value.type === 'string' && CONTAINER_TYPES.has(value.type.trim().toLowerCase())
     for (const key of keys) {
       const nextDepth = isContainer && key === 'children' ? depth + 1 : depth
-      setOwn(out, key, normalizeNode(value[key], inFormFields || key === 'fields', nextDepth, state, isContainer && key === 'children'))
+      setOwn(out, key, normalizeNode(value[key], nextDepth, state, isContainer && key === 'children'))
     }
-    // An `input` value is the text the user starts with, exactly like a form
-    // field's: "007" must stay text rather than become the number 7.
-    const textValue = inFormFields || (typeof out.type === 'string' && out.type.trim().toLowerCase() === 'input')
+    const textValue = typeof out.type === 'string' && out.type.trim().toLowerCase() === 'input'
     for (const field of NUMERIC) if ((field !== 'value' || !textValue) && Object.hasOwn(out, field)) out[field] = numeric(out[field])
     if (Array.isArray(out.values)) out.values = out.values.map(numeric)
-    return asComponent ? normalizeComponent(scatterChartAsExplore(out), depth, state) : out
+    return asComponent ? normalizeComponent(out, depth, state) : out
   } finally {
     state.nesting -= 1
   }
@@ -1046,10 +622,6 @@ export function validateView(view) {
   return error === undefined ? { ok: true, interactive: ctx.interactive } : { ok: false, error }
 }
 
-// What show_view checks before it shows a view: the same answer on the host and
-// in the client. The bytes are measured as sent, before normalizeView unwraps the
-// provider's encoding, or a wrapped view could shrink under the byte limit. The
-// normalized view and the trimmed title come back; the title may be empty.
 export function checkShownView(title, sent) {
   let bytes
   try { bytes = viewBytes(title, sent) } catch { return { error: 'The view is not JSON data.' } }
@@ -1062,9 +634,6 @@ export function checkShownView(title, sent) {
     return { error: 'title: expected a string' }
   }
   const named = String(title || inlineTitle || '').trim()
-  // The byte check above only catches JSON.stringify. Normalization is capped,
-  // and any RangeError that still escapes becomes a rejected view rather than
-  // an uncaught exception on the tool call.
   let view
   let checked
   try {
@@ -1075,10 +644,6 @@ export function checkShownView(title, sent) {
     throw error
   }
   if (!checked.ok) return { error: checked.error }
-  // Normalization can grow the wire form — inferred columns add empty cells,
-  // shorthand options expand to { label, value }, ids and labels are filled —
-  // and presentation re-shows the normalized snapshot, so an accepted card
-  // must still fit the limit after normalization or the replay would reject it.
   const normalizedBytes = viewBytes(named, view)
   if (normalizedBytes > VIEW_BYTE_LIMIT) return { error: `After normalization the view is ${normalizedBytes} bytes; the limit is ${VIEW_BYTE_LIMIT}.` }
   return { title: named, view, interactive: checked.interactive }
@@ -1091,7 +656,7 @@ function checkNode(node, path, depth, ctx) {
   if (ctx.nodes > MAX_NODES) return `${path}: ${ctx.nodes} components exceeds the limit of ${MAX_NODES}`
   const type = node.type
   if (!COMPONENTS.includes(type)) return `${path}.type: unknown component ${quoted(type)}; allowed: ${allowed(COMPONENTS)}`
-  if (node.id !== undefined && !INPUTS.has(type) && !INTERACTIVE.has(type)) {
+  if (node.id !== undefined && !isInputNode(node) && !INTERACTIVE.has(type)) {
     const idError = checkId(node, path, ctx)
     if (idError !== undefined) return idError
   }
@@ -1102,48 +667,24 @@ function checkNode(node, path, depth, ctx) {
   }
   if (INTERACTIVE.has(type)) ctx.interactive = true
   switch (type) {
-    case 'stack': case 'row': case 'wizard': case 'carousel': return checkLayout(node, path, depth, ctx)
-    case 'tabs': case 'accordion': return checkPanels(node, path, depth, ctx)
-    case 'grid': return checkGrid(node, path, depth, ctx)
-    case 'suggestions': return checkSuggestions(node, path, ctx)
-    case 'timeline': return checkTimeline(node, path, ctx)
-    case 'tree': return checkTree(node, path, ctx)
-    case 'kanban': return checkKanban(node, path, ctx)
-    case 'diff': return checkDiff(node, path, ctx)
-    case 'entity': return checkEntity(node, path, ctx)
-    case 'mermaid': return checkMermaid(node, path, ctx)
-    case 'quiz': return checkQuiz(node, path, ctx)
-    case 'flashcard': return checkFlashcard(node, path, ctx)
-    case 'stepper': return checkStepper(node, path, ctx)
+    case 'stack': case 'row': return checkLayout(node, path, depth, ctx)
+    case 'tabs': return checkPanels(node, path, depth, ctx)
     case 'text': return checkText(node, path, ctx)
+    case 'callout': return checkCallout(node, path, ctx)
+    case 'badge': return checkBadge(node, path, ctx)
     case 'metric': return checkMetric(node, path, ctx)
+    case 'progress': return checkProgress(node, path, ctx)
     case 'table': return checkTable(node, path, ctx)
     case 'chart': return checkChart(node, path, ctx)
-    case 'progress': return checkProgress(node, path, ctx)
-    case 'callout': return checkCallout(node, path, ctx)
-    case 'sources': return checkSources(node, path)
     case 'steps': return checkSteps(node, path, ctx)
+    case 'sources': return checkSources(node, path)
+    case 'image': return checkImage(node, path, ctx)
+    case 'flow': case 'math': case 'map': return checkRichNode(node, path, ctx)
     case 'slider': case 'number': return checkNumberInput(node, path, ctx)
     case 'choice': return checkChoice(node, path, ctx)
     case 'toggle': return checkToggle(node, path, ctx)
-    case 'math': case 'flow': case 'explore': case 'map': case 'calendar': return checkRichNode(node, path, ctx)
-    case 'badge': return checkBadge(node, path, ctx)
-    case 'gauge': return checkGauge(node, path, ctx)
-    case 'compare': return checkCompare(node, path, ctx)
-    case 'decision': return checkDecision(node, path, ctx)
-    case 'image': return checkImage(node, path, ctx)
-    case 'gallery': return checkGallery(node, path, ctx)
-    case 'beforeAfter': return checkBeforeAfter(node, path, ctx)
     case 'input': return checkTextInput(node, path, ctx)
-    case 'rank': return checkRank(node, path, ctx)
-    case 'range': return checkRange(node, path, ctx)
-    case 'rating': return checkRating(node, path, ctx)
-    case 'date': return checkDate(node, path, ctx)
-    case 'likert': return checkLikert(node, path, ctx)
     case 'options': return checkOptions(node, path, ctx)
-    case 'actions': return checkActions(node, path, ctx)
-    case 'confirm': return checkConfirm(node, path, ctx)
-    case 'form': return checkForm(node, path, ctx)
     default: return checkSubmit(node, path, ctx)
   }
 }
@@ -1158,15 +699,8 @@ function checkLayout(node, path, depth, ctx) {
       ctx.lets.set(name, { source, path: `${path}.let.${name}` })
     }
   }
-  // A wizard answers like any other control, so its id is checked and registered the same way.
-  if (node.type === 'wizard') {
-    const idError = checkId(node, path, ctx)
-    if (idError !== undefined) return idError
-  }
-  if ((node.type === 'wizard' || node.type === 'carousel') && node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
   if (!Array.isArray(node.children)) return `${path}.children: expected an array of 1 to ${MAX_CHILDREN} components`
   if (node.children.length < 1 || node.children.length > MAX_CHILDREN) return `${path}.children: expected 1 to ${MAX_CHILDREN} children; got ${node.children.length}`
-  if (node.type === 'wizard' && (node.children.length < 2 || node.children.length > MAX_WIZARD_PAGES)) return `${path}.children: expected 2 to ${MAX_WIZARD_PAGES} pages; got ${node.children.length}`
   for (let index = 0; index < node.children.length; index += 1) {
     const error = checkNode(node.children[index], `${path}.children[${index}]`, depth + 1, ctx)
     if (error !== undefined) return error
@@ -1174,8 +708,6 @@ function checkLayout(node, path, depth, ctx) {
   return undefined
 }
 
-// A property that may be a literal of `kind` or a formula giving one. Formulas are
-// checked once the whole tree, with every input and name, is known.
 function checkValue(node, key, path, ctx, kind, { required = false, max = MAX_TEXT } = {}) {
   const value = node[key]
   const at = `${path}.${key}`
@@ -1194,9 +726,8 @@ function checkValue(node, key, path, ctx, kind, { required = false, max = MAX_TE
   return undefined
 }
 const expected = kind => (kind === 'number' ? 'expected a number' : kind === 'string' ? 'expected a string' : Array.isArray(kind) ? `expected one of ${allowed(kind)}` : 'expected a string or a number')
+const richLabel = (value, at) => typeof value !== 'string' || value.trim() === '' || value.length > MAX_TEXT ? `${at}: expected a non-empty label` : undefined
 
-// A tab or an accordion panel is a labelled layout, so every panel has a title
-// the header can show and the body stays a normal component tree.
 function checkPanels(node, path, depth, ctx) {
   if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
   if (!Array.isArray(node.children)) return `${path}.children: expected an array of 2 to ${MAX_PANELS} panels`
@@ -1214,277 +745,19 @@ function checkPanels(node, path, depth, ctx) {
   return undefined
 }
 
-// A grid lays its children out in `cols` columns; a layout child may span
-// several of them, and a span wider than the grid would create implicit tracks.
-function checkGrid(node, path, depth, ctx) {
-  if (node.cols !== undefined && (!Number.isInteger(node.cols) || node.cols < 2 || node.cols > MAX_GRID_COLS)) return `${path}.cols: expected a whole number from 2 to ${MAX_GRID_COLS}`
-  const cols = node.cols ?? 2
-  if (!Array.isArray(node.children)) return `${path}.children: expected an array of 1 to ${MAX_CHILDREN} components`
-  if (node.children.length < 1 || node.children.length > MAX_CHILDREN) return `${path}.children: expected 1 to ${MAX_CHILDREN} children; got ${node.children.length}`
-  for (let index = 0; index < node.children.length; index += 1) {
-    const child = node.children[index], at = `${path}.children[${index}]`
-    if (isRecord(child) && child.span !== undefined && (!Number.isInteger(child.span) || child.span < 1 || child.span > cols)) return `${at}.span: expected a whole number from 1 to ${cols}`
-    const error = checkNode(child, at, depth + 1, ctx)
-    if (error !== undefined) return error
-  }
-  return undefined
-}
-
-function checkSuggestions(node, path, ctx) {
-  const idError = checkId(node, path, ctx)
-  if (idError !== undefined) return idError
-  if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
-  const items = suggestionsOf(node)
-  if (items.length < MIN_SUGGESTIONS || items.length > MAX_SUGGESTIONS) return `${path}.items: expected ${MIN_SUGGESTIONS} to ${MAX_SUGGESTIONS} follow-ups; got ${items.length}`
-  const labels = new Set()
-  const prompts = new Set()
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index], at = `${path}.items[${index}]`
-    if (!isRecord(item)) return `${at}: expected a { label, prompt? } object`
-    for (const key of Object.keys(item)) {
-      if (key !== 'label' && key !== 'prompt') return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, prompt`
-    }
-    const error = richLabel(item.label, `${at}.label`)
-      ?? (labels.has(item.label) ? `${at}.label: duplicate label ${quoted(item.label)}` : undefined)
-      ?? (item.prompt !== undefined && (typeof item.prompt !== 'string' || item.prompt.trim() === '' || item.prompt.length > MAX_TEXT) ? `${at}.prompt: expected a non-empty string` : undefined)
-    if (error !== undefined) return error
-    labels.add(item.label)
-    // Two chips filling the composer with the same text would be indistinguishable.
-    const prompt = item.prompt ?? item.label
-    if (prompts.has(prompt)) return `${at}.prompt: duplicate follow-up text ${quoted(prompt)}`
-    prompts.add(prompt)
-  }
-  return undefined
-}
-
-// The tone vocabulary the event-shaped components share.
-const ITEM_TONES = EVENT_TONES
-const markError = (value, at) => (value !== undefined && (typeof value !== 'string' || value.length > MAX_MARK) ? `${at}: expected a string of at most ${MAX_MARK} characters` : undefined)
-const detailError = (value, at) => (value !== undefined && (typeof value !== 'string' || value.length > MAX_TEXT) ? `${at}: expected a string of at most ${MAX_TEXT} characters` : undefined)
-const toneError = (value, at) => (value !== undefined && !ITEM_TONES.includes(value) ? `${at}: unsupported tone` : undefined)
-
-function checkTimeline(node, path, ctx) {
-  const items = Array.isArray(node.items) ? node.items : []
-  if (items.length < 1 || items.length > MAX_TIMELINE_ITEMS) return `${path}.items: expected 1 to ${MAX_TIMELINE_ITEMS} entries`
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index], at = `${path}.items[${index}]`
-    if (!isRecord(item)) return `${at}: expected a { label, time?, detail?, tone? } object`
-    for (const key of Object.keys(item)) {
-      if (!['label', 'time', 'detail', 'tone'].includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, time, detail, tone`
-    }
-    const error = richLabel(item.label, `${at}.label`) ?? markError(item.time, `${at}.time`) ?? detailError(item.detail, `${at}.detail`) ?? toneError(item.tone, `${at}.tone`)
-    if (error !== undefined) return error
-  }
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
-// A tree is bounded by its own node budget rather than the card's component
-// count, so a deep hierarchy cannot hide an unbounded payload.
-function checkTreeNodes(list, path, depth, count) {
-  if (depth > MAX_TREE_DEPTH) return `${path}: ${depth} levels exceeds the limit of ${MAX_TREE_DEPTH}`
-  for (let index = 0; index < list.length; index += 1) {
-    const item = list[index], at = `${path}[${index}]`
-    if (!isRecord(item)) return `${at}: expected a { label, detail?, tone?, children? } object`
-    for (const key of Object.keys(item)) {
-      if (!['label', 'detail', 'tone', 'children'].includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, detail, tone, children`
-    }
-    const error = richLabel(item.label, `${at}.label`) ?? detailError(item.detail, `${at}.detail`) ?? toneError(item.tone, `${at}.tone`)
-    if (error !== undefined) return error
-    count.n += 1
-    if (count.n > MAX_TREE_NODES) return `${at}: more than ${MAX_TREE_NODES} tree nodes`
-    if (item.children !== undefined) {
-      if (!Array.isArray(item.children) || item.children.length < 1 || item.children.length > MAX_TREE_CHILDREN) return `${at}.children: expected 1 to ${MAX_TREE_CHILDREN} children`
-      const childError = checkTreeNodes(item.children, `${at}.children`, depth + 1, count)
-      if (childError !== undefined) return childError
-    }
-  }
-  return undefined
-}
-
-function checkTree(node, path, ctx) {
-  if (!Array.isArray(node.items) || node.items.length < 1 || node.items.length > MAX_TREE_CHILDREN) return `${path}.items: expected 1 to ${MAX_TREE_CHILDREN} roots`
-  const error = checkTreeNodes(node.items, `${path}.items`, 1, { n: 0 })
-  return error ?? checkValue(node, 'caption', path, ctx, 'string')
-}
-
-// A read-only board: the columns and cards are declared, never moved.
-function checkKanban(node, path, ctx) {
-  const columns = Array.isArray(node.columns) ? node.columns : []
-  if (columns.length < 1 || columns.length > MAX_KANBAN_COLUMNS) return `${path}.columns: expected 1 to ${MAX_KANBAN_COLUMNS} columns`
-  const labels = new Set()
-  for (let index = 0; index < columns.length; index += 1) {
-    const column = columns[index], at = `${path}.columns[${index}]`
-    if (!isRecord(column)) return `${at}: expected a { label, tone?, cards? } object`
-    for (const key of Object.keys(column)) {
-      if (!['label', 'tone', 'cards'].includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, tone, cards`
-    }
-    const error = richLabel(column.label, `${at}.label`)
-      ?? (labels.has(column.label) ? `${at}.label: duplicate label ${quoted(column.label)}` : undefined)
-      ?? toneError(column.tone, `${at}.tone`)
-    if (error !== undefined) return error
-    labels.add(column.label)
-    const cards = column.cards === undefined ? [] : column.cards
-    if (!Array.isArray(cards) || cards.length > MAX_KANBAN_CARDS) return `${at}.cards: expected at most ${MAX_KANBAN_CARDS} cards`
-    for (let at2 = 0; at2 < cards.length; at2 += 1) {
-      const card = cards[at2], cardAt = `${at}.cards[${at2}]`
-      if (!isRecord(card)) return `${cardAt}: expected a { label, detail?, tone? } object`
-      for (const key of Object.keys(card)) {
-        if (!['label', 'detail', 'tone'].includes(key)) return `${cardAt}.${key}: unknown property ${quoted(key)}; allowed: label, detail, tone`
-      }
-      const cardError = richLabel(card.label, `${cardAt}.label`) ?? detailError(card.detail, `${cardAt}.detail`) ?? toneError(card.tone, `${cardAt}.tone`)
-      if (cardError !== undefined) return cardError
-    }
-  }
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
-function checkDiff(node, path, ctx) {
-  for (const key of ['original', 'modified']) {
-    const value = node[key]
-    if (typeof value !== 'string') return `${path}.${key}: expected a string`
-    if (value.length > MAX_DIFF_CHARS) return `${path}.${key}: ${value.length} characters exceeds the limit of ${MAX_DIFF_CHARS}`
-    if (value.split('\n').length > MAX_DIFF_LINES) return `${path}.${key}: expected at most ${MAX_DIFF_LINES} lines`
-  }
-  const error = markError(node.language, `${path}.language`)
-  return error ?? checkValue(node, 'caption', path, ctx, 'string')
-}
-
-// A person, place, product or paper card: a picture, a score, tags and sources.
-// A picture is fetched only from an https address, and a card without one shows
-// its placeholder rather than reaching for an untrusted source.
-function checkEntity(node, path, ctx) {
-  const error = richLabel(node.label, `${path}.label`)
-    ?? markError(node.subtitle, `${path}.subtitle`)
-    ?? detailError(node.summary, `${path}.summary`)
-  if (error !== undefined) return error
-  if (node.image !== undefined) {
-    const at = `${path}.image`
-    if (!isRecord(node.image)) return `${at}: expected a { src, alt } object`
-    for (const key of Object.keys(node.image)) {
-      if (key !== 'src' && key !== 'alt') return `${at}.${key}: unknown property ${quoted(key)}; allowed: src, alt`
-    }
-    if (!isTrustedImage(node.image.src)) return `${at}.src: expected an https address`
-    if (typeof node.image.alt !== 'string' || node.image.alt.trim() === '') return `${at}.alt: expected a non-empty string`
-  }
-  if (node.rating !== undefined) {
-    const at = `${path}.rating`
-    if (!isRecord(node.rating)) return `${at}: expected a { value, max? } object`
-    for (const key of Object.keys(node.rating)) {
-      if (key !== 'value' && key !== 'max') return `${at}.${key}: unknown property ${quoted(key)}; allowed: value, max`
-    }
-    const max = node.rating.max ?? 5
-    if (!isNumber(node.rating.value)) return `${at}.value: expected a number`
-    if (!isNumber(max) || max < 1 || max > 10) return `${at}.max: expected a number from 1 to 10`
-    if (node.rating.value < 0 || node.rating.value > max) return `${at}.value: expected a number from 0 to ${max}`
-  }
-  if (node.tags !== undefined) {
-    if (!Array.isArray(node.tags) || node.tags.length > MAX_ENTITY_TAGS) return `${path}.tags: expected at most ${MAX_ENTITY_TAGS} tags`
-    for (let index = 0; index < node.tags.length; index += 1) {
-      const tag = node.tags[index]
-      if (typeof tag !== 'string' || tag.trim() === '' || tag.length > MAX_MARK) return `${path}.tags[${index}]: expected a non-empty string of at most ${MAX_MARK} characters`
-    }
-  }
-  if (node.sources !== undefined) {
-    if (!Array.isArray(node.sources) || node.sources.length > MAX_ENTITY_SOURCES) return `${path}.sources: expected at most ${MAX_ENTITY_SOURCES} sources`
-    for (let index = 0; index < node.sources.length; index += 1) {
-      const source = node.sources[index], at = `${path}.sources[${index}]`
-      if (!isRecord(source)) return `${at}: expected a { label, url } object`
-      for (const key of Object.keys(source)) {
-        if (key !== 'label' && key !== 'url') return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, url`
-      }
-      if (typeof source.label !== 'string' || source.label.trim() === '') return `${at}.label: expected a non-empty string`
-      if (typeof source.url !== 'string' || !/^https?:\/\/[^\s]+$/i.test(source.url)) return `${at}.url: expected an http(s) address`
-    }
-  }
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
-// The diagram source is bounded here; whether Mermaid can parse it is the
-// renderer's answer, shown inside the node rather than failing the card.
-function checkMermaid(node, path, ctx) {
-  if (typeof node.code !== 'string' || node.code.trim() === '') return `${path}.code: expected a non-empty Mermaid source string`
-  if (node.code.length > MAX_MERMAID_CHARS) return `${path}.code: ${node.code.length} characters exceeds the limit of ${MAX_MERMAID_CHARS}`
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
-// A graded question set: every question declares its own options and the value
-// that is correct, so the card can mark a pick without asking the model again.
-function checkQuiz(node, path, ctx) {
-  const idError = checkId(node, path, ctx)
-  if (idError !== undefined) return idError
-  if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
-  const questions = Array.isArray(node.questions) ? node.questions : []
-  if (questions.length < 1 || questions.length > MAX_QUIZ_QUESTIONS) return `${path}.questions: expected 1 to ${MAX_QUIZ_QUESTIONS} questions`
-  const ids = new Set()
-  for (let index = 0; index < questions.length; index += 1) {
-    const question = questions[index], at = `${path}.questions[${index}]`
-    if (!isRecord(question)) return `${at}: expected a question object`
-    for (const key of Object.keys(question)) {
-      if (!['id', 'label', 'options', 'answer', 'explanation'].includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: id, label, options, answer, explanation`
-    }
-    if (!isSafeId(question.id) || ids.has(question.id)) return `${at}.id: expected a unique safe question id`
-    ids.add(question.id)
-    const error = richLabel(question.label, `${at}.label`) ?? detailError(question.explanation, `${at}.explanation`)
-    if (error !== undefined) return error
-    const options = Array.isArray(question.options) ? question.options : []
-    if (options.length < 2 || options.length > MAX_QUIZ_OPTIONS) return `${at}.options: expected 2 to ${MAX_QUIZ_OPTIONS} options`
-    const values = new Set()
-    for (let at2 = 0; at2 < options.length; at2 += 1) {
-      const option = options[at2], optionAt = `${at}.options[${at2}]`
-      if (!isRecord(option)) return `${optionAt}: expected a { label, value? } object`
-      for (const key of Object.keys(option)) {
-        if (key !== 'label' && key !== 'value') return `${optionAt}.${key}: unknown property ${quoted(key)}; allowed: label, value`
-      }
-      if (typeof option.label !== 'string' || option.label.trim() === '') return `${optionAt}.label: expected a non-empty string`
-      const value = option.value ?? option.label
-      if (!isScalar(value)) return `${optionAt}.value: expected a string, a number or true/false`
-      if (values.has(value)) return `${optionAt}.value: duplicate value ${quoted(value)}`
-      values.add(value)
-    }
-    if (!values.has(question.answer)) return `${at}.answer: expected one of the options' values`
-  }
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
-function checkFlashcard(node, path, ctx) {
-  const idError = checkId(node, path, ctx)
-  if (idError !== undefined) return idError
-  if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
-  const cards = Array.isArray(node.cards) ? node.cards : []
-  if (cards.length < 1 || cards.length > MAX_FLASHCARDS) return `${path}.cards: expected 1 to ${MAX_FLASHCARDS} cards`
-  for (let index = 0; index < cards.length; index += 1) {
-    const card = cards[index], at = `${path}.cards[${index}]`
-    if (!isRecord(card)) return `${at}: expected a { front, back, detail? } object`
-    for (const key of Object.keys(card)) {
-      if (!['front', 'back', 'detail'].includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: front, back, detail`
-    }
-    const error = richLabel(card.front, `${at}.front`) ?? richLabel(card.back, `${at}.back`) ?? detailError(card.detail, `${at}.detail`)
-    if (error !== undefined) return error
-  }
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
-function checkStepper(node, path, ctx) {
-  const idError = checkId(node, path, ctx)
-  if (idError !== undefined) return idError
-  if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
-  const items = Array.isArray(node.items) ? node.items : []
-  if (items.length < 1 || items.length > MAX_STEPPER_STEPS) return `${path}.items: expected 1 to ${MAX_STEPPER_STEPS} steps`
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index], at = `${path}.items[${index}]`
-    if (!isRecord(item)) return `${at}: expected a { label, detail?, tone? } object`
-    for (const key of Object.keys(item)) {
-      if (!['label', 'detail', 'tone'].includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, detail, tone`
-    }
-    const error = richLabel(item.label, `${at}.label`) ?? detailError(item.detail, `${at}.detail`) ?? toneError(item.tone, `${at}.tone`)
-    if (error !== undefined) return error
-  }
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
 function checkText(node, path, ctx) {
   return checkValue(node, 'text', path, ctx, 'string', { required: true })
     ?? checkValue(node, 'tone', path, ctx, TEXT_TONES)
+}
+
+function checkCallout(node, path, ctx) {
+  return checkValue(node, 'text', path, ctx, 'string', { required: true })
+    ?? checkValue(node, 'tone', path, ctx, CALLOUT_TONES)
+}
+
+function checkBadge(node, path, ctx) {
+  return checkValue(node, 'text', path, ctx, 'string', { required: true })
+    ?? checkValue(node, 'tone', path, ctx, BADGE_TONES)
 }
 
 function checkMetric(node, path, ctx) {
@@ -1502,8 +775,6 @@ function checkMetric(node, path, ctx) {
     ?? checkMetricTrend(node, path)
 }
 
-// A metric's mini trend is a short series of plain numbers: no formulas, so a
-// card can carry one without declaring an input.
 function checkMetricTrend(node, path) {
   if (node.trend === undefined) return undefined
   if (!Array.isArray(node.trend) || node.trend.length < 2 || node.trend.length > 40) return `${path}.trend: expected 2 to 40 numbers`
@@ -1511,6 +782,35 @@ function checkMetricTrend(node, path) {
     if (!isNumber(node.trend[index])) return `${path}.trend[${index}]: expected a number`
   }
   return undefined
+}
+
+function checkProgress(node, path, ctx) {
+  if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
+  if (node.variant !== undefined && !['bar', 'ring'].includes(node.variant)) return `${path}.variant: expected bar or ring`
+  if (node.segments !== undefined) {
+    if (!Array.isArray(node.segments) || node.segments.length === 0 || node.segments.length > 8) return `${path}.segments: expected 1 to 8 segments`
+    for (let index = 0; index < node.segments.length; index += 1) {
+      const segment = node.segments[index], at = `${path}.segments[${index}]`
+      if (!isRecord(segment) || Object.keys(segment).some(key => !['label', 'value', 'tone'].includes(key))) return `${at}: expected { label?, value, tone? }`
+      if (segment.label !== undefined && typeof segment.label !== 'string') return `${at}.label: expected a string`
+      const valueError = checkValue(segment, 'value', at, ctx, 'number', { required: true })
+      if (valueError !== undefined) return valueError
+      if (!isFormula(segment.value) && segment.value < 0) return `${at}.value: expected a number from 0 up`
+      if (segment.tone !== undefined && !['neutral', ...TONES].includes(segment.tone)) return `${at}.tone: unknown tone ${quoted(segment.tone)}; allowed: ${allowed(['neutral', ...TONES])}`
+    }
+  } else if ((node.percent === undefined) === (node.value === undefined)) {
+    return `${path}: give percent (0 to 100), or value with max`
+  }
+  if (node.percent !== undefined && !isFormula(node.percent)) {
+    if (typeof node.percent !== 'number' || !Number.isFinite(node.percent) || node.percent < 0 || node.percent > 100) return `${path}.percent: expected a number from 0 to 100`
+  }
+  if (node.value !== undefined && node.max === undefined) return `${path}.max: expected a number with value`
+  if (node.value === undefined && node.max !== undefined) return `${path}.value: expected a number with max`
+  return checkValue(node, 'percent', path, ctx, 'number')
+    ?? checkValue(node, 'value', path, ctx, 'number')
+    ?? checkValue(node, 'max', path, ctx, 'number')
+    ?? checkValue(node, 'valueLabel', path, ctx, 'scalar')
+    ?? checkValue(node, 'tone', path, ctx, TONES)
 }
 
 function checkTable(node, path, ctx) {
@@ -1536,13 +836,10 @@ function checkTable(node, path, ctx) {
     for (let column = 0; column < cells.length; column += 1) {
       const at = `${path}.rows[${row}][${column}]`
       if (isFormula(cells[column])) { ctx.formulas.push({ source: cells[column]['='], path: at, kind: 'scalar' }); continue }
-      // A sparkline column holds a short series of numbers in each cell; every
-      // other column keeps the cell shapes it always accepted.
       if (node.columns[column]?.format === 'sparkline') {
         if (!Array.isArray(cells[column]) || cells[column].length < 2 || cells[column].length > 40 || cells[column].some(item => !isNumber(item))) return `${at}: expected 2 to 40 numbers`
         continue
       }
-      // A cell may hold an inline badge; every other cell is text or a number.
       if (isRecord(cells[column]) && cells[column].type === 'badge') {
         const badgeError = checkBadge(cells[column], at, ctx)
         if (badgeError !== undefined) return badgeError
@@ -1564,21 +861,40 @@ function checkTable(node, path, ctx) {
   return undefined
 }
 
+const SCATTER_FORBIDDEN = ['categories', 'series', 'unit', 'stacked', 'target', 'annotations']
+const STANDARD_CHART_FORBIDDEN = ['data', 'xKey', 'yKey', 'colorKey', 'select']
+
+function checkScatterChart(node, path, ctx) {
+  for (const key of SCATTER_FORBIDDEN) {
+    if (node[key] !== undefined) return `${path}.${key}: a scatter chart does not take ${key}`
+  }
+  const idError = richId(node, path, ctx)
+  if (idError !== undefined) return idError
+  if (node.caption !== undefined && typeof node.caption !== 'string') return `${path}.caption: expected a string`
+  if (!Array.isArray(node.data) || node.data.length < 1 || node.data.length > 200) return `${path}.data: expected 1 to 200 inline records`
+  for (const key of ['xKey', 'yKey']) if (!isName(node[key])) return `${path}.${key}: expected a safe field name`
+  if (node.colorKey !== undefined && !isName(node.colorKey)) return `${path}.colorKey: expected a safe field name`
+  if (node.select !== undefined && node.select !== 'point') return `${path}.select: expected point`
+  for (let index = 0; index < node.data.length; index++) {
+    const row = node.data[index]
+    if (!isRecord(row) || Object.keys(row).some(key => !isName(key)) || Object.keys(row).length > 12) return `${path}.data[${index}]: expected a bounded flat record`
+    for (const key of ['xKey', 'yKey']) if (!isNumber(row[node[key]]) || Math.abs(row[node[key]]) > 1e12) return `${path}.data[${index}].${node[key]}: expected a finite number`
+    if (node.colorKey !== undefined && !isScalar(row[node.colorKey])) return `${path}.data[${index}].${node.colorKey}: expected a scalar category`
+    if (Object.values(row).some(value => !isScalar(value) || (typeof value === 'string' && value.length > MAX_CELL))) return `${path}.data[${index}]: cells must be bounded scalars`
+  }
+  ctx.inputs.set(node.id, [])
+  return undefined
+}
+
 function checkChart(node, path, ctx) {
-  // The normaliser usually converts a scatter chart first; this covers a view
-  // validated without normalisation.
-  if (node.kind === 'scatter') return checkRichNode({ ...node, type: 'explore' }, path, ctx)
   if (node.kind !== undefined && !CHART_KINDS.includes(node.kind)) return `${path}.kind: unknown chart ${quoted(node.kind)}; allowed: ${allowed(CHART_KINDS)}`
-  // Refusing beats dropping: a donut, funnel, box plot or sparkline has no
-  // value axis to draw a target line or an annotation on.
+  if (node.kind === 'scatter') return checkScatterChart(node, path, ctx)
+  for (const key of STANDARD_CHART_FORBIDDEN) {
+    if (node[key] !== undefined) return `${path}.${key}: only a scatter chart takes ${key}`
+  }
   if (node.kind !== undefined && !VALUE_AXIS_KINDS.has(node.kind) && (node.target !== undefined || node.annotations !== undefined)) {
     return `${path}: a ${node.kind} chart takes no target or annotations; allowed: ${allowed([...VALUE_AXIS_KINDS])}`
   }
-  // A box plot carries its own five-number summaries instead of categories and series.
-  if (node.kind === 'boxplot') return checkBoxplot(node, path, ctx)
-  // So do a sankey and a gantt, each with its own data shape.
-  if (node.kind === 'sankey') return checkSankey(node, path, ctx)
-  if (node.kind === 'gantt') return checkGantt(node, path, ctx)
   if (!Array.isArray(node.categories) || node.categories.length === 0) return `${path}.categories: expected a non-empty array of labels`
   for (let index = 0; index < node.categories.length; index += 1) {
     const label = node.categories[index]
@@ -1594,7 +910,6 @@ function checkChart(node, path, ctx) {
       if (key !== 'name' && key !== 'values' && key !== 'type') return `${at}.${key}: unknown property ${quoted(key)}; allowed: name, values, type`
     }
     if (series.name !== undefined && typeof series.name !== 'string') return `${at}.name: expected a string`
-    // A series drawn as a line over the bars makes a combo chart.
     if (series.type !== undefined && !['bar', 'line'].includes(series.type)) return `${at}.type: expected bar or line`
     if (!Array.isArray(series.values)) return `${at}.values: expected an array of numbers`
     if (series.values.length !== node.categories.length) return `${at}.values: ${series.values.length} values for ${node.categories.length} categories`
@@ -1618,134 +933,9 @@ function checkChart(node, path, ctx) {
       if (annotation.category !== undefined && !labels.includes(String(annotation.category))) return `${at}.category: expected a declared category`
     }
   }
-  const shapeError = checkChartShape(node, path)
-  if (shapeError !== undefined) return shapeError
   if (node.unit !== undefined && typeof node.unit !== 'string') return `${path}.unit: expected a string`
   if (node.caption !== undefined && typeof node.caption !== 'string') return `${path}.caption: expected a string`
   return undefined
-}
-
-// The grid-shaped kinds read the same categories and series as a bar chart but
-// draw them differently, so their own bounds are checked once the shared shape
-// has passed.
-function checkChartShape(node, path) {
-  if (node.kind === 'radar') {
-    if (node.categories.length < RADAR_MIN_AXES || node.categories.length > RADAR_MAX_AXES) return `${path}.categories: a radar takes ${RADAR_MIN_AXES} to ${RADAR_MAX_AXES} axes`
-    if (node.series.length > MAX_RADAR_SERIES) return `${path}.series: a radar takes at most ${MAX_RADAR_SERIES} series`
-  }
-  if (node.kind === 'heatmap') {
-    if (node.categories.length > MAX_HEATMAP_COLUMNS) return `${path}.categories: a heatmap takes at most ${MAX_HEATMAP_COLUMNS} columns`
-    if (node.series.length > MAX_HEATMAP_ROWS) return `${path}.series: a heatmap takes at most ${MAX_HEATMAP_ROWS} rows`
-  }
-  return undefined
-}
-
-const nameError = (value, at) => (typeof value !== 'string' || value.trim() === '' || value.length > MAX_MARK ? `${at}: expected a non-empty name of at most ${MAX_MARK} characters` : undefined)
-
-// A flow diagram: the nodes are whatever endpoints the links name, so the node
-// count is bounded as well as the link count.
-function checkSankey(node, path, ctx) {
-  const links = Array.isArray(node.links) ? node.links : []
-  if (links.length < 2 || links.length > MAX_SANKEY_LINKS) return `${path}.links: expected 2 to ${MAX_SANKEY_LINKS} links`
-  const names = new Set()
-  for (let index = 0; index < links.length; index += 1) {
-    const link = links[index], at = `${path}.links[${index}]`
-    if (!isRecord(link)) return `${at}: expected a { source, target, value } object`
-    for (const key of Object.keys(link)) {
-      if (key !== 'source' && key !== 'target' && key !== 'value') return `${at}.${key}: unknown property ${quoted(key)}; allowed: source, target, value`
-    }
-    const error = nameError(link.source, `${at}.source`)
-      ?? nameError(link.target, `${at}.target`)
-      ?? (link.source === link.target ? `${at}: a link needs two distinct nodes` : undefined)
-      ?? (!isNumber(link.value) || link.value <= 0 ? `${at}.value: expected a number above 0` : undefined)
-    if (error !== undefined) return error
-    names.add(link.source)
-    names.add(link.target)
-  }
-  if (names.size < 2 || names.size > MAX_SANKEY_NODES) return `${path}.links: expected 2 to ${MAX_SANKEY_NODES} distinct nodes; got ${names.size}`
-  if (node.unit !== undefined && typeof node.unit !== 'string') return `${path}.unit: expected a string`
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
-function checkGantt(node, path, ctx) {
-  const tasks = Array.isArray(node.tasks) ? node.tasks : []
-  if (tasks.length < 1 || tasks.length > MAX_GANTT_TASKS) return `${path}.tasks: expected 1 to ${MAX_GANTT_TASKS} tasks`
-  for (let index = 0; index < tasks.length; index += 1) {
-    const task = tasks[index], at = `${path}.tasks[${index}]`
-    if (!isRecord(task)) return `${at}: expected a { label, start, end, detail?, tone? } object`
-    for (const key of Object.keys(task)) {
-      if (!['label', 'start', 'end', 'detail', 'tone'].includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, start, end, detail, tone`
-    }
-    const error = richLabel(task.label, `${at}.label`)
-      ?? (!isIsoDate(task.start) ? `${at}.start: expected an ISO date (YYYY-MM-DD)` : undefined)
-      ?? (!isIsoDate(task.end) ? `${at}.end: expected an ISO date (YYYY-MM-DD)` : undefined)
-      ?? (isIsoDate(task.start) && isIsoDate(task.end) && task.start > task.end ? `${at}: expected start on or before end` : undefined)
-      ?? detailError(task.detail, `${at}.detail`)
-      ?? toneError(task.tone, `${at}.tone`)
-    if (error !== undefined) return error
-  }
-  if (node.unit !== undefined && typeof node.unit !== 'string') return `${path}.unit: expected a string`
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
-function checkBoxplot(node, path, ctx) {
-  const boxes = Array.isArray(node.boxes) ? node.boxes : []
-  if (boxes.length < 1 || boxes.length > MAX_BOXES) return `${path}.boxes: expected 1 to ${MAX_BOXES} boxes`
-  const labels = new Set()
-  for (let index = 0; index < boxes.length; index += 1) {
-    const box = boxes[index], at = `${path}.boxes[${index}]`
-    if (!isRecord(box)) return `${at}: expected a box object`
-    for (const key of Object.keys(box)) {
-      if (key !== 'label' && !BOX_FIELDS.includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, ${BOX_FIELDS.join(', ')}`
-    }
-    const error = richLabel(box.label, `${at}.label`) ?? (labels.has(box.label) ? `${at}.label: duplicate label ${quoted(box.label)}` : undefined)
-    if (error !== undefined) return error
-    labels.add(box.label)
-    const numbers = BOX_FIELDS.map(key => box[key])
-    if (numbers.some(value => !isNumber(value) || Math.abs(value) > 1e12)) return `${at}: expected finite min, q1, median, q3 and max`
-    for (let at2 = 1; at2 < numbers.length; at2 += 1) {
-      if (numbers[at2] < numbers[at2 - 1]) return `${at}: expected min <= q1 <= median <= q3 <= max`
-    }
-  }
-  if (node.unit !== undefined && typeof node.unit !== 'string') return `${path}.unit: expected a string`
-  if (node.caption !== undefined && typeof node.caption !== 'string') return `${path}.caption: expected a string`
-  return undefined
-}
-
-function checkProgress(node, path, ctx) {
-  if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
-  if (node.variant !== undefined && !['bar', 'ring'].includes(node.variant)) return `${path}.variant: expected bar or ring`
-  // A segmented bar carries its own parts, so it needs neither percent nor value.
-  if (node.segments !== undefined) {
-    if (!Array.isArray(node.segments) || node.segments.length === 0 || node.segments.length > 8) return `${path}.segments: expected 1 to 8 segments`
-    for (let index = 0; index < node.segments.length; index += 1) {
-      const segment = node.segments[index], at = `${path}.segments[${index}]`
-      if (!isRecord(segment) || Object.keys(segment).some(key => !['label', 'value', 'tone'].includes(key))) return `${at}: expected { label?, value, tone? }`
-      if (segment.label !== undefined && typeof segment.label !== 'string') return `${at}.label: expected a string`
-      // The shape above declares value as required, so the check has to require it.
-      const valueError = checkValue(segment, 'value', at, ctx, 'number', { required: true })
-      if (valueError !== undefined) return valueError
-      if (!isFormula(segment.value) && segment.value < 0) return `${at}.value: expected a number from 0 up`
-      if (segment.tone !== undefined && !['neutral', ...TONES].includes(segment.tone)) return `${at}.tone: unknown tone ${quoted(segment.tone)}; allowed: ${allowed(['neutral', ...TONES])}`
-    }
-  } else if ((node.percent === undefined) === (node.value === undefined)) {
-    return `${path}: give percent (0 to 100), or value with max`
-  }
-  if (node.percent !== undefined && !isFormula(node.percent)) {
-    if (typeof node.percent !== 'number' || !Number.isFinite(node.percent) || node.percent < 0 || node.percent > 100) return `${path}.percent: expected a number from 0 to 100`
-  }
-  if (node.value !== undefined && node.max === undefined) return `${path}.max: expected a number with value`
-  if (node.value === undefined && node.max !== undefined) return `${path}.value: expected a number with max`
-  return checkValue(node, 'percent', path, ctx, 'number')
-    ?? checkValue(node, 'value', path, ctx, 'number')
-    ?? checkValue(node, 'max', path, ctx, 'number')
-    ?? checkValue(node, 'valueLabel', path, ctx, 'scalar')
-    ?? checkValue(node, 'tone', path, ctx, TONES)
-}
-
-function checkCallout(node, path, ctx) {
-  return checkValue(node, 'text', path, ctx, 'string', { required: true })
-    ?? checkValue(node, 'tone', path, ctx, CALLOUT_TONES)
 }
 
 function checkSources(node, path) {
@@ -1764,8 +954,6 @@ function checkSources(node, path) {
   return undefined
 }
 
-// One step in a flow: a label, an optional detail line and a status. `detail`
-// and `status` may be formulas so a view can derive its stage from inputs.
 function checkSteps(node, path, ctx) {
   if (!Array.isArray(node.items) || node.items.length === 0) return `${path}.items: expected an array of 1 to ${MAX_STEPS} steps`
   if (node.items.length > MAX_STEPS) return `${path}.items: ${node.items.length} steps exceeds the limit of ${MAX_STEPS}`
@@ -1786,12 +974,17 @@ function checkSteps(node, path, ctx) {
   return undefined
 }
 
+function checkImage(node, path, ctx) {
+  if (!isImageSource(node.src)) return `${path}.src: expected an https address or a workspace image path`
+  if (typeof node.alt !== 'string' || node.alt.trim() === '') return `${path}.alt: expected a non-empty string`
+  return checkValue(node, 'caption', path, ctx, 'string')
+}
+
 function checkInputId(node, path, ctx) {
+  if (node.id === '__proto__') return `${path}.id: "__proto__" cannot be an id`
   if (!isName(node.id) || RESERVED.has(node.id)) return `${path}.id: an input id is letters, digits and _, and starts with a letter or _, so formulas can use it`
   if (ctx.ids.has(node.id)) return `${path}.id: duplicate id ${quoted(node.id)}`
   ctx.ids.add(node.id)
-  // A <pointId>X/<pointId>Y name an earlier math node publishes is taken too;
-  // an input taking that name would silently overwrite the binding.
   if (ctx.inputs.has(node.id)) return `${path}.id: ${quoted(node.id)} collides with a math point binding`
   if (typeof node.label !== 'string') return `${path}.label: expected a string`
   return undefined
@@ -1892,312 +1085,15 @@ function checkTextInput(node, path, ctx) {
   return undefined
 }
 
-function checkRank(node, path, ctx) {
-  const idError = checkInputId(node, path, ctx)
-  if (idError !== undefined) return idError
-  const items = rankItems(node)
-  if (items.length < 2 || items.length > MAX_RANK_ITEMS) return `${path}.items: expected 2 to ${MAX_RANK_ITEMS} items`
-  const ids = new Set()
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index], at = `${path}.items[${index}]`
-    if (!isRecord(item)) return `${at}: expected a { id, label, detail? } object`
-    for (const key of Object.keys(item)) {
-      if (key !== 'id' && key !== 'label' && key !== 'detail') return `${at}.${key}: unknown property ${quoted(key)}; allowed: id, label, detail`
-    }
-    if (!isSafeId(item.id) || ids.has(item.id)) return `${at}.id: expected a unique safe item id`
-    const error = richLabel(item.label, `${at}.label`) ?? (item.detail !== undefined && typeof item.detail !== 'string' ? `${at}.detail: expected a string` : undefined)
-    if (error !== undefined) return error
-    ids.add(item.id)
-  }
-  const order = node.value === undefined ? [...ids] : node.value
-  if (!Array.isArray(order) || order.length !== ids.size || new Set(order).size !== ids.size || order.some(id => !ids.has(id))) {
-    return `${path}.value: expected every item id exactly once`
-  }
-  ctx.inputs.set(node.id, [...order])
-  return undefined
-}
-
-function checkRange(node, path, ctx) {
-  const idError = checkInputId(node, path, ctx)
-  if (idError !== undefined) return idError
-  for (const key of ['min', 'max', 'step']) {
-    if (node[key] !== undefined && !isNumber(node[key])) return `${path}.${key}: expected a number`
-  }
-  if (node.min === undefined || node.max === undefined) return `${path}: a range needs min and max`
-  if (node.max <= node.min) return `${path}.max: expected more than min (${node.min})`
-  if (node.step !== undefined && node.step <= 0) return `${path}.step: expected more than 0`
-  if (!Array.isArray(node.value) || node.value.length !== 2 || !node.value.every(isNumber)) return `${path}.value: expected [low, high]`
-  const [low, high] = node.value
-  if (low < node.min || high > node.max) return `${path}.value: expected numbers from ${node.min} to ${node.max}`
-  if (low > high) return `${path}.value: expected low no more than high`
-  if (node.unit !== undefined && typeof node.unit !== 'string') return `${path}.unit: expected a string`
-  ctx.inputs.set(node.id, [low, high])
-  return undefined
-}
-
-function checkRating(node, path, ctx) {
-  const idError = checkInputId(node, path, ctx)
-  if (idError !== undefined) return idError
-  const max = node.max ?? 5
-  if (!Number.isInteger(max) || max < 2 || max > 10) return `${path}.max: expected a whole number from 2 to 10`
-  if (!isNumber(node.value)) return `${path}.value: expected a number`
-  if (node.value < 0 || node.value > max) return `${path}.value: expected a number from 0 to ${max}`
-  ctx.inputs.set(node.id, node.value)
-  return undefined
-}
-
-function checkDate(node, path, ctx) {
-  const idError = checkInputId(node, path, ctx)
-  if (idError !== undefined) return idError
-  for (const key of ['min', 'max']) {
-    if (node[key] !== undefined && !isIsoDate(node[key])) return `${path}.${key}: expected an ISO date (YYYY-MM-DD)`
-  }
-  if (node.min !== undefined && node.max !== undefined && node.min > node.max) return `${path}.max: expected a date on or after min (${node.min})`
-  const range = Array.isArray(node.value)
-  if (range) {
-    if (node.value.length !== 2 || !node.value.every(isIsoDate)) return `${path}.value: expected [start, end] ISO dates`
-    if (node.value[0] > node.value[1]) return `${path}.value: expected start on or before end`
-  } else if (!isIsoDate(node.value)) return `${path}.value: expected an ISO date (YYYY-MM-DD)`
-  for (const date of range ? node.value : [node.value]) {
-    if (node.min !== undefined && date < node.min) return `${path}.value: expected a date from ${node.min}`
-    if (node.max !== undefined && date > node.max) return `${path}.value: expected a date up to ${node.max}`
-  }
-  ctx.inputs.set(node.id, range ? [...node.value] : node.value)
-  return undefined
-}
-
-function checkLikert(node, path, ctx) {
-  const idError = checkInputId(node, path, ctx)
-  if (idError !== undefined) return idError
-  const scale = likertScale(node)
-  if (scale.length < 2 || scale.length > MAX_SCALE_POINTS) return `${path}.scale: expected 2 to ${MAX_SCALE_POINTS} scale points`
-  const values = new Set()
-  const labels = new Set()
-  for (let index = 0; index < scale.length; index += 1) {
-    const point = scale[index], at = `${path}.scale[${index}]`
-    if (!isRecord(point)) return `${at}: expected a { label, value } object`
-    for (const key of Object.keys(point)) {
-      if (key !== 'label' && key !== 'value') return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, value`
-    }
-    const error = richLabel(point.label, `${at}.label`) ?? (labels.has(point.label) ? `${at}.label: duplicate label ${quoted(point.label)}` : undefined)
-    if (error !== undefined) return error
-    labels.add(point.label)
-    if (!isNumber(point.value)) return `${at}.value: expected a number`
-    if (values.has(point.value)) return `${at}.value: duplicate value ${quoted(point.value)}`
-    values.add(point.value)
-  }
-  const questions = likertQuestions(node)
-  if (questions.length < 1 || questions.length > MAX_LIKERT_QUESTIONS) return `${path}.questions: expected 1 to ${MAX_LIKERT_QUESTIONS} questions`
-  const ids = new Set()
-  for (let index = 0; index < questions.length; index += 1) {
-    const question = questions[index], at = `${path}.questions[${index}]`
-    if (!isRecord(question)) return `${at}: expected a { id, label } object`
-    for (const key of Object.keys(question)) {
-      if (key !== 'id' && key !== 'label') return `${at}.${key}: unknown property ${quoted(key)}; allowed: id, label`
-    }
-    if (!isSafeId(question.id) || ids.has(question.id)) return `${at}.id: expected a unique safe question id`
-    const error = richLabel(question.label, `${at}.label`)
-    if (error !== undefined) return error
-    ids.add(question.id)
-  }
-  const answers = node.value === undefined ? {} : node.value
-  if (!isRecord(answers)) return `${path}.value: expected an object of question ids to scale values`
-  for (const [key, value] of Object.entries(answers)) {
-    if (!ids.has(key)) return `${path}.value.${key}: unknown question; allowed: ${allowed([...ids])}`
-    if (!values.has(value)) return `${path}.value.${key}: expected one of the scale values`
-  }
-  ctx.inputs.set(node.id, { ...answers })
-  return undefined
-}
-
-function checkActions(node, path, ctx) {
-  const idError = checkId(node, path, ctx)
-  if (idError !== undefined) return idError
-  const actions = actionsOf(node)
-  if (actions.length < 1 || actions.length > MAX_ACTIONS) return `${path}.actions: expected 1 to ${MAX_ACTIONS} buttons`
-  const labels = new Set()
-  const values = new Set()
-  for (let index = 0; index < actions.length; index += 1) {
-    const action = actions[index], at = `${path}.actions[${index}]`
-    if (!isRecord(action)) return `${at}: expected a { label, value?, tone? } object`
-    for (const key of Object.keys(action)) {
-      if (key !== 'label' && key !== 'value' && key !== 'tone') return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, value, tone`
-    }
-    if (typeof action.label !== 'string' || action.label.trim() === '') return `${at}.label: expected a non-empty string`
-    if (labels.has(action.label)) return `${at}.label: duplicate label ${quoted(action.label)}`
-    labels.add(action.label)
-    const value = action.value ?? action.label
-    if (!isScalar(value)) return `${at}.value: expected a string, a number or true/false`
-    if (values.has(value)) return `${at}.value: duplicate value ${quoted(value)}`
-    values.add(value)
-    if (action.tone !== undefined && !['primary', 'secondary', 'danger'].includes(action.tone)) return `${at}.tone: expected primary, secondary or danger`
-  }
-  return undefined
-}
-
-function checkBadge(node, path, ctx) {
-  return checkValue(node, 'text', path, ctx, 'string', { required: true })
-    ?? checkValue(node, 'tone', path, ctx, BADGE_TONES)
-}
-
-function checkGauge(node, path, ctx) {
-  if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
-  if (node.shape !== undefined && !['ring', 'arc'].includes(node.shape)) return `${path}.shape: expected ring or arc`
-  const error = checkValue(node, 'value', path, ctx, 'number', { required: true })
-    ?? checkValue(node, 'max', path, ctx, 'number')
-    ?? checkValue(node, 'unit', path, ctx, 'string')
-    ?? checkValue(node, 'tone', path, ctx, TONES)
-    ?? checkValue(node, 'caption', path, ctx, 'string')
-  if (error !== undefined) return error
-  if (node.max !== undefined && !isFormula(node.max) && node.max <= 0) return `${path}.max: expected more than 0`
-  return undefined
-}
-
-function checkCompare(node, path, ctx) {
-  const columns = Array.isArray(node.columns) ? node.columns : []
-  if (columns.length < 2 || columns.length > MAX_COMPARE_COLUMNS) return `${path}.columns: expected 2 to ${MAX_COMPARE_COLUMNS} columns`
-  const labels = new Set()
-  for (let index = 0; index < columns.length; index += 1) {
-    const column = columns[index], at = `${path}.columns[${index}]`
-    if (!isRecord(column)) return `${at}: expected a column object`
-    for (const key of Object.keys(column)) {
-      if (!['label', 'highlight', 'pros', 'cons', 'fit', 'recommended'].includes(key)) {
-        return `${at}.${key}: unknown property ${quoted(key)}; allowed: label, highlight, pros, cons, fit, recommended`
-      }
-    }
-    const error = richLabel(column.label, `${at}.label`) ?? (labels.has(column.label) ? `${at}.label: duplicate label ${quoted(column.label)}` : undefined)
-    if (error !== undefined) return error
-    labels.add(column.label)
-    for (const key of ['highlight', 'fit']) {
-      if (column[key] !== undefined && (typeof column[key] !== 'string' || column[key].length > MAX_CELL)) return `${at}.${key}: expected a string of at most ${MAX_CELL} characters`
-    }
-    for (const key of ['pros', 'cons']) {
-      const points = column[key]
-      if (points === undefined) continue
-      if (!Array.isArray(points) || points.length > MAX_COMPARE_POINTS) return `${at}.${key}: expected at most ${MAX_COMPARE_POINTS} points`
-      for (let at2 = 0; at2 < points.length; at2 += 1) {
-        if (typeof points[at2] !== 'string' || points[at2].trim() === '' || points[at2].length > MAX_CELL) return `${at}.${key}[${at2}]: expected a non-empty string`
-      }
-    }
-    if (column.recommended !== undefined && typeof column.recommended !== 'boolean') return `${at}.recommended: expected a boolean`
-  }
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
-// An image always carries the alt text its fallback shows when the load fails.
-function checkImagePart(part, at) {
-  if (!isRecord(part)) return `${at}: expected an object`
-  for (const key of Object.keys(part)) {
-    if (!['src', 'alt', 'caption', 'label', 'text'].includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: src, alt, caption, label, text`
-  }
-  const hasSrc = part.src !== undefined
-  const hasText = part.text !== undefined
-  if (!hasSrc && !hasText) return `${at}: expected src or text`
-  if (hasSrc && !isTrustedImage(part.src)) return `${at}.src: expected an https address`
-  if (hasSrc && (typeof part.alt !== 'string' || part.alt.trim() === '')) return `${at}.alt: expected a non-empty string with src`
-  if (hasText && (typeof part.text !== 'string' || part.text.length > MAX_TEXT)) return `${at}.text: expected a string of at most ${MAX_TEXT} characters`
-  for (const key of ['caption', 'label']) {
-    if (part[key] !== undefined && typeof part[key] !== 'string') return `${at}.${key}: expected a string`
-  }
-  return undefined
-}
-
-function checkDecision(node, path, ctx) {
-  if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
-  const options = Array.isArray(node.options) ? node.options : []
-  if (options.length < 2 || options.length > MAX_DECISION_OPTIONS) return `${path}.options: expected 2 to ${MAX_DECISION_OPTIONS} options`
-  const optionIds = new Set()
-  for (let index = 0; index < options.length; index += 1) {
-    const option = options[index], at = `${path}.options[${index}]`
-    if (!isRecord(option)) return `${at}: expected an { id, label } object`
-    for (const key of Object.keys(option)) {
-      if (key !== 'id' && key !== 'label') return `${at}.${key}: unknown property ${quoted(key)}; allowed: id, label`
-    }
-    if (!isSafeId(option.id) || optionIds.has(option.id)) return `${at}.id: expected a unique safe option id`
-    const error = richLabel(option.label, `${at}.label`)
-    if (error !== undefined) return error
-    optionIds.add(option.id)
-  }
-  const criteria = Array.isArray(node.criteria) ? node.criteria : []
-  if (criteria.length < 1 || criteria.length > MAX_DECISION_CRITERIA) return `${path}.criteria: expected 1 to ${MAX_DECISION_CRITERIA} criteria`
-  const criterionIds = new Set()
-  for (let index = 0; index < criteria.length; index += 1) {
-    const criterion = criteria[index], at = `${path}.criteria[${index}]`
-    if (!isRecord(criterion)) return `${at}: expected a { id, label, weight } object`
-    for (const key of Object.keys(criterion)) {
-      if (key !== 'id' && key !== 'label' && key !== 'weight') return `${at}.${key}: unknown property ${quoted(key)}; allowed: id, label, weight`
-    }
-    if (!isSafeId(criterion.id) || criterionIds.has(criterion.id)) return `${at}.id: expected a unique safe criterion id`
-    const error = richLabel(criterion.label, `${at}.label`)
-      ?? (!isNumber(criterion.weight) || criterion.weight < 0 || criterion.weight > 100 ? `${at}.weight: expected a number from 0 to 100` : undefined)
-    if (error !== undefined) return error
-    criterionIds.add(criterion.id)
-  }
-  // Every option needs a score for every criterion, or a total would be a guess.
-  if (!isRecord(node.scores)) return `${path}.scores: expected an object of option ids to criterion scores`
-  for (const optionId of optionIds) {
-    if (!Object.hasOwn(node.scores, optionId)) return `${path}.scores.${optionId}: expected a score row`
-  }
-  for (const [optionId, row] of Object.entries(node.scores)) {
-    if (!optionIds.has(optionId)) return `${path}.scores.${optionId}: unknown option; allowed: ${allowed([...optionIds])}`
-    if (!isRecord(row)) return `${path}.scores.${optionId}: expected an object of criterion ids to numbers`
-    for (const criterionId of criterionIds) {
-      if (!Object.hasOwn(row, criterionId)) return `${path}.scores.${optionId}.${criterionId}: expected a score`
-    }
-    for (const [criterionId, value] of Object.entries(row)) {
-      if (!criterionIds.has(criterionId)) return `${path}.scores.${optionId}.${criterionId}: unknown criterion; allowed: ${allowed([...criterionIds])}`
-      if (!isNumber(value) || Math.abs(value) > 1e6) return `${path}.scores.${optionId}.${criterionId}: expected a finite number`
-    }
-  }
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
-function checkImage(node, path, ctx) {
-  if (!isImageSource(node.src)) return `${path}.src: expected an https address or a workspace image path`
-  if (typeof node.alt !== 'string' || node.alt.trim() === '') return `${path}.alt: expected a non-empty string`
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
-function checkGallery(node, path, ctx) {
-  const images = Array.isArray(node.images) ? node.images : []
-  if (images.length < 1 || images.length > MAX_GALLERY_IMAGES) return `${path}.images: expected 1 to ${MAX_GALLERY_IMAGES} images`
-  for (let index = 0; index < images.length; index += 1) {
-    const image = images[index], at = `${path}.images[${index}]`
-    if (!isRecord(image)) return `${at}: expected an image object`
-    for (const key of Object.keys(image)) {
-      if (key !== 'src' && key !== 'alt' && key !== 'caption') return `${at}.${key}: unknown property ${quoted(key)}; allowed: src, alt, caption`
-    }
-    if (!isImageSource(image.src)) return `${at}.src: expected an https address or a workspace image path`
-    if (typeof image.alt !== 'string' || image.alt.trim() === '') return `${at}.alt: expected a non-empty string`
-    if (image.caption !== undefined && typeof image.caption !== 'string') return `${at}.caption: expected a string`
-  }
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
-function checkBeforeAfter(node, path, ctx) {
-  for (const key of ['before', 'after']) {
-    if (node[key] === undefined) return `${path}.${key}: expected an image or text side`
-    const error = checkImagePart(node[key], `${path}.${key}`)
-    if (error !== undefined) return error
-  }
-  // Two pictures compare against each other, and so do two texts; mixing them
-  // would leave one side of the slider unreadable.
-  const picture = node.before.src !== undefined
-  if (picture !== (node.after.src !== undefined)) return `${path}: give both sides a src, or both a text`
-  return checkValue(node, 'caption', path, ctx, 'string')
-}
-
 function richId(node, path, ctx) {
+  if (node.id === '__proto__') return `${path}.id: "__proto__" cannot be an id`
   if (!isName(node.id) || RESERVED.has(node.id)) return `${path}.id: an interaction id is letters, digits and _, and starts with a letter or _`
   if (ctx.ids.has(node.id)) return `${path}.id: duplicate id ${quoted(node.id)}`
   ctx.ids.add(node.id)
-  // Same guard as checkInputId: a rich node id may not take a math point's
-  // derived <pointId>X/<pointId>Y binding published by an earlier node.
   if (ctx.inputs.has(node.id)) return `${path}.id: ${quoted(node.id)} collides with a math point binding`
   return undefined
 }
-const pair = (value) => Array.isArray(value) && value.length === 2 && value.every(isNumber) && Math.abs(value[0]) <= 1e7 && Math.abs(value[1]) <= 1e7
-const richLabel = (value, at) => typeof value !== 'string' || value.trim() === '' || value.length > MAX_TEXT ? `${at}: expected a non-empty label` : undefined
+const pair = value => Array.isArray(value) && value.length === 2 && value.every(isNumber) && Math.abs(value[0]) <= 1e7 && Math.abs(value[1]) <= 1e7
 
 function checkRichNode(node, path, ctx) {
   const idError = richId(node, path, ctx)
@@ -2215,9 +1111,6 @@ function checkRichNode(node, path, ctx) {
       if (point.constrain !== undefined && !['free', 'horizontal', 'vertical'].includes(point.constrain)) return `${at}.constrain: expected free, horizontal or vertical`
       ids.add(point.id)
       for (const key of [`${point.id}X`, `${point.id}Y`]) {
-        // A derived binding may not shadow an input already bound or the math
-        // node's own id; later input ids are refused in checkInputId/richId so
-        // the same collision is rejected whatever order the nodes come in.
         if (ctx.inputs.has(key) || key === node.id) return `${at}: duplicate binding ${key}`
         ctx.inputs.set(key, point[key.endsWith('X') ? 'x' : 'y'])
       }
@@ -2227,15 +1120,12 @@ function checkRichNode(node, path, ctx) {
       const curve = node.curves[index], at = `${path}.curves[${index}]`
       if (!isRecord(curve) || Object.keys(curve).some(key => !['label', 'expression', 'parametric'].includes(key))) return `${at}: unknown curve property`
       if (curve.label !== undefined && typeof curve.label !== 'string') return `${at}.label: expected a string`
-      // A curve is either y = f(x) or a parametric pair; never both, never neither.
       const hasExpression = typeof curve.expression === 'string'
       if (hasExpression === (curve.parametric !== undefined)) return `${at}: give expression, or parametric { x, y, t? }`
       if (hasExpression) {
         if (curve.expression.length > 300) return `${at}.expression: expected a bounded formula`
         const compiled = compileFormula(curve.expression)
         if (compiled.error !== undefined) return `${at}.expression: ${compiled.error}`
-        // Defer identifier resolution to checkFormulas so curves can read sliders
-        // placed below the plot as well as outermost `let` bindings.
         ctx.formulas.push({ source: curve.expression, path: `${at}.expression`, kind: 'curve' })
       } else {
         const parametric = curve.parametric
@@ -2270,31 +1160,6 @@ function checkRichNode(node, path, ctx) {
       }
     }
     ctx.inputs.set(node.id, mathDefaults(node))
-    return undefined
-  }
-  if (node.type === 'calendar') {
-    if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
-    if (node.view !== undefined && !['week', 'month'].includes(node.view)) return `${path}.view: expected week or month`
-    if (node.start !== undefined && !isIsoDate(node.start)) return `${path}.start: expected an ISO date (YYYY-MM-DD)`
-    const events = Array.isArray(node.events) ? node.events : []
-    if (events.length < 1 || events.length > MAX_CALENDAR_EVENTS) return `${path}.events: expected 1 to ${MAX_CALENDAR_EVENTS} events`
-    const ids = new Set()
-    for (let index = 0; index < events.length; index += 1) {
-      const event = events[index], at = `${path}.events[${index}]`
-      if (!isRecord(event)) return `${at}: expected an event object`
-      for (const key of Object.keys(event)) {
-        if (!['id', 'label', 'date', 'time', 'tone', 'detail'].includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: id, label, date, time, tone, detail`
-      }
-      if (!isSafeId(event.id) || ids.has(event.id)) return `${at}.id: expected a unique safe event id`
-      const error = richLabel(event.label, `${at}.label`)
-        ?? (!isIsoDate(event.date) ? `${at}.date: expected an ISO date (YYYY-MM-DD)` : undefined)
-        ?? (event.time !== undefined && (typeof event.time !== 'string' || !EVENT_TIME.test(event.time)) ? `${at}.time: expected HH:MM` : undefined)
-        ?? (event.detail !== undefined && typeof event.detail !== 'string' ? `${at}.detail: expected a string` : undefined)
-        ?? (event.tone !== undefined && !EVENT_TONES.includes(event.tone) ? `${at}.tone: unsupported tone` : undefined)
-      if (error !== undefined) return error
-      ids.add(event.id)
-    }
-    ctx.inputs.set(node.id, '')
     return undefined
   }
   if (node.type === 'flow') {
@@ -2347,22 +1212,6 @@ function checkRichNode(node, path, ctx) {
     ctx.inputs.set(node.id, '')
     return undefined
   }
-  if (node.type === 'explore') {
-    if (!Array.isArray(node.data) || node.data.length < 1 || node.data.length > 200) return `${path}.data: expected 1 to 200 inline records`
-    for (const key of ['xKey', 'yKey']) if (!isName(node[key])) return `${path}.${key}: expected a safe field name`
-    if (node.colorKey !== undefined && !isName(node.colorKey)) return `${path}.colorKey: expected a safe field name`
-    if (node.select !== undefined && !['point', 'interval'].includes(node.select)) return `${path}.select: expected point or interval`
-    for (let index = 0; index < node.data.length; index++) {
-      const row = node.data[index]
-      if (!isRecord(row) || Object.keys(row).some(key => !isName(key)) || Object.keys(row).length > 12) return `${path}.data[${index}]: expected a bounded flat record`
-      for (const key of ['xKey', 'yKey']) if (!isNumber(row[node[key]]) || Math.abs(row[node[key]]) > 1e12) return `${path}.data[${index}].${node[key]}: expected a finite number`
-      if (node.colorKey !== undefined && !isScalar(row[node.colorKey])) return `${path}.data[${index}].${node.colorKey}: expected a scalar category`
-      if (Object.values(row).some(value => !isScalar(value) || typeof value === 'string' && value.length > MAX_CELL)) return `${path}.data[${index}]: cells must be bounded scalars`
-    }
-    // An omitted select means point, as exploreMeta on the client resolves it.
-    ctx.inputs.set(node.id, node.select === 'interval' ? {} : [])
-    return undefined
-  }
   if (!Array.isArray(node.locations) || node.locations.length < 1 || node.locations.length > 60) return `${path}.locations: expected 1 to 60 locations`
   const ids = new Set()
   for (let index = 0; index < node.locations.length; index++) {
@@ -2412,47 +1261,6 @@ function checkOptions(node, path, ctx) {
   return undefined
 }
 
-function checkConfirm(node, path, ctx) {
-  const idError = checkId(node, path, ctx)
-  if (idError !== undefined) return idError
-  if (node.confirmLabel !== undefined && typeof node.confirmLabel !== 'string') return `${path}.confirmLabel: expected a string`
-  if (node.cancelLabel !== undefined && typeof node.cancelLabel !== 'string') return `${path}.cancelLabel: expected a string`
-  return undefined
-}
-
-function checkForm(node, path, ctx) {
-  const idError = checkId(node, path, ctx)
-  if (idError !== undefined) return idError
-  if (node.submitLabel !== undefined && typeof node.submitLabel !== 'string') return `${path}.submitLabel: expected a string`
-  if (node.cancelLabel !== undefined && typeof node.cancelLabel !== 'string') return `${path}.cancelLabel: expected a string`
-  if (!Array.isArray(node.fields)) return `${path}.fields: expected an array of at most ${MAX_FIELDS} fields`
-  if (node.fields.length > MAX_FIELDS) return `${path}.fields: ${node.fields.length} fields exceeds the limit of ${MAX_FIELDS}`
-  const seen = new Set()
-  for (let index = 0; index < node.fields.length; index += 1) {
-    const field = node.fields[index]
-    const at = `${path}.fields[${index}]`
-    if (!isRecord(field)) return `${at}: expected a field object`
-    for (const key of Object.keys(field)) {
-      if (!FIELD_PROPS.includes(key)) return `${at}.${key}: unknown property ${quoted(key)}; allowed: ${allowed(FIELD_PROPS)}`
-    }
-    if (typeof field.id !== 'string' || field.id === '') return `${at}.id: expected a non-empty string`
-    if (field.id === '__proto__') return `${at}.id: "__proto__" cannot be an id`
-    if (seen.has(field.id)) return `${at}.id: duplicate field id ${quoted(field.id)}`
-    seen.add(field.id)
-    if (typeof field.label !== 'string') return `${at}.label: expected a string`
-    if (field.placeholder !== undefined && typeof field.placeholder !== 'string') return `${at}.placeholder: expected a string`
-    if (field.value !== undefined) {
-      // The value is the text the field starts with; it stays a string end to
-      // end (normalizeView keeps a fields[].value literal unsourced as text).
-      if (typeof field.value !== 'string') return `${at}.value: expected a string`
-      if (field.value.length > MAX_TEXT) return `${at}.value: ${field.value.length} characters exceeds the limit of ${MAX_TEXT}`
-    }
-    if (field.multiline !== undefined && typeof field.multiline !== 'boolean') return `${at}.multiline: expected a boolean`
-    if (field.readOnly !== undefined && typeof field.readOnly !== 'boolean') return `${at}.readOnly: expected a boolean`
-  }
-  return undefined
-}
-
 function checkSubmit(node, path, ctx) {
   const idError = checkId(node, path, ctx)
   if (idError !== undefined) return idError
@@ -2462,16 +1270,12 @@ function checkSubmit(node, path, ctx) {
 
 function checkId(node, path, ctx) {
   if (typeof node.id !== 'string' || node.id === '') return `${path}.id: expected a non-empty string`
-  // A `__proto__` id would write through to a plain object's prototype where the
-  // answer is kept, losing it silently.
   if (node.id === '__proto__') return `${path}.id: "__proto__" cannot be an id`
   if (ctx.ids.has(node.id)) return `${path}.id: duplicate id ${quoted(node.id)}`
   ctx.ids.add(node.id)
   return undefined
 }
 
-// Every formula parses, reads only inputs and names the view defines, and gives the
-// right kind of value with the inputs as the Bot set them.
 function checkFormulas(ctx) {
   const userNames = [...ctx.inputs.keys(), ...ctx.lets.keys()]
   const known = new Set([...userNames, ...MATH_CONSTANTS.keys()])
@@ -2493,7 +1297,6 @@ function checkFormulas(ctx) {
     const compiled = compileFormula(formula.source)
     if (compiled.error !== undefined) return `${formula.path}: ${compiled.error}`
     if (formula.kind === 'curve' || formula.kind === 'parametric') {
-      // A curve reads the running variable and nothing else it did not declare.
       const free = formula.kind === 'curve' ? 'x' : 't'
       const unknown = compiled.names.find(item => item !== free && !known.has(item))
       if (unknown !== undefined) return `${formula.path}: unknown name ${quoted(unknown)}; known: ${allowed([free, ...userNames])}`
@@ -2538,7 +1341,6 @@ const treeOf = (formula) => {
 
 export const choiceValue = option => option?.value ?? option?.label
 
-/** A node whose children belong to the view: a layout or a batch-two container. */
 function isContainerNode(node) {
   if (!isRecord(node) || typeof node.type !== 'string') return false
   const canonical = CANONICAL_TYPE.get(node.type.trim().toLowerCase())
@@ -2553,7 +1355,7 @@ function walk(node, visit) {
 
 export function viewInputs(view) {
   const found = []
-  walk(view, (node) => { if (INPUTS.has(node.type)) found.push(node) })
+  walk(view, (node) => { if (isInputNode(node)) found.push(node) })
   return found
 }
 
@@ -2561,13 +1363,9 @@ export function inputDefault(node) {
   if (node.type === 'toggle') return node.value === true
   if (node.type === 'choice') return node.multi === true ? (Array.isArray(node.value) ? [...node.value] : []) : (node.value ?? choiceValue(Array.isArray(node.options) ? node.options[0] : undefined))
   if (node.type === 'math') return mathDefaults(node)
-  if (node.type === 'explore') return node.select === 'interval' ? {} : []
-  if (node.type === 'flow' || node.type === 'map' || node.type === 'calendar') return ''
+  if (node.type === 'chart' && node.kind === 'scatter') return []
+  if (node.type === 'flow' || node.type === 'map') return ''
   if (node.type === 'input') return typeof node.value === 'string' ? node.value : ''
-  if (node.type === 'rank') return Array.isArray(node.value) ? [...node.value] : rankItems(node).map(item => item?.id)
-  if (node.type === 'range') return Array.isArray(node.value) ? [node.value[0], node.value[1]] : [node.min, node.max]
-  if (node.type === 'date') return Array.isArray(node.value) ? [...node.value] : node.value
-  if (node.type === 'likert') return isRecord(node.value) ? { ...node.value } : {}
   return node.value
 }
 
@@ -2575,22 +1373,20 @@ export function mathDefaults(node) {
   return Object.fromEntries((node.mathPoints ?? []).map(point => [point.id, [point.x, point.y]]))
 }
 
-// Component ids expose small JSON values, not library event objects. Math
-// coordinates also appear as <pointId>X/<pointId>Y so existing formulas can use them.
 export function viewBindings(view) {
   const bindings = []
   for (const node of viewInputs(view)) {
     if (node.type === 'math') for (const point of node.mathPoints ?? []) {
       bindings.push({ id: `${point.id}X`, value: undefined, kind: 'math', node }, { id: `${point.id}Y`, value: undefined, kind: 'math', node })
     }
-    bindings.push({ id: node.id, value: undefined, kind: node.type, node })
+    const kind = node.type === 'chart' && node.kind === 'scatter' ? 'scatter' : node.type
+    bindings.push({ id: node.id, value: undefined, kind, node })
   }
   return bindings
 }
 
 export const hasInputs = view => viewInputs(view).length > 0
 
-// The values a view's formulas read: each input's default unless `values` sets it.
 export function viewScope(view, values = {}) {
   const inputs = new Map()
   for (const binding of viewBindings(view)) {
@@ -2610,8 +1406,6 @@ export function viewScope(view, values = {}) {
   return createScope(inputs, lets)
 }
 
-// A property's value: the literal, or the formula worked out. A formula that fails
-// with these inputs gives `fallback`.
 export function resolve(value, lookup, fallback = undefined) {
   if (!isFormula(value)) return value
   const entry = treeOf(value)
@@ -2622,52 +1416,29 @@ export function resolve(value, lookup, fallback = undefined) {
 
 export const asText = value => (value === undefined || value === null ? '' : show(value))
 
-// -------------------------------------------------------------------------
-// Summaries
-
 function clip(text) {
   const flat = String(text).replace(/\s+/g, ' ').trim()
   return flat.length <= SUMMARY_PART ? flat : flat.slice(0, SUMMARY_PART)
 }
 
-const lineCount = value => (typeof value === 'string' && value !== '' ? value.split('\n').length : 0)
 const choiceLabel = (node, value) => (Array.isArray(node.options) ? node.options : []).find(option => choiceValue(option) === value)?.label ?? asText(value)
 
 export function richSelectionSummary(node, value) {
   if (node.type === 'math') return Object.fromEntries((node.mathPoints ?? []).map(point => [point.id, value?.[point.id] ?? [point.x, point.y]]))
   if (node.type === 'flow') return { selected: (node.nodes ?? []).find(item => item.id === value)?.label ?? '' }
   if (node.type === 'map') return { selected: (node.locations ?? []).find(item => item.id === value)?.label ?? '' }
-  if (node.type === 'calendar') return { selected: (node.events ?? []).find(item => item.id === value)?.label ?? '' }
-  if (node.type === 'explore') return { selected: value }
+  if (node.type === 'chart' && node.kind === 'scatter') return { selected: value }
   return { value }
 }
 
 function inputText(node, value) {
   if (node.type === 'toggle') return value === true ? 'on' : 'off'
-  // A one-line summary: a multiline answer keeps its words, not its breaks.
   if (node.type === 'input') return String(value ?? '').replace(/\s+/g, ' ').trim()
-  if (node.type === 'rank') {
-    const byId = new Map(rankItems(node).map(item => [item?.id, item]))
-    return (Array.isArray(value) ? value : []).map(id => byId.get(id)?.label ?? asText(id)).join(' > ')
-  }
-  if (node.type === 'range') {
-    const [low, high] = Array.isArray(value) ? value : []
-    return `${asText(low)}–${asText(high)}${node.unit ? ` ${node.unit}` : ''}`
-  }
-  if (node.type === 'rating') return `${asText(value)} / ${node.max ?? 5}`
-  if (node.type === 'date') return Array.isArray(value) ? value.map(asText).join('–') : asText(value)
-  if (node.type === 'likert') {
-    const byId = new Map(likertQuestions(node).map(question => [question?.id, question]))
-    return Object.entries(isRecord(value) ? value : {}).map(([key, picked]) => `${byId.get(key)?.label ?? key}=${asText(picked)}`).join(', ')
-  }
   if (node.type === 'choice') return node.multi === true ? (Array.isArray(value) && value.length > 0 ? value.map(item => choiceLabel(node, item)).join(', ') : 'None') : choiceLabel(node, value)
   if (node.type === 'math') return (node.mathPoints ?? []).map(point => `${point.label || point.id}=(${Array.isArray(value?.[point.id]) ? value[point.id].map(asText).join(', ') : 'unset'})`).join(', ')
   if (node.type === 'flow') return (node.nodes ?? []).find(item => item.id === value)?.label || 'No selection'
   if (node.type === 'map') return (node.locations ?? []).find(item => item.id === value)?.label || 'No selection'
-  if (node.type === 'calendar') return (node.events ?? []).find(item => item.id === value)?.label || 'No selection'
-  if (node.type === 'explore') return node.select === 'interval'
-    ? (isRecord(value) ? Object.entries(value).map(([key, range]) => `${key}=${Array.isArray(range) ? range.map(asText).join('–') : asText(range)}`).join(', ') : 'No selection')
-    : `${Array.isArray(value) ? value.length : 0} selected`
+  if (node.type === 'chart' && node.kind === 'scatter') return `${Array.isArray(value) ? value.length : 0} selected`
   return `${asText(value)}${node.unit ? ` ${node.unit}` : ''}`
 }
 
@@ -2677,64 +1448,34 @@ function progressPercent(node, lookup) {
   return max > 0 ? (Number(resolve(node.value, lookup, 0)) / max) * 100 : 0
 }
 
-function gaugePercent(node, lookup) {
-  const max = Number(resolve(node.max ?? 100, lookup, 100))
-  const percent = max > 0 ? (Number(resolve(node.value, lookup, 0)) / max) * 100 : 0
-  return Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0))
-}
-
 function componentSummary(node, lookup) {
   const value = item => asText(resolve(item, lookup, ''))
   switch (node.type) {
     case 'text': return `text: ${value(node.text)}`
+    case 'callout': return `callout: ${value(node.text)}`
+    case 'badge': return `badge: ${value(node.text)}`
     case 'metric': return `metric: ${node.label}=${value(node.value)}`
     case 'table': return `table: ${(Array.isArray(node.columns) ? node.columns : []).map(column => column?.label ?? column?.key ?? '').filter(Boolean).join('/')}`
     case 'chart': {
-      if (node.kind === 'boxplot') return `chart: ${(Array.isArray(node.boxes) ? node.boxes : []).map(box => box?.label).filter(Boolean).join('/')}`
-      if (node.kind === 'sankey') return `chart: ${(Array.isArray(node.links) ? node.links : []).map(link => `${link?.source}>${link?.target}`).join('/')}`
-      if (node.kind === 'gantt') return `chart: ${(Array.isArray(node.tasks) ? node.tasks : []).map(task => task?.label).filter(Boolean).join('/')}`
+      if (node.kind === 'scatter') return `scatter: ${node.caption || node.id}=${inputText(node, inputDefault(node))}`
       const series = Array.isArray(node.series) ? node.series[0] : undefined
       const values = Array.isArray(series?.values) ? series.values : []
       const unit = node.unit ? ` ${node.unit}` : ''
       return `chart: ${(Array.isArray(node.categories) ? node.categories : []).map((label, index) => `${label}=${value(values[index])}${unit}`).join(', ')}`
     }
     case 'progress': return `progress: ${node.label ? `${node.label} ` : ''}${Math.round(progressPercent(node, lookup))}%`
-    case 'callout': return `callout: ${value(node.text)}`
     case 'sources': return `sources: ${(Array.isArray(node.items) ? node.items : []).map(item => item?.label).filter(Boolean).join('/')}`
     case 'steps': return `steps: ${(Array.isArray(node.items) ? node.items : []).map(item => item?.label).filter(Boolean).join('/')}`
-    case 'slider': case 'number': case 'choice': case 'toggle': case 'math': case 'flow': case 'explore': case 'map': case 'calendar':
-    case 'input': case 'rank': case 'range': case 'rating': case 'date': case 'likert': return `${node.type}: ${node.label || node.id}=${inputText(node, inputDefault(node))}`
-    case 'actions': return `actions: ${actionsOf(node).map(action => action?.label).filter(Boolean).join('/')}`
-    case 'badge': return `badge: ${value(node.text)}`
-    case 'gauge': return `gauge: ${node.label ? `${node.label} ` : ''}${Math.round(gaugePercent(node, lookup))}%`
-    case 'compare': return `compare: ${(Array.isArray(node.columns) ? node.columns : []).map(column => column?.label).filter(Boolean).join(' vs ')}`
-    case 'decision': return `decision: ${(Array.isArray(node.options) ? node.options : []).map(option => option?.label).filter(Boolean).join('/')}`
     case 'image': return `image: ${node.alt ?? ''}`
-    case 'gallery': return `gallery: ${(Array.isArray(node.images) ? node.images : []).length} images`
-    case 'beforeAfter': return `beforeAfter: ${node.before?.label ?? 'before'} / ${node.after?.label ?? 'after'}`
-    case 'tabs': case 'accordion': return `${node.type}: ${(Array.isArray(node.children) ? node.children : []).map(child => child?.label).filter(Boolean).join('/')}`
-    case 'grid': return `grid: ${node.cols ?? 2} columns`
-    case 'suggestions': return `suggestions: ${suggestionsOf(node).map(item => item?.label).filter(Boolean).join('/')}`
-    case 'timeline': return `timeline: ${(Array.isArray(node.items) ? node.items : []).map(item => item?.label).filter(Boolean).join('/')}`
-    case 'tree': return `tree: ${(Array.isArray(node.items) ? node.items : []).map(item => item?.label).filter(Boolean).join('/')}`
-    case 'kanban': return `kanban: ${(Array.isArray(node.columns) ? node.columns : []).map(column => column?.label).filter(Boolean).join('/')}`
-    case 'diff': return `diff: ${lineCount(node.original)} to ${lineCount(node.modified)} lines`
-    case 'entity': return `entity: ${node.label ?? ''}`
-    case 'mermaid': return `mermaid: ${typeof node.code === 'string' ? node.code.split('\n')[0] : ''}`
-    case 'quiz': return `quiz: ${(Array.isArray(node.questions) ? node.questions : []).length} questions`
-    case 'flashcard': return `flashcard: ${(Array.isArray(node.cards) ? node.cards : []).length} cards`
-    case 'stepper': return `stepper: ${(Array.isArray(node.items) ? node.items : []).map(item => item?.label).filter(Boolean).join('/')}`
+    case 'tabs': return `tabs: ${(Array.isArray(node.children) ? node.children : []).map(child => child?.label).filter(Boolean).join('/')}`
+    case 'slider': case 'number': case 'choice': case 'toggle': case 'math': case 'flow': case 'map': case 'input':
+      return `${node.type}: ${node.label || node.id}=${inputText(node, inputDefault(node))}`
     case 'options': return `options: ${(Array.isArray(node.options) ? node.options : []).map(option => option?.label).filter(Boolean).join('/')}`
-    case 'confirm': return 'confirm'
-    case 'form': return `form: ${(Array.isArray(node.fields) ? node.fields : []).map(field => field?.label ?? field?.id).filter(Boolean).join('/')}`
     case 'submit': return `submit: ${node.label ?? 'Send'}`
     default: return undefined
   }
 }
 
-// One line for a handoff or a checkpoint. Containers add nothing of their own;
-// each component keeps one short phrase, and the line stops after a few. Formulas
-// show what they give with the inputs as the Bot set them.
 export function viewSummary(view) {
   const parts = []
   const lookup = viewScope(view)
@@ -2749,7 +1490,6 @@ export function viewSummary(view) {
   return parts.join('; ')
 }
 
-// The inputs of an answer as `Label=value` pairs, for the Bot's history.
 export function inputsSummary(view, inputs) {
   if (!isRecord(inputs)) return ''
   return viewInputs(view)
@@ -2761,7 +1501,7 @@ export function inputsSummary(view, inputs) {
 export function answersSummary(view, inputs) {
   if (!isRecord(inputs)) return ''
   return viewInputs(view)
-    .filter(node => ['math', 'flow', 'explore', 'map', 'calendar'].includes(node.type) && Object.hasOwn(inputs, node.id))
+    .filter(node => (['math', 'flow', 'map'].includes(node.type) || (node.type === 'chart' && node.kind === 'scatter')) && Object.hasOwn(inputs, node.id))
     .map(node => ({ id: node.id, ...richSelectionSummary(node, inputs[node.id]) }))
 }
 
@@ -2773,9 +1513,6 @@ function interactiveNodes(node, found = []) {
   return found
 }
 
-// `action` is the id of the component the user submitted. One submit settles
-// the whole card, so only that component's values are kept, plus the inputs'
-// values when the view has inputs.
 export function validateViewAnswer(view, action, values) {
   const nodes = interactiveNodes(view)
   if (typeof action !== 'string' || action === '') return { error: `action: expected an interactive component id; allowed: ${allowed(nodes.map(node => node.id))}` }
@@ -2785,15 +1522,8 @@ export function validateViewAnswer(view, action, values) {
   const inputs = validateInputs(view, values.inputs)
   if (inputs.error !== undefined) return inputs
   const extra = inputs.inputs === undefined ? {} : { inputs: inputs.inputs }
-  if (node.type === 'submit' || node.type === 'wizard') return { ...extra }
-  const own = node.type === 'options' ? validateOptions(node, values)
-    : node.type === 'confirm' ? validateConfirm(values)
-      : node.type === 'actions' ? validateActions(node, values)
-        : node.type === 'suggestions' ? validateSuggestions(node, values)
-          : node.type === 'quiz' ? validateQuiz(node, values)
-            : node.type === 'flashcard' ? validateFlashcard(node, values)
-              : node.type === 'stepper' ? validateStepper(node, values)
-                : validateForm(node, values)
+  if (node.type === 'submit') return { ...extra }
+  const own = validateOptions(node, values)
   return own.error === undefined ? { ...own, ...extra } : own
 }
 
@@ -2804,9 +1534,6 @@ function validateRichInput(node, value, at) {
   if (node.type === 'map') {
     if (value !== '' && !(node.locations ?? []).some(item => item.id === value)) return `${at}: expected a declared location id or an empty selection`
   }
-  if (node.type === 'calendar') {
-    if (value !== '' && !(node.events ?? []).some(item => item.id === value)) return `${at}: expected a declared event id or an empty selection`
-  }
   if (node.type === 'math') {
     if (!isRecord(value)) return `${at}: expected point coordinates`
     const ids = (node.mathPoints ?? []).map(point => point.id)
@@ -2815,131 +1542,15 @@ function validateRichInput(node, value, at) {
       if (!pair(value[point.id]) || Math.abs(value[point.id][0]) > 1e6 || Math.abs(value[point.id][1]) > 1e6) return `${at}.${point.id}: expected finite [x, y] within ±1000000`
     }
   }
-  if (node.type === 'explore') {
-    if (node.select !== 'interval') {
-      // Point values are categories: the client picks on colorKey when the view
-      // declares one, else on xKey — so the answer must be a value a row has.
-      const category = node.colorKey ?? node.xKey
-      if (!Array.isArray(value) || value.length > node.data.length || value.some(item => !isScalar(item) || !node.data.some(row => row[category] === item))) return `${at}: expected declared category values`
-      if (new Set(value).size !== value.length) return `${at}: duplicate selection`
-    } else {
-      // Interval keys are the real field names only; the literal 'xKey'/'yKey'
-      // the old check admitted never reach the client.
-      if (!isRecord(value) || Object.keys(value).some(key => key !== node.xKey && key !== node.yKey)) return `${at}: expected a bounded interval`
-      for (const [key, range] of Object.entries(value)) {
-        if (!Array.isArray(range) || range.length !== 2 || !range.every(isNumber) || range[0] > range[1]) return `${at}.${key}: expected an ordered numeric range`
-      }
-    }
+  if (node.type === 'chart' && node.kind === 'scatter') {
+    const category = node.colorKey ?? node.xKey
+    if (!Array.isArray(value) || value.some(item => !isScalar(item) || !node.data.some(row => row[category] === item))) return `${at}: expected declared category values`
+    if (new Set(value).size !== value.length) return `${at}: duplicate selection`
+    if (value.length > node.data.length) return `${at}: expected declared category values`
   }
   return undefined
 }
 
-// The batch-two local inputs: each returns the value the answer keeps.
-function validateBatchInput(node, value, at) {
-  switch (node.type) {
-    case 'input': {
-      if (typeof value !== 'string') return { error: `${at}: expected a string` }
-      if (value.length > MAX_TEXT) return { error: `${at}: ${value.length} characters exceeds the limit of ${MAX_TEXT}` }
-      if (node.maxLength !== undefined && value.length > node.maxLength) return { error: `${at}: ${value.length} characters exceeds maxLength ${node.maxLength}` }
-      // A read-only input answers what the card declared, not what was sent.
-      return { has: true, value: node.readOnly === true ? (typeof node.value === 'string' ? node.value : '') : value }
-    }
-    case 'rank': {
-      const ids = rankItems(node).map(item => item?.id)
-      if (!Array.isArray(value) || value.length !== ids.length || new Set(value).size !== ids.length || value.some(id => !ids.includes(id))) {
-        return { error: `${at}: expected every item id exactly once` }
-      }
-      return { has: true, value: [...value] }
-    }
-    case 'range': {
-      if (!Array.isArray(value) || value.length !== 2 || !value.every(isNumber)) return { error: `${at}: expected [low, high]` }
-      if (value[0] < node.min || value[1] > node.max) return { error: `${at}: expected numbers from ${node.min} to ${node.max}` }
-      if (value[0] > value[1]) return { error: `${at}: expected low no more than high` }
-      return { has: true, value: [value[0], value[1]] }
-    }
-    case 'rating': {
-      const max = node.max ?? 5
-      if (!isNumber(value)) return { error: `${at}: expected a number` }
-      if (value < 0 || value > max) return { error: `${at}: expected a number from 0 to ${max}` }
-      return { has: true, value }
-    }
-    case 'date': {
-      const range = Array.isArray(node.value)
-      if (range) {
-        if (!Array.isArray(value) || value.length !== 2 || !value.every(isIsoDate)) return { error: `${at}: expected [start, end] ISO dates` }
-        if (value[0] > value[1]) return { error: `${at}: expected start on or before end` }
-      } else if (!isIsoDate(value)) return { error: `${at}: expected an ISO date (YYYY-MM-DD)` }
-      for (const date of range ? value : [value]) {
-        if (node.min !== undefined && date < node.min) return { error: `${at}: expected a date from ${node.min}` }
-        if (node.max !== undefined && date > node.max) return { error: `${at}: expected a date up to ${node.max}` }
-      }
-      return { has: true, value: range ? [value[0], value[1]] : value }
-    }
-    case 'likert': {
-      const questions = likertQuestions(node).map(question => question?.id)
-      const scale = new Set(likertScale(node).map(point => point?.value))
-      if (!isRecord(value)) return { error: `${at}: expected an object of question ids to scale values` }
-      const answers = {}
-      for (const [key, picked] of Object.entries(value)) {
-        if (!questions.includes(key)) return { error: `${at}.${key}: unknown question; allowed: ${allowed(questions)}` }
-        if (!scale.has(picked)) return { error: `${at}.${key}: expected one of the scale values` }
-        setOwn(answers, key, picked)
-      }
-      return { has: true, value: answers }
-    }
-    default: return {}
-  }
-}
-
-// A follow-up chip answers with the text the composer receives, so the answer
-// carries that text rather than the chip's label.
-function validateSuggestions(node, values) {
-  const declared = suggestionsOf(node).map(item => (isRecord(item) ? (typeof item.prompt === 'string' ? item.prompt : item.label) : undefined))
-  if (typeof values.chosen !== 'string') return { error: 'values.chosen: expected the text of a declared follow-up' }
-  if (!declared.includes(values.chosen)) return { error: `values.chosen: expected one of ${declared.map(quoted).join(', ')}` }
-  return { chosen: values.chosen }
-}
-
-// A quiz answers with one picked value per answered question.
-function validateQuiz(node, values) {
-  const questions = Array.isArray(node.questions) ? node.questions : []
-  if (!isRecord(values.answers)) return { error: 'values.answers: expected an object of question ids to chosen values' }
-  const answers = {}
-  for (const [key, picked] of Object.entries(values.answers)) {
-    const question = questions.find(item => item?.id === key)
-    if (question === undefined) return { error: `values.answers.${key}: unknown question; allowed: ${allowed(questions.map(item => item?.id))}` }
-    const declared = (Array.isArray(question.options) ? question.options : []).map(choiceValue)
-    if (!declared.includes(picked)) return { error: `values.answers.${key}: expected one of ${declared.map(quoted).join(', ')}` }
-    // An id that names a prototype member would write through a plain object,
-    // so the answer is defined as an own property the way likert's is.
-    setOwn(answers, key, picked)
-  }
-  return { answers }
-}
-
-// A deck answers with how far the reader got, which is the one thing a
-// flashcard run can honestly report.
-function validateFlashcard(node, values) {
-  const cards = Array.isArray(node.cards) ? node.cards : []
-  if (!Number.isInteger(values.seen) || values.seen < 1 || values.seen > cards.length) return { error: `values.seen: expected a whole number from 1 to ${cards.length}` }
-  return { seen: values.seen }
-}
-
-// A walkthrough answers with the step the reader stopped on.
-function validateStepper(node, values) {
-  const items = Array.isArray(node.items) ? node.items : []
-  if (!Number.isInteger(values.reached) || values.reached < 1 || values.reached > items.length) return { error: `values.reached: expected a whole number from 1 to ${items.length}` }
-  return { reached: values.reached }
-}
-
-function validateActions(node, values) {
-  const declared = actionsOf(node).map(choiceValue)
-  if (!isScalar(values.chosen)) return { error: 'values.chosen: expected the value of a declared button' }
-  if (!declared.includes(values.chosen)) return { error: `values.chosen: expected one of ${declared.map(quoted).join(', ')}` }
-  return { chosen: values.chosen }
-}
-
-// Every input of the view, as sent or else as the Bot set it.
 function validateInputs(view, sent) {
   const nodes = viewInputs(view)
   if (nodes.length === 0) return sent === undefined ? {} : { error: 'values.inputs: this view has no inputs' }
@@ -2963,9 +1574,13 @@ function validateInputs(view, sent) {
       if (!isNumber(value)) return { error: `${at}: expected a number` }
       if ((node.min !== undefined && value < node.min) || (node.max !== undefined && value > node.max)) return { error: `${at}: expected a number from ${node.min ?? '-∞'} to ${node.max ?? '∞'}` }
     }
-    const batch = validateBatchInput(node, value, at)
-    if (batch.error !== undefined) return { error: batch.error }
-    if (batch.has) { inputs[node.id] = batch.value; continue }
+    if (node.type === 'input') {
+      if (typeof value !== 'string') return { error: `${at}: expected a string` }
+      if (value.length > MAX_TEXT) return { error: `${at}: ${value.length} characters exceeds the limit of ${MAX_TEXT}` }
+      if (node.maxLength !== undefined && value.length > node.maxLength) return { error: `${at}: ${value.length} characters exceeds maxLength ${node.maxLength}` }
+      inputs[node.id] = node.readOnly === true ? (typeof node.value === 'string' ? node.value : '') : value
+      continue
+    }
     const richError = validateRichInput(node, value, at)
     if (richError !== undefined) return { error: richError }
     inputs[node.id] = value
@@ -3043,29 +1658,4 @@ function validateOptions(node, values) {
   const selected = node.multi === true ? [...new Set(picked)] : picked.slice(0, 1)
   if (selected.length === 0) return { error: 'values.selected: select at least one option' }
   return { selected }
-}
-
-function validateConfirm(values) {
-  if (typeof values.confirmed !== 'boolean') return { error: 'values.confirmed: expected a boolean' }
-  return { confirmed: values.confirmed }
-}
-
-function validateForm(node, values) {
-  // A cancel is its own answer: no field values are read or stored.
-  if (values.canceled === true) return { canceled: true }
-  if (!isRecord(values.fields)) return { error: 'values.fields: expected an object of field ids to strings' }
-  const declaredFields = (node.fields ?? []).filter(field => typeof field?.id === 'string')
-  const declared = declaredFields.map(field => field.id)
-  const byId = new Map(declaredFields.map(field => [field.id, field]))
-  const allowedIds = new Set(declared)
-  const fields = {}
-  for (const [key, value] of Object.entries(values.fields)) {
-    if (!allowedIds.has(key)) return { error: `values.fields.${key}: unknown field; allowed: ${allowed(declared)}` }
-    if (typeof value !== 'string') return { error: `values.fields.${key}: expected a string` }
-    if (value.length > MAX_TEXT) return { error: `values.fields.${key}: ${value.length} characters exceeds the limit of ${MAX_TEXT}` }
-    const spec = byId.get(key)
-    // A read-only field answers what the card declared, not what was sent.
-    fields[key] = spec?.readOnly === true ? (spec.value ?? '') : value
-  }
-  return { fields }
 }
