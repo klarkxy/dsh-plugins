@@ -431,3 +431,37 @@ describe('streamTitle', () => {
     expect(viewT('tone.bad')).toBe('风险')
   })
 })
+
+describe('fence element follow-ups', () => {
+  const table = JSON.stringify({ title: 'Sales', view: { type: 'table', columns: [{ key: 'team', label: 'Team' }, { key: 'count', label: 'Count' }], rows: [['Core', 68]] } })
+
+  it('fills the composer from a fence card element and confirms a conflict', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const empty = actions()
+    await act(async () => root.render(<DeepViewFence code={table} streaming={false} t={t} inputActions={empty} useInput={useInput({ draft: '', phase: 'plain' })} />))
+    await act(async () => (document.querySelector('.dvui-ask') as HTMLButtonElement).click())
+    expect(empty.setDraft).toHaveBeenCalledWith('About Core in Sales (Count 68):')
+    expect(empty.persistDraft).toHaveBeenCalledOnce()
+    expect(empty.insertText).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('filled')
+    await act(async () => root.unmount())
+
+    const second = createRoot(document.getElementById('root')!)
+    const busy = actions()
+    await act(async () => second.render(<DeepViewFence code={table} streaming={false} t={t} inputActions={busy} useInput={useInput({ draft: 'keep me', phase: 'plain' })} />))
+    await act(async () => (document.querySelector('.dvui-ask') as HTMLButtonElement).click())
+    expect(busy.setDraft).not.toHaveBeenCalled()
+    expect(busy.insertText).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('draftConflict')
+    await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'replaceDraft')!.click())
+    expect(busy.setDraft).toHaveBeenCalledWith('About Core in Sales (Count 68):')
+    await act(async () => second.unmount())
+  })
+
+  it('renders no ask entry in a fence card that cannot reach the composer', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<DeepViewFence code={table} streaming={false} t={t} />))
+    expect(document.querySelectorAll('.dvui-ask')).toHaveLength(0)
+    await act(async () => root.unmount())
+  })
+})

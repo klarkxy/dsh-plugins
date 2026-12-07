@@ -4,6 +4,8 @@ import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent } from 'react'
 import { asText, resolve } from './core/index.js'
 import type { ViewNode } from './contracts.ts'
+import { AskButton } from './ask.tsx'
+import type { AskHandler, FollowupElement } from './followup.ts'
 import { english, type ViewT } from './ui.tsx'
 
 export const PALETTE_FALLBACKS = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#06b6d4', '#ec4899', '#84cc16', '#d946ef'] as const
@@ -799,15 +801,19 @@ function useWidth(box: React.RefObject<HTMLDivElement | null>, initial: number) 
 }
 
 export type ChartHandle = { label: string | null; asTable: boolean; toggleTable(): void; copy(): void }
-export function ChartTable({ data, t = english }: { data: ChartData; t?: ViewT }) {
+export function ChartTable({ data, t = english, ask }: { data: ChartData; t?: ViewT; ask?: AskHandler }) {
   const { categories, series, unit, kind, boxes, links, tasks } = data
   if (kind === 'sankey') return <div className="dvui-table"><table><thead><tr><th scope="col">{t('source')}</th><th scope="col">{t('target')}</th><th scope="col" className="dvui-num">{t('value')}</th></tr></thead><tbody>{links.map((link, index) => <tr key={index}><th scope="row">{link.source}</th><td>{link.target}</td><td className="dvui-num">{withUnit(link.value, unit)}</td></tr>)}</tbody></table></div>
   if (kind === 'gantt') return <div className="dvui-table"><table><thead><tr><th scope="col" /><th scope="col">{t('start')}</th><th scope="col">{t('end')}</th><th scope="col">{t('detail')}</th></tr></thead><tbody>{tasks.map((task, index) => <tr key={index}><th scope="row">{task.label}</th><td>{task.start}</td><td>{task.end}</td><td>{task.detail}</td></tr>)}</tbody></table></div>
   if (kind === 'boxplot') return <div className="dvui-table"><table><thead><tr><th scope="col" />{BOX_FIELDS.map(field => <th key={field} scope="col" className="dvui-num">{t(field)}</th>)}</tr></thead><tbody>{boxes.map(box => <tr key={box.label}><th scope="row">{box.label}</th>{BOX_FIELDS.map(field => <td key={field} className="dvui-num">{withUnit(box[field], unit)}</td>)}</tr>)}</tbody></table></div>
   const heads = series.map((item, index) => item.name || (series.length === 1 ? unit || t('Value') : `${t('Series')} ${index + 1}`))
-  return <div className="dvui-table"><table><thead><tr><th scope="col" />{heads.map((head, index) => <th key={index} scope="col" className="dvui-num">{head}</th>)}</tr></thead><tbody>{categories.map((label, at) => <tr key={`${at}-${label}`}><th scope="row">{label}</th>{series.map((item, index) => <td key={index} className="dvui-num">{withUnit(item.values[at], series.length === 1 && !item.name ? '' : unit)}</td>)}</tr>)}</tbody></table></div>
+  const rowElement = (at: number): FollowupElement => ({
+    label: categories[at] ?? '',
+    value: series.map((item, index) => `${heads[index]} ${withUnit(item.values[at], series.length === 1 && !item.name ? '' : unit)}`).join(' · '),
+  })
+  return <div className="dvui-table"><table><thead><tr><th scope="col" />{heads.map((head, index) => <th key={index} scope="col" className="dvui-num">{head}</th>)}{ask ? <th scope="col" className="dvui-ask-cell" /> : null}</tr></thead><tbody>{categories.map((label, at) => <tr key={`${at}-${label}`}><th scope="row">{label}</th>{series.map((item, index) => <td key={index} className="dvui-num">{withUnit(item.values[at], series.length === 1 && !item.name ? '' : unit)}</td>)}{ask ? <td className="dvui-ask-cell"><AskButton ask={ask} element={rowElement(at)} t={t} /></td> : null}</tr>)}</tbody></table></div>
 }
-export function WidgetChart({ node, lookup, registerChart, refreshCharts, t = english }: { node: ViewNode; lookup: (name: string) => unknown; registerChart?: (key: string, handle: ChartHandle) => (() => void) | void; refreshCharts?: () => void; t?: ViewT }) {
+export function WidgetChart({ node, lookup, registerChart, refreshCharts, t = english, ask }: { node: ViewNode; lookup: (name: string) => unknown; registerChart?: (key: string, handle: ChartHandle) => (() => void) | void; refreshCharts?: () => void; t?: ViewT; ask?: AskHandler }) {
   const data = chartData(node, lookup)
   const { kind, categories, series, unit } = data
   const box = useRef<HTMLElement>(null)
@@ -879,19 +885,30 @@ export function WidgetChart({ node, lookup, registerChart, refreshCharts, t = en
   const legend = isDonut
     ? <div className="dvui-chart-legend dvui-chart-legend-list">{categories.map((name, at) => <div key={`${at}-${name}`} className="dvui-chart-key" data-dim={active !== null && active !== at ? '' : undefined} onPointerEnter={() => setActive(at)} onPointerLeave={() => setActive(null)}><i style={{ background: colorAt(at) }} /><span className="dvui-chart-key-name">{name}</span><span className="dvui-chart-key-value">{share(at)}</span></div>)}</div>
     : series.length > 1 ? <div className="dvui-chart-legend">{series.map((item, index) => <button key={`${index}-${item.name}`} type="button" className="dvui-chart-key" aria-pressed={shown[index]} onClick={() => setHidden(before => before.includes(index) ? before.filter(item => item !== index) : shown.filter(Boolean).length > 1 ? [...before, index] : before)}><i style={{ background: item.color }} />{item.name || `${t('Series')} ${index + 1}`}</button>)}</div> : null
-  const plot = <div className="dvui-chart-plot" style={isDonut ? { width: svgWidth } : undefined}>
-    <svg className="dvui-chart-svg" width={svgWidth} height={drawn.height} viewBox={`0 0 ${svgWidth} ${drawn.height}`} role="img" aria-labelledby={labelId} tabIndex={0} onKeyDown={move} onBlur={() => setActive(null)} onPointerLeave={() => setActive(null)}>
+  // The follow-up describes what the tip itself shows, so a box plot box, a sankey
+  // link and a gantt task read the same way as a category.
+  const askElement = (at: number): FollowupElement => ({
+    label: isDonut ? categories[at] ?? '' : tipTitle,
+    value: isDonut ? share(at) : tipRows.map(row => `${row.name ? `${row.name} ` : ''}${row.value}`).join(' · '),
+  })
+  // Leaving the plot (not just the svg) clears the active point, so the pointer
+  // can travel into the tip box and focus can move to its button.
+  const plot = <div className="dvui-chart-plot" style={isDonut ? { width: svgWidth } : undefined} onPointerLeave={() => setActive(null)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setActive(null) }}>
+    <svg className="dvui-chart-svg" width={svgWidth} height={drawn.height} viewBox={`0 0 ${svgWidth} ${drawn.height}`} role="img" aria-labelledby={labelId} tabIndex={0} onKeyDown={move}>
       {drawn.parts}
       {isDonut ? (active === null
         ? <text className="dvui-chart-center" x={svgWidth / 2} y={drawn.height / 2 + 5} textAnchor="middle">{unit === '%' ? '' : withUnit(drawn.total!, unit)}</text>
         : <Fragment><text className="dvui-chart-center-name" x={svgWidth / 2} y={drawn.height / 2 - 4} textAnchor="middle">{fit(categories[active], drawn.size! * 0.56, LABEL)}</text><text className="dvui-chart-center" x={svgWidth / 2} y={drawn.height / 2 + 14} textAnchor="middle">{share(active)}</text></Fragment>)
         : drawn.hits.map((hit, at) => <rect key={`h${at}`} className="dvui-chart-hit" x={hit.x} y={hit.y} width={hit.w} height={hit.h} onPointerEnter={() => setActive(at)} />)}
     </svg>
-    {point && !asTable && !isDonut ? <div className="dvui-chart-tip" role="status" style={tipStyle}><b>{tipTitle}</b>{tipRows.map((row, index) => <span key={index}><i style={{ background: row.color }} />{row.name ? `${row.name}  ` : ''}{row.value}</span>)}</div> : null}
+    {point && !asTable && (!isDonut || ask !== undefined) ? <div className="dvui-chart-tip-box" style={tipStyle}>
+      {!isDonut ? <div className="dvui-chart-tip" role="status"><b>{tipTitle}</b>{tipRows.map((row, index) => <span key={index}><i style={{ background: row.color }} />{row.name ? `${row.name}  ` : ''}{row.value}</span>)}</div> : null}
+      <AskButton ask={ask} element={askElement(active!)} t={t} className="dvui-chart-ask" />
+    </div> : null}
   </div>
   return <figure ref={box} className="dvui-chart" data-kind={kind}>
     <span id={labelId} hidden>{label}</span>
-    {asTable ? <ChartTable data={data} t={t} /> : isDonut ? <div className={legendBeside ? 'dvui-chart-donut dvui-chart-donut-beside' : 'dvui-chart-donut'} onPointerLeave={() => setActive(null)}>{plot}{legend}</div> : <Fragment>{legend}{plot}</Fragment>}
+    {asTable ? <ChartTable data={data} t={t} ask={ask} /> : isDonut ? <div className={legendBeside ? 'dvui-chart-donut dvui-chart-donut-beside' : 'dvui-chart-donut'} onPointerLeave={() => setActive(null)}>{plot}{legend}</div> : <Fragment>{legend}{plot}</Fragment>}
     {copied ? <span className="dvui-chart-copied" role="status">{t('Copied')}</span> : null}
     {typeof node.caption === 'string' && node.caption !== '' ? <figcaption className="dvui-caption">{node.caption}</figcaption> : null}
   </figure>

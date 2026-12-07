@@ -35,9 +35,10 @@ let flowGraph: typeof import('./flow.tsx').flowGraph
 let applyFlowNodeChanges: typeof import('./flow.tsx').applyFlowNodeChanges
 let applyFlowEdgeChanges: typeof import('./flow.tsx').applyFlowEdgeChanges
 let selectedFlowNodeId: typeof import('./flow.tsx').selectedFlowNodeId
+let FlowAskContext: typeof import('./flow.tsx').FlowAskContext
 beforeAll(async () => {
   createRoot = (await import('react-dom/client')).createRoot
-  ;({ FlowView, flowGraph, applyFlowNodeChanges, applyFlowEdgeChanges, selectedFlowNodeId } = await import('./flow.tsx'))
+  ;({ FlowView, flowGraph, applyFlowNodeChanges, applyFlowEdgeChanges, selectedFlowNodeId, FlowAskContext } = await import('./flow.tsx'))
 })
 afterEach(() => { latest.props = undefined; document.body.innerHTML = '<div id="root"></div>' })
 
@@ -285,5 +286,40 @@ describe('FlowView selection', () => {
     vi.stubGlobal('navigator', dom.window.navigator)
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     await act(async () => { edgeRoot.unmount(); root.unmount() })
+  })
+
+  it('asks about a node from its own button and from the selected-node panel', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const ask = vi.fn()
+    const tt = (key: string, params?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+    await act(async () => root.render(<FlowView node={view} lookup={lookup} setInput={vi.fn()} t={tt} ask={ask} />))
+    // Nothing is selected yet: the panel carries no entry and keeps its hint.
+    expect(document.querySelector('.dvui-flow-selection .dvui-ask')).toBeNull()
+    expect(document.body.textContent).toContain('Select a node')
+    // The closed node type reads the handler through context, so render it directly.
+    const Node = latest.props!.nodeTypes['dvui-flow-node'] as (props: { data: Record<string, unknown> }) => ReactNode
+    const mount = document.createElement('div')
+    document.body.appendChild(mount)
+    const nodeRoot = createRoot(mount)
+    const data = { label: 'Alpha', detail: 'starts the run', tone: 'accent', emphasis: false, entrance: 0 }
+    await act(async () => nodeRoot.render(<FlowAskContext.Provider value={{ ask, t: tt }}><Node data={data} /></FlowAskContext.Provider>))
+    const button = mount.querySelector('.dvui-ask') as HTMLButtonElement
+    expect(button.getAttribute('aria-label')).toBe('Ask about Alpha')
+    // React Flow skips drag and selection for a target inside the nodrag class.
+    expect(button.closest('.nodrag')).not.toBeNull()
+    await act(async () => button.click())
+    expect(ask).toHaveBeenCalledWith({ label: 'Alpha', detail: 'starts the run' })
+    await act(async () => nodeRoot.render(<FlowAskContext.Provider value={{ ask: undefined, t: tt }}><Node data={data} /></FlowAskContext.Provider>))
+    expect(mount.querySelector('.dvui-ask')).toBeNull()
+    await act(async () => nodeRoot.unmount())
+    // Selecting a node adds the same entry beside its detail.
+    const graph = flowGraph(view).nodes
+    await act(async () => { latest.props!.onNodesChange?.([{ id: 'a', type: 'select', selected: true }]) })
+    await act(async () => { latest.props!.onSelectionChange?.({ nodes: [graph[0]], edges: [] }) })
+    const panel = document.querySelector('.dvui-flow-selection .dvui-ask') as HTMLButtonElement
+    expect(panel.getAttribute('aria-label')).toBe('Ask about Alpha')
+    await act(async () => panel.click())
+    expect(ask).toHaveBeenLastCalledWith({ label: 'Alpha', detail: 'starts the run' })
+    await act(async () => root.unmount())
   })
 })

@@ -152,8 +152,10 @@ describe('chart review fixes', () => {
     const root = await render(node)
     const svg = document.querySelector('.dvui-chart-svg')!
     await act(async () => { svg.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
-    const tip = document.querySelector('.dvui-chart-tip')!
-    const top = Number((tip as HTMLElement).style.top.replace('px', ''))
+    // The Ask button sits beside the tip, so the box that holds both is what
+    // the chart anchors on the stack.
+    const box = document.querySelector('.dvui-chart-tip-box')!
+    const top = Number((box as HTMLElement).style.top.replace('px', ''))
     const markTop = Math.min(...[...marks()].map(mark => Number(mark.getAttribute('y'))))
     // The stack reaches 20, so the tip sits on the bar top rather than on 10.
     expect(top).toBeCloseTo(markTop, 3)

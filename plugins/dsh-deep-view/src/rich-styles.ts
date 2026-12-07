@@ -33,12 +33,15 @@ export const richStyles = `
 .dvui-root .dvui-flow-node-body { display: flex; flex-direction: column; gap: 3px; padding: 9px 14px; border-radius: var(--dsw-radius-md); }
 .dvui-root .dvui-flow-node-label { font-size: 13px; line-height: 18px; font-weight: 600; overflow-wrap: anywhere; }
 .dvui-root .dvui-flow-node-detail { font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.dvui-root .dvui-flow-ask { display: flex; margin-top: 2px; }
+@media (hover: hover) { .dvui-root .dvui-flow-node-body:not(:hover):not(:focus-within) .dvui-ask { opacity: 0; } }
 .dvui-root .dvui-flow-canvas .react-flow__node.dvui-flow-tone-accent { border-color: var(--dsw-alias-state-business-primary); border-left-width: 3px; }
 .dvui-root .dvui-flow-canvas .react-flow__node.dvui-flow-tone-success { border-color: var(--dsw-alias-state-success-primary); border-left-width: 3px; }
 .dvui-root .dvui-flow-canvas .react-flow__node.dvui-flow-tone-warn { border-color: var(--dsw-alias-state-warn-primary); border-left-width: 3px; }
 .dvui-root .dvui-flow-canvas .react-flow__node.dvui-flow-tone-bad { border-color: var(--dsw-alias-state-error-primary); border-left-width: 3px; }
 .dvui-root .dvui-flow-canvas .react-flow__edge-textbg { rx: 4; ry: 4; }
-.dvui-root .dvui-flow-selection { min-height: 22px; font-size: 12px; line-height: 18px; padding: 2px 2px 0; }
+.dvui-root .dvui-flow-selection { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-height: 22px; font-size: 12px; line-height: 18px; padding: 2px 2px 0; }
+.dvui-root .dvui-flow-selection > span:first-child { flex: 1 1 auto; min-width: 0; }
 .dvui-root .dvui-flow-hint { color: var(--dsw-alias-label-tertiary); }
 .dvui-root .dvui-flow-detail { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
 .dvui-root .dvui-flow-detail-label { font-size: 13px; line-height: 20px; font-weight: 600; }
@@ -52,6 +55,7 @@ export const richStyles = `
 .dvui-root .dvui-explore { min-width: 0; display: flex; flex-direction: column; gap: 8px; margin: 0; }
 .dvui-root .dvui-explore-host { min-width: 0; padding: 8px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-base); border: .5px solid var(--dsw-alias-border-l2); }
 .dvui-root .dvui-explore details > summary { cursor: pointer; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dvui-root .dvui-explore-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .dvui-root .dvui-explore .vega-embed { width: 100%; }
 .dvui-root .dvui-explore .vega-embed svg { max-width: 100%; height: auto; }
 .dvui-root .dvui-map { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -68,13 +72,16 @@ export const richStyles = `
 .dvui-root .dvui-map-notice small { color: var(--dsw-alias-label-tertiary); }
 .dvui-root .dvui-map-attribution { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
 .dvui-root .dvui-map-attribution a { color: inherit; }
-.dvui-root .dvui-map-detail { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); font-size: 13px; line-height: 20px; }
-.dvui-root .dvui-map-detail > span:first-child { font-weight: 600; }
-.dvui-root .dvui-map-detail > span + span { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dvui-root .dvui-map-detail { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; padding: 8px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); font-size: 13px; line-height: 20px; }
+.dvui-root .dvui-map-detail > [role=status] { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dvui-root .dvui-map-detail > [role=status] > span:first-child { font-weight: 600; }
+.dvui-root .dvui-map-detail > [role=status] > span + span { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 .dvui-root .dvui-map-locations { display: flex; flex-wrap: wrap; gap: 6px; }
 .dvui-root .dvui-map-location { padding: 4px 11px; font: inherit; font-size: 12px; line-height: 20px; cursor: pointer; color: var(--dsw-alias-label-primary); border: .5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-base); }
 .dvui-root .dvui-map-location[aria-pressed=true] { border-color: var(--dvui-accent-border); background: color-mix(in srgb,var(--dvui-accent-bg) 72%,transparent); font-weight: 600; }
 .dvui-root .dvui-map-location:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dvui-root .dvui-map-place { display: inline-flex; align-items: center; gap: 4px; }
+@media (hover: hover) { .dvui-root .dvui-map-place:not(:hover):not(:focus-within) .dvui-ask { opacity: 0; } }
 
 /* Flow node/edge treatment adapted from React Flow UI base-node/animated-edge examples and Magic UI Animated Beam (MIT). */
 @keyframes dvui-flow-node-in { from { opacity:0; transform:scale(.96) } to { opacity:1; transform:scale(1) } }

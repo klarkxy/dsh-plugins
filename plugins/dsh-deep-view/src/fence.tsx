@@ -10,6 +10,7 @@ import { compileDeepUi } from './parser.ts'
 import type { LangSkeleton } from './lang/skeleton.ts'
 import { answerText } from './answer-text.ts'
 import { fillComposerDraft, type ComposerActions, type InputSnapshot } from './draft.ts'
+import { ComposerDraftChoice, useComposerDraftFill } from './draft-fill.tsx'
 import type { DvCall } from './canvas/dv-bridge.tsx'
 import { WidgetCard, settledCardSummary, type Answer, type ViewLabels } from './widget.tsx'
 import { CheckIcon, type ViewT } from './ui.tsx'
@@ -58,6 +59,8 @@ const VIEW_KEYS: Record<string, string> = {
   'Map is unavailable in this environment.': 'mapUnavailable', 'Map failed to load.': 'mapFailed',
   'You can still pick a location below.': 'mapFallback', Locations: 'locations',
   Details: 'details', Trend: 'trend', 'Segmented bar': 'segmentedBar', '{percent}% of {target}': 'attainment',
+  'About {label} in {title} ({detail}):': 'followupTitleDetail', 'About {label} in {title}:': 'followupTitle',
+  'About {label} ({detail}):': 'followupDetail', 'About {label}:': 'followupPlain', 'Ask this': 'askThis', 'Ask about {label}': 'askAbout',
 }
 export const fenceViewT = (t: DeepViewFenceProps['t']): ViewT => (key, params) => {
   const mapped = VIEW_KEYS[key] ?? key
@@ -132,6 +135,14 @@ export function DeepViewFence(props: DeepViewFenceProps) {
     footnotes: t('footnotes'),
   }), [t])
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
+  // Element-level follow-ups share the sandbox SDK's draft state machine.
+  const askFill = useComposerDraftFill(input, props.inputActions)
+  const [askStatus, setAskStatus] = useState<'filled' | 'fillFailed' | undefined>()
+  const onAsk = useCallback((text: string) => {
+    const outcome = askFill.request(text)
+    setAskStatus(outcome === 'filled' ? 'filled' : outcome === 'rejected' ? 'fillFailed' : undefined)
+  }, [askFill])
+  const settleAsk = (replace: boolean) => { setAskStatus(askFill.resolve(replace) ? 'filled' : 'fillFailed') }
   const [status, setStatus] = useState<FillStatus | null>(null)
   const [draftChoice, setDraftChoice] = useState<DraftChoice | null>(null)
   const [filledAnswer, setFilledAnswer] = useState<Answer | null>(null)
@@ -188,12 +199,15 @@ export function DeepViewFence(props: DeepViewFenceProps) {
     </button> : null}
     <WidgetCard title={shown.title} view={shown.view} ButtonComponent={Button}
       onFillDraft={canFill && !props.streaming ? onFillDraft : undefined}
+      onAsk={canFill ? onAsk : undefined}
       localOnly={!canFill || props.streaming}
       skeletons={skeletons} streaming={props.streaming}
       t={viewT} labels={labels} Markdown={FenceMarkdown} resolveImage={resolveImage} />
     {status ? <p className={status.state === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={status.state === 'filled' ? 'status' : 'alert'}>
       {status.state === 'filled' ? t('filled') : status.state === 'fillFailed' ? t('fillFailed') : status.text}
     </p> : null}
+    {askStatus ? <p className={askStatus === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={askStatus === 'filled' ? 'status' : 'alert'}>{t(askStatus)}</p> : null}
+    {askFill.pending !== undefined ? <ComposerDraftChoice t={t} onReplace={() => { settleAsk(true) }} onAppend={() => { settleAsk(false) }} onCancel={() => { askFill.cancel(); setAskStatus(undefined) }} /> : null}
     {draftChoice ? <div className="dvui-draft-choice" role="group" aria-label={t('draftConflict')}>
       <p>{t('draftConflict')}</p><div className="dvui-actions">
         <Button variant="primary" onClick={() => void fill(draftChoice, true)}>{t('replaceDraft')}</Button>
