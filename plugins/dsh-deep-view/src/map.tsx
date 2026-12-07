@@ -182,16 +182,44 @@ export function MapView({ node, lookup, setInput, t = english, editable = true }
   // preference — switching the theme inside the app never moves that preference.
   const [themeTick, setThemeTick] = useState(0)
   useEffect(() => {
-    const onChange = () => setThemeTick(tick => tick + 1)
-    const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
-    query?.addEventListener?.('change', onChange)
-    const observer = typeof MutationObserver === 'function' ? new MutationObserver(onChange) : undefined
     const root = typeof document === 'undefined' ? null : document.documentElement
     const card = hostRef.current?.closest?.('.dvui-root') ?? null
+    // The host rewrites these attributes on every card render, so a write that
+    // leaves a value where it was must not rebuild: every rebuild tears the
+    // MapLibre map down and starts another one. Each watched value is
+    // remembered and only a real move bumps the tick. `style` is watched on
+    // both elements, so the key carries the source as well as the attribute.
+    const sources = [
+      { element: root, attributes: ['class', 'style', 'data-theme', 'data-color-scheme'] },
+      { element: card, attributes: ['data-dvui-scheme', 'style'] },
+    ]
+    const watched: { key: string; element: Element | null; attribute: string }[] = []
+    sources.forEach(({ element, attributes }, source) => {
+      for (const attribute of attributes) watched.push({ key: `${source}:${attribute}`, element, attribute })
+    })
+    const read = (element: Element | null, attribute: string) => element?.getAttribute(attribute) ?? null
+    const shown = new Map<string, string | null>()
+    for (const { key, element, attribute } of watched) shown.set(key, read(element, attribute))
+    const onChange = () => {
+      let moved = false
+      for (const { key, element, attribute } of watched) {
+        const next = read(element, attribute)
+        if (next === shown.get(key)) continue
+        shown.set(key, next)
+        moved = true
+      }
+      if (moved) setThemeTick(tick => tick + 1)
+    }
+    // The system preference is not an attribute the host rewrites, so a change
+    // event there is always a real move.
+    const onPreference = () => setThemeTick(tick => tick + 1)
+    const query = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)')
+    query?.addEventListener?.('change', onPreference)
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(onChange) : undefined
     if (root !== null) observer?.observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'] })
     if (card !== null) observer?.observe(card, { attributes: true, attributeFilter: ['data-dvui-scheme', 'style'] })
     return () => {
-      query?.removeEventListener?.('change', onChange)
+      query?.removeEventListener?.('change', onPreference)
       observer?.disconnect()
     }
   }, [])

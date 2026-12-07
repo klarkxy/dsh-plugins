@@ -299,4 +299,30 @@ describe('MapView', () => {
     document.documentElement.removeAttribute('data-theme')
     await act(async () => root.unmount())
   })
+
+  it('keeps the map while the host rewrites the same card scheme, and rebuilds on a real change', async () => {
+    vi.stubGlobal('MutationObserver', dom.window.MutationObserver)
+    // The host tags the card root with `data-dvui-scheme`, so the mount
+    // container plays the card here and the map watches it.
+    const card = document.getElementById('root')!
+    card.classList.add('dvui-root')
+    card.setAttribute('data-dvui-scheme', 'light')
+    const { root } = await render({ node: mapNode() })
+    expect(fake.state.maps).toHaveLength(1)
+    // The host rewrites the attribute on every card render; a write that
+    // leaves the value alone must not tear the map down again.
+    for (let write = 0; write < 5; write += 1) {
+      await act(async () => {
+        card.setAttribute('data-dvui-scheme', 'light')
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+    expect(fake.state.maps).toHaveLength(1)
+    await act(async () => {
+      card.setAttribute('data-dvui-scheme', 'dark')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(fake.state.maps.length).toBeGreaterThan(1)
+    await act(async () => root.unmount())
+  })
 })
