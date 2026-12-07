@@ -99,7 +99,9 @@ const locations = [
 ]
 const routes = [{ label: 'leg', coordinates: [[116.39, 39.9], [121.47, 31.23]] as [number, number][] }]
 const mapNode = (extra: Record<string, unknown> = {}) => ({ type: 'map' as const, id: 'place', locations, routes, ...extra })
-const render = async (props: Record<string, unknown>) => {
+const tParams = (key: string, params?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+type RenderOptions = { ask?: (element: { label: string; detail?: string; value?: string }) => void; t?: (key: string, params?: Record<string, unknown>) => string }
+const render = async (props: Record<string, unknown>, options: RenderOptions = {}) => {
   const root = createRoot(document.getElementById('root')!)
   const setInput = vi.fn()
   const values: Record<string, unknown> = {}
@@ -111,7 +113,8 @@ const render = async (props: Record<string, unknown>) => {
       node={props.node as never}
       lookup={(name: string) => scope[name]}
       setInput={(id, value) => { values[id] = value; setInput(id, value); setScope(before => ({ ...before, [id]: value })) }}
-      t={t}
+      t={options.t ?? t}
+      ask={options.ask}
     />
   }
   await act(async () => root.render(<Harness />))
@@ -323,6 +326,35 @@ describe('MapView', () => {
       await new Promise(resolve => setTimeout(resolve, 20))
     })
     expect(fake.state.maps.length).toBeGreaterThan(1)
+    await act(async () => root.unmount())
+  })
+})
+
+describe('map element follow-ups', () => {
+  it('asks about a place from the list and from the selected place', async () => {
+    const ask = vi.fn()
+    const { root, setInput } = await render({ node: mapNode() }, { ask, t: tParams })
+    const list = [...document.querySelectorAll<HTMLButtonElement>('.dvui-map-locations .dvui-ask')]
+    expect(list.map(button => button.getAttribute('aria-label'))).toEqual(['Ask about Alpha', 'Ask about Beta'])
+    await act(async () => list[1]!.click())
+    expect(ask).toHaveBeenLastCalledWith({ label: 'Beta', detail: undefined })
+    // The list entry never selects the place; the chip still does.
+    expect(setInput).not.toHaveBeenCalled()
+    const alpha = [...document.querySelectorAll<HTMLButtonElement>('.dvui-map-location')].find(button => button.textContent === 'Alpha')!
+    await act(async () => alpha.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect(setInput).toHaveBeenCalledWith('place', 'a')
+    const panel = document.querySelector('.dvui-map-detail .dvui-ask') as HTMLButtonElement
+    expect(panel.getAttribute('aria-label')).toBe('Ask about Alpha')
+    // The live detail stays a status region; the button sits beside it.
+    expect(document.querySelector('.dvui-map-detail [role=status] .dvui-ask')).toBeNull()
+    await act(async () => panel.click())
+    expect(ask).toHaveBeenLastCalledWith({ label: 'Alpha', detail: 'first' })
+    await act(async () => root.unmount())
+  })
+
+  it('renders no ask entry when the surface has no handler', async () => {
+    const { root } = await render({ node: mapNode() })
+    expect(document.querySelectorAll('.dvui-ask')).toHaveLength(0)
     await act(async () => root.unmount())
   })
 })

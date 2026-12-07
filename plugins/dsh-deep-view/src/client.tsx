@@ -23,6 +23,8 @@ import { createWorkspaceImageResolver, disposeWorkspaceImageResolvers, getWorksp
 import { createViewStateStore, useLatestPending, useLiveSnapshot, useViewPending, useViewProgress, useViewStatus, useViewT, useViewValues } from './client-state.ts'
 import { answerText } from './answer-text.ts'
 import { fillComposerDraft, type ComposerActions, type FillDraft, type InputSnapshot } from './draft.ts'
+import { ComposerDraftChoice, useComposerDraftFill } from './draft-fill.tsx'
+import { SELECTION_INTERACTION_ID, SelectionPopover, admitsSelection, type SelectionGesture } from './selection-popover.tsx'
 import { DeepViewFence, type DeepViewFenceProps } from './fence.tsx'
 import { DeepViewHtmlFence } from './html-fence.tsx'
 import { DEEP_VIEW_FENCE_LANGUAGES, DEEP_VIEW_HTML_FENCE_LANGUAGES } from './parser.ts'
@@ -34,7 +36,7 @@ export const LOCALE = 'deep-view'
 export { uiEn, uiZh } from './copy.ts'
 type UiKey = keyof typeof uiZh
 export type UiT = (key: UiKey, params?: Record<string, unknown>) => string
-const viewT = (t: UiT): ((key: string, params?: Record<string, unknown>) => string) => (key, params) => {
+export const viewT = (t: UiT): ((key: string, params?: Record<string, unknown>) => string) => (key, params) => {
   const keys: Record<string, UiKey> = {
     ...BATCH_TWO_VIEW_KEYS,
     Copy: 'copy', Copied: 'copied', Footnotes: 'footnotes', Chart: 'chart', 'Chart options': 'chartOptions',
@@ -53,6 +55,8 @@ const viewT = (t: UiT): ((key: string, params?: Record<string, unknown>) => stri
     'Zoom in': 'zoomIn', 'Zoom out': 'zoomOut', 'Reset bearing to north': 'resetBearing', 'Map is unavailable in this environment.': 'mapUnavailable',
     'Map failed to load.': 'mapFailed', 'You can still pick a location below.': 'mapFallback', Locations: 'locations',
     Details: 'details', Trend: 'trend', 'Segmented bar': 'segmentedBar', '{percent}% of {target}': 'attainment',
+    'About {label} in {title} ({detail}):': 'followupTitleDetail', 'About {label} in {title}:': 'followupTitle',
+    'About {label} ({detail}):': 'followupDetail', 'About {label}:': 'followupPlain', 'Ask this': 'askThis', 'Ask about {label}': 'askAbout',
   }
   return keys[key] ? t(keys[key], params) : key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
 }
@@ -229,6 +233,20 @@ export function ToolCallView(props: SharedViewProps) {
     })
   }, [props.call, props.sessionId, pending, canAnswer, status?.state, props.store, callId, t])
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
+  // Element-level follow-ups share the sandbox SDK's draft state machine.
+  const askFill = useComposerDraftFill(input, props.inputActions)
+  const [askStatus, setAskStatus] = useState<'filled' | 'fillFailed' | undefined>()
+  const ask = useCallback((text: string) => {
+    if (props.fillDraft) {
+      void props.fillDraft({ sessionId: props.sessionId, text, viewId: snapshotId })
+        .then(result => { setAskStatus(result === 'filled' ? 'filled' : 'fillFailed') })
+        .catch(() => { setAskStatus('fillFailed') })
+      return
+    }
+    const outcome = askFill.request(text)
+    setAskStatus(outcome === 'filled' ? 'filled' : outcome === 'rejected' ? 'fillFailed' : undefined)
+  }, [props.fillDraft, props.sessionId, snapshotId, askFill])
+  const settleAsk = (replace: boolean) => { setAskStatus(askFill.resolve(replace) ? 'filled' : 'fillFailed') }
   const fill = useCallback(async (action: string, values: Record<string, unknown>, replace = false) => {
     if (!pending || !canAnswer || status?.state === 'filling') return
     const checked = validateViewAnswer(pending.view, action, values)
@@ -271,12 +289,15 @@ export function ToolCallView(props: SharedViewProps) {
         if (!props.fillDraft && input.draft.trim() !== '') setDraftChoice({ action, values })
         else void fill(action, values)
       } : undefined}
+      onAsk={props.inputActions || props.fillDraft ? ask : undefined}
       onDismiss={canAnswer ? dismiss : undefined} busy={busy}
       settled={answer !== null || inactive} answer={answer} t={viewT(t)} labels={labels} Markdown={ViewMarkdown}
       localOnly={answer === null && shown.interactive && !canAnswer}
       localNote={pending && !editable && running ? t('waitingDock') : undefined}
       values={sharedValues} onValuesChange={onValuesChange} resolveImage={resolveImage} />
     {status ? <p className={status.state === 'failed' ? 'dvui-tool-error' : 'dvui-status'} role={status.state === 'failed' ? 'alert' : 'status'}>{status.copyKey ? t(status.copyKey) : status.text}</p> : null}
+    {askStatus ? <p className={askStatus === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={askStatus === 'filled' ? 'status' : 'alert'}>{t(askStatus)}</p> : null}
+    {askFill.pending !== undefined ? <ComposerDraftChoice t={t as (key: string, params?: Record<string, unknown>) => string} onReplace={() => { settleAsk(true) }} onAppend={() => { settleAsk(false) }} onCancel={() => { askFill.cancel(); setAskStatus(undefined) }} /> : null}
     {draftChoice ? <div className="dvui-draft-choice" role="group" aria-label={t('draftConflict')}>
       <p>{t('draftConflict')}</p><div className="dvui-actions">
         <Button variant="primary" onClick={() => void fill(draftChoice.action, draftChoice.values, true)}>{t('replaceDraft')}</Button>
@@ -869,6 +890,8 @@ type Client = Context & {
   locale: { register(namespace: string, dictionaries: { zh: Record<string, string>; en: Record<string, string> }): () => void; getSnapshot?(): { active?: string }; subscribe?(listener: () => void): () => void; bind?(namespace: string): (key: string, params?: Record<string, unknown>) => string }
   provide(name: string, value: unknown): void
   sidebarRight?: { openResource(address: string, options?: { preferNewPane?: boolean }): void }
+  /** Optional text-gesture registry; a host without it gets no selection popover. */
+  uiConversation?: { interactions?: { register(definition: { id: string; onInteraction(request: SelectionGesture & { open(): void }): void }): () => void } }
 }
 
 type CanvasClientScope = CanvasScope & {
@@ -1039,6 +1062,21 @@ export function apply(ctx: Context): void {
     name: 'conversation.chat.markdown.fence', id: 'deep-view', key: language, locale: LOCALE,
     inject: () => ({ call }),
   }, DeepViewHtmlFenceSlot)), `deep-view.fence.${language}`)
+  // The host owns the gesture, eligibility and placement of this surface; it waits
+  // for the chat plugin to declare the slot, so a host without it stays untouched.
+  ctx.effect(() => client.slots.inject('conversation.chat.text-interaction', () => client.slots.register({
+    name: 'conversation.chat.text-interaction', key: SELECTION_INTERACTION_ID, locale: LOCALE,
+  }, SelectionPopover)), 'deep-view.selection-surface')
+  ctx.inject?.(['uiConversation'], injected => {
+    const scope = injected as unknown as Client
+    scope.effect(() => {
+      const dispose = scope.uiConversation?.interactions?.register({
+        id: SELECTION_INTERACTION_ID,
+        onInteraction(request) { if (admitsSelection(request)) request.open() },
+      })
+      return () => { dispose?.() }
+    }, 'deep-view.selection-interaction')
+  })
   ctx.effect(() => client.slots.inject('conversation.input.dock', () => client.slots.register({
     name: 'conversation.input.dock', id: 'deep-view', order: 12, locale: LOCALE,
     inject: () => ({ call, store }),

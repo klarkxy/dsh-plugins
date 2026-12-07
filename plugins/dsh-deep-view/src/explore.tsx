@@ -13,6 +13,8 @@ import { isRecord, type Scalar, type ViewNode } from './contracts.ts'
 import type { RichNodeProps } from './rich-types.ts'
 import { formatNumber, PALETTE_FALLBACKS } from './chart.tsx'
 import { resolveCssColor } from './css-color.ts'
+import { AskButton } from './ask.tsx'
+import type { FollowupElement } from './followup.ts'
 import { english, type ViewT } from './ui.tsx'
 
 export const PICK_SIGNAL = 'pick'
@@ -131,6 +133,26 @@ export function intervalSelection(value: unknown, xKey: string, yKey: string): R
   return out
 }
 
+/** What one live selection contributes to an element follow-up: the picked
+ * values or ranges plus how many rows they cover. Undefined while nothing is selected. */
+export function exploreFollowup(meta: ExploreMeta, value: unknown, rows: readonly Record<string, Scalar>[], xKey: string, yKey: string, t: ViewT): FollowupElement | undefined {
+  if (value === null) return undefined
+  if (meta.mode === 'point') {
+    const values = (Array.isArray(value) ? value : []).filter(isScalar)
+    if (values.length === 0) return undefined
+    const chosen = new Set(values)
+    const count = rows.filter(row => chosen.has(row[meta.category])).length
+    return { label: values.map(item => asText(item)).join(', '), value: t('Data: {n} rows', { n: count }) }
+  }
+  const ranges = Object.entries(intervalSelection(value, xKey, yKey))
+  if (ranges.length === 0) return undefined
+  const count = rows.filter(row => ranges.every(([key, range]) => {
+    const cell = row[key]
+    return typeof cell === 'number' && cell >= range[0] && cell <= range[1]
+  })).length
+  return { label: ranges.map(([key, range]) => `${key} ${formatNumber(range[0])} – ${formatNumber(range[1])}`).join(' · '), value: t('Data: {n} rows', { n: count }) }
+}
+
 function selectionText(meta: ExploreMeta, value: unknown, t: ViewT): string | null {
   if (value === null) return null
   if (meta.mode === 'point') {
@@ -144,7 +166,7 @@ function selectionText(meta: ExploreMeta, value: unknown, t: ViewT): string | nu
   return ranges.map(([key, range]) => `${key} ${formatNumber((range as [number, number])[0])} – ${formatNumber((range as [number, number])[1])}`).join(' · ')
 }
 
-export function ExploreView({ node, lookup, setInput, t = english, editable = true }: RichNodeProps & { editable?: boolean }) {
+export function ExploreView({ node, lookup, setInput, t = english, editable = true, ask }: RichNodeProps & { editable?: boolean }) {
   const rows = useMemo(() => exploreRows(node), [node])
   const meta = useMemo(() => exploreMeta(node), [node])
   const xKey = keyOf(node.xKey)
@@ -209,6 +231,7 @@ export function ExploreView({ node, lookup, setInput, t = english, editable = tr
   }, [spec, meta, xKey, yKey, node, editable])
   if (spec === null || rows.length === 0) return <div className="dvui-explore"><span className="dvui-muted">{t('Nothing to explore')}</span></div>
   const summary = selectionText(meta, picked, t)
+  const element = exploreFollowup(meta, picked, rows, xKey ?? '', yKey ?? '', t)
   const hint = meta.mode === 'interval' ? t('Drag to select a range; double-click to clear') : t('Click points to select; double-click to clear')
   const shown = rows.slice(0, TABLE_ROWS)
   const caption = typeof node.caption === 'string' ? node.caption : ''
@@ -216,7 +239,10 @@ export function ExploreView({ node, lookup, setInput, t = english, editable = tr
     <figure className="dvui-explore">
       {failed ? <div className="dvui-tool-error" role="alert">{t('The chart could not be drawn.')}</div> : null}
       <div ref={host} className="dvui-explore-host" hidden={failed} />
-      <div className="dvui-caption" role="status" aria-live="polite">{summary ?? hint}</div>
+      <div className="dvui-explore-summary">
+        <span className="dvui-caption" role="status" aria-live="polite">{summary ?? hint}</span>
+        {element === undefined ? null : <AskButton ask={ask} element={element} t={t} />}
+      </div>
       <details>
         <summary>{t('Data: {n} rows', { n: rows.length })}</summary>
         <div className="dvui-table">

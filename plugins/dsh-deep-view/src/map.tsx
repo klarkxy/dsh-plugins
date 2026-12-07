@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MapLocation, MapRoute } from './contracts.ts'
 import type { RichNodeProps } from './rich-types.ts'
 import { resolveCssColor } from './css-color.ts'
+import { AskButton } from './ask.tsx'
 import { english } from './ui.tsx'
 
 // The only basemaps this component will ever request: the public OpenFreeMap
@@ -126,7 +127,7 @@ function webglAvailable(): boolean {
   } catch { return false }
 }
 
-export function MapView({ node, lookup, setInput, t = english, editable = true }: RichNodeProps & { editable?: boolean }) {
+export function MapView({ node, lookup, setInput, t = english, editable = true, ask }: RichNodeProps & { editable?: boolean }) {
   const id = typeof node.id === 'string' ? node.id : ''
   const data = useMemo(() => mapData(node), [node])
   const geo = useMemo(() => routesToGeoJSON(data.routes), [data.routes])
@@ -325,19 +326,25 @@ export function MapView({ node, lookup, setInput, t = english, editable = true }
     </div>
     {/* The attribution is a licence requirement, so it is literal text and stays visible even when the map fails. */}
     <div className="dvui-map-attribution"><a href={MAP_ATTRIBUTION_URL} target="_blank" rel="noopener noreferrer">{MAP_ATTRIBUTION}</a></div>
-    {selectedLocation !== null ? <div className="dvui-map-detail" role="status">
-      <span>{selectedLocation.label}</span>
-      {typeof selectedLocation.detail === 'string' && selectedLocation.detail !== ''
-        ? <span>{selectedLocation.detail}</span> : null}
+    {selectedLocation !== null ? <div className="dvui-map-detail">
+      <span role="status">
+        <span>{selectedLocation.label}</span>
+        {typeof selectedLocation.detail === 'string' && selectedLocation.detail !== ''
+          ? <span>{selectedLocation.detail}</span> : null}
+      </span>
+      <AskButton ask={ask} element={{ label: selectedLocation.label, detail: selectedLocation.detail }} t={t} />
     </div> : null}
     {data.locations.length > 0 ? <div className="dvui-map-locations" role="group" aria-label={t('Locations')}>
-      {data.locations.map(location => <button
-        key={location.id} type="button" className="dvui-map-location"
-        aria-pressed={location.id === selectedId}
-        title={typeof location.detail === 'string' ? location.detail : undefined}
-        disabled={!editable}
-        onClick={() => choose(location)}
-      >{location.label}</button>)}
+      {data.locations.map(location => <span key={location.id} className="dvui-map-place">
+        <button
+          type="button" className="dvui-map-location"
+          aria-pressed={location.id === selectedId}
+          title={typeof location.detail === 'string' ? location.detail : undefined}
+          disabled={!editable}
+          onClick={() => choose(location)}
+        >{location.label}</button>
+        <AskButton ask={ask} element={{ label: location.label, detail: location.detail }} t={t} />
+      </span>)}
     </div> : null}
   </div>
 }

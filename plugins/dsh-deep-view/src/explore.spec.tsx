@@ -196,6 +196,33 @@ describe('ExploreView', () => {
     expect(setInput).toHaveBeenCalledTimes(calls)
     await act(async () => { root.unmount() })
   })
+
+  it('asks about the live selection with the rows it covers', async () => {
+    const { fire } = fakeEmbed()
+    const ask = vi.fn()
+    const root = createRoot(document.getElementById('root')!)
+    const current = node({ data: rows, colorKey: 'model', select: 'point' })
+    await act(async () => { root.render(<explore.ExploreView node={current} lookup={() => undefined} setInput={vi.fn()} t={t} ask={ask} />) })
+    // Nothing selected yet: the summary shows the hint and no entry.
+    expect(document.querySelector('.dvui-explore-summary .dvui-ask')).toBeNull()
+    fire(explore.PICK_SIGNAL, { model: ['B'], vlPoint: { or: [{ model: 'B' }] } })
+    const button = document.querySelector('.dvui-explore-summary .dvui-ask') as HTMLButtonElement
+    expect(button.getAttribute('aria-label')).toBe('Ask about B')
+    await act(async () => { button.click() })
+    expect(ask).toHaveBeenCalledWith({ label: 'B', value: 'Data: 1 rows' })
+    fire(explore.PICK_SIGNAL, {})
+    expect(document.querySelector('.dvui-explore-summary .dvui-ask')).toBeNull()
+    await act(async () => { root.unmount() })
+
+    const brush = fakeEmbed()
+    const second = createRoot(document.getElementById('root')!)
+    const askInterval = vi.fn()
+    await act(async () => { second.render(<explore.ExploreView node={node({ data: rows, select: 'interval' })} lookup={() => undefined} setInput={vi.fn()} t={t} ask={askInterval} />) })
+    brush.fire(explore.BRUSH_SIGNAL, { watts: [40, 95], hours: [2, 11] })
+    await act(async () => { (document.querySelector('.dvui-explore-summary .dvui-ask') as HTMLButtonElement).click() })
+    expect(askInterval).toHaveBeenCalledWith({ label: 'watts 40 – 95 · hours 2 – 11', value: 'Data: 2 rows' })
+    await act(async () => { second.unmount() })
+  })
 })
 
 describe('explore palette', () => {

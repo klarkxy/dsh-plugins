@@ -2,7 +2,7 @@
 // drag nodes into a layout and select one node; models cannot connect, delete
 // or bring their own node components, so every control that could mutate the
 // model-supplied topology stays disabled or filtered out below.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow, Background, Controls, MiniMap, Handle, Position, MarkerType,
   BaseEdge, EdgeLabelRenderer, getConnectedEdges, getSmoothStepPath,
@@ -14,7 +14,9 @@ import type {
 import { asText } from './core/index.js'
 import type { FlowGroup, ViewNode } from './contracts.ts'
 import type { RichNodeProps } from './rich-types.ts'
-import { english } from './ui.tsx'
+import { AskButton } from './ask.tsx'
+import type { AskHandler } from './followup.ts'
+import { english, type ViewT } from './ui.tsx'
 
 export type FlowTone = 'neutral' | 'accent' | 'success' | 'warn' | 'bad'
 export type FlowNodeData = { label: string; detail: string; tone: FlowTone; emphasis: boolean; entrance: number }
@@ -35,6 +37,9 @@ const finite = (value: unknown) => typeof value === 'number' && Number.isFinite(
 export const flowToneOf = (tone: unknown): FlowTone => TONES.includes(tone as FlowTone) ? tone as FlowTone : 'neutral'
 /** First selected node id; the canvas never produces a multi-node selection. */
 export const selectedFlowNodeId = (nodes: readonly FlowGraphNode[]) => nodes.find(item => item.selected === true)?.id ?? ''
+/** Node-level ask channel: the node type is registered once, so the handler reaches it through context. */
+export type FlowAsk = { ask: AskHandler | undefined; t: ViewT }
+export const FlowAskContext = createContext<FlowAsk | undefined>(undefined)
 
 function edgeHandles(sourcePos: { x: number; y: number } | undefined, targetPos: { x: number; y: number } | undefined): { sourceHandle: string; targetHandle: string } {
   if (!sourcePos || !targetPos) return { sourceHandle: 's-right', targetHandle: 't-left' }
@@ -139,9 +144,13 @@ export function applyFlowEdgeChanges(edges: readonly FlowGraphEdge[], changes: r
 // FlowView re-renders. Four directional handle pairs let horizontal and vertical
 // layouts route along facing edges without S-loop detours.
 function DvuiFlowNode({ data }: NodeProps<FlowGraphNode>) {
+  const followup = useContext(FlowAskContext)
   return <div className="dvui-flow-node-body" style={{ animationDelay: `${Math.min(data.entrance, 8) * 45}ms` }}>
     <span className="dvui-flow-node-label">{data.label}</span>
     {data.detail !== '' ? <span className="dvui-flow-node-detail">{data.detail}</span> : null}
+    {followup?.ask ? <span className="dvui-flow-ask nodrag" onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
+      <AskButton ask={followup.ask} element={{ label: data.label, detail: data.detail }} t={followup.t} />
+    </span> : null}
     <Handle id="t-left" type="target" position={Position.Left} isConnectable={false} />
     <Handle id="t-top" type="target" position={Position.Top} isConnectable={false} />
     <Handle id="t-right" type="target" position={Position.Right} isConnectable={false} />
@@ -202,7 +211,7 @@ function flowCanvasHeight(nodes: readonly FlowGraphNode[]): number {
   return Math.min(420, Math.max(236, Math.round(span + 150)))
 }
 
-export function FlowView({ node, lookup, setInput, t = english, editable = true }: RichNodeProps & { editable?: boolean }) {
+export function FlowView({ node, lookup, setInput, t = english, editable = true, ask }: RichNodeProps & { editable?: boolean }) {
   const selectedId = (() => { try { return node.id ? lookup(node.id) : '' } catch { return '' } })()
   const graph = useMemo(() => flowGraph(node, selectedId), [node.nodes, node.edges, node.groups])
   const [rfNodes, setRfNodes] = useState<FlowGraphNode[]>(graph.nodes)
@@ -261,9 +270,10 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true 
     return id === '' ? undefined : rfNodes.find(item => item.id === id)
   }, [rfNodes])
   const height = useMemo(() => flowCanvasHeight(graph.nodes), [graph.nodes])
+  const followup = useMemo<FlowAsk>(() => ({ ask, t }), [ask, t])
   const caption = typeof node.caption === 'string' && node.caption !== '' ? node.caption : ''
   const legendTones = [...new Set([...graph.nodes.map(item => item.data.tone), ...graph.edges.map(item => item.data?.tone ?? 'neutral')])]
-  return <div className="dvui-flow" data-focus={focusId === '' ? undefined : focusId}>
+  return <FlowAskContext.Provider value={followup}><div className="dvui-flow" data-focus={focusId === '' ? undefined : focusId}>
     <div className="dvui-flow-canvas" style={{ height }}>
       <ReactFlow
         // Group frames ride along as non-interactive nodes; React Flow only needs
@@ -297,12 +307,15 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true 
         {rfNodes.length >= 8 ? <MiniMap pannable zoomable position="bottom-left" /> : null}
       </ReactFlow>
     </div>
-    <div className="dvui-flow-selection" aria-live="polite">
-      {selected === undefined
-        ? <span className="dvui-flow-hint">{t('Select a node')}</span>
-        : <span className="dvui-flow-detail" data-tone={selected.data.tone}><strong className="dvui-flow-detail-label">{selected.data.label}</strong>{selected.data.detail !== '' ? <span className="dvui-flow-detail-text">{selected.data.detail}</span> : null}</span>}
+    <div className="dvui-flow-selection">
+      <span aria-live="polite">
+        {selected === undefined
+          ? <span className="dvui-flow-hint">{t('Select a node')}</span>
+          : <span className="dvui-flow-detail" data-tone={selected.data.tone}><strong className="dvui-flow-detail-label">{selected.data.label}</strong>{selected.data.detail !== '' ? <span className="dvui-flow-detail-text">{selected.data.detail}</span> : null}</span>}
+      </span>
+      {selected === undefined ? null : <AskButton ask={ask} element={{ label: selected.data.label, detail: selected.data.detail }} t={t} />}
     </div>
     {legendTones.length >= 2 ? <div className="dvui-flow-legend">{legendTones.map(tone => <span key={tone} className={`dvui-flow-legend-item dvui-flow-edge-${tone}`}><i />{t(`tone.${tone}`)}</span>)}</div> : null}
     {caption !== '' ? <div className="dvui-caption">{caption}</div> : null}
-  </div>
+  </div></FlowAskContext.Provider>
 }

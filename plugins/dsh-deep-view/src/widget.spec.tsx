@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { JSDOM } from 'jsdom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { ComposerActions, InputSnapshot } from './draft.ts'
 import { WidgetCard, WidgetView } from './widget.tsx'
 import { viewStyles } from './styles.ts'
 import { themeStyles } from './theme-styles.ts'
@@ -1057,5 +1058,97 @@ describe('visual overhaul CSS contracts', () => {
     expect(themeStyles).toContain('--dvui-info-bg:#f0f9ff')
     expect(themeStyles).toContain('--dvui-info-bg:rgba(12,74,110,.6)')
     expect(themeStyles).not.toMatch(/light-dark\(/)
+  })
+})
+
+describe('element follow-ups', () => {
+  const tt = (key: string, params?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+  const tableView = { type: 'table' as const, columns: [
+    { key: 'team', label: 'Team' }, { key: 'count', label: 'Count' }, { key: 'growth', label: 'Growth' },
+  ], rows: [['Core', 68, '+23.6%'], ['Edge', 47, '+20.5%']] }
+
+  it('asks about a table row with the card title and the row values, and stays out without a handler', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onAsk = vi.fn()
+    await act(async () => root.render(<WidgetCard title="Sales" view={tableView} t={tt} labels={labels} onAsk={onAsk} />))
+    const asks = [...document.querySelectorAll<HTMLButtonElement>('.dvui-ask')]
+    expect(asks.map(button => button.getAttribute('aria-label'))).toEqual(['Ask about Core', 'Ask about Edge'])
+    expect(asks.map(button => button.textContent)).toEqual(['Ask this', 'Ask this'])
+    await act(async () => asks[1]!.click())
+    expect(onAsk).toHaveBeenCalledWith('About Edge in Sales (Count 47 · Growth +20.5%):')
+    await act(async () => root.render(<WidgetCard title="Sales" view={tableView} t={tt} labels={labels} />))
+    expect(document.querySelectorAll('.dvui-ask')).toHaveLength(0)
+    await act(async () => root.unmount())
+  })
+
+  it('asks about the active chart point, slice and table row', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onAsk = vi.fn()
+    const view = { type: 'chart' as const, kind: 'bar' as const, categories: ['Q1', 'Q2'], series: [{ name: 'Revenue', values: [120, 150] }], unit: '万元' }
+    await act(async () => root.render(<WidgetCard title="Sales" view={view} t={tt} labels={labels} onAsk={onAsk} />))
+    expect(document.querySelector('.dvui-chart-ask')).toBeNull()
+    await act(async () => { (document.querySelector('.dvui-chart-svg') as SVGSVGElement).dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
+    const ask = document.querySelector('.dvui-chart-ask') as HTMLButtonElement
+    expect(ask.getAttribute('aria-label')).toBe('Ask about Q1')
+    // The live tip stays a status region; the button sits beside it, not inside it.
+    expect(document.querySelector('.dvui-chart-tip')!.getAttribute('role')).toBe('status')
+    expect(document.querySelector('.dvui-chart-tip .dvui-ask')).toBeNull()
+    await act(async () => ask.click())
+    expect(onAsk).toHaveBeenLastCalledWith('About Q1 in Sales (Revenue 120 万元):')
+    await act(async () => (document.querySelector('.dvui-more') as HTMLButtonElement).click())
+    await act(async () => [...document.querySelectorAll('[role=menuitem]')].find(button => button.textContent === 'View as table')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('.dvui-table tbody .dvui-ask')]
+    expect(rows.map(button => button.getAttribute('aria-label'))).toEqual(['Ask about Q1', 'Ask about Q2'])
+    await act(async () => rows[1]!.click())
+    expect(onAsk).toHaveBeenLastCalledWith('About Q2 in Sales (Revenue 150 万元):')
+    await act(async () => root.unmount())
+
+    const donutRoot = createRoot(document.getElementById('root')!)
+    await act(async () => donutRoot.render(<WidgetCard title="Share" view={{ type: 'chart', kind: 'donut', categories: ['A', 'B'], series: [{ values: [1, 3] }] }} t={tt} labels={labels} onAsk={onAsk} />))
+    await act(async () => { (document.querySelector('.dvui-chart-svg') as SVGSVGElement).dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
+    await act(async () => (document.querySelector('.dvui-chart-ask') as HTMLButtonElement).click())
+    expect(onAsk).toHaveBeenLastCalledWith('About A in Share (1 · 25%):')
+    await act(async () => donutRoot.unmount())
+  })
+
+  it('fills the composer from a card element and asks before touching an existing draft', async () => {
+    const Card = createCards(vi.fn(), undefined).Card
+    const presentation = { owner: 'dsh-deep-view', title: 'Sales', view: tableView, interactive: false, awaitReply: false }
+    const composer = (): ComposerActions => ({
+      captureInsertion: vi.fn(() => ({ start: 0, end: 0 })),
+      insertText: vi.fn(() => true),
+      setDraft: vi.fn(),
+      persistDraft: vi.fn(),
+    })
+    const useInput = (snapshot: InputSnapshot) => <T,>(selector: (value: InputSnapshot) => T): T => selector(snapshot)
+
+    const root = createRoot(document.getElementById('root')!)
+    const empty = composer()
+    await act(async () => root.render(<Card sessionId="s" callId="c" presentation={presentation} inputActions={empty} useInput={useInput({ draft: '', phase: 'plain' })} />))
+    await act(async () => (document.querySelector('.dvui-ask') as HTMLButtonElement).click())
+    expect(empty.setDraft).toHaveBeenCalledWith('About Core in Sales (Count 68 · Growth +23.6%): ')
+    expect(empty.persistDraft).toHaveBeenCalledOnce()
+    expect(empty.insertText).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('Added to the composer')
+    await act(async () => root.unmount())
+
+    const second = createRoot(document.getElementById('root')!)
+    const busy = composer()
+    await act(async () => second.render(<Card sessionId="s" callId="c" presentation={presentation} inputActions={busy} useInput={useInput({ draft: 'keep me', phase: 'plain' })} />))
+    await act(async () => (document.querySelector('.dvui-ask') as HTMLButtonElement).click())
+    expect(busy.setDraft).not.toHaveBeenCalled()
+    expect(busy.insertText).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('already has a draft')
+    await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Keep and append')!.click())
+    expect(busy.insertText).toHaveBeenCalledWith(expect.stringContaining('About Core in Sales'), expect.anything())
+    await act(async () => second.unmount())
+
+    // A plugin-drawn chat that only supplies the fill adapter keeps the entry.
+    const third = createRoot(document.getElementById('root')!)
+    const fillDraft = vi.fn(async () => 'filled' as const)
+    await act(async () => third.render(<Card sessionId="s" callId="c" presentation={presentation} fillDraft={fillDraft} />))
+    await act(async () => (document.querySelector('.dvui-ask') as HTMLButtonElement).click())
+    expect(fillDraft).toHaveBeenCalledWith({ sessionId: 's', text: 'About Core in Sales (Count 68 · Growth +23.6%): ', viewId: 'c' })
+    await act(async () => third.unmount())
   })
 })

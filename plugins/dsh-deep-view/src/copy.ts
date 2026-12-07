@@ -47,6 +47,11 @@ export const uiZh = {
   // Native component set (#80): the Mermaid card and the sankey/gantt table heads.
   diagram: '图表', diagramDrawing: '正在绘制图表…', diagramFailed: '图表无法绘制：{reason}',
   sankeySource: '来源', sankeyTarget: '目标', ganttLabel: '任务', ganttStart: '开始', ganttEnd: '结束', ganttDetail: '详情',
+  followupTitleDetail: '关于 {title} 中的 {label}（{detail}）：', followupTitle: '关于 {title} 中的 {label}：',
+  followupDetail: '关于 {label}（{detail}）：', followupPlain: '关于 {label}：',
+  askThis: '问这个', askAbout: '问这个：{label}',
+  followupActions: '追问操作', followupExplainLabel: '解释', followupDrawLabel: '画图', followupExampleLabel: '举例',
+  followupExplain: '请解释这段内容：「{text}」', followupDraw: '请为这段内容画图说明：「{text}」', followupExample: '请举例说明这段内容：「{text}」',
 }
 
 export const uiEn: Record<keyof typeof uiZh, string> = {
@@ -96,4 +101,9 @@ export const uiEn: Record<keyof typeof uiZh, string> = {
   details: 'Details', trend: 'Trend', segmentedBar: 'Segmented bar', attainment: '{percent}% of {target}',
   diagram: 'Diagram', diagramDrawing: 'Drawing the diagram…', diagramFailed: 'The diagram could not be drawn: {reason}',
   sankeySource: 'source', sankeyTarget: 'target', ganttLabel: 'label', ganttStart: 'start', ganttEnd: 'end', ganttDetail: 'detail',
+  followupTitleDetail: 'About {label} in {title} ({detail}): ', followupTitle: 'About {label} in {title}: ',
+  followupDetail: 'About {label} ({detail}): ', followupPlain: 'About {label}: ',
+  askThis: 'Ask this', askAbout: 'Ask about {label}',
+  followupActions: 'Follow-up actions', followupExplainLabel: 'Explain', followupDrawLabel: 'Draw', followupExampleLabel: 'Example',
+  followupExplain: 'Explain this passage: "{text}"', followupDraw: 'Draw a diagram for this passage: "{text}"', followupExample: 'Give an example of this passage: "{text}"',
 }
