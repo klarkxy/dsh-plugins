@@ -26,10 +26,12 @@ afterEach(() => {
   mocks.render.mockReset()
 })
 
-// The runtime answers after the render, so flush inside act until it lands.
+// The runtime answers after the render, so flush inside act until it lands. The
+// dynamic import needs turns of the event loop, not only microtasks, and a
+// suite running every spec at once is slower to answer.
 const settle = async (assertion: () => void) => {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    await act(async () => {})
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     try { assertion(); return } catch { /* the runtime has not answered yet */ }
   }
   assertion()
