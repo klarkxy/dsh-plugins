@@ -143,15 +143,14 @@ describe('durable card answers', () => {
     const next = replyAnswers(take(['a1', 'm1', 'a2', 'm2']))
     expect(next.get('a')).toEqual(later.get('a'))
   })
-  it('round-trips legacy confirm, form, submit and scalar input replies', () => {
+  it('round-trips submit and scalar/text input replies', () => {
     const cases: { view: ViewNode; action: string; values: Record<string, unknown> }[] = [
-      { view: { type: 'confirm', id: 'confirm' }, action: 'confirm', values: { confirmed: false } },
-      { view: { type: 'form', id: 'form', fields: [{ id: 'name', label: 'Name' }] }, action: 'form', values: { fields: { name: 'Ada' } } },
       { view: { type: 'stack', children: [
         { type: 'toggle', id: 'on', label: 'Enabled', value: false },
         { type: 'choice', id: 'color', label: 'Color', options: [{ label: 'Red', value: 'red' }], value: 'red' },
+        { type: 'input', id: 'note', label: 'Note', value: '' },
         { type: 'submit', id: 'send', label: 'Send' },
-      ] }, action: 'send', values: { inputs: { on: true, color: 'red' } } },
+      ] }, action: 'send', values: { inputs: { on: true, color: 'red', note: 'ship it' } } },
     ]
     for (const item of cases) {
       const card = { id: 'v', title: 'Title', view: item.view }
@@ -161,9 +160,9 @@ describe('durable card answers', () => {
   it('restores synchronous ask_view answers from tool-result meta and multi-select legacy text', () => {
     const multiView: ViewNode = { type: 'stack', children: [
       { type: 'choice', id: 'mods', label: '模块', multi: true, allowCustom: true, options: [{ label: '缓存', value: 'cache' }, { label: '日志', value: 'log' }] },
-      { type: 'options', id: 'pick', multi: true, allowCustom: true, options: [{ label: '通过' }, { label: '复核' }] },
+      { type: 'submit', id: 'send', label: '提交' },
     ] }
-    const directAnswer = { id: 'ask-1', action: 'pick', values: { selected: ['通过', '补测'], inputs: { mods: ['cache', '告警'] } }, revision: 1 }
+    const directAnswer = { id: 'ask-1', action: 'send', values: { inputs: { mods: ['cache', '告警'] } }, revision: 1 }
     const toolNode = { kind: 'tool-call', data: { root: { kind: 'tool-result', callId: 'c-ask', meta: {
       owner: 'dsh-deep-view', viewId: 'ask-1', title: '评审', view: multiView, interactive: true, awaitReply: true, revision: 1, answer: directAnswer,
     } } } }
@@ -171,8 +170,25 @@ describe('durable card answers', () => {
     expect(checkedAnswer(replyAnswers(snap).get('ask-1'), 'ask-1', multiView, 1)).toEqual(directAnswer)
 
     const card = { id: 'ask-1', title: '评审', view: multiView }
-    const text = answerText(card, 'pick', directAnswer.values)
-    expect(text).toBe('评审\n通过, 补测\n模块=缓存, 告警')
-    expect(legacyAnswer(card, text)).toEqual({ id: 'ask-1', action: 'pick', values: directAnswer.values })
+    const text = answerText(card, 'send', directAnswer.values)
+    expect(text).toBe('评审\n模块=缓存, 告警\n提交')
+    expect(legacyAnswer(card, text)).toEqual({ id: 'ask-1', action: 'send', values: directAnswer.values })
+  })
+
+  it('round-trips rich input answers through legacyAnswer', () => {
+    const richCard = {
+      id: 'r1',
+      title: 'Rich',
+      view: {
+        type: 'stack',
+        children: [
+          { type: 'flow', id: 'f', label: 'Flow', nodes: [{ id: 'n1', label: 'Start' }], edges: [] },
+          { type: 'map', id: 'm', label: 'Place', locations: [{ id: 'bj', label: 'Beijing', coordinates: [116.4, 39.9] }] },
+          { type: 'submit', id: 'send' },
+        ],
+      } as ViewNode,
+    }
+    const richValues = { inputs: { f: 'n1', m: 'bj' } }
+    expect(legacyAnswer(richCard, answerText(richCard, 'send', richValues))).toEqual({ id: 'r1', action: 'send', values: richValues })
   })
 })

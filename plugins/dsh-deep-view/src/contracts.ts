@@ -4,6 +4,10 @@ export const PLUGIN_NAME = '@klarkxy/dsh-deep-view'
 export const RPC_CHANNEL = '/dsh-deep-view'
 export const VIEW_OWNER = 'dsh-deep-view'
 export const CANVAS_OWNER = 'deep-view/canvas'
+/** Historical `show_widget` owner kept for read-only rendering of past tool results. */
+export const WIDGET_OWNER = 'deep-view/widget'
+/** Upper bound for one inline HTML card body (a `deepui-html` fence prefix). */
+export const INLINE_HTML_MAX_CHARS = 128 * 1024
 export const HOST_SERVICE = 'dshDeepView'
 export type DeepViewConfig = {
   /** Restrict native `ask_user_question` in user-facing sessions so questions route through Deep View. */
@@ -19,30 +23,48 @@ export type Formula = { '=': string }
 export type Value = Scalar | Formula
 export type ChoiceOption = { label: string; value?: Scalar }
 export type StepStatus = 'done' | 'active' | 'pending' | 'blocked'
+/** One part of a segmented progress bar. */
+export type ProgressSegment = { label?: string; value: Value; tone?: 'good' | 'warn' | 'bad' | 'accent' | 'neutral' }
 export type SourceItem = { label: string; url: string }
-export type StepItem = { label: string; detail?: Value; status?: Value }
-export type FormField = { id: string; label: string; placeholder?: string; value?: string; multiline?: boolean; readOnly?: boolean }
+export type StepItem = { label: string; detail?: Value; status?: Value; time?: Value }
 export type MathPoint = { id: string; label?: string; x: number; y: number; constrain?: 'free' | 'horizontal' | 'vertical' }
-export type MathCurve = { label?: string; expression: string }
-export type FlowNode = { id: string; label: string; detail?: string; x?: number; y?: number; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad' }
-export type FlowEdge = { id?: string; source: string; target: string; label?: string }
-export type ExploreDatum = Record<string, Scalar>
+/** A curve is either `y = f(x)` or a parametric pair `x(t)`, `y(t)`. */
+export type MathParametric = { x: string; y: string; t?: [number, number] }
+export type MathCurve = { label?: string; expression?: string; parametric?: MathParametric }
+/** An arrow from one point to another. */
+export type MathVector = { from: [number, number]; to: [number, number]; label?: string }
+/** A shaded vertical band between two x values. */
+export type MathInterval = { from: number; to: number; label?: string }
+export type FlowNode = { id: string; label: string; detail?: string; x?: number; y?: number; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad'; emphasis?: boolean; group?: string }
+export type FlowEdge = { id?: string; source: string; target: string; label?: string; tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'bad'; style?: 'solid' | 'dashed' | 'dotted'; flow?: 'forward' | 'reverse' | 'none'; width?: number }
+/** A sub-graph frame: its members come from `nodes` and from each node's `group`. */
+export type FlowGroup = { id: string; label?: string; nodes?: string[]; x?: number; y?: number; width?: number; height?: number }
+export type ScatterDatum = Record<string, Scalar>
+export type ExploreDatum = ScatterDatum
+/** How a table column renders its cells. */
+export type TableFormat = 'number' | 'currency' | 'percent' | 'badge' | 'bar' | 'sparkline'
+/** A labelled point on a chart: `category` pins it to a category, `value` to a value. */
+export type ChartAnnotation = { label: string; value?: number; category?: string }
 export type MapLocation = { id: string; label: string; detail?: string; coordinates: [number, number] }
 export type MapRoute = { label?: string; coordinates: [number, number][] }
-export type ViewBinding = { id: string; value: unknown; kind?: 'input' | 'math' | 'flow' | 'explore' | 'map'; node?: ViewNode }
+export type ViewBinding = { id: string; value: unknown; kind?: 'input' | 'math' | 'flow' | 'scatter' | 'map'; node?: ViewNode }
+
 // The wire shares `items` between sources ({label,url}) and steps
 // ({label,detail?,status?}); the validator enforces the shape per node type.
 // Narrow with `isSourceItem`/`isStepItem` before reading `url` or `status`.
-export function isSourceItem(item: SourceItem | StepItem): item is SourceItem {
+export function isSourceItem(item: unknown): item is SourceItem {
   return item !== null && typeof item === 'object' && 'url' in item
 }
-export function isStepItem(item: SourceItem | StepItem): item is StepItem {
+export function isStepItem(item: unknown): item is StepItem {
   return item !== null && typeof item === 'object' && !('url' in item)
 }
+
 export type ViewNode = {
-  type: 'stack' | 'row' | 'text' | 'metric' | 'table' | 'chart' | 'progress' | 'callout' | 'sources' | 'steps'
-    | 'slider' | 'number' | 'choice' | 'toggle' | 'options' | 'confirm' | 'form' | 'submit'
-    | 'math' | 'flow' | 'explore' | 'map'
+  type: 'stack' | 'row' | 'tabs'
+    | 'text' | 'callout' | 'badge' | 'metric' | 'progress' | 'table' | 'chart' | 'steps' | 'sources' | 'image'
+    | 'flow' | 'math' | 'map'
+    | 'slider' | 'number' | 'choice' | 'toggle' | 'input'
+    | 'options' | 'submit'
   id?: string
   children?: ViewNode[]
   let?: Record<string, string>
@@ -51,40 +73,74 @@ export type ViewNode = {
   value?: Value | Scalar[]
   tone?: Value
   caption?: Value
-  columns?: { key: string; label: string }[]
+  columns?: { key: string; label: string; format?: TableFormat; currency?: string }[]
   rows?: Value[][]
-  kind?: 'bar' | 'hbar' | 'line' | 'area' | 'donut'
+  kind?: 'bar' | 'hbar' | 'line' | 'area' | 'donut' | 'scatter' | 'sparkline' | 'histogram' | 'waterfall'
   categories?: Scalar[]
-  series?: { name?: string; values: (number | Formula)[] }[]
+  series?: { name?: string; values: (number | Formula)[]; type?: 'bar' | 'line' }[]
   unit?: string
+  /** `metric`: the period-over-period change, its label and tone override. */
+  delta?: Value
+  deltaLabel?: string
+  deltaTone?: 'good' | 'bad' | 'neutral'
+  /** `metric`: a short series drawn as a mini trend. */
+  trend?: number[]
+  /** `progress`: the parts of a segmented bar, and the bar or ring variant. */
+  segments?: ProgressSegment[]
+  variant?: 'bar' | 'ring'
+  /** `steps`: fold each step's detail behind a disclosure. */
+  collapsible?: boolean
+  /** `sources`: number the items, show their domain and give each one a citation anchor. */
+  numbered?: boolean
+  /** `table`: click-to-sort headers, highlighted rows and a frozen first column. */
+  sortable?: boolean
+  highlightRows?: number[]
+  freezeFirstColumn?: boolean
+  /** `chart`: stack the series, draw a target line, and mark points with annotations. */
+  stacked?: boolean
+  /** `metric` goal and `chart` target line: a number, or a formula giving one. */
+  target?: Value
+  annotations?: ChartAnnotation[]
   percent?: Value
   max?: Value
   valueLabel?: Value
   items?: SourceItem[] | StepItem[]
+  /** `slider` / `number` bounds. */
   min?: number
   step?: number
   options?: ChoiceOption[] | { label: string; description?: string }[]
   multi?: boolean
   allowCustom?: boolean
   customPlaceholder?: string
-  confirmLabel?: string
-  cancelLabel?: string
-  fields?: FormField[]
-  submitLabel?: string
+  /** `input`: single-line or multiline local text bound to the node id. */
+  placeholder?: string
+  multiline?: boolean
+  readOnly?: boolean
+  maxLength?: number
+  /** `image`: https URL or workspace-relative path and alt fallback text. */
+  src?: string
+  alt?: string
   /** Interactive math: point ids expose `<id>X` and `<id>Y` bindings. */
   mathPoints?: MathPoint[]
   curves?: MathCurve[]
   domain?: [number, number]
   range?: [number, number]
+  /** `math`: optional pan and zoom, arrows and shaded x intervals. */
+  panZoom?: boolean
+  vectors?: MathVector[]
+  intervals?: MathInterval[]
   /** Node graph: id receives the selected node id. */
   nodes?: FlowNode[]
   edges?: FlowEdge[]
-  /** Bounded data exploration: id receives selected category values or an x/y interval. */
-  data?: ExploreDatum[]
+  /** `flow`: the layout direction, and the sub-graph frames the layout clusters. */
+  direction?: 'LR' | 'TB'
+  groups?: FlowGroup[]
+  /** Scatter chart (`chart` with `kind: "scatter"`): id receives selected category values. */
+  data?: ScatterDatum[]
   xKey?: string
   yKey?: string
   colorKey?: string
-  select?: 'point' | 'interval'
+  select?: 'point'
   /** Map: id receives the selected location id. */
   center?: [number, number]
   zoom?: number
@@ -93,7 +149,8 @@ export type ViewNode = {
 }
 export type ShownView = { title: string; view: ViewNode; interactive: boolean; revision?: number }
 export type ViewFailure = { error: string }
-export type ViewSnapshot = ShownView & { id: string; sessionId: string; callId?: string; revision: number; blocking?: boolean }
+/** `source` keeps the deepui-lang statements a card was created from, so an update can patch single statements. */
+export type ViewSnapshot = ShownView & { id: string; sessionId: string; callId?: string; revision: number; blocking?: boolean; source?: string }
 export type PendingView = ViewSnapshot
 export type ViewAnswer = { id: string; action: string; values: Record<string, unknown>; revision?: number }
 /** Stored on the same user message as its readable answer, outside model text. */
@@ -127,6 +184,12 @@ export type CanvasPresentation = {
   title?: string
   surface?: CanvasSurface
   preferredWidth?: number
+}
+/** Historical `show_widget` result metadata kept for read-only rendering. */
+export type WidgetPresentation = {
+  owner: typeof WIDGET_OWNER
+  title?: string
+  html: string
 }
 /** Active first-paint probe descriptor queried by a live client during `show_canvas`. */
 export type CanvasProbeDescriptor = {

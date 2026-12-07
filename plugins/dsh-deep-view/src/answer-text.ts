@@ -1,22 +1,16 @@
-import { choiceValue, inputsSummary, validateViewAnswer, viewInputs } from './core/index.js'
+import { ANSWER_TYPES, choiceValue, inputsSummary, validateViewAnswer, viewInputs } from './core/index.js'
 import { isRecord, type ViewAnswer, type ViewNode } from './contracts.ts'
 
 type Card = { id: string; title: string; view: ViewNode }
 function controls(view: ViewNode): ViewNode[] {
-  return ['options', 'confirm', 'form', 'submit'].includes(view.type)
-    ? [view] : (view.children ?? []).flatMap(controls)
+  if (ANSWER_TYPES.has(view.type)) return [view]
+  return (view.children ?? []).flatMap(controls)
 }
 
 export function answerText(card: Pick<Card, 'title' | 'view'>, action: string, values: Record<string, unknown>): string {
-  const node = controls(card.view).find(node => node.id === action)
+  const node = controls(card.view).find(item => item.id === action)
   const lines = [card.title || 'Deep View']
   if (Array.isArray(values.selected)) lines.push(values.selected.map(String).join(', '))
-  if (typeof values.confirmed === 'boolean') lines.push(values.confirmed
-    ? node?.confirmLabel ?? 'Confirm' : node?.cancelLabel ?? 'Cancel')
-  if (values.canceled === true) lines.push(node?.cancelLabel ?? 'Cancel')
-  if (isRecord(values.fields)) {
-    for (const field of node?.fields ?? []) lines.push(`${field.label}: ${String(values.fields[field.id] ?? '')}`)
-  }
   const inputs = inputsSummary(card.view, values.inputs)
   if (inputs) lines.push(inputs)
   if (node?.type === 'submit') lines.push(node.label ?? 'Submit')
@@ -26,6 +20,52 @@ export function answerText(card: Pick<Card, 'title' | 'view'>, action: string, v
 /** Legacy messages have no metadata. Restore only unambiguous, fully validated
  * answers that reproduce the exact text written by this plugin. Never guess
  * from ordinary prose, and never modify the stored message. */
+function parseLegacyInput(input: ViewNode, raw: string): { ok: true; value: unknown } | { ok: false } {
+  const unit = input.unit ? ` ${input.unit}` : ''
+  if (unit && !raw.endsWith(unit)) return { ok: false }
+  const value = unit ? raw.slice(0, -unit.length) : raw
+  switch (input.type) {
+    case 'input': return { ok: true, value }
+    case 'flow': {
+      if (value === 'No selection') return { ok: true, value: '' }
+      const nodes = (Array.isArray(input.nodes) ? input.nodes : []) as { id: string; label: string }[]
+      const matches = nodes.filter(item => item.label === value)
+      return matches.length === 1 ? { ok: true, value: matches[0]!.id } : { ok: false }
+    }
+    case 'map': {
+      if (value === 'No selection') return { ok: true, value: '' }
+      const locations = (Array.isArray(input.locations) ? input.locations : []) as { id: string; label: string }[]
+      const matches = locations.filter(item => item.label === value)
+      return matches.length === 1 ? { ok: true, value: matches[0]!.id } : { ok: false }
+    }
+    case 'math': {
+      const points = (Array.isArray(input.mathPoints) ? input.mathPoints : []) as { id: string; label?: string }[]
+      const result: Record<string, [number, number]> = {}
+      const parts = value.split('), ')
+      if (parts.length !== points.length) return { ok: false }
+      for (let idx = 0; idx < points.length; idx += 1) {
+        const point = points[idx]!
+        const label = point.label || point.id
+        const entry = idx < parts.length - 1 ? `${parts[idx]!})` : parts[idx]!
+        const prefix = `${label}=(`
+        if (!entry.startsWith(prefix) || !entry.endsWith(')')) return { ok: false }
+        const coords = entry.slice(prefix.length, -1).split(', ')
+        if (coords.length !== 2) return { ok: false }
+        const x = Number(coords[0]), y = Number(coords[1])
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return { ok: false }
+        result[point.id] = [x, y]
+      }
+      return { ok: true, value: result }
+    }
+    case 'chart': {
+      if (input.kind !== 'scatter') return { ok: true, value: Number(value) }
+      // Point-mode summary only carries a count (`N selected`), unambiguous only for 0 selected.
+      return value === '0 selected' ? { ok: true, value: [] } : { ok: false }
+    }
+    default: return { ok: true, value: Number(value) }
+  }
+}
+
 export function legacyAnswer(card: Card, text: string): ViewAnswer | null {
   if (text.startsWith('{')) {
     try {
@@ -49,33 +89,6 @@ export function legacyAnswer(card: Card, text: string): ViewAnswer | null {
       const labels = node.options?.map(option => option.label) ?? []
       if (node.multi && labels.some(label => label.includes(', '))) continue
       values.selected = node.multi ? line.split(', ') : [line]
-    } else if (node.type === 'confirm') {
-      const line = rest.shift(), yes = node.confirmLabel ?? 'Confirm', no = node.cancelLabel ?? 'Cancel'
-      if (yes === no || line !== yes && line !== no) continue
-      values.confirmed = line === yes
-    } else if (node.type === 'form') {
-      if (rest[0] !== undefined && rest[0] === (node.cancelLabel ?? 'Cancel')) {
-        rest.shift()
-        values.canceled = true
-      } else {
-        const fields: Record<string, string> = {}
-        let valid = true
-        const declared = node.fields ?? []
-        const inputs = viewInputs(card.view) as ViewNode[]
-        const inputPrefix = inputs[0] ? `${inputs[0].label || inputs[0].id}=` : undefined
-        const boundary = (line: string | undefined) => line !== undefined && (declared.some(field => line.startsWith(`${field.label}: `)) || (inputPrefix !== undefined && line.startsWith(inputPrefix)))
-        for (let index = 0; index < declared.length; index++) {
-          const field = declared[index], prefix = `${field.label}: `
-          if (rest[0] === undefined || !rest[0].startsWith(prefix)) { valid = false; break }
-          const value = [rest.shift()!.slice(prefix.length)]
-          // Only a field declared as multiline may consume continuation lines.
-          // Otherwise a malformed ordinary message must not be guessed as an answer.
-          if (field.multiline === true) while (rest[0] !== undefined && !boundary(rest[0])) value.push(rest.shift()!)
-          fields[field.id] = value.join('\n')
-        }
-        if (!valid) continue
-        values.fields = fields
-      }
     }
     const inputs = viewInputs(card.view) as ViewNode[]
     if (inputs.length) {
@@ -112,8 +125,9 @@ export function legacyAnswer(card: Card, text: string): ViewAnswer | null {
             sent[input.id!] = choices.length === 1 ? choiceValue(choices[0]) : input.allowCustom === true ? value : undefined
           }
         } else {
-          const unit = input.unit ? ` ${input.unit}` : ''
-          sent[input.id!] = !unit || value.endsWith(unit) ? Number(unit ? value.slice(0, -unit.length) : value) : undefined
+          const parsed = parseLegacyInput(input, value)
+          if (!parsed.ok) { valid = false; break }
+          sent[input.id!] = parsed.value
         }
       }
       if (!valid) continue

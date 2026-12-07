@@ -4,22 +4,30 @@ import { Button, MarkdownText, type MarkdownLabels } from '@deepseek-ai/dsh-clie
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { checkShownView, validateViewAnswer } from './core/index.js'
 import { createClientPluginLogger, installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { CANVAS_OWNER, PLUGIN_NAME, RPC_CHANNEL, VIEW_OWNER, clampCanvasPreferredWidth, isRecord, type CanvasProbeDescriptor, type CanvasSurface, type PendingView, type RpcResult, type ShownView, type ViewNode, type ViewPresentation } from './contracts.ts'
+import { CANVAS_OWNER, PLUGIN_NAME, RPC_CHANNEL, VIEW_OWNER, WIDGET_OWNER, clampCanvasPreferredWidth, isRecord, type CanvasProbeDescriptor, type CanvasSurface, type PendingView, type RpcResult, type ShownView, type ViewNode, type ViewPresentation } from './contracts.ts'
 import { sessionFileAddress, sessionFileOf } from './file-address.ts'
-import { InlineCanvasPreview, notifyInlineCanvasResource, notifySessionInlineCanvases, readMountedCanvasSettlement, registerCanvasPreview, type CanvasFirstPaintReport, type CanvasScope, type ReadWorkspaceCanvasBytes, type SubscribeCanvasResource } from './canvas/index.ts'
+import { InlineCanvasPreview, InlineHtmlCard, notifyInlineCanvasResource, notifySessionInlineCanvases, readMountedCanvasSettlement, registerCanvasPreview, type CanvasFirstPaintReport, type CanvasScope, type ReadWorkspaceCanvasBytes, type SubscribeCanvasResource } from './canvas/index.ts'
 import type { ToolViewProps, ToolArgsView, ReplyViewProps, ReplySnapshot } from './runtime.ts'
-import { WidgetCard, type Answer } from './widget.tsx'
+import { LegacyViewCard, WidgetCard, type Answer } from './widget.tsx'
+import { DvuiRoot } from './ui.tsx'
+import { readLegacyView, type LegacyViewSummary } from './legacy.ts'
+import { themeStyles } from './theme-styles.ts'
 import { viewStyles } from './styles.ts'
 import { mathStyles } from './math-styles.ts'
 import { richStyles } from './rich-styles.ts'
 import { vendorCss } from './vendor-css.generated.ts'
 import { checkedAnswer, replyAnswers, sameAnswers } from './answers.ts'
 import { uiEn, uiZh } from './copy.ts'
+import { createViewT } from './view-keys.ts'
+import { createWorkspaceImageResolver, disposeWorkspaceImageResolvers, getWorkspaceImageReader, setWorkspaceImageReader } from './workspace-image.ts'
 import { createViewStateStore, useLatestPending, useLiveSnapshot, useViewPending, useViewProgress, useViewStatus, useViewT, useViewValues } from './client-state.ts'
 import { answerText } from './answer-text.ts'
 import { fillComposerDraft, type ComposerActions, type FillDraft, type InputSnapshot } from './draft.ts'
+import { ComposerDraftChoice, useComposerDraftFill } from './draft-fill.tsx'
+import { SELECTION_INTERACTION_ID, SelectionPopover, admitsSelection, type SelectionGesture } from './selection-popover.tsx'
 import { DeepViewFence, type DeepViewFenceProps } from './fence.tsx'
-import { DEEP_VIEW_FENCE_LANGUAGES } from './parser.ts'
+import { DeepViewHtmlFence } from './html-fence.tsx'
+import { DEEP_VIEW_FENCE_LANGUAGES, DEEP_VIEW_HTML_FENCE_LANGUAGES } from './parser.ts'
 
 export const name = 'dsh-deep-view-client'
 export const inject = ['slots', 'connection', 'locale'] as const
@@ -28,26 +36,8 @@ export const LOCALE = 'deep-view'
 export { uiEn, uiZh } from './copy.ts'
 type UiKey = keyof typeof uiZh
 export type UiT = (key: UiKey, params?: Record<string, unknown>) => string
-const viewT = (t: UiT): ((key: string, params?: Record<string, unknown>) => string) => (key, params) => {
-  const keys: Record<string, UiKey> = {
-    Copy: 'copy', Copied: 'copied', Footnotes: 'footnotes', Chart: 'chart', 'Chart options': 'chartOptions',
-    'View as chart': 'viewAsChart', 'View as table': 'viewAsTable', 'Copy data': 'copyData', 'Chart {n}': 'chartNumber',
-    Value: 'value', Series: 'series', View: 'view', Sources: 'sources', Progress: 'progress', 'Your answer': 'yourAnswer',
-    'Local preview only; this card does not send an answer.': 'local',
-    Options: 'options', Submit: 'submit', Cancel: 'cancel', Confirm: 'confirm', Send: 'send', Selected: 'selected',
-    'Other…': 'otherPlaceholder', 'Type your own…': 'customOptionPlaceholder', Expand: 'expand', Collapse: 'collapse',
-    sending: 'sending', filling: 'filling', filled: 'filled', fillFailed: 'fillFailed', fillDraft: 'fillDraft', waitingDock: 'waitingDock', expired: 'expired', dismissFailed: 'dismissFailed', 'Dismiss view': 'dismissView',
-    draftConflict: 'draftConflict', replaceDraft: 'replaceDraft', appendDraft: 'appendDraft', 'Fill composer': 'fillDraft', Steps: 'steps',
-    'Composing interface…': 'composing', 'Point values': 'pointValues',
-    'Node graph': 'nodeGraph', 'Select a node': 'selectNode', 'Nothing to explore': 'nothingToExplore',
-    '{n} selected: {values}': 'selectedValues', 'Drag to select a range; double-click to clear': 'exploreIntervalHint',
-    'Click points to select; double-click to clear': 'explorePointHint', 'The chart could not be drawn.': 'exploreFailed',
-    'Data: {n} rows': 'dataRows', 'Showing {shown} of {n} rows': 'dataTruncated', Map: 'map', 'Map marker': 'mapMarker',
-    'Zoom in': 'zoomIn', 'Zoom out': 'zoomOut', 'Reset bearing to north': 'resetBearing', 'Map is unavailable in this environment.': 'mapUnavailable',
-    'Map failed to load.': 'mapFailed', 'You can still pick a location below.': 'mapFallback', Locations: 'locations',
-  }
-  return keys[key] ? t(keys[key], params) : key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
-}
+export const viewT = (t: UiT): ((key: string, params?: Record<string, unknown>) => string) =>
+  createViewT(t as (key: string, params?: Record<string, unknown>) => string, false)
 
 // WidgetCard's Markdown prop is runtime-neutral (labels: unknown); adapt the
 // official component once here instead of weakening the widget contract.
@@ -71,14 +61,17 @@ function argField(args: ToolArgsView | undefined, key: string): unknown {
   const value = args.value(key)
   return value !== undefined ? value : args.text(key)
 }
-export function readToolCall(props: Pick<ToolViewProps, 'phase' | 'block'>): { presentation?: ViewPresentation; title: unknown; view: unknown; viewReady: boolean; phase: string; isError: boolean } {
+export function readToolCall(props: Pick<ToolViewProps, 'phase' | 'block'>): { presentation?: ViewPresentation; legacy?: LegacyViewSummary; title: unknown; view: unknown; viewReady: boolean; phase: string; isError: boolean } {
   const block = props.block
   const phase = props.phase ?? (block.kind === 'tool-result' ? 'result' : 'start')
   const isError = phase === 'result' && block.isError === true
   const meta = phase === 'result' || block.kind === 'tool-result' ? block.meta : undefined
   if (isRecord(meta) && meta.owner === VIEW_OWNER) {
     const shown = checkShownView(meta.title, meta.view) as ShownView | { error: string }
-    if ('error' in shown) return { title: meta.title, view: meta.view, viewReady: true, phase, isError: true }
+    if ('error' in shown) {
+      const legacy = isError ? null : readLegacyView(meta.title, meta.view)
+      return { title: meta.title, view: meta.view, viewReady: true, phase, isError: !legacy, ...(legacy ? { legacy } : {}) }
+    }
     const persistedAnswer = isRecord(meta.answer) && typeof meta.answer.id === 'string' && typeof meta.answer.action === 'string' && isRecord(meta.answer.values)
       ? {
           id: meta.answer.id,
@@ -124,6 +117,8 @@ export function ToolCallView(props: SharedViewProps) {
   const t = useViewT(props.store, props.t) as UiT
   const labels = useMarkdownLabels(t)
   const read = useMemo(() => readToolCall(props), [props.block, props.phase])
+  const resolveImage = useMemo(() => createWorkspaceImageResolver(getWorkspaceImageReader, props.sessionId), [props.sessionId])
+  useEffect(() => () => resolveImage.dispose(), [resolveImage])
   const requestedId = read.presentation?.viewId ?? (typeof argField(props.block.args, 'view_id') === 'string' ? argField(props.block.args, 'view_id') as string : props.callId)
   const live = useLiveSnapshot(props.store, props.sessionId, requestedId)
   const shown = useMemo(() => {
@@ -219,6 +214,20 @@ export function ToolCallView(props: SharedViewProps) {
     })
   }, [props.call, props.sessionId, pending, canAnswer, status?.state, props.store, callId, t])
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
+  // Element-level follow-ups share the sandbox SDK's draft state machine.
+  const askFill = useComposerDraftFill(input, props.inputActions)
+  const [askStatus, setAskStatus] = useState<'filled' | 'fillFailed' | undefined>()
+  const ask = useCallback((text: string) => {
+    if (props.fillDraft) {
+      void props.fillDraft({ sessionId: props.sessionId, text, viewId: snapshotId })
+        .then(result => { setAskStatus(result === 'filled' ? 'filled' : 'fillFailed') })
+        .catch(() => { setAskStatus('fillFailed') })
+      return
+    }
+    const outcome = askFill.request(text)
+    setAskStatus(outcome === 'filled' ? 'filled' : outcome === 'rejected' ? 'fillFailed' : undefined)
+  }, [props.fillDraft, props.sessionId, snapshotId, askFill])
+  const settleAsk = (replace: boolean) => { setAskStatus(askFill.resolve(replace) ? 'filled' : 'fillFailed') }
   const fill = useCallback(async (action: string, values: Record<string, unknown>, replace = false) => {
     if (!pending || !canAnswer || status?.state === 'filling') return
     const checked = validateViewAnswer(pending.view, action, values)
@@ -247,26 +256,38 @@ export function ToolCallView(props: SharedViewProps) {
       props.store.setStatus(callId, { state: 'failed', text: t('dismissFailed'), copyKey: 'dismissFailed' })
     })
   }, [pending, canAnswer, props.store, props.sessionId, callId, props.call, t])
-  if (read.phase === 'preparing') return <div className="dvui-root dvui-tool-loading" role="status">{t('preparing')}</div>
+  const legacy = useMemo(() => {
+    if (read.legacy) return read.legacy
+    if (shown || !read.viewReady || read.phase === 'preparing') return null
+    return readLegacyView(read.title, read.view)
+  }, [read.legacy, shown, read.viewReady, read.phase, read.title, read.view])
+  if (read.phase === 'preparing') return <DvuiRoot className="dvui-tool-loading" role="status">{t('preparing')}</DvuiRoot>
+  if (!read.isError && !shown && legacy) {
+    return <DvuiRoot><LegacyViewCard legacy={legacy} t={viewT(t)} /></DvuiRoot>
+  }
   if (read.isError || !shown) {
-    if (read.phase !== 'result' && !read.isError) return <div className="dvui-root dvui-tool-loading" role="status">{t('preparing')}</div>
-    return <div className="dvui-root dvui-tool-error" role="status">{t(read.isError ? 'error' : 'invalid')}</div>
+    if (read.phase !== 'result' && !read.isError) return <DvuiRoot className="dvui-tool-loading" role="status">{t('preparing')}</DvuiRoot>
+    return <DvuiRoot className="dvui-tool-error" role="status">{t(read.isError ? 'error' : 'invalid')}</DvuiRoot>
   }
   const busy = status?.state === 'sending' || status?.state === 'filling'
   const inactive = shown.awaitReply && (!canAnswer || !editable)
-  return <div className="dvui-root">
+  return <DvuiRoot>
     <WidgetCard title={shown.title} view={shown.view} ButtonComponent={Button}
       onSubmit={canAnswer ? submit : undefined}
       onFillDraft={canAnswer && !pending?.blocking && (props.fillDraft || props.inputActions) ? (action, values) => {
         if (!props.fillDraft && input.draft.trim() !== '') setDraftChoice({ action, values })
         else void fill(action, values)
       } : undefined}
+      onAsk={props.inputActions || props.fillDraft ? ask : undefined}
       onDismiss={canAnswer ? dismiss : undefined} busy={busy}
       settled={answer !== null || inactive} answer={answer} t={viewT(t)} labels={labels} Markdown={ViewMarkdown}
       localOnly={answer === null && shown.interactive && !canAnswer}
       localNote={pending && !editable && running ? t('waitingDock') : undefined}
-      values={sharedValues} onValuesChange={onValuesChange} />
+      values={sharedValues} onValuesChange={onValuesChange} resolveImage={resolveImage}
+      actions={{ copyMarkdown: true }} />
     {status ? <p className={status.state === 'failed' ? 'dvui-tool-error' : 'dvui-status'} role={status.state === 'failed' ? 'alert' : 'status'}>{status.copyKey ? t(status.copyKey) : status.text}</p> : null}
+    {askStatus ? <p className={askStatus === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={askStatus === 'filled' ? 'status' : 'alert'}>{t(askStatus)}</p> : null}
+    {askFill.pending !== undefined ? <ComposerDraftChoice t={t as (key: string, params?: Record<string, unknown>) => string} onReplace={() => { settleAsk(true) }} onAppend={() => { settleAsk(false) }} onCancel={() => { askFill.cancel(); setAskStatus(undefined) }} /> : null}
     {draftChoice ? <div className="dvui-draft-choice" role="group" aria-label={t('draftConflict')}>
       <p>{t('draftConflict')}</p><div className="dvui-actions">
         <Button variant="primary" onClick={() => void fill(draftChoice.action, draftChoice.values, true)}>{t('replaceDraft')}</Button>
@@ -274,7 +295,7 @@ export function ToolCallView(props: SharedViewProps) {
         <Button onClick={() => setDraftChoice(null)}>{t('cancel')}</Button>
       </div>
     </div> : null}
-  </div>
+  </DvuiRoot>
 }
 
 export function isActivityView(view: ViewNode): boolean {
@@ -289,6 +310,8 @@ export function ActivityDock(props: ToolViewProps & { call(endpoint: string, pay
   const status = useViewStatus(props.store, pending?.callId ?? '')
   const t = useViewT(props.store, props.t) as UiT
   const labels = useMarkdownLabels(t)
+  const resolveImage = useMemo(() => createWorkspaceImageResolver(getWorkspaceImageReader, props.sessionId), [props.sessionId])
+  useEffect(() => () => resolveImage.dispose(), [resolveImage])
   const pendingBlock = useMemo(() => pending ? { callId: pending.callId!, kind: 'tool-result' as const,
     meta: { owner: VIEW_OWNER, viewId: pending.id, title: pending.title, view: pending.view, interactive: true, awaitReply: true, revision: pending.revision, ...(pending.blocking ? { blocking: true } : {}) } } : undefined, [pending])
   useEffect(() => { if (!running) props.store.clearProgress(props.sessionId) }, [running, props.store, props.sessionId])
@@ -316,7 +339,7 @@ export function ActivityDock(props: ToolViewProps & { call(endpoint: string, pay
     })
   }, [pending, props.call, props.sessionId, props.store, t])
   if (running && pending && status?.state !== 'filled') {
-    return <div className="dvui-root dvui-dock">
+    return <DvuiRoot className="dvui-dock">
       <ToolCallView {...props} key={pending.id} callId={pending.callId!} phase="result"
         block={pendingBlock!}
         store={props.store} surface="dock" />
@@ -324,9 +347,9 @@ export function ActivityDock(props: ToolViewProps & { call(endpoint: string, pay
         <span>{t('waitingAnswer')}</span>
         <Button size="sm" variant="ghost" onClick={defer}>{t('continueFirst')}</Button>
       </div> : null}
-    </div>
+    </DvuiRoot>
   }
-  if (running && progress) return <div className="dvui-root dvui-dock dvui-activity"><WidgetCard key={progress.callId} title={progress.title} view={progress.view} ButtonComponent={Button} t={viewT(t)} labels={labels} Markdown={ViewMarkdown} /></div>
+  if (running && progress) return <DvuiRoot className="dvui-dock dvui-activity"><WidgetCard key={progress.callId} title={progress.title} view={progress.view} ButtonComponent={Button} t={viewT(t)} labels={labels} Markdown={ViewMarkdown} resolveImage={resolveImage} /></DvuiRoot>
   return null
 }
 
@@ -376,11 +399,11 @@ export function ReplyView(props: ReplyViewProps & { store: ViewStore }) {
     if (props.turn.status === 'closed') notifySessionInlineCanvases(props.sessionId)
   }, [props.sessionId, props.turn.turn, props.turn.status])
   if (props.turn.status !== 'closed' || cards.length === 0) return null
-  return <div className="dvui-root" data-deep-view-reply>{cards.map(block =>
+  return <DvuiRoot data-deep-view-reply>{cards.map(block =>
     <ToolCallView key={`${props.sessionId}:${block.callId}`} sessionId={props.sessionId} callId={block.callId}
       phase="result" block={block} t={props.t} call={props.call} store={props.store} surface="history"
       inputActions={props.inputActions} useInput={props.useInput} useSession={props.useSession} useChat={props.useChat}
-      restoredAnswer={isRecord(block.meta) && typeof block.meta.viewId === 'string' ? answers.get(block.meta.viewId) : undefined} />)}</div>
+      restoredAnswer={isRecord(block.meta) && typeof block.meta.viewId === 'string' ? answers.get(block.meta.viewId) : undefined} />)}</DvuiRoot>
 }
 
 /** While the turn is running the real card lives here; the tail owns settled history. */
@@ -395,6 +418,11 @@ export function ToolCallStatus(props: ToolViewProps & { store: ViewStore; call(e
     const checked = checkShownView(read.title, read.view) as ShownView | { error: string }
     return 'error' in checked ? undefined : { ...checked, awaitReply: checked.interactive }
   }, [read.presentation, read.viewReady, read.phase, read.title, read.view])
+  const legacy = useMemo(() => {
+    if (read.legacy) return read.legacy
+    if (shown || !read.viewReady || read.phase === 'preparing') return null
+    return readLegacyView(read.title, read.view)
+  }, [read.legacy, shown, read.viewReady, read.phase, read.title, read.view])
   const live = useLiveSnapshot(props.store, props.sessionId, read.presentation?.viewId)
   // A superseded result still owns its canonical snapshot. Commit it here even
   // though only the first tool position renders the live display.
@@ -417,14 +445,17 @@ export function ToolCallStatus(props: ToolViewProps & { store: ViewStore; call(e
   }, [running, shown, props.store, props.sessionId, props.callId])
   const superseded = live !== undefined && live.originCallId !== props.callId && live.id === read.presentation?.viewId
   const tailOwned = !running && shown?.awaitReply === false && (live?.revision ?? shown?.revision ?? 1) > 1
+  if (read.phase !== 'preparing' && !read.isError && !shown && legacy) {
+    return <DvuiRoot><LegacyViewCard legacy={legacy} t={viewT(t as UiT)} /></DvuiRoot>
+  }
   if (read.phase !== 'preparing' && !read.isError && shown && !superseded && !tailOwned
     && (!running || (!isActivityView(shown.view) && progress?.callId !== props.callId))
     && (running || !shown.awaitReply)) {
     return <ToolCallView {...props} surface="inline" liveSnapshot={live?.originCallId === props.callId} />
   }
-  return <div className="dvui-root dvui-tool-loading" role="status">{t(read.isError ? 'error'
+  return <DvuiRoot className="dvui-tool-loading" role="status">{t(read.isError ? 'error'
     : read.phase === 'result' && !read.presentation ? 'invalid'
-    : read.phase === 'result' ? 'prepared' : 'preparing')}</div>
+    : read.phase === 'result' ? 'prepared' : 'preparing')}</DvuiRoot>
 }
 
 /** Client service name other plugins read to draw show_view cards in their own surfaces. */
@@ -482,7 +513,65 @@ export function createCards(call: (endpoint: string, payload: unknown) => Promis
 }
 
 export function DeepViewFenceSlot(props: DeepViewFenceProps) {
-  return <div className="dvui-root" data-deep-view-inline><DeepViewFence {...props} /></div>
+  return <DvuiRoot data-deep-view-inline><DeepViewFence {...props} /></DvuiRoot>
+}
+
+export function DeepViewHtmlFenceSlot(props: DeepViewFenceProps) {
+  return <DvuiRoot data-deep-view-inline-html-fence><DeepViewHtmlFence {...props} /></DvuiRoot>
+}
+
+/**
+ * Read a `show_widget` call. A tool argument cannot be drawn before its result
+ * arrives, so only the settled result's persisted metadata carries the HTML.
+ */
+export function readWidgetCall(props: Pick<ToolViewProps, 'phase' | 'block'>): {
+  html?: string
+  title?: string
+  failure?: string
+  /** A settled result that carries no card and was marked as an error. */
+  failed: boolean
+  shown: boolean
+  phase: string
+} {
+  const phase = props.phase ?? (props.block.kind === 'tool-result' ? 'result' : 'start')
+  const meta = phase === 'result' || props.block.kind === 'tool-result' ? props.block.meta : undefined
+  if (isRecord(meta) && meta.owner === WIDGET_OWNER && typeof meta.html === 'string' && meta.html !== '') {
+    return {
+      shown: true, phase, html: meta.html, failed: false,
+      title: typeof meta.title === 'string' ? meta.title : undefined,
+    }
+  }
+  const failure = phase === 'result'
+    ? props.block.content?.map(item => isRecord(item) && item.type === 'text' && typeof item.text === 'string' ? item.text : '').filter(Boolean).join('\n') || props.block.error?.reason
+    : undefined
+  // A settled result without a card is a failure, even when the host set only
+  // `isError` and no text: it must never read as a card still being composed.
+  return { shown: false, phase, failed: phase === 'result' && props.block.isError === true, ...(failure ? { failure } : {}) }
+}
+
+/** Historical `show_widget` card kept read-only for past transcripts. */
+export function WidgetToolCall(props: ToolViewProps) {
+  const t = props.t
+  const read = useMemo(() => readWidgetCall(props), [props.block, props.phase])
+  const failure = read.failure ?? (read.failed ? t('error') : undefined)
+  if (read.phase === 'preparing' || (!read.shown && failure === undefined)) {
+    return <DvuiRoot className="dvui-tool-loading" role="status">{t('preparing')}</DvuiRoot>
+  }
+  return <DvuiRoot>
+    <div className="dvui-canvas-card" data-canvas-surface="inline">
+      <div className="dvui-canvas-card-head">
+        <span className="dvui-canvas-card-title">{read.title ?? t('canvasFrame')}</span>
+      </div>
+      {failure ? <p className="dvui-tool-error" role="alert">{failure}</p> : null}
+      {read.shown && read.html !== undefined ? <InlineHtmlCard
+        html={read.html}
+        streaming={false}
+        t={t}
+        {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})}
+        {...(props.useInput !== undefined ? { useInput: props.useInput } : {})}
+      /> : null}
+    </div>
+  </DvuiRoot>
 }
 
 /** Read a show_canvas call: persisted meta on a settled result, live args otherwise. */
@@ -537,7 +626,7 @@ export type DeveloperToolsEnabled = {
 }
 
 export type CanvasRuntimeSnapshot = {
-  readonly sidebarRight?: { openResource(address: string, options?: { preferNewPane?: boolean }): void }
+  readonly sidebarRight?: { openResource(address: string, options?: { preferNewPane?: boolean }): void; openTab?(kind: string, options?: Record<string, unknown>): void }
   readonly developerTools?: DeveloperToolsEnabled
   readonly readCanvasBytes?: ReadWorkspaceCanvasBytes
   readonly subscribeResource?: SubscribeCanvasResource
@@ -745,11 +834,11 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
     }
   }, [address, openCanvas, devTools, runtime, isInlineSurface, props.callId])
 
-  if (read.phase === 'preparing') return <div className="dvui-root dvui-tool-loading" role="status">{t('preparing')}</div>
+  if (read.phase === 'preparing') return <DvuiRoot className="dvui-tool-loading" role="status">{t('preparing')}</DvuiRoot>
   const canRenderInline = isInlineSurface && !read.failure && canRunCanvas && readCanvasBytes !== undefined && path !== undefined && address !== undefined && (read.shown || probeReadyAddress !== undefined)
   const showEnableInlineAction = !read.failure && codingViewDisabled && canToggleCodingView && (isInlineSurface || (address !== undefined && openCanvas !== undefined))
   const showSidebarAction = address !== undefined && openCanvas !== undefined
-  return <div className="dvui-root">
+  return <DvuiRoot>
     <div className="dvui-canvas-card" data-canvas-surface={read.surface}>
       <div className="dvui-canvas-card-head">
         <span className="dvui-canvas-card-title">{name}</span>
@@ -767,6 +856,7 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
         readBytes={readCanvasBytes}
         {...(subscribeResource !== undefined ? { subscribeResource } : {})}
         {...(props.reportFirstPaint !== undefined ? { reportFirstPaint: props.reportFirstPaint } : {})}
+        {...(address !== undefined && openCanvas !== undefined ? { openSidebar: () => { openCanvas(address) } } : {})}
         t={t}
         {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})}
         {...(props.useInput !== undefined ? { useInput: props.useInput } : {})}
@@ -782,7 +872,7 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
           </div>
         : null}
     </div>
-  </div>
+  </DvuiRoot>
 }
 
 type Client = Context & {
@@ -794,6 +884,8 @@ type Client = Context & {
   locale: { register(namespace: string, dictionaries: { zh: Record<string, string>; en: Record<string, string> }): () => void; getSnapshot?(): { active?: string }; subscribe?(listener: () => void): () => void; bind?(namespace: string): (key: string, params?: Record<string, unknown>) => string }
   provide(name: string, value: unknown): void
   sidebarRight?: { openResource(address: string, options?: { preferNewPane?: boolean }): void }
+  /** Optional text-gesture registry; a host without it gets no selection popover. */
+  uiConversation?: { interactions?: { register(definition: { id: string; onInteraction(request: SelectionGesture & { open(): void; preventDefault?(): void }): void }): () => void } }
 }
 
 type CanvasClientScope = CanvasScope & {
@@ -855,6 +947,11 @@ export function apply(ctx: Context): void {
   installClientPluginLogger(ctx, PLUGIN_NAME)
   const call = (endpoint: string, payload: unknown) => client.connection.rpc.call(RPC_CHANNEL, endpoint, payload)
   const canvasRuntime = createCanvasRuntimeStore()
+  const cards = createCards(call, client.locale)
+  client.provide(CARDS_SERVICE, cards)
+  const store = cards.store
+  ctx.effect(() => client.locale.register(LOCALE, { zh: { ...uiZh }, en: { ...uiEn } }), 'deep-view.locale')
+  ctx.effect(() => () => disposeWorkspaceImageResolvers(), 'deep-view.images')
   ctx.inject?.(['sidebarRight'], injected => {
     const scope = injected as unknown as Client
     canvasRuntime.update({ sidebarRight: scope.sidebarRight })
@@ -875,10 +972,21 @@ export function apply(ctx: Context): void {
       }
     }).catch(() => {})
   }
+  // Register the workspace image reader independently of documentPreviews/configForms.
+  ctx.inject?.(['remote', 'remote.workspaceFiles'], injected => {
+    const scope = injected as unknown as Client & CanvasClientScope
+    const readWorkspaceBytes: ReadWorkspaceCanvasBytes | undefined = typeof scope.remote?.workspaceFiles?.readBytes === 'function'
+      ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts ?? {}, sig)
+      : undefined
+    setWorkspaceImageReader(readWorkspaceBytes)
+    scope.effect(() => () => {
+      if (getWorkspaceImageReader() === readWorkspaceBytes) setWorkspaceImageReader(undefined)
+    })
+  })
   ctx.inject?.(['documentPreviews', 'configForms', 'remote', 'remote.workspaceFiles'], injected => {
     const scope = injected as unknown as Client & CanvasClientScope
     const readCanvasBytes: ReadWorkspaceCanvasBytes | undefined = typeof scope.remote?.workspaceFiles?.readBytes === 'function'
-      ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts, sig)
+      ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts ?? {}, sig)
       : undefined
     const subscribeResource: SubscribeCanvasResource | undefined = typeof scope.resources?.subscribe === 'function'
       ? (addr, fn) => scope.resources!.subscribe!(addr, fn)
@@ -894,7 +1002,11 @@ export function apply(ctx: Context): void {
       hasWorkspaceFiles: readCanvasBytes !== undefined,
     })
     scope.effect(() => {
-      const dispose = mountCanvasPreview({ ...scope, reportFirstPaint }, LOCALE, mounted => {
+      const dispose = mountCanvasPreview({
+        ...scope,
+        reportFirstPaint,
+        openResource: (address: string) => { canvasRuntime.getSnapshot().sidebarRight?.openResource(address) },
+      }, LOCALE, mounted => {
         canvasRuntime.update({
           hasWorkspaceFiles: typeof scope.remote?.workspaceFiles?.readBytes === 'function',
           previewMounted: mounted,
@@ -924,17 +1036,14 @@ export function apply(ctx: Context): void {
       }
     })
   })
-  const cards = createCards(call, client.locale)
-  client.provide(CARDS_SERVICE, cards)
-  const store = cards.store
-  ctx.effect(() => client.locale.register(LOCALE, { zh: { ...uiZh }, en: { ...uiEn } }), 'deep-view.locale')
   ctx.effect(() => {
     if (typeof document === 'undefined') return () => {}
     const style = document.createElement('style')
     style.setAttribute('data-plugin', PLUGIN_NAME)
-    style.textContent = officialUiCss(['dvui-root']) + viewStyles + mathStyles + richStyles + vendorCss
+    // Vendor CSS precedes authored styles so richStyles dark-mode overrides win.
+    style.textContent = officialUiCss(['dvui-root']) + themeStyles + vendorCss + viewStyles + mathStyles + richStyles
     document.head.appendChild(style)
-    return () => style.remove()
+    return () => { style.remove() }
   }, 'deep-view.styles')
   for (const toolName of ['show_view', 'ask_view']) ctx.effect(() => client.slots.inject('tool.call.toolview', () => client.slots.register({
     name: 'tool.call.toolview', key: toolName, locale: LOCALE,
@@ -944,9 +1053,35 @@ export function apply(ctx: Context): void {
     name: 'tool.call.toolview', key: 'show_canvas', locale: LOCALE,
     inject: () => ({ call, reportFirstPaint, runtime: canvasRuntime }),
   }, CanvasToolCall)), 'deep-view.canvas-tool')
+  ctx.effect(() => client.slots.inject('tool.call.toolview', () => client.slots.register({
+    name: 'tool.call.toolview', key: 'show_widget', locale: LOCALE,
+  }, WidgetToolCall)), 'deep-view.widget-tool')
   for (const language of DEEP_VIEW_FENCE_LANGUAGES) ctx.effect(() => client.slots.inject('conversation.chat.markdown.fence', () => client.slots.register({
     name: 'conversation.chat.markdown.fence', id: 'deep-view', key: language, locale: LOCALE,
   }, DeepViewFenceSlot)), `deep-view.fence.${language}`)
+  for (const language of DEEP_VIEW_HTML_FENCE_LANGUAGES) ctx.effect(() => client.slots.inject('conversation.chat.markdown.fence', () => client.slots.register({
+    name: 'conversation.chat.markdown.fence', id: 'deep-view', key: language, locale: LOCALE,
+  }, DeepViewHtmlFenceSlot)), `deep-view.fence.${language}`)
+  // The host owns the gesture, eligibility and placement of this surface; it waits
+  // for the chat plugin to declare the slot, so a host without it stays untouched.
+  ctx.effect(() => client.slots.inject('conversation.chat.text-interaction', () => client.slots.register({
+    name: 'conversation.chat.text-interaction', key: SELECTION_INTERACTION_ID, locale: LOCALE,
+  }, SelectionPopover)), 'deep-view.selection-surface')
+  ctx.inject?.(['uiConversation'], injected => {
+    const scope = injected as unknown as Client
+    scope.effect(() => {
+      const dispose = scope.uiConversation?.interactions?.register({
+        id: SELECTION_INTERACTION_ID,
+        onInteraction(request) {
+          if (admitsSelection(request)) {
+            if (request.trigger === 'contextmenu') request.preventDefault?.()
+            request.open()
+          }
+        },
+      })
+      return () => { dispose?.() }
+    }, 'deep-view.selection-interaction')
+  })
   ctx.effect(() => client.slots.inject('conversation.input.dock', () => client.slots.register({
     name: 'conversation.input.dock', id: 'deep-view', order: 12, locale: LOCALE,
     inject: () => ({ call, store }),

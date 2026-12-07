@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { chartCsv, chartData, niceTicks } from './chart.tsx'
-import { viewScope } from './core/index.js'
+import { CHART_KINDS, viewScope } from './core/index.js'
 
 const lookup = viewScope({ type: 'stack', children: [] })
 describe('chart data', () => {
-  it('handles all five chart kinds and linked values', () => {
-    for (const kind of ['bar', 'hbar', 'line', 'area', 'donut']) {
+  it('handles every chart kind and linked values', () => {
+    for (const kind of ['bar', 'hbar', 'line', 'area', 'donut', 'sparkline', 'waterfall', 'histogram']) {
       const data = chartData({ type: 'chart', kind: kind as 'bar', categories: ['A', 'B'], series: [{ name: 'One', values: [1, 2] }] }, lookup)
       expect(data.kind).toBe(kind)
       expect(data.series[0].values).toEqual([1, 2])
@@ -14,6 +15,25 @@ describe('chart data', () => {
   it('escapes CSV and names an unnamed series', () => {
     const data = chartData({ type: 'chart', categories: ['A,"quoted"', 'B'], series: [{ values: [1, 2] }] }, lookup)
     expect(chartCsv(data)).toBe(',Value\n"A,""quoted""",1\nB,2')
+  })
+  it('keeps the public kind union in step with the runtime kinds', () => {
+    const contracts = readFileSync(new URL('./contracts.ts', import.meta.url), 'utf8')
+    const union = /kind\?: ('bar'[^\n]+)/.exec(contracts)?.[1] ?? ''
+    for (const kind of CHART_KINDS) expect(union, kind).toContain("'" + kind + "'")
+  })
+  it('reads the stacked flag, the series type, the target line and the annotations', () => {
+    const data = chartData({ type: 'chart', kind: 'bar', categories: ['A', 'B'],
+      series: [{ name: 'Bars', values: [1, 2] }, { name: 'Trend', values: [3, 4], type: 'line' }],
+      stacked: true, target: 3.5, annotations: [{ label: 'Launch', value: 4, category: 'B' }] }, lookup)
+    expect(data.stacked).toBe(true)
+    expect(data.series.map(item => item.type)).toEqual(['bar', 'line'])
+    expect(data.target).toBe(3.5)
+    expect(data.annotations).toEqual([{ label: 'Launch', value: 4, category: 'B' }])
+    const plain = chartData({ type: 'chart', categories: ['A'], series: [{ values: [1] }] }, lookup)
+    expect(plain.stacked).toBe(false)
+    expect(plain.target).toBeUndefined()
+    expect(plain.annotations).toEqual([])
+    expect(plain.series[0].type).toBe('bar')
   })
   it('produces readable bounded ticks', () => {
     expect(niceTicks(0, 10)).toEqual([0, 2.5, 5, 7.5, 10])

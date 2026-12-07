@@ -1,7 +1,7 @@
 import { act, useState } from 'react'
 import { JSDOM } from 'jsdom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_MAP_STYLE, MAP_ROUTE_LAYER, MAP_ROUTE_SOURCE, MapView, mapData, routesToGeoJSON } from './map.tsx'
+import { DEFAULT_MAP_STYLE, MAP_ATTRIBUTION, MAP_ATTRIBUTION_URL, MAP_ROUTE_LAYER, MAP_ROUTE_SOURCE, MAP_STYLE_DARK, MAP_STYLE_LIGHT, MapView, mapData, mapStyleFor, routesToGeoJSON } from './map.tsx'
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
 vi.stubGlobal('window', dom.window)
@@ -68,7 +68,8 @@ const fake = vi.hoisted(() => {
       const entry = this.sources.get(id)
       return entry === undefined ? undefined : { setData: (data: unknown) => { entry.data.push(data) } }
     }
-    addLayer(layer: unknown) { this.layers.push(layer); return this }
+    addLayer(layer: { id?: string }) { this.layers.push(layer); return this }
+    getLayer(id: string) { return this.layers.find((layer: { id?: string }) => layer.id === id) }
     remove() { this.removed = true }
   }
   return { state, FakeMap, FakeMarker, FakeNavigationControl }
@@ -98,7 +99,9 @@ const locations = [
 ]
 const routes = [{ label: 'leg', coordinates: [[116.39, 39.9], [121.47, 31.23]] as [number, number][] }]
 const mapNode = (extra: Record<string, unknown> = {}) => ({ type: 'map' as const, id: 'place', locations, routes, ...extra })
-const render = async (props: Record<string, unknown>) => {
+const tParams = (key: string, params?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+type RenderOptions = { ask?: (element: { label: string; detail?: string; value?: string }) => void; t?: (key: string, params?: Record<string, unknown>) => string }
+const render = async (props: Record<string, unknown>, options: RenderOptions = {}) => {
   const root = createRoot(document.getElementById('root')!)
   const setInput = vi.fn()
   const values: Record<string, unknown> = {}
@@ -110,7 +113,8 @@ const render = async (props: Record<string, unknown>) => {
       node={props.node as never}
       lookup={(name: string) => scope[name]}
       setInput={(id, value) => { values[id] = value; setInput(id, value); setScope(before => ({ ...before, [id]: value })) }}
-      t={t}
+      t={options.t ?? t}
+      ask={options.ask}
     />
   }
   await act(async () => root.render(<Harness />))
@@ -127,6 +131,13 @@ describe('map helpers', () => {
     expect(geo.features).toHaveLength(1)
     expect(geo.features[0].geometry).toEqual({ type: 'LineString', coordinates: [[116.39, 39.9], [121.47, 31.23]] })
     expect(geo.features[0].properties.label).toBe('leg')
+  })
+  it('picks the OpenFreeMap style for the theme', () => {
+    expect(mapStyleFor('light')).toBe(MAP_STYLE_LIGHT)
+    expect(mapStyleFor('dark')).toBe(MAP_STYLE_DARK)
+    expect(MAP_STYLE_LIGHT).toContain('tiles.openfreemap.org')
+    expect(MAP_STYLE_DARK).toContain('tiles.openfreemap.org')
+    expect(DEFAULT_MAP_STYLE).toBe(MAP_STYLE_LIGHT)
   })
   it('mapData filters malformed entries and derives a sane default camera', () => {
     const data = mapData({ locations: [...locations, { id: 'x', label: 'bad', coordinates: ['x', 1] }, { id: '', label: 'empty' }], routes })
@@ -147,6 +158,36 @@ describe('MapView', () => {
     expect(map.options.style).toBe(DEFAULT_MAP_STYLE)
     expect(map.options.center).toEqual([1, 2])
     expect(map.options.zoom).toBe(9)
+    await act(async () => root.unmount())
+  })
+
+  it('follows a dark host theme and always shows the OpenStreetMap attribution', async () => {
+    const original = dom.window.matchMedia
+    ;(dom.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => ({
+      matches: query.includes('dark'), addEventListener: () => {}, removeEventListener: () => {},
+    })
+    try {
+      const { root } = await render({ node: mapNode() })
+      const map = latestMap()
+      expect(map.options.style).toBe(MAP_STYLE_DARK)
+      expect(map.options.attributionControl).toMatchObject({ customAttribution: MAP_ATTRIBUTION })
+      const attribution = document.querySelector('.dvui-map-attribution')
+      expect(attribution?.textContent).toContain('OpenStreetMap')
+      expect(attribution?.querySelector('a')?.getAttribute('href')).toBe(MAP_ATTRIBUTION_URL)
+      await act(async () => root.unmount())
+    } finally {
+      ;(dom.window as unknown as { matchMedia: unknown }).matchMedia = original
+    }
+  })
+
+  it('keeps the light basemap and the attribution when the map cannot load', async () => {
+    const { root } = await render({ node: mapNode() })
+    const map = latestMap()
+    expect(map.options.style).toBe(DEFAULT_MAP_STYLE)
+    await act(async () => map.fire('error', { error: new Error('style failed') }))
+    expect(document.querySelector('.dvui-map-notice')).toBeTruthy()
+    expect(document.querySelector('.dvui-map-locations')).toBeTruthy()
+    expect(document.querySelector('.dvui-map-attribution')?.textContent).toContain('OpenStreetMap')
     await act(async () => root.unmount())
   })
 
@@ -188,9 +229,28 @@ describe('MapView', () => {
     const spec = map.sources.get(MAP_ROUTE_SOURCE)!.spec as { type: string; data: ReturnType<typeof routesToGeoJSON> }
     expect(spec.type).toBe('geojson')
     expect(spec.data.features[0].geometry.type).toBe('LineString')
-    const layer = map.layers[0] as { id: string; type: string; source: string }
+    const layer = map.layers[0] as { id: string; type: string; source: string; paint: { 'line-color': string } }
     expect(layer).toMatchObject({ id: MAP_ROUTE_LAYER, type: 'line', source: MAP_ROUTE_SOURCE })
     expect(map.controls).toHaveLength(1)
+    // MapLibre rejects an unresolved CSS colour (a raw light-dark()/currentColor
+    // string) and the layer never appears; the paint must be a resolved colour.
+    expect(layer.paint['line-color']).toMatch(/^(#|rgb)/)
+    expect(layer.paint['line-color']).not.toContain('light-dark')
+    expect(layer.paint['line-color']).not.toBe('currentColor')
+    await act(async () => root.unmount())
+  })
+
+  it('re-adds the route layer when the source exists but the layer is missing', async () => {
+    const { root } = await render({ node: mapNode() })
+    const map = latestMap()
+    await act(async () => map.fire('load'))
+    expect(map.getLayer(MAP_ROUTE_LAYER)).toBeTruthy()
+    // The layer is gone (a rejected first add never retries on its own in
+    // MapLibre) while the source stays; the next sync must restore the layer.
+    map.layers.length = 0
+    await act(async () => map.fire('load'))
+    expect(map.getLayer(MAP_ROUTE_LAYER)).toBeTruthy()
+    expect(map.layers.filter((layer: { id?: string }) => layer.id === MAP_ROUTE_LAYER)).toHaveLength(1)
     await act(async () => root.unmount())
   })
 
@@ -228,5 +288,88 @@ describe('MapView', () => {
     expect(map.listeners.get('error')).toEqual([])
     expect(map.listeners.get('load')).toEqual([])
     expect(document.querySelector('.maplibregl-marker')).toBeNull()
+  })
+
+  it('rebuilds the basemap when the host theme changes without touching the system preference', async () => {
+    vi.stubGlobal('MutationObserver', dom.window.MutationObserver)
+    const { root } = await render({ node: mapNode() })
+    expect(fake.state.maps).toHaveLength(1)
+    await act(async () => {
+      document.documentElement.setAttribute('data-theme', 'dark')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(fake.state.maps.length).toBeGreaterThan(1)
+    document.documentElement.removeAttribute('data-theme')
+    await act(async () => root.unmount())
+  })
+
+  it('keeps the map while the host rewrites the same card scheme, and rebuilds on a real change', async () => {
+    vi.stubGlobal('MutationObserver', dom.window.MutationObserver)
+    // The host tags the card root with `data-dvui-scheme`, so the mount
+    // container plays the card here and the map watches it.
+    const card = document.getElementById('root')!
+    card.classList.add('dvui-root')
+    card.setAttribute('data-dvui-scheme', 'light')
+    const { root } = await render({ node: mapNode() })
+    expect(fake.state.maps).toHaveLength(1)
+    // The host rewrites the attribute on every card render; a write that
+    // leaves the value alone must not tear the map down again.
+    for (let write = 0; write < 5; write += 1) {
+      await act(async () => {
+        card.setAttribute('data-dvui-scheme', 'light')
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+    expect(fake.state.maps).toHaveLength(1)
+    await act(async () => {
+      card.setAttribute('data-dvui-scheme', 'dark')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(fake.state.maps.length).toBeGreaterThan(1)
+    await act(async () => root.unmount())
+  })
+
+  it('ignores unrelated class or style mutations on documentElement without rebuilding the map', async () => {
+    vi.stubGlobal('MutationObserver', dom.window.MutationObserver)
+    const { root } = await render({ node: mapNode() })
+    expect(fake.state.maps).toHaveLength(1)
+    await act(async () => {
+      document.documentElement.classList.add('modal-open')
+      document.documentElement.style.setProperty('--unrelated', '1')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(fake.state.maps).toHaveLength(1)
+    document.documentElement.classList.remove('modal-open')
+    document.documentElement.style.removeProperty('--unrelated')
+    await act(async () => root.unmount())
+  })
+})
+
+describe('map element follow-ups', () => {
+  it('asks about a place from the list and from the selected place', async () => {
+    const ask = vi.fn()
+    const { root, setInput } = await render({ node: mapNode() }, { ask, t: tParams })
+    const list = [...document.querySelectorAll<HTMLButtonElement>('.dvui-map-locations .dvui-ask')]
+    expect(list.map(button => button.getAttribute('aria-label'))).toEqual(['Ask about Alpha', 'Ask about Beta'])
+    await act(async () => list[1]!.click())
+    expect(ask).toHaveBeenLastCalledWith({ label: 'Beta', detail: undefined })
+    // The list entry never selects the place; the chip still does.
+    expect(setInput).not.toHaveBeenCalled()
+    const alpha = [...document.querySelectorAll<HTMLButtonElement>('.dvui-map-location')].find(button => button.textContent === 'Alpha')!
+    await act(async () => alpha.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect(setInput).toHaveBeenCalledWith('place', 'a')
+    const panel = document.querySelector('.dvui-map-detail .dvui-ask') as HTMLButtonElement
+    expect(panel.getAttribute('aria-label')).toBe('Ask about Alpha')
+    // The live detail stays a status region; the button sits beside it.
+    expect(document.querySelector('.dvui-map-detail [role=status] .dvui-ask')).toBeNull()
+    await act(async () => panel.click())
+    expect(ask).toHaveBeenLastCalledWith({ label: 'Alpha', detail: 'first' })
+    await act(async () => root.unmount())
+  })
+
+  it('renders no ask entry when the surface has no handler', async () => {
+    const { root } = await render({ node: mapNode() })
+    expect(document.querySelectorAll('.dvui-ask')).toHaveLength(0)
+    await act(async () => root.unmount())
   })
 })

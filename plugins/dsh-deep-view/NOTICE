@@ -16,7 +16,7 @@ was present in the inspected deep-view 0.1.0 package.
 
 Changes for this package include TypeScript React migration, dvui-* scoped class
 names, direct official --dsw-* theme token references, locale and Slot/RPC
-integration, removal of the html component and PNG export, and a non-persistent
+integration, removal of the html component, and a non-persistent
 validated answer channel. Original icons in icon.svg are new artwork for this
 package, not upstream artwork.
 
@@ -52,17 +52,27 @@ Adapted files: src/canvas/pack.ts, src/canvas/bootstrap.ts,
 src/canvas/read-relative.ts, src/canvas/bytes.ts and the workspace file
 address grammar in src/file-address.ts.
 
-Bundled third-party components retain their original license notices and metadata:
-- Mafs, Vega, Vega-Lite, vega-embed and their transitive browser components:
-  BSD 3-Clause. Copyright the respective Vega and Mafs contributors.
-- React Flow (@xyflow/react) and its transitive browser components: MIT.
-  Copyright React Flow contributors.
-- MapLibre GL JS and its bundled worker: BSD 3-Clause.
-  Copyright MapLibre contributors.
-- jsonrepair: ISC License. Copyright (c) 2020-2026 by Jos de Jong.
-- parse5: MIT License. Copyright (c) 2013-2019 Ivan Nikulin
-  (ifaaan@gmail.com, https://github.com/inikulin); its transitive browser
-  component entities: BSD-2-Clause. Copyright (c) Felix Böhm.
+Bundled third-party components retain their original license notices and metadata.
+The list below names every package that is inlined into the published
+lib/client.js, grouped by the licence each one carries:
+
+- BSD 3-Clause: MapLibre GL JS and its bundled worker, Copyright (c) 2023,
+  MapLibre contributors.
+- BSD 2-Clause: entities. Copyright (c) Felix Böhm.
+- ISC: d3-dispatch, d3-drag, d3-ease, d3-interpolate, d3-color, d3-selection,
+  d3-timer, d3-transition, and d3-zoom (and related d3-* helpers pulled by
+  Mafs / @xyflow/react). Copyright 2010-2026 Mike Bostock. jsonrepair: Copyright
+  (c) 2020-2026 by Jos de Jong.
+- MIT: Mafs, Copyright 2021 Steven Petryk; KaTeX, Copyright (c) 2013-2020 Khan
+  Academy and other contributors; React Flow (@xyflow/react) and @xyflow/system,
+  Copyright (c) 2019-2025 webkid GmbH; @dagrejs/dagre, Copyright (c) 2012-2014
+  Chris Pettitt; parse5, Copyright (c) 2013-2019 Ivan Nikulin
+  (ifaaan@gmail.com, https://github.com/inikulin); @use-gesture/core and
+  @use-gesture/react, Copyright (c) 2018-present Paul Henschel; classcat,
+  Copyright © Jorge Bucaran; tiny-invariant, Copyright (c) 2019 Alex Reardon;
+  use-resize-observer, Copyright 2018 Viktor Hubert; use-sync-external-store,
+  Copyright (c) Meta Platforms, Inc. and affiliates; zustand, Copyright (c) 2019
+  Paul Henschel.
 
 These notices supplement, and do not replace, the licenses distributed with the
 corresponding pinned npm dependencies.
@@ -72,3 +82,239 @@ from skills/gemini-frontend-design/SKILL.md in google-gemini/demolab
 (https://github.com/google-gemini/demolab, commit
 6a5e364114af46a31afd64f833a41e3d83271da6), Copyright Google LLC, licensed under
 the Apache License 2.0 (see LICENSE).
+
+## morphdom (MIT License)
+
+The streaming DOM diff of the inline HTML card lives in
+src/canvas/vendor-morphdom.ts. It is vendored from morphdom,
+https://github.com/patrick-steele-idem/morphdom (dist/morphdom-umd.js of version
+2.7.8), instead of adding an npm dependency, and is inlined into the opaque
+sandbox bootstrap of an inline card.
+
+```text
+The MIT License (MIT)
+
+Copyright (c) Patrick Steele-Idem <pnidem@gmail.com> (psteeleidem.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Changes for this package: the vendored text is upstream's file verbatim with
+only a one-line banner comment prepended, and it is never loaded by the Host.
+
+Visual component adaptations additionally draw on the projects below.
+Each section names the copyright holder from that project's upstream
+LICENSE. Tremor is Apache-2.0 (see LICENSE); the other four are MIT.
+
+## Tremor (Apache License 2.0)
+
+Card, Callout, ProgressBar and Table structure in src/styles.ts is
+adapted from Tremor raw components,
+https://github.com/tremorlabs/tremor (LICENSE: Apache License 2.0).
+
+Copyright the Tremor contributors. The Apache License 2.0 text is in
+LICENSE; this project is not MIT-licensed.
+
+## Crayon (MIT License)
+
+Card, steps and tag composition in src/styles.ts is adapted from
+Crayon, https://github.com/thesysdev/crayon (thesysdev/openui LICENSE).
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2011-2024 Thesys Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+## OpenUI Lang (MIT License)
+
+The deepui-lang token set, lexer, statement splitter, Pratt expression parser,
+AST subset, streaming statement parser and statement merge in
+src/lang/tokens.ts, src/lang/lexer.ts, src/lang/statements.ts,
+src/lang/expressions.ts, src/lang/ast.ts, src/lang/parser.ts and
+src/lang/merge.ts are vendored from OpenUI Lang,
+https://github.com/thesysdev/openui (packages/lang-core, @openuidev/lang-core
+1.2.1, commit 7802a6b2500f41f900fc60b530e7c9112227bf14).
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2011-2024 Thesys Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Changes for this package: the `$state` and `@Builtin` syntax, member and index
+access, and the query, mutation, state, runtime, store, library, MCP,
+cloud-config, data-source and telemetry code are all omitted; `**`, `^` and
+lowercase formula calls are added; a line the parser cannot read is reported
+instead of only skipped; src/lang/merge.ts keeps the upstream merge by
+statement name and its garbage collection while omitting fence stripping and
+the `$state` and `RuntimeRef` handling, keeping `title` next to `root`, and
+deleting a name only for a statement that parses cleanly to `null`; and
+src/lang/lower.ts, src/lang/formula-print.ts, src/lang/index.ts and
+src/lang/skeleton.ts are new code written for this package.
+src/lang/skeleton.ts follows the upstream idea of a placeholder for an
+unresolvable reference (`Ph` in packages/lang-core/src/parser/ast.ts and
+materialize.ts) without copying upstream code.
+
+## OpenAI Apps SDK UI (MIT License)
+
+Segmented control, switch, radius, shadow and motion treatment in
+src/styles.ts and src/ui.tsx is adapted from OpenAI Apps SDK UI,
+https://github.com/openai/apps-sdk-ui (LICENSE).
+
+```text
+Copyright 2025 OpenAI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the “Software”), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## React Flow UI and examples (MIT License)
+
+Base node and animated edge treatment in src/flow.tsx and
+src/rich-styles.ts is adapted from React Flow UI and examples,
+https://ui.reactflow.dev and
+https://reactflow.dev/examples/edges/animating-edges
+(xyflow LICENSE).
+
+```text
+MIT License
+
+Copyright (c) 2019-2025 webkid GmbH
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Sandbox runtime SDK and preset design system
+
+The sandbox runtime (`window.dv`, src/canvas/dv-runtime.ts and
+src/canvas/dv-protocol.ts), its host bridge (src/canvas/dv-bridge.tsx) and the
+preset design system injected into sandboxed pages
+(src/canvas/design-system.ts) are original code written for this package. The
+stylesheet uses only the host's official `--dsw-*` theme tokens and bundles no
+third-party styles or scripts; the vendored morphdom above remains the only
+third-party library inside a sandboxed card.
+## OpenFreeMap basemap styles (public service, no code bundled)
+
+src/map.tsx requests the public OpenFreeMap style URLs
+https://tiles.openfreemap.org/styles/liberty (light) and
+https://tiles.openfreemap.org/styles/dark (dark). No OpenFreeMap code is copied
+into this package; only the two style URLs are used, and the card always shows
+the required attribution "© OpenStreetMap contributors" (linked to
+https://www.openstreetmap.org/copyright). The map data is OpenStreetMap data,
+licensed under the Open Database License (ODbL); see
+https://www.openstreetmap.org/copyright. OpenFreeMap itself is MIT licensed
+(https://github.com/hyperknot/openfreemap).
+
+## Magic UI (MIT License)
+
+Travelling beam edge treatment in src/flow.tsx and src/rich-styles.ts is
+adapted from Magic UI Animated Beam, https://magicui.design
+(magicuidesign/magicui LICENSE.md).
+
+```text
+MIT License
+
+Copyright (c) Magic UI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

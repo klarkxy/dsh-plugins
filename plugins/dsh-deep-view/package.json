@@ -1,7 +1,7 @@
 {
   "name": "@klarkxy/dsh-deep-view",
-  "version": "0.3.14",
-  "description": "Intelligent reply interfaces with native visuals, interactive math, node graphs, data exploration, maps and validated answers.",
+  "version": "0.4.0",
+  "description": "Intelligent reply interfaces with streaming DSL, inline HTML cards, native visuals, interactive math, node graphs, maps and validated answers.",
   "icon": "./icon.svg",
   "license": "Apache-2.0",
   "type": "module",
@@ -56,6 +56,7 @@
   },
   "files": [
     "lib",
+    "!lib/client.inner.*",
     "icon.svg",
     "locale/*.json",
     "cordis.patch.yml",
@@ -92,15 +93,13 @@
     "test": "vitest run --root ../.. --config vitest.editor-plugins.config.ts --maxWorkers=2 plugins/dsh-deep-view/src"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.4",
     "@klarkxy/dsh-plugin-kit": "workspace:*",
     "@xyflow/react": "12.12.1",
     "jsonrepair": "3.15.0",
     "mafs": "0.21.0",
     "maplibre-gl": "6.18.0",
-    "parse5": "8.1.1",
-    "vega": "6.4.0",
-    "vega-embed": "7.3.0",
-    "vega-lite": "6.5.0"
+    "parse5": "8.1.1"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.4",

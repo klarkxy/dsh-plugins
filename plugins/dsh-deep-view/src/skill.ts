@@ -1,5 +1,3 @@
-import { DEEP_VIEW_PROMPT } from './prompt.ts'
-
 // The "Canvas visual and motion discipline" section is condensed from
 // google-gemini/demolab skills/gemini-frontend-design/SKILL.md (commit
 // 6a5e364114af46a31afd64f833a41e3d83271da6), Copyright Google LLC, licensed
@@ -8,71 +6,101 @@ import { DEEP_VIEW_PROMPT } from './prompt.ts'
 // tokens; model-specific palette corrections, image generation, and dev-server
 // screenshot review are omitted.
 
-export const DEEP_VIEW_SKILL_DESCRIPTION = 'Deep View reference for interactive math planes (math), linked scatter data exploration (explore), geographic maps (map), composite multi-select/multi-field forms (choice/form/submit), blocking ask_view vs non-blocking show_view, view revisions, and visual/motion rules for show_canvas pages. 中文：交互数学图、联动散点探索、地图、多选复合表单与 show_canvas 页面排版动效规范参考。'
+export const DEEP_VIEW_SKILL_DESCRIPTION = 'Deep View incremental reference for rich interactive components (Math planes, Map views, Flow groups & styled edges, scatter Chart point selection, Tabs, workspace Image embedding, composite ask_view / Submit inputs), inline HTML cards (deepui-html), show_canvas visual/motion guidelines, and the sandbox runtime SDK (window.dv) with its .dvui-root preset design system. 中文：Math 交互数学图、Map 地图、Flow 分组连线、散点图点击筛选、Tabs、工作区图片嵌入、复合问答与深水 HTML 卡片（deepui-html / show_canvas）、window.dv SDK 与预置样式参考。'
 
-export const DEEP_VIEW_SKILL = `# Deep View reference
+export const DEEP_VIEW_SKILL = `# Deep View incremental reference
 
-Everyday reply interfaces (\`flow\`, \`chart\`, \`table\`, \`metric\`, \`steps\`, \`slider\`, \`number\`, \`choice\`, \`toggle\`, \`options\`, \`confirm\`, \`submit\`) work directly from the supplied reply-interface context. Render specialized rich canvases, multi-field composite forms, and view revisions directly from this self-contained reference.
+Core reply rules and the 23-component signature table are supplied in \`deep-view:reply-interface\`. Use this reference for detailed schemas, rich interactive canvases, composite answer workflows, inline HTML cards, and \`show_canvas\` design rules.
 
-${DEEP_VIEW_PROMPT}
+## Detailed native schemas & limits
 
-## Specialized rich canvases
+| Component | Arguments & notes |
+|---|---|
+| \`Tabs(label, children)\` | 2–8 labelled \`Stack\`/\`Row\` panels; omit label via \`Tabs({ children: [p1, p2] })\` |
+| \`Image(src, alt, caption?)\` | \`src\` is a workspace-relative image path (read from session workspace) or \`https\` URL |
+| \`Chart("scatter", { ... })\` | object form: \`{ id, data, xKey, yKey, colorKey?, select?: "point" }\` (1–200 flat scalar rows) |
+| \`Math({ ... })\` | object form only: \`{ id, mathPoints, curves?, vectors?, intervals?, domain?, range?, panZoom?, caption? }\` |
+| \`Map({ ... })\` | object form only: \`{ id, locations, routes?, center?, zoom?, caption? }\` |
 
-- **Interactive math (\`math\`)**: \`{"type":"math","id":string,"mathPoints":[{"id":string,"label"?:string,"x":number,"y":number,"constrain"?:"free"|"horizontal"|"vertical"},...],"curves"?:[{"label"?:string,"expression":string},...],"domain"?:[min,max],"range"?:[min,max],"caption"?:string}\`.
-  - Requires 1–4 \`mathPoints\` and at most 4 \`curves\`.
-  - Each point \`p\` publishes live \`pX\` and \`pY\` numeric bindings to formulas and curve expressions; \`x\` is the curve's free variable (e.g. \`"aX * x^2 + sin(PI * x)"\`). Curves can also read any slider/input \`id\` (above or below the plot) and outermost \`let\` names.
-- **Linked data exploration (\`explore\`)**: \`{"type":"explore","id":string,"data":[{"col":scalar,...},...],"xKey":string,"yKey":string,"colorKey"?:string,"select"?:"point"|"interval","caption"?:string}\`.
-  - Accepts 1–200 flat scalar rows with \`[A-Za-z_][A-Za-z0-9_]*\` field keys; \`xKey\` and \`yKey\` must hold finite numbers.
-  - \`"point"\` (default) exposes an array of selected category values (\`colorKey ?? xKey\`), usable with \`count(id)\` or \`join(id)\`; \`"interval"\` exposes \`{xKey:[low,high], yKey:[low,high]}\`. Use \`chart\` instead when static bars/lines suffice.
-- **Places and routes (\`map\`)**: \`{"type":"map","id":string,"locations":[{"id":string,"label":string,"detail"?:string,"coordinates":[longitude,latitude]},...],"routes"?:[{"label"?:string,"coordinates":[[lng,lat],...]},...],"center"?:[lng,lat],"zoom"?:0..22,"caption"?:string}\`.
-  - Coordinates are \`[longitude, latitude]\` (1–60 public, non-sensitive locations, up to 8 routes). Exposes the selected location \`id\` (or \`""\` when unselected), with an accessible location list rendered below the world basemap.
+- **Table formats & options**: up to 8 \`Col\` columns and 50 rows; cells accept inline Markdown, numbers, booleans, formulas, or \`Badge(...)\`. Column \`format\`: \`number\`, \`currency\` (with ISO \`currency\`), \`percent\`, \`badge\`, \`bar\`, or \`sparkline\` (2–40 numbers). Supports \`{ sortable: true, highlightRows: [0], freezeFirstColumn: true }\`.
+- **Charts (9 SVG kinds)**:
+  - \`bar\`, \`hbar\`, \`line\`, \`area\`, \`sparkline\`: categorical series; \`{ stacked: true }\` stacks \`bar\` / \`area\`; \`Series(..., { type: "line" })\` overlays a line on bars.
+  - \`donut\`: single series matching \`categories.length\`.
+  - \`histogram\`, \`waterfall\`: single series matching \`categories.length\` (\`histogram >= 0\`; \`waterfall\` carries running totals from deltas). Value-axis charts (\`bar\`, \`hbar\`, \`line\`, \`area\`, \`histogram\`, \`waterfall\`) support \`{ target, annotations: [{ label, value?, category? }] }\`.
+  - \`scatter\`: native SVG scatter plot with click-to-select categories (\`colorKey ?? xKey\`); double-click or click again to toggle selection. Bound array works with \`count(id)\` / \`join(id, ", ")\`. \`xKey\` and \`yKey\` must hold finite numbers and keys match \`[A-Za-z_][A-Za-z0-9_]*\`.
+- **Flow groups & edges**: omit \`x\` / \`y\` for layered auto-layout; \`{ direction: "LR" | "TB", groups: [{ id, label, nodes }] }\` (group \`id\` matches \`[A-Za-z_][A-Za-z0-9_]*\` and must not collide with node ids; \`Node\` also accepts \`{ group, detail, tone, emphasis }\`). \`Edge\` accepts \`{ label, tone, style: "solid" | "dashed" | "dotted", flow: "forward" | "reverse" | "none", width: 1..6 }\`.
 
-## Composite multi-select forms, \`ask_view\` vs \`show_view\` & view revisions
+## Specialized interactive canvases
 
-- **\`form\`**: \`{"type":"form","id":string,"fields":[{"id":string,"label":string,"placeholder"?:string,"value"?:string,"multiline"?:boolean,"readOnly"?:boolean},...],"submitLabel"?:string,"cancelLabel"?:string}\` (up to 6 fields; can be stacked with \`choice\`, \`slider\`, \`number\`, and \`toggle\` inputs so all answers submit together).
-- **\`submit\`**: \`{"type":"submit","id":string,"label"?:string}\` — submits all current local input values (\`slider\`, \`number\`, \`choice\` including \`multi\`/\`allowCustom\`, \`toggle\`, \`math\`, \`flow\`, \`explore\`, \`map\`) in one validated action.
+- **Interactive math (\`math\`)**:
+  - 1–8 \`mathPoints\` (\`{ id, label, x, y }\`) and 0–4 \`curves\` (\`{ label, expression }\` or \`{ label, parametric: { x, y, t?: [start, end] } }\`).
+  - Each draggable point \`p\` exposes \`pX\` and \`pY\` to formulas and curve expressions alongside sliders/inputs and outermost \`let\` bindings. Supports \`vectors: [{ from: [x, y], to: [x, y], label? }]\`, \`intervals: [{ from, to, label? }]\`, and \`panZoom: true\`.
+- **Geographic map (\`map\`)**:
+  - \`locations\`: 1–60 \`{ id, label, detail?, coordinates: [lng, lat] }\` using \`[longitude, latitude]\`; up to 8 \`routes: [{ label, coordinates: [[lng, lat], ...] }]\`.
+  - Publishes the selected location \`id\` (or \`""\`) to formulas and renders an accessible location list beneath the basemap.
 
-Choose \`ask_view\` when your current turn needs the user's answer before continuing (the card docks above the composer and resolves \`ask_view\` directly with \`status: "answered"\`, \`values\`, and \`answer\`; if the user clicks "Continue first", \`ask_view\` resolves immediately with \`status: "pending"\` while leaving the card open for an asynchronous reply). Choose \`show_view\` for live progress updates (\`view_id\` + \`base_revision\`) or optional non-blocking cards at the end of a turn. When declarative \`ViewNode\` widgets cannot express a bespoke interactive SVG stepper or custom visual simulation, write \`.dsh/deep-view/<slug>.html\` and call \`show_canvas\` with \`surface: \"inline\"\` (keeping \`sandbox=\"allow-scripts\"\` opaque isolation, \`data-card-sizing=\"content\"\`, and host \`--dsw-alias-bg-base\` theme tokens). Each session keeps one active answer card at a time; a new ordinary user message supersedes an unanswered card.
+## Composite \`ask_view\` / \`show_view\` answers
 
-## Canvas visual and motion discipline
+- **\`Submit\`**: \`send = Submit("提交配置")\` packages all current local inputs (\`Slider\`, \`Number\`, \`Choice\` including \`{ multi: true }\` / \`{ allowCustom: true }\`, \`Toggle\`, \`Input\`, \`Math\`, \`Flow\`, \`Map\`, scatter \`Chart\`) into one validated answer.
+- **\`ask_view\` vs \`show_view\`**: use \`ask_view\` when your turn requires the user's answer before continuing (suspends in composer dock until submitted or downgraded via "Continue first" to \`pending\`). Use \`show_view\` for non-blocking live progress cards (\`view_id\` + \`base_revision\`, sending only changed DSL lines) or optional end-of-turn cards. One active answer card exists per session; a new ordinary user message supersedes it.
 
-Apply these rules to every \`show_canvas\` page, inline card or sidebar:
+## Canvas visual and motion discipline (\`show_canvas\` & \`deepui-html\`)
 
-- **Match the first view to the page type**: dashboards, analysis tools, documents, data views, and inline cards open directly on their core content or interactive workspace. Reserve a distinctive hero for full showcase or feature pages, and compose it for that subject instead of a stock 50/50 text-and-image split with a KPI strip underneath.
-- **Use host theme tokens first**: take colors from the bridged official \`--dsw-*\` tokens (\`--dsw-alias-bg-base\`, \`--dsw-alias-bg-layer-1\`, \`--dsw-alias-label-primary\`, \`--dsw-alias-label-secondary\`, \`--dsw-alias-border-l2\`, \`--dsw-alias-brand-primary\`, \`--dsw-alias-state-*-primary\`) with fallbacks that respect the bridged \`color-scheme\`, so light and dark themes both keep WCAG AA contrast (4.5:1 for body text).
-- **Typography**: use at most 2 font families and 3 type sizes (title, body, small supporting text; 4 for dense data tables). Set \`font-variant-numeric: tabular-nums\` on numbers and stat columns instead of adding a monospace font, and keep first-view text at 13px or larger.
-- **Plain structure**: start each section directly with its \`<h1>\` or \`<h2>\`. Leave out eyebrow labels above headings, non-interactive decorative pills, badges, and tags, cards nested inside cards, decorative \`01\`/\`02\` numbering, and fake \`LIVE\` or \`SCROLL\` indicators. Give each content area at most one primary call to action, and present mode or filter switches as a segmented toggle, tabs, radio group, or \`<select>\`.
-- **Motion hygiene**: keep interactive transitions at 140–240ms with an ease-out curve, list the transitioned properties explicitly (such as \`transform\` and \`opacity\`; avoid \`transition: all\`), and always include a \`@media (prefers-reduced-motion: reduce)\` rule that removes or shortens nonessential motion.
+- **First-view clarity**: dashboards, tools, charts, and inline cards open directly on their content or controls. Skip decorative eyebrow labels, nested cards-inside-cards, decorative \`01\`/\`02\` numbering, and fake status indicators.
+- **Host theme tokens**: style with bridged \`--dsw-*\` tokens (\`--dsw-alias-bg-base\`, \`--dsw-alias-bg-layer-1\`, \`--dsw-alias-label-primary\`, \`--dsw-alias-label-secondary\`, \`--dsw-alias-border-l2\`, \`--dsw-alias-brand-primary\`, \`--dsw-alias-state-*-primary\`) with \`color-scheme\`-respecting fallbacks (WCAG AA >= 4.5:1 contrast). Add \`fill="none"\` on open SVG strokes.
+- **Typography & layout**: at most 2 font families and 3 type sizes (13px+ body). Use \`font-variant-numeric: tabular-nums\` on stats/tables. Use \`@media (prefers-reduced-motion: reduce)\` and keep transitions in \`140–240ms ease-out\` with explicit properties (avoid \`transition: all\`).
+- **Inline \`deepui-html\` constraints**:
+  - Write body fragments (\`<div>\`, \`<svg>\`, \`<style>\`, \`<script>\`) without \`<html>\`/\`<head>\`/\`<body>\`.
+  - Self-contained only: external URLs, \`fetch\`, \`XMLHttpRequest\`, \`@import\`, inline event handlers (\`onclick\`), \`javascript:\` URLs, and refresh \`<meta>\` tags are blocked/stripped. Inline SVG and \`data:\` URLs work.
+  - Size intrinsically (\`data-card-sizing="content"\`, \`max-width: 100%\`, no \`100vh\`). Put all scripting in one trailing \`<script>\` executing directly (DOM is already loaded when final HTML lands).
+
+## Sandbox runtime SDK (\`window.dv\`) and \`.dvui-root\` stylesheet
+
+Both \`show_canvas\` and \`deepui-html\` embed \`window.dv\` and preset styles offline:
+
+- **\`dv.ask(text)\`** -> \`Promise<{ status: "filled" | "conflict" }>\`: fills the composer draft without sending (asks replace/append if non-empty).
+- **\`dv.theme\` / \`dv.onThemeChange(cb)\`**: \`{ scheme: "light" | "dark", tokens: Record<string, string> }\`; returns an unsubscribe callback.
+- **\`dv.openSidebar()\`** -> \`Promise<{ opened: true }>\`: focuses/opens a \`show_canvas\` card in the right sidebar (rejects with \`unavailable\` inside inline fences).
+- **\`dv.reportError(error)\`**: pushes a diagnostic to the card's error bar without throwing.
+
+Opt into the preset design system by wrapping content in \`<div class="dvui-root">...\</div>\`: \`dv-stack\`, \`dv-row\`, \`dv-grid\`, \`dv-card\` / \`dv-card-flat\`, \`dv-title\`, \`dv-heading\`, \`dv-meta\`, \`dv-muted\`, \`dv-num\`, \`dv-badge\` (\`-info\`, \`-success\`, \`-warn\`, \`-error\`), \`dv-btn\` (\`-primary\`, \`-ghost\`), \`dv-tabs\` / \`dv-tab[aria-selected="true"]\`, \`dv-table\`, \`dv-metric\` / \`dv-metric-value\`, \`dv-callout\` (\`-success\`, \`-warn\`, \`-error\`), \`dv-progress\` / \`dv-progress-bar\`.
 
 ## Worked examples
 
-A multi-input budget calculator with \`let\` bindings and \`choice\`:
-
+Interactive math exploration (\`Math\` + \`Slider\` + \`Metric\`):
 \`\`\`deepui
-{"title":"云资源月度预算","view":{"type":"stack","let":{"tierRate":"tier == 'pro' ? 1.6 : 1","total":"round(nodes * hours * 0.8 * tierRate, 0)"},"children":[{"type":"choice","id":"tier","label":"规格档位","options":[{"label":"标准版","value":"std"},{"label":"高性能版","value":"pro"}],"value":"std"},{"type":"slider","id":"nodes","label":"节点数","min":1,"max":16,"step":1,"value":4,"unit":"个"},{"type":"slider","id":"hours","label":"日均运行时长","min":1,"max":24,"step":1,"value":12,"unit":"小时"},{"type":"metric","label":"预计日成本","value":{"=":"format(total, 0) + ' 元'"},"tone":"accent"}]}}
+title = "二次函数探索"
+root = Stack([plot, offset, Row([coef, val])])
+plot = Math({id: "plot", mathPoints: [{id: "a", label: "A", x: 1, y: 2}], curves: [{label: "f(x)", expression: "aX * x^2 + offset"}], domain: [-5, 5], range: [-6, 10]})
+offset = Slider("常数截距", -4, 4, 0, 0.5)
+coef = Metric("二次项系数", fixed(aX, 2))
+val = Metric("f(2)", fixed(aX * 4 + offset, 2), {tone: "good"})
 \`\`\`
 
-A composite multi-question form combining multi-select \`choice\` + custom option, single \`choice\`, and \`form\` notes:
-
+Workspace image & scatter click filter:
 \`\`\`deepui
-{"title":"技术方案确认","view":{"type":"stack","children":[{"type":"choice","id":"features","label":"需要启用的模块（可多选）","multi":true,"allowCustom":true,"customPlaceholder":"补充其他模块","options":[{"label":"增量缓存","value":"cache"},{"label":"审计日志","value":"audit"},{"label":"自动回滚","value":"rollback"}],"value":["cache"]},{"type":"choice","id":"env","label":"目标部署环境","options":[{"label":"预发环境","value":"staging"},{"label":"生产环境","value":"prod"}],"value":"staging"},{"type":"text","tone":"muted","text":{"=":"'当前已选 ' + count(features) + ' 个模块'"}},{"type":"form","id":"confirm_spec","submitLabel":"提交配置","fields":[{"id":"note","label":"补充约束","placeholder":"可选填写窗口期或兼容要求"}]}]}}
+title = "构建产物与耗时分布"
+root = Stack([preview, plot, picked])
+preview = Image("docs/perf-flamegraph.png", "构建火焰图", "来自工作区 docs/perf-flamegraph.png")
+plot = Chart("scatter", {id: "plot", data: [{size: 120, ms: 42, pkg: "core"}, {size: 380, ms: 95, pkg: "map"}], xKey: "size", yKey: "ms", colorKey: "pkg"})
+picked = Text("已选分类数：" + count(plot), {tone: "muted"})
 \`\`\`
 
-An interactive parabola whose curvature follows draggable point A and slider \`offset\`:
-
+Multi-question \`ask_view\` confirmation (\`Choice\` + \`Input\` + \`Submit\`):
 \`\`\`deepui
-{"title":"二次函数探索","view":{"type":"stack","children":[{"type":"math","id":"plot","mathPoints":[{"id":"a","label":"A","x":1,"y":2}],"curves":[{"label":"f(x)","expression":"aX * x^2 + offset"}],"domain":[-5,5],"range":[-6,10]},{"type":"slider","id":"offset","label":"常数项截距","min":-4,"max":4,"step":0.5,"value":0},{"type":"row","children":[{"type":"metric","label":"二次项系数","value":{"=":"fixed(aX, 2)"}},{"type":"metric","label":"f(2) 当前值","value":{"=":"fixed(aX * 2^2 + offset, 2)"},"tone":"good"}]}]}}
+title = "发布参数确认"
+root = Stack([targets, env, note, send])
+targets = Choice("发布目标", [Option("构建产物", "dist"), Option("文档站点", "site")], ["dist"], {multi: true, allowCustom: true})
+env = Choice("目标环境", [Option("预发布", "staging"), Option("生产", "prod")], "staging")
+note = Input("备注", "可选填写变更说明")
+send = Submit("提交配置")
 \`\`\`
 
-An optional next-step picker with custom answer input at the end of a reply:
-
+Interactive geographic route (\`Map\`):
 \`\`\`deepui
-{"type":"options","id":"next","multi":true,"allowCustom":true,"customPlaceholder":"或者输入其他关注点","options":[{"label":"生成隔离验收脚本","description":"输出可直接运行的 Playwright 测试用例"},{"label":"查看完整配置项","description":"展开高级参数与默认值表"}]}
-\`\`\`
-
-A confirmation prompt with explanatory text:
-
-\`\`\`deepui
-{"type":"stack","children":[{"type":"text","text":"是否按这组参数继续生成迁移计划？"},{"type":"confirm","id":"plan","confirmLabel":"继续生成","cancelLabel":"暂不继续"}]}
+title = "站点路线"
+root = Stack([route, selected])
+route = Map({id: "route", center: [116.4, 39.9], zoom: 8, locations: [{id: "bj", label: "北京", coordinates: [116.4, 39.9]}, {id: "tj", label: "天津", coordinates: [117.2, 39.1]}], routes: [{label: "城际", coordinates: [[116.4, 39.9], [117.2, 39.1]]}]})
+selected = Text("当前站点：" + route)
 \`\`\`
 `

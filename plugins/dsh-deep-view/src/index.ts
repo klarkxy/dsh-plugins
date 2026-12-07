@@ -8,6 +8,7 @@ import { registerHostRpc, type HostRpcContext } from '@klarkxy/dsh-plugin-kit/ho
 import { isSubagentSession } from '@klarkxy/dsh-plugin-kit/contracts'
 import { installPluginLogger, type PluginLogger } from '@klarkxy/dsh-plugin-kit/logger'
 import { checkShownView, validateViewAnswer, viewSummary } from './core/index.js'
+import { compileDeepUiLang, mergePatch, patchRewritesTitle, withTitleStatement } from './lang/index.ts'
 import { answerText } from './answer-text.ts'
 import { DEEP_VIEW_POLICY, DEEP_VIEW_PROMPT } from './prompt.ts'
 import { DEEP_VIEW_SKILL, DEEP_VIEW_SKILL_DESCRIPTION } from './skill.ts'
@@ -199,6 +200,47 @@ const short = (value: unknown, max = 160): value is string => typeof value === '
 const checkedShown = (title: unknown, view: unknown) => checkShownView(title, view) as ShownView | { error: string }
 const isShown = (value: ShownView | { error: string }): value is ShownView => !('error' in value)
 
+/** A `view` argument read into the card the tool shows, with its deepui-lang source when it came from a string. */
+type ResolvedView = { shown: ShownView; source?: string }
+const isResolved = (value: ResolvedView | { error: string }): value is ResolvedView => 'shown' in value
+
+/**
+ * Read a `view` argument: a ViewNode object as before, or a Deep View Lang
+ * string. A string sent for an existing deepui-lang card patches that card's
+ * own statements; any other string is compiled as a whole card. The compiled
+ * ViewNode is what the snapshot, presentation and restore keep.
+ */
+function resolveView(title: unknown, view: unknown, base: ViewSnapshot | undefined): ResolvedView | { error: string } {
+  if (typeof view !== 'string') {
+    const shown = checkedShown(title, view)
+    return isShown(shown) ? { shown } : { error: shown.error }
+  }
+  const patch = base?.source
+  let source = view
+  if (patch !== undefined) {
+    const merged = mergePatch(patch, view)
+    // A line the merge cannot read keeps its old definition, so it is refused
+    // here instead of publishing a new revision that changed nothing.
+    if ('error' in merged) return { error: `Deep View Lang patch could not be merged with the current card: ${merged.error}` }
+    source = merged.source
+  }
+  const compiled = compileDeepUiLang(source, true)
+  if (compiled.state !== 'complete') {
+    if (compiled.state !== 'invalid') return { error: 'Deep View Lang did not compile to a complete card' }
+    // A patch is recompiled as a whole card, so its line numbers are the merged card's.
+    return { error: patch === undefined ? compiled.error : `Deep View Lang patch did not compile after merging with the current card: ${compiled.error}` }
+  }
+  // The tool argument wins over the DSL statement, and an update that leaves
+  // the title statement alone keeps the heading the current card already shows
+  // instead of the empty or older title the merged source compiles to.
+  const inherited = base !== undefined && patch !== undefined && !patchRewritesTitle(view) ? base.title : undefined
+  const shown = checkedShown(title === undefined || title === null ? (inherited ?? compiled.shown.title) : title, compiled.shown.view)
+  if (!isShown(shown)) return { error: shown.error }
+  // The stored source is what the next patch merges into, so it keeps the
+  // heading this card actually showed.
+  return { shown, source: shown.title === compiled.shown.title ? source : withTitleStatement(source, shown.title) }
+}
+
 // Keep system-prompt policy and runtime-context protocol after core operational
 // instructions while staying gated to user-facing root/fork sessions.
 const REPLY_INTERFACE_ORDER = 850
@@ -245,14 +287,20 @@ export function createShowViewTool(
 ): Record<string, unknown> {
   return {
     name: 'show_view',
-    description: 'Display or update a live native progress/status card during multi-step work, or present a non-blocking interactive card (options, confirm, form, submit) left open for an optional user answer after the turn ends. Use ask_view instead when execution must pause for the user\'s answer first; for charts, architecture flows, tables and local estimates inside the reply text itself, emit a ```deepui block directly.',
+    description: 'Display or update a live native progress/status card during multi-step work, or present a non-blocking interactive card (options or a submit card) left open for an optional user answer after the turn ends. Use ask_view instead when execution must pause for the user\'s answer first; for charts, architecture flows, tables and local estimates inside the reply text itself, emit a ```deepui block directly.',
     // tools.register() takes raw JSON Schema; the per-field DSL is only for defineTool().
     parameters: {
       type: 'object',
       properties: {
         title: { type: 'string', description: 'Optional short card heading; include when the surrounding prose leaves the subject unnamed.' },
-        view: { type: 'object', additionalProperties: true, description: 'One ViewNode object following the Deep View protocol (e.g. steps, progress, options, confirm, form, stack, flow, chart).' },
-        await_reply: { type: 'boolean', description: 'Optional boolean; automatically inferred from whether the view contains answer controls (options, confirm, form, submit).' },
+        view: {
+          oneOf: [
+            { type: 'object', additionalProperties: true, description: 'One ViewNode object following the Deep View protocol (e.g. steps, progress, options, submit, stack, flow, chart).' },
+            { type: 'string', description: 'The same card as Deep View Lang lines (title = "...", root = ..., one statement per line); with view_id, only the statements that changed.' },
+          ],
+          description: 'One ViewNode object following the Deep View protocol, or the same card written as a Deep View Lang string.',
+        },
+        await_reply: { type: 'boolean', description: 'Optional boolean; automatically inferred from whether the view contains answer controls (options or submit).' },
         view_id: { type: 'string', description: 'Existing viewId to update in place within this session; omit to create a new card.' },
         base_revision: { type: 'integer', description: 'Latest positive revision being replaced; required when view_id is set.' },
       },
@@ -265,20 +313,9 @@ export function createShowViewTool(
     },
     async execute(args: unknown, exec: { agent?: AgentLike; callId?: string; concludeTurn(): void }) {
       const input = isRecord(args) ? args : {}
-      const shown = checkedShown(input.title, input.view)
-      if (!isShown(shown)) {
-        logger?.debug('view.invalid', 'Rejected invalid show_view arguments.', {
-          sessionId: exec.agent?.id ?? null,
-          reason: shown.error,
-        })
-        return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: shown.error }
-      }
       if (typeof input.await_reply !== 'undefined' && typeof input.await_reply !== 'boolean') {
         return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: 'await_reply: expected true or false' }
       }
-      // Align awaitReply automatically with the card's actual answer controls so
-      // models passing await_reply:true on local sliders never fail a valid view.
-      const awaitReply = shown.interactive
       const id = exec.agent?.id
       const agent = id === undefined ? undefined : host.agents.get(id)
       const requestedId = input.view_id === undefined ? undefined : input.view_id
@@ -291,11 +328,23 @@ export function createShowViewTool(
         return { owner: VIEW_OWNER, status: 'stale', awaitReply: false, summary: `base_revision: expected ${current.revision}; reload the current view before updating` }
       }
       if (!current && input.base_revision !== undefined) return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: 'base_revision is only valid when updating an existing view' }
-      if (current && current.interactive !== shown.interactive) {
-        return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: 'Create a new view (omit view_id) when switching between display-only and interactive answer controls' }
-      }
       if (current?.interactive && (!pending.has(id ?? '') || pending.get(id ?? '')?.id !== current.id)) {
         return { owner: VIEW_OWNER, status: 'stale', awaitReply: false, summary: 'This answer card is already closed; omit view_id to create a new view' }
+      }
+      const resolved = resolveView(input.title, input.view, current)
+      if (!isResolved(resolved)) {
+        logger?.debug('view.invalid', 'Rejected invalid show_view arguments.', {
+          sessionId: exec.agent?.id ?? null,
+          reason: resolved.error,
+        })
+        return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: resolved.error }
+      }
+      const shown = resolved.shown
+      // Align awaitReply automatically with the card's actual answer controls so
+      // models passing await_reply:true on local sliders never fail a valid view.
+      const awaitReply = shown.interactive
+      if (current && current.interactive !== shown.interactive) {
+        return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: 'Create a new view (omit view_id) when switching between display-only and interactive answer controls' }
       }
       if (awaitReply && !isLiveRoot(host, agent)) {
         logger?.debug('view.non-root-rejected', 'Rejected interactive show_view outside a live root session.', {
@@ -306,6 +355,7 @@ export function createShowViewTool(
       const revision = current ? current.revision + 1 : 1
       const snapshot: ViewSnapshot = {
         ...shown, revision, id: requestedId ?? makeId(), sessionId: id ?? '',
+        ...(resolved.source !== undefined ? { source: resolved.source } : {}),
         ...(exec.callId ? { callId: exec.callId } : {}),
       }
       const viewId = snapshot.id
@@ -346,12 +396,18 @@ export function createAskViewTool(
 ): Record<string, unknown> {
   return {
     name: 'ask_view',
-    description: 'Present a blocking interactive Deep View card (single/multi-select options, custom text input, confirm, form, or multi-question stack of choice/slider/number/toggle inputs + submit/form) and wait for the user\'s validated answer inside the current turn. Prefer ask_view over ask_user_question whenever execution depends on user choices or parameters.',
+    description: 'Present a blocking interactive Deep View card (single-click options, multi-select choice, custom text input, or multi-question stack of choice/slider/number/toggle inputs + submit) and wait for the user\'s validated answer inside the current turn. Prefer ask_view over ask_user_question whenever ask_view is available.',
     parameters: {
       type: 'object',
       properties: {
         title: { type: 'string', description: 'Optional short card heading summarizing the question or form.' },
-        view: { type: 'object', additionalProperties: true, description: 'Interactive ViewNode containing at least one answer control (options, confirm, form, or submit).' },
+        view: {
+          oneOf: [
+            { type: 'object', additionalProperties: true, description: 'Interactive ViewNode containing at least one answer control (options or submit).' },
+            { type: 'string', description: 'The same interactive card as Deep View Lang lines (title = "...", root = ..., one statement per line).' },
+          ],
+          description: 'Interactive ViewNode containing at least one answer control, or the same card written as a Deep View Lang string.',
+        },
       },
       required: ['view'],
     } satisfies ObjectJsonSchema,
@@ -378,20 +434,21 @@ export function createAskViewTool(
     },
     async execute(args: unknown, exec: { agent?: AgentLike; callId?: string; signal?: AbortSignal; concludeTurn(): void }) {
       const input = isRecord(args) ? args : {}
-      const shown = checkedShown(input.title, input.view)
-      if (!isShown(shown)) {
+      const resolved = resolveView(input.title, input.view, undefined)
+      if (!isResolved(resolved)) {
         logger?.debug('ask.invalid', 'Rejected invalid ask_view arguments.', {
           sessionId: exec.agent?.id ?? null,
-          reason: shown.error,
+          reason: resolved.error,
         })
-        return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: shown.error }
+        return { owner: VIEW_OWNER, status: 'invalid', awaitReply: false, summary: resolved.error }
       }
+      const shown = resolved.shown
       if (!shown.interactive) {
         return {
           owner: VIEW_OWNER,
           status: 'invalid',
           awaitReply: false,
-          summary: 'ask_view requires at least one interactive answer control (options, confirm, form, or submit). Use show_view or a ```deepui fence for display-only cards.',
+          summary: 'ask_view requires at least one interactive answer control (options or submit). Use show_view or a ```deepui fence for display-only cards.',
         }
       }
       const id = exec.agent?.id
@@ -415,6 +472,7 @@ export function createAskViewTool(
         id: makeId(),
         sessionId: agent.id,
         blocking: true,
+        ...(resolved.source !== undefined ? { source: resolved.source } : {}),
         ...(exec.callId ? { callId: exec.callId } : {}),
       }
       const viewId = snapshot.id
@@ -1105,5 +1163,5 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
     pending.delete(resolvedId)
     supersedeSessionWaiters(waiters, resolvedId, 'The question card was superseded by a new user message.')
   }), 'deep-view.close-pending')
-  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes), { maxBodyBytes: 24 * 1024, logger }), 'deep-view.rpc')
+  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes), { logger }), 'deep-view.rpc')
 }

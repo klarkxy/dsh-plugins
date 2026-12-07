@@ -17,11 +17,13 @@ let recordCanvasError: typeof import('./canvas/capture.ts').recordCanvasError
 let canvasReadyReportOf: typeof import('./canvas/capture.ts').canvasReadyReportOf
 let canvasResizeReportOf: typeof import('./canvas/capture.ts').canvasResizeReportOf
 let serializeHostThemeDeclarations: typeof import('./canvas/theme-bridge.ts').serializeHostThemeDeclarations
+let applyDvuiColorScheme: typeof import('./canvas/theme-bridge.ts').applyDvuiColorScheme
 let notifyInlineCanvasResource: typeof import('./canvas/index.ts').notifyInlineCanvasResource
 let canvasErrorReportOf: typeof import('./canvas/capture.ts').canvasErrorReportOf
 let createCaptureScript: typeof import('./canvas/capture.ts').createCaptureScript
 let formatCanvasError: typeof import('./canvas/capture.ts').formatCanvasError
 let CanvasBody: typeof import('./canvas/CanvasBody.tsx').CanvasBody
+let CanvasErrorBar: typeof import('./canvas/CanvasBody.tsx').CanvasErrorBar
 let packCanvasHtml: typeof import('./canvas/pack.ts').packCanvasHtml
 let createHtmlDocument: typeof import('./canvas/bootstrap.ts').createHtmlDocument
 let insertCaptureScript: typeof import('./canvas/bootstrap.ts').insertCaptureScript
@@ -35,8 +37,8 @@ beforeAll(async () => {
   createRoot = (await import('react-dom/client')).createRoot
   ;({ CanvasToolCall, readCanvasCall, apply, mountCanvasPreview, createCanvasRuntimeStore } = await import('./client.tsx'))
   ;({ recordCanvasError, canvasErrorReportOf, createCaptureScript, formatCanvasError, canvasReadyReportOf, canvasResizeReportOf } = await import('./canvas/capture.ts'))
-  ;({ serializeHostThemeDeclarations } = await import('./canvas/theme-bridge.ts'))
-  ;({ CanvasBody } = await import('./canvas/CanvasBody.tsx'))
+  ;({ serializeHostThemeDeclarations, applyDvuiColorScheme } = await import('./canvas/theme-bridge.ts'))
+  ;({ CanvasBody, CanvasErrorBar } = await import('./canvas/CanvasBody.tsx'))
   ;({ packCanvasHtml } = await import('./canvas/pack.ts'))
   ;({ createHtmlDocument, insertCaptureScript, prepareCanvasSource } = await import('./canvas/bootstrap.ts'))
   ;({ createReadCanvasRelative } = await import('./canvas/read-relative.ts'))
@@ -171,6 +173,41 @@ describe('show_canvas tool card', () => {
     await act(async () => root.render(<CanvasToolCall sessionId="s1" callId="call-missing" t={t} openCanvas={() => {}} phase="result" block={block} />))
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(summary)
     expect(document.querySelector('button')).toBeNull()
+    await act(async () => root.unmount())
+  })
+})
+
+describe('canvas error bar state', () => {
+  it('resets the fill, copy and conflict state when the error report changes', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const inputActions = { captureInsertion: () => ({ start: 0, end: 0 }), insertText: () => false, setDraft: vi.fn(), persistDraft: () => {} }
+    const input = { draft: '', phase: 'plain' as const }
+    const first = [{ message: 'first failure', count: 1 }]
+    await act(async () => root.render(<CanvasErrorBar errors={first} path="a.html" t={t} input={input} inputActions={inputActions} />))
+    const fill = [...document.querySelectorAll('button')].find(button => button.textContent === 'fillDraft')!
+    await act(async () => { fill.click() })
+    expect(document.body.textContent).toContain('filled')
+
+    // A new error list for the same file must not keep the old receipt.
+    await act(async () => root.render(<CanvasErrorBar errors={[{ message: 'second failure', count: 1 }]} path="a.html" t={t} input={input} inputActions={inputActions} />))
+    expect(document.body.textContent).toContain('second failure')
+    expect(document.body.textContent).not.toContain('filled')
+
+    // A different file resets it as well.
+    const second = [...document.querySelectorAll('button')].find(button => button.textContent === 'fillDraft')!
+    await act(async () => { second.click() })
+    expect(document.body.textContent).toContain('filled')
+    await act(async () => root.render(<CanvasErrorBar errors={[{ message: 'second failure', count: 1 }]} path="b.html" t={t} input={input} inputActions={inputActions} />))
+    expect(document.body.textContent).not.toContain('filled')
+
+    // An open draft-conflict dialog closes when the report changes.
+    const busy = { draft: 'keep me', phase: 'plain' as const }
+    await act(async () => root.render(<CanvasErrorBar errors={[{ message: 'third failure', count: 1 }]} path="b.html" t={t} input={busy} inputActions={inputActions} />))
+    const conflict = [...document.querySelectorAll('button')].find(button => button.textContent === 'fillDraft')!
+    await act(async () => { conflict.click() })
+    expect(document.body.textContent).toContain('draftConflict')
+    await act(async () => root.render(<CanvasErrorBar errors={[{ message: 'fourth failure', count: 1 }]} path="b.html" t={t} input={busy} inputActions={inputActions} />))
+    expect(document.body.textContent).not.toContain('draftConflict')
     await act(async () => root.unmount())
   })
 })
@@ -644,7 +681,7 @@ describe('canvas preview registration', () => {
       inject(deps: string[], callback: (scope: unknown) => void) { injected.push(deps); return { dispose() {} } },
     }
     apply(ctx as never)
-    expect(injected).toEqual([['sidebarRight'], ['documentPreviews', 'configForms', 'remote', 'remote.workspaceFiles'], ['resources']])
+    expect(injected).toEqual([['sidebarRight'], ['remote', 'remote.workspaceFiles'], ['documentPreviews', 'configForms', 'remote', 'remote.workspaceFiles'], ['resources'], ['uiConversation']])
     expect(registrations.some(spec => spec.name === 'tool.call.toolview' && spec.key === 'show_canvas')).toBe(true)
   })
 })
@@ -658,6 +695,12 @@ describe('inline sandboxed HTML/SVG card, dual sizing and theme bridge', () => {
     document.documentElement.style.setProperty('--dsw-alias-label-primary', 'rgb(240 242 245)')
     const declarations = serializeHostThemeDeclarations(document)
     expect(declarations).toContain('color-scheme:dark')
+    const tagged = document.createElement('div')
+    tagged.className = 'dvui-root'
+    document.body.appendChild(tagged)
+    expect(applyDvuiColorScheme(tagged, document)).toBe('dark')
+    expect(tagged.getAttribute('data-dvui-scheme')).toBe('dark')
+    expect((tagged as HTMLElement).style.colorScheme).toBe('dark')
     expect(declarations).toContain('--dsw-alias-bg-base:#121418')
     expect(declarations).toMatch(/--dsw-alias-label-primary:rgb\(240[,\s]+242[,\s]+245\)/)
 
@@ -827,5 +870,87 @@ describe('inline sandboxed HTML/SVG card, dual sizing and theme bridge', () => {
     const enableInlineBtn = [...document.querySelectorAll('button')].find(btn => btn.textContent === 'canvasEnableCodingView')
     expect(enableInlineBtn).toBeTruthy()
     await act(async () => noBarRoot.unmount())
+  })
+})
+
+describe('canvas card state key and sidebar opener', () => {
+  const bytes = (text: string) => new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>
+  const scopeFixture = () => {
+    const bodies: Record<string, unknown>[] = []
+    return {
+      bodies,
+      scope: {
+        locale: { bind: () => t },
+        documentPreviews: { register: () => () => {} },
+        slots: {
+          inject: (_key: string, fn: () => unknown) => { const inner = fn() as () => void; return () => inner() },
+          register: (spec: Record<string, unknown>) => { bodies.push(spec); return () => {} },
+        },
+        remote: { workspaceFiles: { readBytes: async () => ({ ok: true, value: { data: new Uint8Array() } }) } },
+        configForms: { developerTools: { enabled: { getSnapshot: () => true, subscribe: () => () => {} } } },
+      },
+    }
+  }
+
+  it('gives the sidebar slot an opener so dv.openSidebar() is never refused there', () => {
+    const { scope, bodies } = scopeFixture()
+    const opened: string[] = []
+    mountCanvasPreview({ ...scope, openResource: (address: string) => { opened.push(address) } } as never, 'deep-view')
+    const inject = bodies[0]!.inject as () => { openResource: (address: string) => void }
+    expect(typeof inject().openResource).toBe('function')
+    inject().openResource('dsh-resource://file/session/s1/demo.html')
+    expect(opened).toEqual(['dsh-resource://file/session/s1/demo.html'])
+    // The slot itself renders inside the right sidebar, so the opener exists even
+    // when the sidebar service is not injected.
+    const bare = scopeFixture()
+    mountCanvasPreview(bare.scope as never, 'deep-view')
+    const bareInject = bare.bodies[0]!.inject as () => { openResource: (address: string) => void }
+    expect(() => bareInject().openResource('dsh-resource://file/session/s1/demo.html')).not.toThrow()
+  })
+
+  it('resolves dv.openSidebar() in a sidebar preview through the injected opener', async () => {
+    const opened: string[] = []
+    let bootstrap = ''
+    const OrigBlob = globalThis.Blob
+    globalThis.Blob = class extends OrigBlob {
+      constructor(parts?: BlobPart[], opts?: BlobPropertyBag) {
+        super(parts, opts)
+        if (parts && typeof parts[0] === 'string') bootstrap = parts[0]
+      }
+    } as typeof Blob
+    const root = createRoot(document.getElementById('root')!)
+    try {
+      await act(async () => root.render(<CanvasBody
+        resourceAddress="dsh-resource://file/session/s1/demo.html"
+        content={{ kind: 'bytes', data: bytes('<!doctype html><html><body>ok</body></html>') }}
+        addResource={() => {}}
+        setResources={() => {}}
+        readRelated={async () => ({ ok: true, value: { data: new Uint8Array() } })}
+        sessionId="s1"
+        t={t}
+        openResource={(target: string) => { opened.push(target) }}
+        useInput={sel => sel({ draft: '', phase: 'plain' })}
+      />))
+      await act(async () => { await new Promise<void>(r => setTimeout(r, 20)) })
+    } finally {
+      globalThis.Blob = OrigBlob
+    }
+    const iframe = document.querySelector('iframe') as HTMLIFrameElement
+    expect(iframe).toBeTruthy()
+    const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(/JSON\.parse\(text\("([^"]+)"\)\)/.exec(bootstrap)![1]!), c => c.charCodeAt(0))))
+    const nonce = /\}\)\("([^"]+)"(?:,|\);<\/script>)/.exec(payload.html)![1]!
+    const sent: Record<string, unknown>[] = []
+    const target = iframe.contentWindow!
+    target.postMessage = ((message: unknown) => { sent.push(message as Record<string, unknown>) }) as typeof target.postMessage
+    await act(async () => {
+      window.dispatchEvent(new window.MessageEvent('message', {
+        data: { type: 'dvui-dv-request', nonce, id: 'side-1', method: 'openSidebar', params: {} },
+        source: iframe.contentWindow,
+      }))
+      await new Promise<void>(r => setTimeout(r, 10))
+    })
+    expect(opened).toEqual(['dsh-resource://file/session/s1/demo.html'])
+    expect(sent).toContainEqual(expect.objectContaining({ type: 'dvui-dv-response', id: 'side-1', ok: true, value: { opened: true } }))
+    await act(async () => root.unmount())
   })
 })

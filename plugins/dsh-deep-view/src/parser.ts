@@ -1,5 +1,7 @@
 import { jsonrepair } from 'jsonrepair'
 import { checkShownView, VIEW_BYTE_LIMIT } from './core/index.js'
+import { compileDeepUiLang } from './lang/index.ts'
+import type { LangSkeleton } from './lang/skeleton.ts'
 import type { ShownView } from './contracts.ts'
 
 /** Canonical Markdown fence language tags routed to Deep View in both Host/reply parsing and Web Client slots. */
@@ -10,40 +12,84 @@ export const DEEP_VIEW_FENCE_LANGUAGES = [
   'deepview',
   'deep-view',
   'deep_view',
+  'deepui-lang',
 ] as const
 
 export type DeepViewFenceLanguage = (typeof DEEP_VIEW_FENCE_LANGUAGES)[number]
 
 /**
+ * Markdown fence language tags routed to the inline sandboxed HTML card. They
+ * are deliberately not Deep View fences: `isDeepViewFenceLanguage` and
+ * `parseDeepUi` leave them verbatim, and only the Host fence Slot renders them.
+ */
+export const DEEP_VIEW_HTML_FENCE_LANGUAGES = [
+  'deepui-html',
+] as const
+
+export type DeepViewHtmlFenceLanguage = (typeof DEEP_VIEW_HTML_FENCE_LANGUAGES)[number]
+
+/**
  * Check whether a raw Markdown fence info string names a Deep View fence in
  * standalone `parseDeepUi` text scanning. Host Markdown fence slots split on
- * the first whitespace token and strictly route the 6 single-token aliases in
- * `DEEP_VIEW_FENCE_LANGUAGES`.
+ * the first whitespace token and strictly route the single-token aliases in
+ * `DEEP_VIEW_FENCE_LANGUAGES`, `deepui-lang` among them.
  */
 export function isDeepViewFenceLanguage(language: string): boolean {
-  return /^deep[-_\s]*(?:ui|view)(?:\s|$)/i.test(language.trim())
+  return /^deep[-_\s]*(?:ui|view)(?:[-_\s]?lang)?(?:\s|$)/i.test(language.trim())
 }
 
 export type TextPart = { kind: 'markdown' | 'view'; key: string; text: string; shown?: ShownView }
 /**
  * Single-fence-body compile result. 'partial' means strict JSON parsing failed
- * on a non-final body, which a streaming caller may keep waiting on; 'invalid'
- * means a final body could not be recovered or checkShownView rejected the
- * parsed payload, a definitive failure for the same text.
+ * on a non-final body, or that a streaming deepui-lang body still has names it
+ * cannot resolve — which a streaming caller may keep waiting on, and which may
+ * carry the part of a DSL card that already validates plus the client-only
+ * `skeletons` for the slots it has not written yet; 'invalid' means a final
+ * body could not be recovered or checkShownView rejected the parsed payload, a
+ * definitive failure for the same text.
  */
 export type DeepUiCompile =
   | { state: 'complete'; shown: ShownView }
   | { state: 'invalid'; error: string }
-  | { state: 'partial' }
+  | { state: 'partial'; shown?: ShownView; title?: string; skeletons?: readonly LangSkeleton[] }
 
 /**
- * Compile one deepui/deep-view fence body: JSON.parse, then checkShownView on
- * either {title, view} or a bare ViewNode. The default `final = false` never
- * repairs — use it for streaming bodies (jsonrepair auto-closes truncated JSON
- * and would mount half-written cards) and for callers that require strict JSON
- * (prompt examples). Only a final body is repaired before giving up.
+ * The body's first meaningful text: leading blank lines and `#` / `//` comment
+ * lines are skipped together, so a body that opens with a blank line before its
+ * comments is still recognised as JSON or deepui-lang.
+ */
+function fenceHead(body: string): string {
+  let pos = 0
+  while (pos < body.length) {
+    const nl = body.indexOf('\n', pos)
+    const end = nl === -1 ? body.length : nl
+    let i = pos
+    while (i < end && (body[i] === ' ' || body[i] === '\t' || body[i] === '\r')) i += 1
+    if (i < end && body[i] !== '#' && !(body[i] === '/' && body[i + 1] === '/')) {
+      return body.slice(i, Math.min(body.length, i + 128))
+    }
+    if (nl === -1) break
+    pos = nl + 1
+  }
+  return ''
+}
+
+/**
+ * Compile one deepui/deep-view fence body. A body that starts with `{` is
+ * JSON; a body that starts with `name =` is deepui-lang. The default
+ * `final = false` never repairs JSON — use it for streaming bodies (jsonrepair
+ * auto-closes truncated JSON and would mount half-written cards) and for
+ * callers that require strict JSON (prompt examples). Only a final JSON body is
+ * repaired before giving up.
  */
 export function compileDeepUi(body: string, final = false): DeepUiCompile {
+  const head = fenceHead(body)
+  if (head.startsWith('{')) return compileDeepUiJson(body, final)
+  if (/^[A-Za-z_]\w*\s*=/.test(head)) return compileDeepUiLang(body, final)
+  return compileDeepUiJson(body, final)
+}
+
+function compileDeepUiJson(body: string, final: boolean): DeepUiCompile {
   let payload: unknown
   try {
     payload = JSON.parse(body)

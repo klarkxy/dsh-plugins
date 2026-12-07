@@ -33,6 +33,7 @@ const LIBRARY_PROPERTIES = new Map<string, Set<string>>([
     '--mafs-bg', '--mafs-fg', '--mafs-origin-color', '--mafs-line-color',
     '--mafs-axis-stroke-width', '--grid-line-subdivision-color',
     '--mafs-line-stroke-dash-style', '--mafs-pink',
+    '--mafs-blue', '--mafs-green', '--mafs-yellow', '--mafs-red', '--mafs-violet',
     '--movable-point-color', '--movable-point-ring-size',
   ])],
   ['plugins/dsh-deep-view/src/rich-styles.ts', new Set([
@@ -48,6 +49,10 @@ const LIBRARY_PROPERTIES = new Map<string, Set<string>>([
     '--xy-edge-label-color-default',
   ])],
 ])
+
+// dsh-deep-view owns a plugin-scoped `--dvui-*` palette and motion vocabulary
+// (the sanctioned exception in plugins/AGENTS.md); the prefix is allowed in its sources.
+const DEEP_VIEW_PALETTE_ROOT = 'plugins/dsh-deep-view/src/'
 
 /** Build output and vendored dependencies carry no authored styling. */
 const SKIP_DIRS = new Set(['node_modules', 'lib', 'dist', 'outDir', '.test-output', 'coverage'])
@@ -101,7 +106,9 @@ describe('official UI contract', () => {
         // Private `--_name` custom properties (e.g. a component's animated
         // position channel, `--_p`) are author-owned values, not theme tokens.
         if (token.startsWith('--_')) continue
-        if (!ALLOWED.has(token) && !LIBRARY_PROPERTIES.get(relative.replaceAll('\\', '/'))?.has(token)) offenders.push(`${relative}: ${token}`)
+        const rel = relative.replaceAll('\\', '/')
+        if (token.startsWith('--dvui-') && rel.startsWith(DEEP_VIEW_PALETTE_ROOT)) continue
+        if (!ALLOWED.has(token) && !LIBRARY_PROPERTIES.get(rel)?.has(token)) offenders.push(`${relative}: ${token}`)
       }
     }
     expect(offenders).toEqual([])

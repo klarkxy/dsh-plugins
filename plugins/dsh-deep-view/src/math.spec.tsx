@@ -8,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 const mock = vi.hoisted(() => ({
   movables: [] as { initial: [number, number]; constrain?: string; current(): [number, number] }[],
   curves: [] as { domain?: [number, number]; minDepth?: number; maxDepth?: number; color?: string; at(x: number): number }[],
+  parametrics: [] as { t?: [number, number]; color?: string; at(t: number): [number, number] }[],
   viewBox: undefined as unknown,
 }))
 vi.mock('mafs', async () => {
@@ -23,8 +24,14 @@ vi.mock('mafs', async () => {
         mock.curves.push({ domain: props.domain, minDepth: props.minSamplingDepth, maxDepth: props.maxSamplingDepth, color: props.color, at: x => props.y(x) })
         return <path data-testid="curve" />
       },
+      Parametric: (props: { xy(t: number): [number, number]; t?: [number, number]; color?: string }) => {
+        mock.parametrics.push({ t: props.t, color: props.color, at: t => props.xy(t) })
+        return <path data-testid="parametric" />
+      },
     },
     Point: (props: { x: number; y: number }) => <circle data-testid="static-point" data-x={props.x} data-y={props.y} />,
+    Polygon: (props: { points: [number, number][]; color?: string }) => <polygon data-testid="interval" data-points={JSON.stringify(props.points)} />,
+    Vector: (props: { tail: [number, number]; tip: [number, number] }) => <line data-testid="vector" data-tail={JSON.stringify(props.tail)} data-tip={JSON.stringify(props.tip)} />,
     Text: (props: { children?: React.ReactNode }) => <text>{props.children}</text>,
     useMovablePoint: (initial: [number, number], options?: { constrain?: string; color?: string }) => {
       const [point, setPoint] = React.useState(initial)
@@ -47,7 +54,7 @@ vi.stubGlobal('navigator', dom.window.navigator)
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 let createRoot: typeof import('react-dom/client').createRoot
 beforeAll(async () => { createRoot = (await import('react-dom/client')).createRoot })
-beforeEach(() => { mock.movables.length = 0; mock.curves.length = 0; mock.viewBox = undefined })
+beforeEach(() => { mock.movables.length = 0; mock.curves.length = 0; mock.parametrics.length = 0; mock.viewBox = undefined })
 afterEach(() => { document.body.innerHTML = '<div id="root"></div>' })
 
 const t = (key: string) => key

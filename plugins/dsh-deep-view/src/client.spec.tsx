@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { apply, inject, readToolCall } from './client.tsx'
-import { DEEP_VIEW_FENCE_LANGUAGES } from './parser.ts'
+import { apply, inject, readToolCall, readWidgetCall, viewT } from './client.tsx'
+import { uiEn, uiZh } from './copy.ts'
+import { DEEP_VIEW_FENCE_LANGUAGES, DEEP_VIEW_HTML_FENCE_LANGUAGES } from './parser.ts'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Button: (props: Record<string, unknown>) => <button {...props} />,
@@ -49,6 +50,15 @@ describe('tool.call.toolview contract', () => {
     expect(readToolCall({ phase: 'preparing', block: { callId: 'c', args: { ...open, complete: () => false } } }).viewReady).toBe(false)
     expect(readToolCall({ phase: 'start', block: { callId: 'c', args: argsView({ title: 'Pick', view: interactiveView }) } }).view).toEqual(interactiveView)
   })
+  it('marks a settled show_widget result without a card and without text as failed', () => {
+    expect(readWidgetCall({ phase: 'result', block: { callId: 'c', kind: 'tool-result', isError: true, error: { name: 'Error', code: 'boom' } } }))
+      .toMatchObject({ shown: false, failed: true })
+    expect(readWidgetCall({ phase: 'result', block: { callId: 'c', kind: 'tool-result', meta: { owner: 'deep-view/widget', html: '<p>x</p>' } } }))
+      .toMatchObject({ shown: true, failed: false })
+    // A call still in flight is not a failure yet.
+    expect(readWidgetCall({ phase: 'start', block: { callId: 'c', args: argsView({ html: '<p>x</p>' }) } }))
+      .toMatchObject({ shown: false, failed: false })
+  })
   it('registers live tool cards, all Deep View markdown fence aliases, an activity dock and the settled-reply surface', () => {
     const registrations: Record<string, unknown>[] = []
     const slots: string[] = []
@@ -65,23 +75,76 @@ describe('tool.call.toolview contract', () => {
       'tool.call.toolview',
       'tool.call.toolview',
       'tool.call.toolview',
-      ...DEEP_VIEW_FENCE_LANGUAGES.map(() => 'conversation.chat.markdown.fence'),
+      'tool.call.toolview',
+      ...[...DEEP_VIEW_FENCE_LANGUAGES, ...DEEP_VIEW_HTML_FENCE_LANGUAGES].map(() => 'conversation.chat.markdown.fence'),
+      'conversation.chat.text-interaction',
       'conversation.input.dock',
       'conversation.chat.turnTail',
     ])
     expect(registrations[0]).toMatchObject({ name: 'tool.call.toolview', key: 'show_view', locale: 'deep-view' })
     expect(registrations[1]).toMatchObject({ name: 'tool.call.toolview', key: 'ask_view', locale: 'deep-view' })
     expect(registrations[2]).toMatchObject({ name: 'tool.call.toolview', key: 'show_canvas', locale: 'deep-view' })
+    expect(registrations[3]).toMatchObject({ name: 'tool.call.toolview', key: 'show_widget', locale: 'deep-view' })
     const fenceKeys = registrations
       .filter(spec => spec.name === 'conversation.chat.markdown.fence')
       .map(spec => spec.key)
-    expect(fenceKeys).toEqual([...DEEP_VIEW_FENCE_LANGUAGES])
+    expect(fenceKeys).toEqual([...DEEP_VIEW_FENCE_LANGUAGES, ...DEEP_VIEW_HTML_FENCE_LANGUAGES])
+    expect(fenceKeys).toContain('deepui-html')
     for (const alias of ['deepui', 'deep-ui', 'deep_ui', 'deepview', 'deep-view', 'deep_view']) {
       expect(fenceKeys).toContain(alias)
     }
     expect(registrations.at(-2)).toMatchObject({ name: 'conversation.input.dock', id: 'deep-view', locale: 'deep-view' })
     expect(registrations.at(-1)).toMatchObject({ name: 'conversation.chat.turnTail', id: 'deep-view', locale: 'deep-view' })
+    expect(registrations.find(spec => spec.name === 'conversation.chat.text-interaction')).toMatchObject({ key: 'deep-view-followup', locale: 'deep-view' })
     // Plugin-drawn chats read the same card through this client service.
     expect(provided).toEqual(['dshDeepView'])
+  })
+
+  it('admits selected reply text through the host gesture registry', () => {
+    type Definition = { id: string; onInteraction(request: { trigger: string; hasSelection: boolean; readText(): string | null; open(): void }): void }
+    const registered: Definition[] = []
+    const injected: string[][] = []
+    const ctx = {
+      effect(run: () => unknown) { run() },
+      provide() {},
+      inject(deps: string[], callback: (scope: unknown) => void) {
+        injected.push(deps)
+        callback({
+          effect(run: () => unknown) { run() },
+          uiConversation: { interactions: { register(definition: Definition) { registered.push(definition); return () => {} } } },
+        })
+      },
+      slots: { inject() { return () => {} }, register() { return () => {} } },
+      locale: { register: () => () => {} }, connection: { rpc: { call: async () => ({ ok: true, value: null }) } },
+    }
+    apply(ctx as never)
+    expect(injected).toContainEqual(['uiConversation'])
+    expect(registered.map(definition => definition.id)).toEqual(['deep-view-followup'])
+    const opened: string[] = []
+    const gesture = (trigger: string, text: string | null) => ({ trigger, hasSelection: text !== null, readText: () => text, open: () => { opened.push(trigger) } })
+    registered[0]!.onInteraction(gesture('selection', 'text'))
+    registered[0]!.onInteraction(gesture('contextmenu', 'text'))
+    registered[0]!.onInteraction(gesture('contextmenu', null))
+    registered[0]!.onInteraction(gesture('selection', '   '))
+    registered[0]!.onInteraction(gesture('pointer', 'text'))
+    expect(opened).toEqual(['selection', 'contextmenu'])
+  })
+
+  it('maps every follow-up template onto the plugin locale in both languages', () => {
+    const localized = (table: Record<string, string>) => (key: string, params?: Record<string, unknown>) =>
+      (table[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? '{' + name + '}'))
+    const zh = viewT(localized(uiZh as Record<string, string>))
+    const en = viewT(localized(uiEn as Record<string, string>))
+    const params = { label: 'API 网关', title: '请求调用链', detail: '鉴权与限流' }
+    expect(zh('About {label} in {title} ({detail}):', params)).toBe('关于 请求调用链 中的 API 网关（鉴权与限流）：')
+    expect(en('About {label} in {title} ({detail}):', params)).toBe('About API 网关 in 请求调用链 (鉴权与限流): ')
+    const mapped: string[] = []
+    const record = (key: string) => { mapped.push(key); return key }
+    for (const key of ['About {label} in {title}:', 'About {label} ({detail}):', 'About {label}:', 'Ask this', 'Ask about {label}']) viewT(record)(key, params)
+    expect(mapped).toEqual(['followupTitle', 'followupDetail', 'followupPlain', 'askThis', 'askAbout'])
+    for (const key of mapped) {
+      expect(uiZh).toHaveProperty(key)
+      expect(uiEn).toHaveProperty(key)
+    }
   })
 })

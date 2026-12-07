@@ -2,15 +2,20 @@
 // hoc layer. Streaming keeps a quiet placeholder, a complete body mounts the
 // live WidgetCard even mid-stream, and a final invalid body keeps the raw code
 // reachable alongside its concrete validation diagnostic.
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
 import { validateViewAnswer } from './core/index.js'
 import type { ShownView } from './contracts.ts'
 import { compileDeepUi } from './parser.ts'
+import type { LangSkeleton } from './lang/skeleton.ts'
 import { answerText } from './answer-text.ts'
 import { fillComposerDraft, type ComposerActions, type InputSnapshot } from './draft.ts'
-import { WidgetCard, settledCardSummary, type Answer, type ViewLabels } from './widget.tsx'
+import { ComposerDraftChoice, useComposerDraftFill } from './draft-fill.tsx'
+import { readLegacyFence } from './legacy.ts'
+import { LegacyViewCard, WidgetCard, settledCardSummary, type Answer, type ViewLabels } from './widget.tsx'
 import { CheckIcon, type ViewT } from './ui.tsx'
+import { createViewT } from './view-keys.ts'
+import { createWorkspaceImageResolver, getWorkspaceImageReader } from './workspace-image.ts'
 
 /** Standard props a session-scoped markdown fence layer receives, plus owner content. */
 export type DeepViewFenceProps = {
@@ -26,62 +31,89 @@ export type DeepViewFenceProps = {
   t(key: string, params?: Record<string, unknown>): string
   inputActions?: ComposerActions
   useInput?<T>(selector: (snapshot: InputSnapshot) => T, equal?: (left: T, right: T) => boolean): T
+  /** Session the fence belongs to; standard session-scope slot prop. */
+  sessionId?: string
 }
 
 type FillStatus = { state: 'filled' } | { state: 'fillFailed' } | { state: 'failed'; text: string }
 type DraftChoice = { action: string; values: Record<string, unknown> }
 
-// Mirrors client.tsx viewT: maps the widget layer's English keys onto the
-// plugin locale ids the registration's `t` speaks.
-const VIEW_KEYS: Record<string, string> = {
-  Copy: 'copy', Copied: 'copied', Footnotes: 'footnotes', Chart: 'chart', 'Chart options': 'chartOptions',
-  'View as chart': 'viewAsChart', 'View as table': 'viewAsTable', 'Copy data': 'copyData', 'Chart {n}': 'chartNumber',
-  Value: 'value', Series: 'series', View: 'view', Sources: 'sources', Progress: 'progress', 'Your answer': 'yourAnswer',
-  'Local preview only; this card does not send an answer.': 'local',
-  Options: 'options', Submit: 'submit', Cancel: 'cancel', Confirm: 'confirm', Send: 'send', Selected: 'selected',
-  'Other…': 'otherPlaceholder', 'Type your own…': 'customOptionPlaceholder', Expand: 'expand', Collapse: 'collapse',
-  'Fill composer': 'fillDraft', Steps: 'steps', 'Composing interface…': 'composing', 'Point values': 'pointValues',
-  'Node graph': 'nodeGraph', 'Select a node': 'selectNode', 'Nothing to explore': 'nothingToExplore',
-  '{n} selected: {values}': 'selectedValues', 'Drag to select a range; double-click to clear': 'exploreIntervalHint',
-  'Click points to select; double-click to clear': 'explorePointHint', 'The chart could not be drawn.': 'exploreFailed',
-  'Data: {n} rows': 'dataRows', 'Showing {shown} of {n} rows': 'dataTruncated', Map: 'map', 'Map marker': 'mapMarker',
-  'Zoom in': 'zoomIn', 'Zoom out': 'zoomOut', 'Reset bearing to north': 'resetBearing',
-  'Map is unavailable in this environment.': 'mapUnavailable', 'Map failed to load.': 'mapFailed',
-  'You can still pick a location below.': 'mapFallback', Locations: 'locations',
-}
-export const fenceViewT = (t: DeepViewFenceProps['t']): ViewT => (key, params) => {
-  const mapped = VIEW_KEYS[key] ?? key
-  return t(mapped, params) === mapped
-    ? key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
-    : t(mapped, params)
-}
+export const fenceViewT = (t: DeepViewFenceProps['t']): ViewT => createViewT(t, true)
 
 function FenceMarkdown(props: Parameters<typeof MarkdownText>[0]) {
   return <MarkdownText {...props} />
 }
 
-/** Title peek for the quiet streaming placeholder; undefined unless the string is already complete. */
+/**
+ * Title peek for the quiet streaming placeholder; undefined unless the string
+ * is already complete. Reads both fence forms: a JSON `"title"` and a
+ * deepui-lang `title = "..."`.
+ */
+function langTitle(code: string): string | undefined {
+  const lang = /^[ \t]*title[ \t]*=[ \t]*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/m.exec(code)
+  if (!lang) return undefined
+  if (lang[1] !== undefined) {
+    try {
+      const title: unknown = JSON.parse(`"${lang[1]}"`)
+      return typeof title === 'string' ? title : undefined
+    } catch {
+      return undefined
+    }
+  }
+  // Single quotes follow the deepui-lang lexer: only \' \\ \n and \t mean something.
+  return (lang[2] ?? '').replace(/\\(.)/g, (_, char: string) => (char === 'n' ? '\n' : char === 't' ? '\t' : char))
+}
+
 export function streamTitle(code: string): string | undefined {
-  const match = /"title"\s*:\s*"((?:\\.|[^"\\])*)"/.exec(code)
-  if (!match) return undefined
+  // A line-leading deepui-lang `title = "..."` wins: a `"title": "..."` fragment
+  // inside a single-quoted string elsewhere in the body must not overtake it.
+  const lang = langTitle(code)
+  if (lang !== undefined) return lang
+  const json = /"title"\s*:\s*"((?:\\.|[^"\\])*)"/.exec(code)
+  if (!json) return undefined
   try {
-    const title: unknown = JSON.parse(`"${match[1]}"`)
+    const title: unknown = JSON.parse(`"${json[1]}"`)
     return typeof title === 'string' ? title : undefined
   } catch {
+    // Not a JSON string after all; there is no title to show yet.
     return undefined
   }
 }
 
 export function DeepViewFence(props: DeepViewFenceProps) {
   const compiled = useMemo(() => compileDeepUi(props.code, !props.streaming), [props.code, props.streaming])
-  const shown: ShownView | undefined = compiled.state === 'complete' ? compiled.shown : undefined
+  const current: ShownView | undefined = compiled.state === 'complete' ? compiled.shown : compiled.state === 'partial' ? compiled.shown : undefined
+  const currentSkeletons: readonly LangSkeleton[] = compiled.state === 'partial' ? compiled.skeletons ?? [] : []
+  // A streaming body can fail to compile for a moment — a half-written line, a
+  // name that has not arrived yet — so the last tree that worked stays on
+  // screen instead of flickering back to the placeholder, skeletons included.
+  const lastGood = useRef<{ shown: ShownView; skeletons: readonly LangSkeleton[]; code: string } | undefined>(undefined)
+  if (current !== undefined) lastGood.current = { shown: current, skeletons: currentSkeletons, code: props.code }
+  // The kept card only stands in while the body still extends the text that
+  // produced it; a replaced body falls back to the placeholder instead of
+  // showing a card that is no longer in the fence.
+  if (lastGood.current !== undefined && !props.code.startsWith(lastGood.current.code)) lastGood.current = undefined
+  const shown: ShownView | undefined = current ?? (props.streaming ? lastGood.current?.shown : undefined)
+  const skeletons = current !== undefined ? currentSkeletons : props.streaming ? lastGood.current?.skeletons ?? [] : []
   const t = props.t
   const viewT = useMemo(() => fenceViewT(t), [t])
+  // A fence that carries its session resolves a workspace image path as well;
+  // without one the card keeps its alt fallback.
+  const resolveImage = useMemo(() => props.sessionId === undefined ? undefined : createWorkspaceImageResolver(getWorkspaceImageReader, props.sessionId), [props.sessionId])
+  useEffect(() => () => resolveImage?.dispose(), [resolveImage])
   const labels = useMemo<ViewLabels>(() => ({
     code: { copyLabel: t('copy'), copiedLabel: t('copied') },
     footnotes: t('footnotes'),
   }), [t])
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
+  // Element-level follow-ups share the sandbox SDK's draft state machine.
+  const askFill = useComposerDraftFill(input, props.inputActions)
+  const [askStatus, setAskStatus] = useState<'filled' | 'fillFailed' | undefined>()
+  const onAsk = useCallback((text: string) => {
+    const outcome = askFill.request(text)
+    setAskStatus(outcome === 'filled' ? 'filled' : outcome === 'rejected' ? 'fillFailed' : undefined)
+  }, [askFill])
+  const settleAsk = (replace: boolean) => { setAskStatus(askFill.resolve(replace) ? 'filled' : 'fillFailed') }
   const [status, setStatus] = useState<FillStatus | null>(null)
   const [draftChoice, setDraftChoice] = useState<DraftChoice | null>(null)
   const [filledAnswer, setFilledAnswer] = useState<Answer | null>(null)
@@ -111,17 +143,27 @@ export function DeepViewFence(props: DeepViewFenceProps) {
 
   // Final invalid bodies fall back: never blank, surface the concrete field reason,
   // and keep the raw code reachable inside a collapsible disclosure.
+  // Historical fences referencing retired components/charts degrade calmly.
   if (compiled.state !== 'complete' && !props.streaming) {
+    const legacy = readLegacyFence(props.code)
+    if (legacy) {
+      return <div className="dvui-fence">
+        <LegacyViewCard legacy={legacy} t={viewT}>{props.children}</LegacyViewCard>
+      </div>
+    }
     const detail = compiled.state === 'invalid' && compiled.error ? `${t('invalid')} — ${compiled.error}` : t('invalid')
     return <div className="dvui-fence dvui-fence-failed" role="group" aria-label={t('invalid')}>
       <p className="dvui-tool-error" role="status">{detail}</p>
       {props.children ? <details className="dvui-fence-source"><summary>{t('code')}</summary><div className="dvui-fence-code">{props.children}</div></details> : null}
     </div>
   }
-  // Still streaming: complete JSON mounts the card immediately; anything else
-  // waits behind one static placeholder, so a mid-stream parse miss never flickers.
+  // Still streaming: a complete body, or the part of a deepui-lang body that
+  // already validates, mounts the card immediately; anything else waits behind
+  // one static placeholder, so a mid-stream parse miss never flickers.
   if (!shown) {
-    const title = streamTitle(props.code)
+    // The compiled title is the one the card will carry; streamTitle only stands
+    // in while nothing has compiled yet.
+    const title = (compiled.state === 'partial' ? compiled.title : undefined) ?? streamTitle(props.code)
     return <div className="dvui-fence dvui-fence-pending" role="status" aria-label={title ?? t('preparing')}>
       {title ? <p className="dvui-fence-title">{title}</p> : null}
       <span className="dvui-fence-hint">{t('preparing')}</span>
@@ -134,12 +176,17 @@ export function DeepViewFence(props: DeepViewFenceProps) {
       <span className="dvui-settled-toggle">{collapsed ? viewT('Expand') : viewT('Collapse')}</span>
     </button> : null}
     <WidgetCard title={shown.title} view={shown.view} ButtonComponent={Button}
-      onFillDraft={canFill ? onFillDraft : undefined}
-      localOnly={!canFill}
-      t={viewT} labels={labels} Markdown={FenceMarkdown} />
+      onFillDraft={canFill && !props.streaming ? onFillDraft : undefined}
+      onAsk={canFill ? onAsk : undefined}
+      localOnly={!canFill || props.streaming}
+      skeletons={skeletons} streaming={props.streaming}
+      t={viewT} labels={labels} Markdown={FenceMarkdown} resolveImage={resolveImage}
+      actions={{ copyMarkdown: true }} />
     {status ? <p className={status.state === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={status.state === 'filled' ? 'status' : 'alert'}>
       {status.state === 'filled' ? t('filled') : status.state === 'fillFailed' ? t('fillFailed') : status.text}
     </p> : null}
+    {askStatus ? <p className={askStatus === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={askStatus === 'filled' ? 'status' : 'alert'}>{t(askStatus)}</p> : null}
+    {askFill.pending !== undefined ? <ComposerDraftChoice t={t} onReplace={() => { settleAsk(true) }} onAppend={() => { settleAsk(false) }} onCancel={() => { askFill.cancel(); setAskStatus(undefined) }} /> : null}
     {draftChoice ? <div className="dvui-draft-choice" role="group" aria-label={t('draftConflict')}>
       <p>{t('draftConflict')}</p><div className="dvui-actions">
         <Button variant="primary" onClick={() => void fill(draftChoice, true)}>{t('replaceDraft')}</Button>

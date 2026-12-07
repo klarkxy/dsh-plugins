@@ -4,24 +4,24 @@
 // of truth. Curve expressions run through the shared bounded formula
 // interpreter (compileFormula + evaluate): x is the running variable, every
 // other name reads the host's lookup. No eval, no Function.
-import { useEffect } from 'react'
-import { Coordinates, Mafs, Plot, Point, Text, useMovablePoint } from 'mafs'
+import { useEffect, useRef } from 'react'
+import { Coordinates, Mafs, Plot, Point, Polygon, Text, Vector, useMovablePoint } from 'mafs'
 import { compileFormula, evaluate, isName } from './core/index.js'
 import type { FormulaTree } from './core/index.js'
-import { isRecord, type MathCurve, type MathPoint } from './contracts.ts'
+import { isRecord, type MathCurve, type MathInterval, type MathPoint, type MathVector, type ViewNode } from './contracts.ts'
 import type { RichNodeProps } from './rich-types.ts'
 import { english } from './ui.tsx'
 
 export const DEFAULT_DOMAIN: [number, number] = [-10, 10]
 export const DEFAULT_RANGE: [number, number] = [-10, 10]
 export const CURVE_COLORS = [
-  'var(--dsw-alias-state-business-primary)',
-  'var(--dsw-alias-brand-primary)',
-  'var(--dsw-alias-label-secondary)',
-  'var(--dsw-alias-label-tertiary)',
+  'var(--dvui-chart-1)',
+  'var(--dvui-chart-2)',
+  'var(--dvui-chart-3)',
+  'var(--dvui-chart-4)',
 ]
 export const curveColor = (index: number) => CURVE_COLORS[index % CURVE_COLORS.length]
-const POINT_COLOR = 'var(--dsw-alias-state-business-primary)'
+const POINT_COLOR = 'var(--dvui-chart-1)'
 // Adaptive sampling goes 2^depth deep; the cap keeps one pathological curve
 // from doing tens of thousands of evaluations per render.
 export const MIN_SAMPLING_DEPTH = 5
@@ -49,18 +49,31 @@ export function mathBounds(domain: unknown, range: unknown): { x: [number, numbe
   return { x: read(domain, DEFAULT_DOMAIN), y: read(range, DEFAULT_RANGE) }
 }
 
-export type CompiledCurve = { label?: string; expression: string; tree?: FormulaTree; error?: string }
+export type CompiledCurve = { label?: string; expression: string; tree?: FormulaTree; error?: string; parametric?: { x: FormulaTree; y: FormulaTree; t: [number, number] } }
+/** A parametric curve without an interval runs one full turn. */
+export const DEFAULT_PARAMETER: [number, number] = [0, 2 * Math.PI]
 /** Every declared curve is kept: a failed one carries `error` and is skipped
  * at draw time instead of dropping the whole view. */
 export function compileCurves(curves: unknown): CompiledCurve[] {
   if (!Array.isArray(curves)) return []
   const out: CompiledCurve[] = []
   for (const item of curves as MathCurve[]) {
+    const label = typeof item?.label === 'string' ? item.label : undefined
+    const parametric = item?.parametric
+    if (parametric !== undefined && parametric !== null && typeof parametric === 'object') {
+      const x = compileFormula(typeof parametric.x === 'string' ? parametric.x : '')
+      const y = compileFormula(typeof parametric.y === 'string' ? parametric.y : '')
+      const from = finite(parametric.t?.[0])
+      const to = finite(parametric.t?.[1])
+      const t: [number, number] = from !== undefined && to !== undefined && from !== to ? [from, to] : DEFAULT_PARAMETER
+      out.push(x.error !== undefined || y.error !== undefined
+        ? { label, expression: '', error: x.error ?? y.error }
+        : { label, expression: '', parametric: { x: x.tree!, y: y.tree!, t } })
+      continue
+    }
     const expression = typeof item?.expression === 'string' ? item.expression : ''
     const compiled = compileFormula(expression)
-    out.push(compiled.error === undefined
-      ? { label: typeof item?.label === 'string' ? item.label : undefined, expression, tree: compiled.tree }
-      : { label: typeof item?.label === 'string' ? item.label : undefined, expression, error: compiled.error })
+    out.push(compiled.error === undefined ? { label, expression, tree: compiled.tree } : { label, expression, error: compiled.error })
   }
   return out
 }
@@ -77,6 +90,50 @@ export function curveAt(curve: CompiledCurve, x: number, lookup: RichNodeProps['
   const result = evaluate(curve.tree, scope)
   const value = result.error === undefined ? finite(result.value) : undefined
   return value === undefined ? NaN : value
+}
+
+/** (x(t), y(t)) for a compiled parametric curve; t is the running variable. */
+export function parametricAt(curve: CompiledCurve, t: number, lookup: RichNodeProps['lookup']): [number, number] {
+  const parametric = curve.parametric
+  if (parametric === undefined) return [NaN, NaN]
+  const scope = (name: string) => {
+    if (name === 't') return t
+    try { return lookup(name) } catch { return undefined }
+  }
+  const x = evaluate(parametric.x, scope)
+  const y = evaluate(parametric.y, scope)
+  const fx = x.error === undefined ? finite(x.value) : undefined
+  const fy = y.error === undefined ? finite(y.value) : undefined
+  return [fx ?? NaN, fy ?? NaN]
+}
+
+/** Uniform samples of a parametric curve; only finite pairs are kept. */
+export function sampleParametric(curve: CompiledCurve, lookup: RichNodeProps['lookup'], samples = 64): [number, number][] {
+  const parametric = curve.parametric
+  if (parametric === undefined) return []
+  const count = Math.max(2, Math.min(512, Math.floor(samples)))
+  const [min, max] = parametric.t
+  const out: [number, number][] = []
+  for (let index = 0; index < count; index += 1) {
+    const t = min + ((max - min) * index) / (count - 1)
+    const point = parametricAt(curve, t, lookup)
+    if (Number.isFinite(point[0]) && Number.isFinite(point[1])) out.push(point)
+  }
+  return out
+}
+
+/** Declared arrows, defensively filtered. */
+export function mathVectors(node: ViewNode): MathVector[] {
+  return (Array.isArray(node.vectors) ? node.vectors : []).filter((item): item is MathVector =>
+    isRecord(item) && Array.isArray(item.from) && Array.isArray(item.to)
+    && finite(item.from[0]) !== undefined && finite(item.from[1]) !== undefined
+    && finite(item.to[0]) !== undefined && finite(item.to[1]) !== undefined)
+}
+
+/** Declared shaded x intervals, defensively filtered. */
+export function mathIntervals(node: ViewNode): MathInterval[] {
+  return (Array.isArray(node.intervals) ? node.intervals : []).filter((item): item is MathInterval =>
+    isRecord(item) && finite(item.from) !== undefined && finite(item.to) !== undefined)
 }
 
 /** Uniform samples for tests and label placement; only finite values kept. */
@@ -131,13 +188,17 @@ function useBoundPoint(point: MathPoint, lookup: (name: string) => unknown, setI
     ...(point.constrain === 'horizontal' || point.constrain === 'vertical' ? { constrain: point.constrain } : {}),
   })
   const { x, y, setPoint } = movable
+  const localRef = useRef<[number, number]>([x, y])
+  localRef.current = [x, y]
   useEffect(() => {
     setInput(pointBinding(point.id).x, x)
     setInput(pointBinding(point.id).y, y)
   }, [setInput, point.id, x, y])
   useEffect(() => {
-    if (Math.abs(externalX - x) > 1e-9 || Math.abs(externalY - y) > 1e-9) setPoint([externalX, externalY])
-  }, [externalX, externalY, x, y, setPoint])
+    if (Math.abs(externalX - localRef.current[0]) > 1e-9 || Math.abs(externalY - localRef.current[1]) > 1e-9) {
+      setPoint([externalX, externalY])
+    }
+  }, [externalX, externalY, setPoint])
   return { spec: point, x, y, element: movable.element }
 }
 function EditableMathPoint({ point, lookup, setInput }: { point: MathPoint; lookup: (name: string) => unknown; setInput: RichNodeProps['setInput'] }) {
@@ -157,20 +218,38 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
     x: finite(safe(pointBinding(spec.id).x)) ?? finite(spec.x) ?? 0,
     y: finite(safe(pointBinding(spec.id).y)) ?? finite(spec.y) ?? 0,
   }))
-  const shown = curves.filter(curve => curve.tree !== undefined)
+  const shown = curves.filter(curve => curve.tree !== undefined || curve.parametric !== undefined)
+  const vectors = mathVectors(node)
+  const intervals = mathIntervals(node)
   const readouts = points.filter(item => typeof item.spec.label === 'string' && item.spec.label !== '')
   return <figure className="dvui-math">
     <div className="dvui-math-plot">
-      <Mafs height={320} pan={false} zoom={false} viewBox={{ x: bounds.x, y: bounds.y, padding: 0 }}>
+      <Mafs height={320} pan={node.panZoom === true} zoom={node.panZoom === true} viewBox={{ x: bounds.x, y: bounds.y, padding: 0 }}>
         <Coordinates.Cartesian />
+        {intervals.map((interval, index) => <g key={`interval-${index}`}>
+          <Polygon points={[[interval.from, bounds.y[0]], [interval.to, bounds.y[0]], [interval.to, bounds.y[1]], [interval.from, bounds.y[1]]]} color={curveColor(index)} fillOpacity={0.16} />
+          {typeof interval.label === 'string' && interval.label !== '' ? <Text x={(interval.from + interval.to) / 2} y={bounds.y[1]} attach="s" attachDistance={8} color={curveColor(index)}>{interval.label}</Text> : null}
+        </g>)}
         {shown.map((curve, index) => {
           const color = curveColor(index)
+          if (curve.parametric !== undefined) {
+            const last = sampleParametric(curve, safe, 40).at(-1)
+            const label = typeof curve.label === 'string' && curve.label !== '' && last !== undefined ? { at: last, text: curve.label } : null
+            return <g key={`parametric-${index}`}>
+              <Plot.Parametric xy={(t: number) => parametricAt(curve, t, safe)} t={curve.parametric.t} color={color} minSamplingDepth={MIN_SAMPLING_DEPTH} maxSamplingDepth={MAX_SAMPLING_DEPTH} />
+              {label ? <Text x={label.at[0]} y={label.at[1]} attach="ne" attachDistance={8} color={color}>{label.text}</Text> : null}
+            </g>
+          }
           const label = curveLabelAt(curve, bounds.x, safe)
           return <g key={`${curve.expression}-${index}`}>
             <Plot.OfX y={(x: number) => curveAt(curve, x, safe)} domain={bounds.x} color={color} minSamplingDepth={MIN_SAMPLING_DEPTH} maxSamplingDepth={MAX_SAMPLING_DEPTH} />
             {label ? <Text x={label.at[0]} y={label.at[1]} attach="ne" attachDistance={8} color={color}>{label.text}</Text> : null}
           </g>
         })}
+        {vectors.map((vector, index) => <g key={`vector-${index}`}>
+          <Vector tail={vector.from} tip={vector.to} color={curveColor(index)} />
+          {typeof vector.label === 'string' && vector.label !== '' ? <Text x={(vector.from[0] + vector.to[0]) / 2} y={(vector.from[1] + vector.to[1]) / 2} attach="ne" attachDistance={8} color={curveColor(index)}>{vector.label}</Text> : null}
+        </g>)}
         {points.map(item => editable
           ? <EditableMathPoint key={item.spec.id} point={item.spec} lookup={safe} setInput={setInput} />
           : <Point key={item.spec.id} x={item.x} y={item.y} color={POINT_COLOR} />)}
