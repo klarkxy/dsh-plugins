@@ -101,4 +101,14 @@ describe('pinned board store', () => {
     // bare 413, so the board's own ceiling has to stay below it.
     expect(BOARD_MAX_CARD_BYTES).toBeLessThan(DV_STATE_RPC_MAX_BODY_BYTES)
   })
+
+  it('migrates pinned cards across session handoff and drops empty session slots on unpin', () => {
+    const board = createBoardStore({ maxSessions: 2 })
+    board.pin('pending-1', card('a', 'Alpha'))
+    board.migrate('pending-1', 'real-1')
+    expect(board.list('pending-1')).toEqual([])
+    expect(board.list('real-1').map(item => item.id)).toEqual(['a'])
+    board.unpin('real-1', 'a')
+    expect(board.sessions).toBe(0)
+  })
 })

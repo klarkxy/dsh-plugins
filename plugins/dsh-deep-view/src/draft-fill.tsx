@@ -3,7 +3,7 @@
 // asks the user whether to replace or append. The sandbox runtime SDK
 // (`dv.ask`) and any later caller share this one state machine instead of
 // re-implementing the confirmation.
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { fillComposerDraft, type ComposerActions, type InputSnapshot } from './draft.ts'
 
@@ -32,23 +32,36 @@ export type ComposerDraftFill = {
  */
 export function useComposerDraftFill(input: InputSnapshot, actions: ComposerActions | undefined): ComposerDraftFill {
   const [pending, setPending] = useState<string | undefined>()
+  const pendingRef = useRef<string | undefined>(undefined)
+  const inputRef = useRef(input)
+  const actionsRef = useRef(actions)
+  inputRef.current = input
+  actionsRef.current = actions
   const request = useCallback((text: string): DraftFillOutcome => {
-    if (!actions || input.phase !== 'plain') return 'rejected'
+    const currentActions = actionsRef.current
+    const currentInput = inputRef.current
+    if (!currentActions || currentInput.phase !== 'plain') return 'rejected'
     // The confirmation on screen still owns the composer: swapping its text
     // would make replace / append write something the user never confirmed.
-    if (pending !== undefined) return 'pending'
-    if (input.draft.trim() !== '') {
+    if (pendingRef.current !== undefined) return 'pending'
+    if (currentInput.draft.trim() !== '') {
+      pendingRef.current = text
       setPending(text)
       return 'conflict'
     }
-    return fillComposerDraft(input, actions, text, false) ? 'filled' : 'rejected'
-  }, [actions, input, pending])
+    return fillComposerDraft(currentInput, currentActions, text, false) ? 'filled' : 'rejected'
+  }, [])
   const resolve = useCallback((replace: boolean): boolean => {
-    if (pending === undefined) return false
+    const queued = pendingRef.current
+    if (queued === undefined) return false
+    pendingRef.current = undefined
     setPending(undefined)
-    return fillComposerDraft(input, actions, pending, replace)
-  }, [actions, input, pending])
-  const cancel = useCallback(() => { setPending(undefined) }, [])
+    return fillComposerDraft(inputRef.current, actionsRef.current, queued, replace)
+  }, [])
+  const cancel = useCallback(() => {
+    pendingRef.current = undefined
+    setPending(undefined)
+  }, [])
   return { request, resolve, cancel, pending }
 }
 

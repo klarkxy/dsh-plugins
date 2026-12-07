@@ -36,11 +36,12 @@
 // may be dropped, so an unreadable name can never keep its old definition.
 // Reformatted to the repository style.
 
+import { compileFormula } from '../core/index.js'
 import type { ASTNode } from './ast.ts'
 import { walkAST } from './ast.ts'
 import { parseExpressionChecked } from './expressions.ts'
 import { tokenize } from './lexer.ts'
-import { split, type SkippedLine } from './statements.ts'
+import { autoClose, split, type SkippedLine } from './statements.ts'
 
 /** The statement Deep View reads on its own, next to `root`. */
 const TITLE_ID = 'title'
@@ -50,28 +51,52 @@ interface ParsedStatement {
   ast: ASTNode
   /** True when the statement reads cleanly as `null`, which deletes the name. */
   deletes: boolean
+  /** Syntax or unclosed-delimiter problem on this statement, if any. */
+  problem?: string
+  start?: number
   raw: string
 }
 
 /** Split with the parser's own `split()` and keep each statement's source text. */
 function parseStatements(input: string, skipped: SkippedLine[] = []): ParsedStatement[] {
   return split(tokenize(input), skipped).map(stmt => {
+    const raw = input.slice(stmt.start ?? 0, stmt.end ?? input.length).trimEnd()
+    const incomplete = autoClose(raw).wasIncomplete
     const parsed = parseExpressionChecked(stmt.tokens)
+    const problem = incomplete ? 'unclosed string or bracket' : parsed.problem
     return {
       id: stmt.id,
       ast: parsed.node,
-      deletes: parsed.problem === undefined && parsed.node.k === 'Null',
-      raw: input.slice(stmt.start ?? 0, stmt.end ?? input.length).trimEnd(),
+      deletes: problem === undefined && parsed.node.k === 'Null',
+      ...(problem !== undefined ? { problem } : {}),
+      start: stmt.start,
+      raw,
     }
   })
 }
 
 /**
- * Recursively collect all Ref names from an AST node.
+ * Recursively collect all Ref names (plus formula names inside Math curve strings and string `let` props) from an AST node.
  */
 function collectRefs(node: ASTNode, out: Set<string>): void {
+  const addFormula = (source: string) => {
+    const compiled = compileFormula(source)
+    if ('names' in compiled && Array.isArray(compiled.names)) {
+      for (const name of compiled.names) out.add(name)
+    }
+  }
   walkAST(node, current => {
     if (current.k === 'Ref') out.add(current.n)
+    else if (current.k === 'Obj') {
+      for (const [key, value] of current.entries) {
+        if ((key === 'expression' || key === 'x' || key === 'y') && value.k === 'Str') addFormula(value.v)
+        else if (key === 'let' && value.k === 'Obj') {
+          for (const [, entry] of value.entries) {
+            if (entry.k === 'Str') addFormula(entry.v)
+          }
+        }
+      }
+    }
   })
 }
 
@@ -208,6 +233,9 @@ export function mergePatch(existing: string, patch: string, rootId = 'root'): Me
   }
   const dropped = skipped.find(line => !isFenceLine(patch, line.start))
   if (dropped !== undefined) return { error: `${dropped.reason} (line ${lineAt(patch, dropped.start)})` }
+  // `title` is not referenced by `root`, so a broken `title` patch would be dropped silently and wipe the card title.
+  const brokenTitle = patchStmts.find(stmt => stmt.id === TITLE_ID && stmt.problem !== undefined)
+  if (brokenTitle !== undefined) return { error: `title: ${brokenTitle.problem} (line ${lineAt(patch, brokenTitle.start)})` }
   return { source: mergeStatements(existing, patch, rootId) }
 }
 

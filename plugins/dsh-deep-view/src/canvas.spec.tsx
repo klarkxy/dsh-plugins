@@ -681,7 +681,7 @@ describe('canvas preview registration', () => {
       inject(deps: string[], callback: (scope: unknown) => void) { injected.push(deps); return { dispose() {} } },
     }
     apply(ctx as never)
-    expect(injected).toEqual([['sidebarRight', 'sidebarRightTabs'], ['documentPreviews', 'configForms', 'remote', 'remote.workspaceFiles'], ['resources'], ['uiConversation']])
+    expect(injected).toEqual([['sidebarRight'], ['sidebarRightTabs'], ['remote', 'remote.workspaceFiles'], ['documentPreviews', 'configForms', 'remote', 'remote.workspaceFiles'], ['resources'], ['uiConversation']])
     expect(registrations.some(spec => spec.name === 'tool.call.toolview' && spec.key === 'show_canvas')).toBe(true)
   })
 })

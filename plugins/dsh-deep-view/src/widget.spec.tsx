@@ -1151,4 +1151,40 @@ describe('element follow-ups', () => {
     expect(fillDraft).toHaveBeenCalledWith({ sessionId: 's', text: 'About Core in Sales (Count 68 · Growth +23.6%): ', viewId: 'c' })
     await act(async () => third.unmount())
   })
+
+  it('guards OptionsInput keys, RankInput new items, invalid Calendar dates, and noMotion export metrics', async () => {
+    const onSubmit = vi.fn()
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard
+      title="Review guards"
+      view={{
+        type: 'stack',
+        children: [
+          { type: 'metric', label: 'Score', value: 98.5 },
+          { type: 'options', id: 'pick', options: [{ label: 'Alpha' }, { label: 'Beta' }, { label: 'Gamma' }, { label: 'Delta' }, { label: 'Epsilon' }] },
+          { type: 'calendar', id: 'cal', start: 'not-a-date', events: [{ id: 'e1', label: 'Bad', date: '2026-99-99' }] },
+        ],
+      }}
+      onSubmit={onSubmit}
+      noMotion
+      labels={labels}
+    />))
+    expect(document.querySelector('.dvui-metric-value')?.textContent).toBe('98.5')
+    const group = document.querySelector('.dvui-options')!
+    await act(async () => {
+      group.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      group.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      group.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    // RankInput preserves stored order and appends newly added items.
+    await act(async () => root.render(<WidgetCard
+      view={{ type: 'rank', id: 'r', label: 'Priority', items: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { id: 'c', label: 'C' }] }}
+      values={{ r: ['b', 'b', 'a'] }}
+      labels={labels}
+    />))
+    expect([...document.querySelectorAll('.dvui-rank-item .dvui-option-label')].map(el => el.textContent)).toEqual(['B', 'A', 'C'])
+    await act(async () => root.unmount())
+  })
 })

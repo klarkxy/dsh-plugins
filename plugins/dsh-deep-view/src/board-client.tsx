@@ -1,13 +1,14 @@
 // Client half of the pinned board: the store that mirrors the Host's per-session
 // board over RPC, the right-Sidebar tab that draws it, and the registration that
 // puts that tab type into the Sidebar's two-stage registry.
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { ComponentType } from 'react'
 import type { BoardCard, BoardErrorCode, BoardResult } from './board.ts'
 import type { RpcResult } from './contracts.ts'
 import { uiEn } from './copy.ts'
 import { WidgetCard, type MarkdownProps, type ViewLabels } from './widget.tsx'
 import type { ViewT } from './ui.tsx'
+import { createWorkspaceImageResolver, getWorkspaceImageReader } from './workspace-image.ts'
 
 export type BoardCall = (endpoint: string, payload: unknown) => Promise<unknown>
 export type BoardTranslate = (key: string, params?: Record<string, unknown>) => string
@@ -20,6 +21,8 @@ export type BoardClient = {
   pin(sessionId: string, card: Omit<BoardCard, 'pinnedAt'>): Promise<BoardResult>
   unpin(sessionId: string, cardId: string): Promise<BoardResult>
   move(sessionId: string, cardId: string, index: number): Promise<BoardResult>
+  /** Drop cached session mirrors (e.g. after a Host reconnect resets memory). */
+  reset(): void
 }
 
 /** The plugin's English copy, used until a caller supplies its own translator. */
@@ -34,9 +37,19 @@ const fallbackT: BoardTranslate = (key, params) =>
 export function createBoardClient(call: BoardCall): BoardClient {
   const bySession = new Map<string, readonly BoardCard[]>()
   const loading = new Set<string>()
+  const generation = new Map<string, number>()
   const listeners = new Set<() => void>()
   const publish = () => { for (const listener of [...listeners]) listener() }
-  const store = (sessionId: string, cards: BoardCard[]) => { bySession.set(sessionId, cards); publish() }
+  const nextGen = (sessionId: string): number => {
+    const seq = (generation.get(sessionId) ?? 0) + 1
+    generation.set(sessionId, seq)
+    return seq
+  }
+  const store = (sessionId: string, cards: BoardCard[], seq: number) => {
+    if ((generation.get(sessionId) ?? 0) !== seq) return
+    bySession.set(sessionId, cards)
+    publish()
+  }
   const read = (envelope: unknown): BoardResult => {
     const rpc = envelope as RpcResult<{ cards?: BoardCard[] }> | undefined
     if (rpc?.ok && Array.isArray(rpc.value?.cards)) return { ok: true, cards: rpc.value.cards }
@@ -44,9 +57,10 @@ export function createBoardClient(call: BoardCall): BoardClient {
     return { ok: false, code: (error?.code as BoardErrorCode | undefined) ?? 'invalid', message: error?.message ?? 'The board is unavailable.' }
   }
   const send = async (endpoint: string, payload: Record<string, unknown>, sessionId: string): Promise<BoardResult> => {
+    const seq = nextGen(sessionId)
     try {
       const result = read(await call(endpoint, { sessionId, ...payload }))
-      if (result.ok) store(sessionId, result.cards)
+      if (result.ok) store(sessionId, result.cards, seq)
       return result
     } catch (error) {
       return { ok: false, code: 'invalid', message: error instanceof Error ? error.message : 'The board is unavailable.' }
@@ -61,11 +75,12 @@ export function createBoardClient(call: BoardCall): BoardClient {
     async load(sessionId) {
       if (bySession.has(sessionId) || loading.has(sessionId)) return
       loading.add(sessionId)
+      const seq = nextGen(sessionId)
       try {
         const result = read(await call('board.list', { sessionId }))
-        store(sessionId, result.ok ? result.cards : [])
+        store(sessionId, result.ok ? result.cards : [], seq)
       } catch {
-        store(sessionId, [])
+        // Leave the session uncached on transient transport errors so a later render can retry.
       } finally {
         loading.delete(sessionId)
       }
@@ -73,6 +88,12 @@ export function createBoardClient(call: BoardCall): BoardClient {
     pin: (sessionId, card) => send('board.pin', { card }, sessionId),
     unpin: (sessionId, cardId) => send('board.unpin', { id: cardId }, sessionId),
     move: (sessionId, cardId, index) => send('board.move', { id: cardId, index }, sessionId),
+    reset() {
+      bySession.clear()
+      loading.clear()
+      for (const sessionId of [...generation.keys()]) nextGen(sessionId)
+      publish()
+    },
   }
 }
 
@@ -125,7 +146,7 @@ export type BoardTabScope = {
   /** Registration-time translator, for the tab chip and the guide entry. */
   t?: BoardTranslate
   /** Reactive translator for the body, built by the caller from its locale store. */
-  useT?: () => BoardTranslate
+  useT?: (fallback?: BoardTranslate) => BoardTranslate
   /** Widget key mapper and label hook the card needs, supplied by the client half. */
   viewT?: (t: BoardTranslate) => ViewT
   useLabels?: (t: BoardTranslate) => ViewLabels
@@ -145,7 +166,9 @@ export function boardTabDefinition(t: BoardTranslate): BoardTabDefinition {
 export type BoardBodyProps = {
   boardSessionId?: string
   board?: BoardClient
-  useT?: () => BoardTranslate
+  /** Slot-supplied translator from the host, used as fallback for locales outside en/zh. */
+  t?: BoardTranslate
+  useT?: (fallback?: BoardTranslate) => BoardTranslate
   viewT?: (t: BoardTranslate) => ViewT
   useLabels?: (t: BoardTranslate) => ViewLabels
   Markdown?: ComponentType<MarkdownProps>
@@ -156,12 +179,17 @@ export type BoardBodyProps = {
  * answer card drawn read-only, plus unpin and reorder.
  */
 export function BoardBody(props: BoardBodyProps) {
-  const t = props.useT?.() ?? fallbackT
+  const t = props.useT?.(props.t ?? fallbackT) ?? props.t ?? fallbackT
   const viewT = props.viewT ?? ((translate: BoardTranslate) => translate as ViewT)
   const labels = props.useLabels?.(t) ?? { code: { copyLabel: t('copy'), copiedLabel: t('copied') }, footnotes: t('footnotes') }
   const board = props.board
   const sessionId = props.boardSessionId
   const cards = useBoard(board, sessionId)
+  const resolveImage = useMemo(
+    () => (sessionId === undefined ? undefined : createWorkspaceImageResolver(getWorkspaceImageReader, sessionId)),
+    [sessionId],
+  )
+  useEffect(() => () => resolveImage?.dispose(), [resolveImage])
   const [status, setStatus] = useState<string | undefined>()
   const run = (action: Promise<BoardResult>) => {
     void action.then(result => { setStatus(result.ok ? undefined : result.message) })
@@ -180,6 +208,7 @@ export function BoardBody(props: BoardBodyProps) {
     <ol className="dvui-board-list">
       {cards.map((card, index) => <li key={card.id} className="dvui-board-item">
         <WidgetCard title={card.title} view={card.view} t={viewT(t)} labels={labels} Markdown={props.Markdown}
+          resolveImage={resolveImage}
           closed={card.interactive} localNote={card.interactive ? t('boardReadOnly') : undefined}
           actions={{ pin: { pinned: true, onToggle: () => { run(board.unpin(sessionId, card.id)) } }, exportPng: true, copyMarkdown: true }} />
         <div className="dvui-board-item-actions">

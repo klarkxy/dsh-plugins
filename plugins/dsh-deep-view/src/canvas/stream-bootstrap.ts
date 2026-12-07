@@ -20,17 +20,21 @@ export const INLINE_HTML_ROOT_ID = 'dvui-inline-html-root'
 
 export type StreamDocumentOptions = {
   readonly nonce: string
+  /** Distinct host→sandbox token so host messages never expose the sandbox→host nonce. */
+  readonly hostNonce?: string
   readonly themeDeclarations?: string
 }
 
 /**
  * Build the outer iframe document for a streaming inline card.
- * @param options - per-load nonce the parent checks before accepting a report, and initial bridged theme tokens.
+ * @param options - per-load nonces and initial bridged theme tokens.
  * @returns the complete shell document; the author HTML arrives later through `dvui-canvas-html` messages.
  */
 export function createStreamingHtmlDocument(options: StreamDocumentOptions): string {
+  const hostNonce = options.hostNonce ?? options.nonce
   const capture = createCaptureScript(options.nonce, {
     sizing: 'content',
+    hostNonce,
     ...(options.themeDeclarations !== undefined ? { themeDeclarations: options.themeDeclarations } : {}),
   })
   return [
@@ -39,7 +43,7 @@ export function createStreamingHtmlDocument(options: StreamDocumentOptions): str
     '<script>', MORPHDOM_SOURCE, '</script>',
     capture,
     '<body><div id="', INLINE_HTML_ROOT_ID, '"></div><script>',
-    streamRuntime(options.nonce),
+    streamRuntime(options.nonce, hostNonce),
     '</script>',
   ].join('')
 }
@@ -49,9 +53,9 @@ export function createStreamingHtmlDocument(options: StreamDocumentOptions): str
  * template literals (stylesheet scope guard) — the assembled text is HTML/JS
  * inside the sandboxed iframe.
  */
-function streamRuntime(nonce: string): string {
+function streamRuntime(nonce: string, hostNonce: string): string {
   return [
-    '(function(nonce,rootId,htmlEvent,readyEvent,pingEvent){',
+    '(function(nonce,hostNonce,rootId,htmlEvent,readyEvent,pingEvent){',
     'var root=document.getElementById(rootId);',
     'if(!root)return;',
     'var touched=[];',
@@ -59,27 +63,54 @@ function streamRuntime(nonce: string): string {
     'function mark(ev){var t=ev&&ev.target;if(isControl(t)&&touched.indexOf(t)===-1)touched.push(t);}',
     "root.addEventListener('input',mark,true);",
     "root.addEventListener('change',mark,true);",
+    "root.addEventListener('click',function(ev){",
+    'var t=ev&&ev.target;',
+    'while(t&&t!==root){',
+    'var tag=t.nodeName&&t.nodeName.toUpperCase();',
+    'if(tag==="A"||tag==="AREA"){',
+    'var href=(t.getAttribute("href")||t.getAttribute("xlink:href")||"").trim();',
+    'if(href&&href.charAt(0)!=="#"){if(ev.preventDefault)ev.preventDefault();return;}',
+    'return;',
+    '}',
+    't=t.parentNode;',
+    '}',
+    '},true);',
     'var URL_ATTRS=["href","src","srcset","action","formaction","data","poster","background","cite","longdesc","ping","xlink:href"];',
+    'var BLOCKED_TAGS=["IFRAME","OBJECT","EMBED","APPLET","BASE","FRAME","FRAMESET"];',
+    'var SMIL_TAGS=["SET","ANIMATE","ANIMATEMOTION","ANIMATETRANSFORM"];',
     'function isScriptUrl(name,value){',
     'if(URL_ATTRS.indexOf(name)===-1)return false;',
     'return /^javascript:/i.test(String(value).replace(/[\\u0000-\\u0020]+/g,""));',
+    '}',
+    'function isUnsafeSmil(el){',
+    'var attrName=String(el.getAttribute("attributeName")||"").trim().toLowerCase();',
+    'if(attrName==="href"||attrName==="xlink:href"||attrName.indexOf("on")===0)return true;',
+    'var vals=["to","from","values","by"];',
+    'for(var k=0;k<vals.length;k++){',
+    'var v=el.getAttribute(vals[k]);',
+    'if(v&&/(?:javascript|data):/i.test(String(v).replace(/[\\u0000-\\u0020]+/g,"")))return true;',
+    '}',
+    'return false;',
     '}',
     'function scrub(node){',
     'var all=node.querySelectorAll("*");',
     'for(var i=0;i<all.length;i++){',
     'var el=all[i];',
-    'if(el.nodeName==="META"&&/^\\s*refresh\\s*$/i.test(el.getAttribute("http-equiv")||"")){if(el.parentNode)el.parentNode.removeChild(el);continue;}',
+    'var tag=String(el.nodeName||"").toUpperCase();',
+    'if(BLOCKED_TAGS.indexOf(tag)!==-1){if(el.parentNode)el.parentNode.removeChild(el);continue;}',
+    'if(SMIL_TAGS.indexOf(tag)!==-1&&isUnsafeSmil(el)){if(el.parentNode)el.parentNode.removeChild(el);continue;}',
+    'if(tag==="META"&&/^\\s*refresh\\s*$/i.test(el.getAttribute("http-equiv")||"")){if(el.parentNode)el.parentNode.removeChild(el);continue;}',
     'var attrs=el.attributes;',
     'for(var a=attrs.length-1;a>=0;a--){',
     'var at=attrs[a];',
     'var name=(at.name||"").toLowerCase();',
-    'if(name.indexOf("on")===0||isScriptUrl(name,at.value))el.removeAttribute(at.name);',
+    'if(name==="srcdoc"||name.indexOf("on")===0||isScriptUrl(name,at.value))el.removeAttribute(at.name);',
     '}',
     '}',
     '}',
     'function hold(node,attr,held){if(node.hasAttribute(attr)){node.setAttribute(held,node.getAttribute(attr));node.removeAttribute(attr);}}',
     'function deferLoads(node){',
-    'var imgs=node.querySelectorAll("img");',
+    'var imgs=node.querySelectorAll("img,source,video,audio");',
     'for(var i=0;i<imgs.length;i++){hold(imgs[i],"src","data-dvui-src");hold(imgs[i],"srcset","data-dvui-srcset");}',
     'var links=node.querySelectorAll("link[rel]");',
     'for(var j=0;j<links.length;j++){var l=links[j];if(/(?:^|\\s)stylesheet(?:\\s|$)/i.test(l.getAttribute("rel")||""))hold(l,"href","data-dvui-href");}',
@@ -89,17 +120,20 @@ function streamRuntime(nonce: string): string {
     'for(var i=0;i<scripts.length;i++){',
     'var s=scripts[i];',
     'var ph=document.createElement("script");',
+    'for(var a=0;a<s.attributes.length;a++){var at=s.attributes[a];var lower=(at.name||"").toLowerCase();if(lower!=="type"&&lower.indexOf("data-dvui-")!==0)ph.setAttribute(at.name,at.value);}',
     'ph.setAttribute("type","text/plain");',
     'ph.setAttribute("data-dvui-held","");',
     'ph.setAttribute("data-dvui-type",s.getAttribute("type")||"");',
-    'for(var a=0;a<s.attributes.length;a++){var at=s.attributes[a];if(at.name!=="type")ph.setAttribute(at.name,at.value);}',
     'ph.textContent=s.textContent;',
     'if(s.parentNode)s.parentNode.replaceChild(ph,s);',
     '}',
     '}',
-    'function parse(html){',
+    'function parse(html,final){',
     'var tpl=document.createElement("template");',
     'tpl.innerHTML=html;',
+    'neutralize(tpl.content);',
+    'scrub(tpl.content);',
+    'if(!final)deferLoads(tpl.content);',
     'var holder=document.createElement("div");',
     'holder.appendChild(tpl.content);',
     'return holder;',
@@ -118,10 +152,7 @@ function streamRuntime(nonce: string): string {
     '}',
     'var finalized=false,pending=null,scheduled=false;',
     'function apply(html,final){',
-    'var holder=parse(html);',
-    'neutralize(holder);',
-    'scrub(holder);',
-    'if(!final)deferLoads(holder);',
+    'var holder=parse(html,final);',
     'morphdom(root,holder,{childrenOnly:true,onBeforeElUpdated:function(fromEl){',
     'if(isControl(fromEl)&&(touched.indexOf(fromEl)!==-1||fromEl===document.activeElement))return false;',
     'return true;',
@@ -139,15 +170,16 @@ function streamRuntime(nonce: string): string {
     '}',
     "addEventListener('message',function(ev){",
     'var d=ev&&ev.data;',
-    'if(!d||d.nonce!==nonce)return;',
+    'if(!d||d.nonce!==hostNonce)return;',
     'if(ev.source&&ev.source!==parent)return;',
-    'if(d.type===pingEvent){try{parent.postMessage({type:readyEvent,nonce:nonce},"*")}catch(e){}return;}',
+    'if(d.type===pingEvent){var reply={type:readyEvent,nonce:nonce};if(typeof d.pingId==="string")reply.pingId=d.pingId;try{parent.postMessage(reply,"*")}catch(e){}return;}',
     'if(d.type!==htmlEvent||typeof d.html!=="string")return;',
     'schedule(d.html,d.final===true);',
     '});',
     "try{parent.postMessage({type:readyEvent,nonce:nonce},'*')}catch(e){}",
     '})(',
     JSON.stringify(nonce), ',',
+    JSON.stringify(hostNonce), ',',
     JSON.stringify(INLINE_HTML_ROOT_ID), ',',
     JSON.stringify(CANVAS_HTML_EVENT), ',',
     JSON.stringify(CANVAS_HTML_READY_EVENT), ',',

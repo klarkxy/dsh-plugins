@@ -4,7 +4,7 @@
 // of truth. Curve expressions run through the shared bounded formula
 // interpreter (compileFormula + evaluate): x is the running variable, every
 // other name reads the host's lookup. No eval, no Function.
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { Coordinates, Mafs, Plot, Point, Polygon, Text, Vector, useMovablePoint } from 'mafs'
 import { compileFormula, evaluate, isName } from './core/index.js'
 import type { FormulaTree } from './core/index.js'
@@ -188,13 +188,17 @@ function useBoundPoint(point: MathPoint, lookup: (name: string) => unknown, setI
     ...(point.constrain === 'horizontal' || point.constrain === 'vertical' ? { constrain: point.constrain } : {}),
   })
   const { x, y, setPoint } = movable
+  const localRef = useRef<[number, number]>([x, y])
+  localRef.current = [x, y]
   useEffect(() => {
     setInput(pointBinding(point.id).x, x)
     setInput(pointBinding(point.id).y, y)
   }, [setInput, point.id, x, y])
   useEffect(() => {
-    if (Math.abs(externalX - x) > 1e-9 || Math.abs(externalY - y) > 1e-9) setPoint([externalX, externalY])
-  }, [externalX, externalY, x, y, setPoint])
+    if (Math.abs(externalX - localRef.current[0]) > 1e-9 || Math.abs(externalY - localRef.current[1]) > 1e-9) {
+      setPoint([externalX, externalY])
+    }
+  }, [externalX, externalY, setPoint])
   return { spec: point, x, y, element: movable.element }
 }
 function EditableMathPoint({ point, lookup, setInput }: { point: MathPoint; lookup: (name: string) => unknown; setInput: RichNodeProps['setInput'] }) {

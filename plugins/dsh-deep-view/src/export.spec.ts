@@ -118,4 +118,44 @@ describe('prepareExportNode', () => {
     // The live card is left alone.
     expect(host.querySelector('canvas')).not.toBeNull()
   })
+
+  it('strips offscreen hiding styles and local preview notes, sanitizes quiz/flashcard/stepper, and exports badge cells and scatter tables', () => {
+    const doc = dom.window.document
+    doc.body.innerHTML = '<div id="offscreen" aria-hidden="true" style="position:fixed;left:-10000px;opacity:0"><p>Visible</p><p class="dvui-local-note">Local only</p></div>'
+    const clone = prepareExportNode(doc.getElementById('offscreen') as HTMLElement, doc, 'not included')
+    expect(clone.getAttribute('style')).toBeNull()
+    expect(clone.getAttribute('aria-hidden')).toBeNull()
+    expect(clone.querySelector('.dvui-local-note')).toBeNull()
+    expect(clone.textContent).toContain('Visible')
+
+    const withInteractive: ViewNode = {
+      type: 'stack',
+      children: [
+        { type: 'text', text: 'Summary' },
+        { type: 'quiz', id: 'q', questions: [{ id: 'a', label: 'Q', options: [{ label: 'X' }, { label: 'Y' }], answer: 'X' }] },
+        { type: 'flashcard', id: 'f', cards: [{ front: 'A', back: 'B' }] },
+        { type: 'stepper', id: 's', items: [{ label: 'Step 1' }] },
+      ],
+    }
+    expect(sanitizeViewForExport(withInteractive).children?.map(c => c.type)).toEqual(['text'])
+
+    const tableWithBadge: ViewNode = {
+      type: 'table',
+      columns: [{ key: 'service', label: 'Service' }, { key: 'status', label: 'Status' }],
+      rows: [['API', { type: 'badge', text: 'Healthy', tone: 'good' } as unknown as string]],
+    }
+    expect(cardMarkdown(tableWithBadge)).toContain('| API | Healthy |')
+
+    const scatter: ViewNode = {
+      type: 'chart',
+      kind: 'scatter' as never,
+      xKey: 'day',
+      yKey: 'cost',
+      colorKey: 'team',
+      data: [{ day: 1, cost: 12, team: 'A' }],
+    }
+    expect(hasTabular(scatter)).toBe(true)
+    expect(cardMarkdown(scatter)).toContain('| day | cost | team |')
+    expect(cardMarkdown(scatter)).toContain('| 1 | 12 | A |')
+  })
 })

@@ -200,4 +200,26 @@ describe('board tab registration', () => {
     expect(injected).toHaveLength(0)
     expect(() => board.registerBoardTab({} as never)()).not.toThrow()
   })
+
+  it('guards against out-of-order board.list overwrites and supports reset()', async () => {
+    let resolveFirst!: (value: unknown) => void
+    let callCount = 0
+    const client = board.createBoardClient(async (method) => {
+      callCount += 1
+      if (method === 'board.list' && callCount === 1) {
+        return new Promise(resolve => { resolveFirst = resolve }) as never
+      }
+      if (method === 'board.pin') {
+        return { ok: true, value: { cards: [{ id: 'new', title: 'Pinned', view: { type: 'text', text: 'hi' }, interactive: false, pinnedAt: 2 }] } }
+      }
+      return { ok: true, value: { cards: [] } }
+    })
+    const staleLoad = client.load('s1')
+    await client.pin('s1', { id: 'new', title: 'Pinned', view: { type: 'text', text: 'hi' }, interactive: false })
+    resolveFirst({ ok: true, value: { cards: [] } })
+    await staleLoad
+    expect(client.cards('s1').map(item => item.id)).toEqual(['new'])
+    client.reset()
+    expect(client.cards('s1')).toBeUndefined()
+  })
 })

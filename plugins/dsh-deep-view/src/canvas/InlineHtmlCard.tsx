@@ -32,6 +32,8 @@ const DEFAULT_INLINE_HEIGHT = 220
  * treats it as having navigated away from its own blob document.
  */
 export const INLINE_HTML_RESTORE_GRACE_MS = 400
+/** Maximum consecutive frame restores after navigation/unresponsive load before halting. */
+export const INLINE_HTML_MAX_RESTORES = 2
 
 function makeNonce(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
@@ -59,7 +61,7 @@ export type InlineHtmlCardProps = {
 /** Chat-stream inline HTML card (`data-card-sizing="content"`) fed by messages, not by a file. */
 export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
   const { html, streaming, t } = props
-  const [frame, setFrame] = useState<{ url: string; nonce: string }>()
+  const [frame, setFrame] = useState<{ url: string; nonce: string; hostNonce: string }>()
   const [ready, setReady] = useState(false)
   const [inlineHeight, setInlineHeight] = useState<number>(DEFAULT_INLINE_HEIGHT)
   const [inlineOverflow, setInlineOverflow] = useState(false)
@@ -68,11 +70,14 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
   const rootRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const readyCountRef = useRef(0)
+  const expectedPingRef = useRef<string | undefined>(undefined)
   const restoreTimerRef = useRef<ReturnType<typeof setTimeout>>()
   const streamResourceRef = useRef<Set<string>>(new Set())
   const streamingRef = useRef(streaming)
   streamingRef.current = streaming
   const [restoreSeq, setRestoreSeq] = useState(0)
+  const restoreSeqRef = useRef(0)
+  restoreSeqRef.current = restoreSeq
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
   const oversized = html.length > INLINE_HTML_MAX_CHARS
   // Scripts only run for the final body, so the content key is only needed then.
@@ -85,11 +90,12 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
   // never remounted while the body streams.
   useEffect(() => {
     const nonce = makeNonce()
+    const hostNonce = makeNonce()
     const themeDeclarations = typeof document === 'undefined'
       ? ''
       : serializeHostThemeDeclarations(document, rootRef.current)
-    const url = URL.createObjectURL(new Blob([createStreamingHtmlDocument({ nonce, themeDeclarations })], { type: 'text/html' }))
-    setFrame({ url, nonce })
+    const url = URL.createObjectURL(new Blob([createStreamingHtmlDocument({ nonce, hostNonce, themeDeclarations })], { type: 'text/html' }))
+    setFrame({ url, nonce, hostNonce })
     return () => { URL.revokeObjectURL(url) }
   }, [])
 
@@ -99,8 +105,9 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
     const listener = (event: MessageEvent) => {
       const sourceWindow = iframeRef.current?.contentWindow
       if (!sourceWindow || event.source !== sourceWindow) return
-      if (canvasHtmlReadyReportOf(event.data, nonce)) {
+      if (canvasHtmlReadyReportOf(event.data, nonce, expectedPingRef.current)) {
         // The frame still holds its own document: it answers the load ping.
+        expectedPingRef.current = undefined
         readyCountRef.current += 1
         if (restoreTimerRef.current !== undefined) {
           clearTimeout(restoreTimerRef.current)
@@ -135,8 +142,11 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
     if (frame === undefined) return
     const seen = readyCountRef.current
     if (restoreTimerRef.current !== undefined) clearTimeout(restoreTimerRef.current)
+    const pingId = makeNonce()
+    expectedPingRef.current = pingId
     try {
-      iframeRef.current?.contentWindow?.postMessage({ type: CANVAS_HTML_PING_EVENT, nonce: frame.nonce }, '*')
+      // Never send frame.nonce to '*': a navigated-away external page would learn it.
+      iframeRef.current?.contentWindow?.postMessage({ type: CANVAS_HTML_PING_EVENT, nonce: frame.hostNonce, pingId }, '*')
     } catch {
       // Ignore transient detached frame states.
     }
@@ -144,6 +154,12 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
       restoreTimerRef.current = undefined
       if (readyCountRef.current !== seen) return
       setReady(false)
+      if (restoreSeqRef.current >= INLINE_HTML_MAX_RESTORES) {
+        const next = recordCanvasError(errorsRef.current, { kind: 'error', message: 'Inline card frame stopped responding after navigation.' })
+        errorsRef.current = next
+        setErrors(next)
+        return
+      }
       setRestoreSeq(value => value + 1)
     }, INLINE_HTML_RESTORE_GRACE_MS)
   }, [frame])
@@ -166,7 +182,8 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
   const dv = useDvBridge({
     iframeRef,
     nonce: frame?.nonce,
-    live: frame !== undefined,
+    hostNonce: frame?.hostNonce,
+    live: frame !== undefined && ready,
     ...(props.sessionId !== undefined ? { sessionId: props.sessionId } : {}),
     ...(cardKey !== undefined ? { cardKey } : {}),
     ...(props.call !== undefined ? { call: props.call } : {}),
@@ -191,7 +208,7 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
     const final = !streaming && !oversized
     const feed = (value: string, done: boolean) => {
       try {
-        target.postMessage({ type: CANVAS_HTML_EVENT, nonce: frame.nonce, html: value, final: done }, '*')
+        target.postMessage({ type: CANVAS_HTML_EVENT, nonce: frame.hostNonce, html: value, final: done }, '*')
       } catch {
         // Ignore transient detached frame states.
       }
@@ -207,9 +224,10 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
       // A newer delivery owns this frame now, so this one must not feed it.
       if (cancelled) return
       // A failed or timed-out read still feeds the body: the card's scripts have
-      // to run, and the card says its state could not be loaded.
+      // to run, and the card says its state could not be loaded (a passive read
+      // against a non-live history session stays quiet unless the card writes).
       if (result.ok) pushState(result.state)
-      else noteStateFailure(result.code)
+      else if (result.code !== 'stale') noteStateFailure(result.code)
       feed(body, true)
     })
     return () => { cancelled = true }
@@ -224,7 +242,7 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
     setErrors(next)
   }, [oversized, t])
 
-  const pushTheme = useCanvasThemeBridge(iframeRef, rootRef, frame?.nonce, frame !== undefined)
+  const pushTheme = useCanvasThemeBridge(iframeRef, rootRef, frame?.hostNonce, frame !== undefined && ready)
   useEffect(() => {
     if (ready) pushTheme()
   }, [ready, pushTheme])

@@ -43,6 +43,8 @@ export type BoardStore = {
   unpin(sessionId: string, cardId: string): BoardResult
   /** Move a pinned card to a zero-based position, clamped to the board. */
   move(sessionId: string, cardId: string, index: number): BoardResult
+  /** Move pinned cards across a session segment handoff; target wins on id collision. */
+  migrate(fromSessionId: string, toSessionId: string): number
   /** Sessions currently holding pinned cards. */
   readonly sessions: number
 }
@@ -117,7 +119,8 @@ export function createBoardStore(options: { maxCards?: number; maxBytes?: number
       const entry = sessions.get(sessionId)
       if (entry === undefined) return { ok: true, cards: [] }
       const next = entry.cards.filter(card => card.id !== cardId).map(card => ({ ...card }))
-      write(sessionId, { cards: next, bytes: next.reduce((sum, card) => sum + cardBytes(card), 0) })
+      if (next.length === 0) sessions.delete(sessionId)
+      else write(sessionId, { cards: next, bytes: next.reduce((sum, card) => sum + cardBytes(card), 0) })
       return { ok: true, cards: copy(next) }
     },
     move(sessionId, cardId, index) {
@@ -132,6 +135,29 @@ export function createBoardStore(options: { maxCards?: number; maxBytes?: number
       next.splice(to, 0, moved!)
       write(sessionId, { cards: next, bytes: entry.bytes })
       return { ok: true, cards: copy(next) }
+    },
+    migrate(fromSessionId, toSessionId) {
+      if (fromSessionId === toSessionId) return 0
+      const source = sessions.get(fromSessionId)
+      if (source === undefined) return 0
+      sessions.delete(fromSessionId)
+      if (source.cards.length === 0) return 0
+      const target = sessions.get(toSessionId) ?? { cards: [], bytes: 0 }
+      const merged = copy(target.cards)
+      const seen = new Set(merged.map(card => card.id))
+      let totalBytes = target.bytes
+      let moved = 0
+      for (const card of source.cards) {
+        if (seen.has(card.id)) continue
+        const bytes = cardBytes(card)
+        if (merged.length + 1 > maxCards || totalBytes + bytes > maxBytes) continue
+        merged.push({ ...card })
+        seen.add(card.id)
+        totalBytes += bytes
+        moved += 1
+      }
+      if (merged.length > 0) write(toSessionId, { cards: merged, bytes: totalBytes })
+      return moved
     },
     get sessions() { return sessions.size },
   }

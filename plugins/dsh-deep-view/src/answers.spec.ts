@@ -240,4 +240,49 @@ describe('durable card answers', () => {
     expect(text).toBe('评审\n通过, 补测\n模块=缓存, 告警')
     expect(legacyAnswer(card, text)).toEqual({ id: 'ask-1', action: 'pick', values: directAnswer.values })
   })
+
+  it('round-trips quiz, flashcard, stepper, and rich input answers through legacyAnswer', () => {
+    const quizCard = {
+      id: 'q1',
+      title: 'Check',
+      view: {
+        type: 'quiz',
+        id: 'quiz',
+        questions: [
+          { id: 'a', label: 'Capital', options: [{ label: 'Paris', value: 'paris' }, { label: 'Rome', value: 'rome' }], answer: 'paris' },
+        ],
+      } as ViewNode,
+    }
+    const quizValues = { answers: { a: 'paris' } }
+    expect(legacyAnswer(quizCard, answerText(quizCard, 'quiz', quizValues))).toEqual({ id: 'q1', action: 'quiz', values: quizValues })
+
+    const deckCard = {
+      id: 'f1',
+      title: 'Deck',
+      view: { type: 'flashcard', id: 'deck', cards: [{ front: 'A', back: '1' }, { front: 'B', back: '2' }] } as ViewNode,
+    }
+    expect(legacyAnswer(deckCard, answerText(deckCard, 'deck', { seen: 2 }))).toEqual({ id: 'f1', action: 'deck', values: { seen: 2 } })
+
+    const walkCard = {
+      id: 's1',
+      title: 'Walk',
+      view: { type: 'stepper', id: 'walk', items: [{ label: 'One' }, { label: 'Two' }] } as ViewNode,
+    }
+    expect(legacyAnswer(walkCard, answerText(walkCard, 'walk', { reached: 2 }))).toEqual({ id: 's1', action: 'walk', values: { reached: 2 } })
+
+    const richCard = {
+      id: 'r1',
+      title: 'Rich',
+      view: {
+        type: 'stack',
+        children: [
+          { type: 'flow', id: 'f', label: 'Flow', nodes: [{ id: 'n1', label: 'Start' }], edges: [] },
+          { type: 'map', id: 'm', label: 'Place', locations: [{ id: 'bj', label: 'Beijing', coordinates: [116.4, 39.9] }] },
+          { type: 'submit', id: 'send' },
+        ],
+      } as ViewNode,
+    }
+    const richValues = { inputs: { f: 'n1', m: 'bj' } }
+    expect(legacyAnswer(richCard, answerText(richCard, 'send', richValues))).toEqual({ id: 'r1', action: 'send', values: richValues })
+  })
 })

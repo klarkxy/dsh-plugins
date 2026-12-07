@@ -215,4 +215,38 @@ describe('chart review fixes', () => {
     expect(document.querySelector('.dvui-chart-annotation')!.getAttribute('text-anchor')).toBe('end')
     await act(async () => root.unmount())
   })
+
+  it('keeps large-flow sankey nodes inside the SVG height and handles hbar with all bar series hidden', async () => {
+    const sankeyRoot = await render({
+      type: 'chart',
+      kind: 'sankey',
+      links: [
+        { source: 'In', target: 'A', value: 5000 },
+        { source: 'In', target: 'B', value: 5000 },
+        { source: 'In', target: 'C', value: 5000 },
+        { source: 'In', target: 'D', value: 5000 },
+        { source: 'In', target: 'E', value: 5000 },
+        { source: 'In', target: 'F', value: 5000 },
+      ],
+    })
+    const svgHeight = Number(document.querySelector('.dvui-chart-svg')!.getAttribute('height'))
+    const rects = [...document.querySelectorAll('rect.dvui-chart-mark')]
+    expect(rects.length).toBeGreaterThan(0)
+    for (const rect of rects) {
+      const bottom = Number(rect.getAttribute('y')) + Number(rect.getAttribute('height'))
+      expect(bottom).toBeLessThanOrEqual(svgHeight)
+    }
+    await act(async () => sankeyRoot.unmount())
+
+    const hbarRoot = await render({
+      type: 'chart',
+      kind: 'hbar',
+      categories: ['Q1', 'Q2'],
+      series: [{ name: 'Bars', values: [10, 20] }, { name: 'Trend', values: [15, 25], type: 'line' }],
+    })
+    const barLegendBtn = [...document.querySelectorAll<HTMLButtonElement>('.dvui-chart-key')][0]!
+    await act(async () => barLegendBtn.click())
+    expect(Number(document.querySelector('.dvui-chart-svg')!.getAttribute('height'))).toBeGreaterThan(50)
+    await act(async () => hbarRoot.unmount())
+  })
 })

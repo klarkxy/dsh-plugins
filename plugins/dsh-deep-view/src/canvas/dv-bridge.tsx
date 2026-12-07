@@ -12,6 +12,7 @@ import {
   DV_ACTION_MAX_CHARS,
   DV_ASK_MAX_CHARS,
   DV_ERROR_MAX_CHARS,
+  DV_STATE_MAX_CHARS,
   DV_VIEW_ID_MAX_CHARS,
   dvRequestOf,
   dvResponseMessage,
@@ -30,6 +31,8 @@ export type DvBridgeOptions = {
   readonly iframeRef: RefObject<HTMLIFrameElement | null>
   /** Per-load token the parent minted; messages with another nonce are dropped. */
   readonly nonce: string | undefined
+  /** Distinct host→sandbox token so outgoing host messages never leak `nonce`. */
+  readonly hostNonce?: string
   /** True while the frame this bridge owns is mounted and current. */
   readonly live: boolean
   /** Session the card belongs to; state and answers are scoped to it. */
@@ -123,16 +126,17 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
   const optionsRef = useRef(options)
   const draftRef = useRef(draft)
   const answeringRef = useRef(false)
-  const answeredRef = useRef(false)
-  useEffect(() => { optionsRef.current = options })
-  useEffect(() => { draftRef.current = draft })
+  const answeredViewIdRef = useRef<string | undefined>(undefined)
+  optionsRef.current = options
+  draftRef.current = draft
 
   const pushState = useCallback((state: Record<string, unknown>) => {
-    const target = optionsRef.current.iframeRef.current?.contentWindow
-    const nonce = optionsRef.current.nonce
-    if (!target || nonce === undefined) return
+    const current = optionsRef.current
+    const target = current.iframeRef.current?.contentWindow
+    const outNonce = current.hostNonce ?? current.nonce
+    if (!target || !current.live || outNonce === undefined) return
     try {
-      target.postMessage(dvStateMessage(nonce, state), '*')
+      target.postMessage(dvStateMessage(outNonce, state), '*')
     } catch {
       // Ignore transient detached frame states.
     }
@@ -177,7 +181,8 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
       return refuse('unavailable', 'The composer cannot take a draft right now')
     }
     if (request.method === 'reportError') {
-      const message = dvTextOf(request.params.message, DV_ERROR_MAX_CHARS)
+      const raw = typeof request.params.message === 'string' ? request.params.message.trim() : ''
+      const message = raw !== '' ? raw.slice(0, DV_ERROR_MAX_CHARS) : undefined
       options.reportError({ kind: 'error', message: message ?? 'Unknown sandbox error' })
       return { ok: true, value: { reported: true } }
     }
@@ -191,6 +196,19 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
     }
     if (request.method === 'setState') {
       if (!call || sessionId === undefined || cardKey === undefined) return refuse('unavailable', 'This card keeps no state')
+      if (!isRecord(request.params.patch)) {
+        noteStateFailure('invalid')
+        return refuse('invalid', 'A JSON object patch is required')
+      }
+      try {
+        if (JSON.stringify(request.params.patch).length > DV_STATE_MAX_CHARS) {
+          noteStateFailure('too-large')
+          return refuse('too-large', `The card state exceeds its ${DV_STATE_MAX_CHARS}-character limit`)
+        }
+      } catch {
+        noteStateFailure('invalid')
+        return refuse('invalid', 'A JSON object patch is required')
+      }
       const envelope = await call('dv.state.set', { sessionId, cardKey, patch: request.params.patch }) as RpcResult<{ state?: unknown }> | undefined
       if (!envelope?.ok) {
         const code = envelope && !envelope.ok ? envelope.error.code : 'internal'
@@ -198,6 +216,7 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
         return refuse(code, envelope && !envelope.ok ? envelope.error.message : 'The card state could not be stored')
       }
       const state = isRecord(envelope.value?.state) ? envelope.value.state : {}
+      setStatus(current => current && (current.copyKey === 'dvStateTooLarge' || current.copyKey === 'dvStateUnavailable') ? undefined : current)
       // Every live frame of this card follows the saved revision, not only the
       // one that wrote it.
       broadcastState(stateKey(sessionId, cardKey), state)
@@ -223,14 +242,14 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
       const revision = typeof rawRevision === 'number' && Number.isSafeInteger(rawRevision) && rawRevision > 0 ? rawRevision : record.revision
       const reply = await call('reply', { sessionId, viewId, revision, action, values: request.params.values }) as RpcResult | undefined
       if (reply?.ok) {
-        answeredRef.current = true
+        answeredViewIdRef.current = viewId
         setStatus({ copyKey: 'dvAnswered', tone: 'status' })
         return { ok: true, value: { answered: true, viewId, revision } }
       }
       const code = reply && !reply.ok ? reply.error.code : 'internal'
-      // A late stale or busy answer after an accepted one must never turn the
-      // card from submitted into expired, so the submitted status comes back.
-      if (answeredRef.current && (code === 'stale' || code === 'busy')) {
+      // A late stale or busy answer for the same view after an accepted one must
+      // never turn the card from submitted into expired, so the submitted status comes back.
+      if (answeredViewIdRef.current === viewId && (code === 'stale' || code === 'busy')) {
         setStatus({ copyKey: 'dvAnswered', tone: 'status' })
       } else {
         setStatus({ copyKey: code === 'stale' ? 'expired' : 'dvRefused', tone: 'alert' })
@@ -241,34 +260,32 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
     }
   }, [noteStateFailure])
 
-  const { live, nonce } = options
+  const { live, nonce, hostNonce } = options
+  const outNonce = hostNonce ?? nonce
   useEffect(() => {
-    if (!live || nonce === undefined) return
+    if (!live || nonce === undefined || outNonce === undefined) return
+    const postReply = (target: Window, id: string, reply: DvReply) => {
+      const current = optionsRef.current
+      if (!current.live || current.nonce !== nonce || current.iframeRef.current?.contentWindow !== target) return
+      try {
+        target.postMessage(dvResponseMessage(outNonce, id, reply), '*')
+      } catch {
+        // Ignore transient detached frame states.
+      }
+    }
     const listener = (event: MessageEvent) => {
       const target = optionsRef.current.iframeRef.current?.contentWindow
       if (!target || event.source !== target) return
       const request = dvRequestOf(event.data, nonce)
       if (request === undefined) return
       void handle(request).then(
-        reply => {
-          try {
-            target.postMessage(dvResponseMessage(nonce, request.id, reply), '*')
-          } catch {
-            // Ignore transient detached frame states.
-          }
-        },
-        error => {
-          try {
-            target.postMessage(dvResponseMessage(nonce, request.id, refuse('internal', error instanceof Error ? error.message : String(error))), '*')
-          } catch {
-            // Ignore transient detached frame states.
-          }
-        },
+        reply => { postReply(target, request.id, reply) },
+        error => { postReply(target, request.id, refuse('internal', error instanceof Error ? error.message : String(error))) },
       )
     }
     window.addEventListener('message', listener)
     return () => window.removeEventListener('message', listener)
-  }, [live, nonce, handle])
+  }, [live, nonce, outNonce, handle])
 
   // Join the card's live frames so a save made anywhere reaches every one.
   const stateTargetKey = options.sessionId !== undefined && options.cardKey !== undefined

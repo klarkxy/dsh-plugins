@@ -93,6 +93,7 @@ type CanvasFrame = {
   readonly reloadNonce: number
   readonly url: string | undefined
   readonly nonce: string
+  readonly hostNonce: string
 }
 
 const DEFAULT_INLINE_HEIGHT = 220
@@ -235,6 +236,8 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
   const data = props.content.kind === 'bytes' && props.content.data !== undefined ? props.content.data : undefined
   const signal = props.useTabInfo?.().tab.signal ?? NEVER
   const [frame, setFrame] = useState<CanvasFrame>()
+  const [navigatedAway, setNavigatedAway] = useState(false)
+  const readyReportedRef = useRef(false)
   const [inlineHeight, setInlineHeight] = useState<number>(DEFAULT_INLINE_HEIGHT)
   const [inlineOverflow, setInlineOverflow] = useState(false)
   const [errors, setErrors] = useState<readonly CanvasError[]>([])
@@ -290,7 +293,10 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
       addResource(address)
     })
     const nonce = makeNonce()
+    const hostNonce = makeNonce()
     let url: string | undefined
+    readyReportedRef.current = false
+    setNavigatedAway(false)
     void (async () => {
       try {
         const bundle = await packCanvasHtml(data, readRelative, controller.signal)
@@ -304,7 +310,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
         controller.signal.throwIfAborted()
         const html = createHtmlDocument(
           bundle,
-          createCaptureScript(nonce, { sizing, themeDeclarations, state: loaded.state }),
+          createCaptureScript(nonce, { sizing, themeDeclarations, state: loaded.state, hostNonce }),
           {
             rootPath: displayPath(resourceAddress),
             ensureDoctype: sizing === 'content',
@@ -312,12 +318,13 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
           },
         )
         url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
-        setFrame({ data, reloadNonce, url, nonce })
-        // A refused read is never an empty state: the card says so.
-        if (!loaded.ok) dv.noteStateFailure(loaded.code)
+        setFrame({ data, reloadNonce, url, nonce, hostNonce })
+        // A refused read is never an empty state: the card says so (except a
+        // passive mount read against a non-live history session).
+        if (!loaded.ok && loaded.code !== 'stale') dv.noteStateFailure(loaded.code)
       } catch (packError) {
         if (!controller.signal.aborted) {
-          setFrame({ data, reloadNonce, url: undefined, nonce })
+          setFrame({ data, reloadNonce, url: undefined, nonce, hostNonce })
           const reason = packError instanceof Error ? packError.message : 'Canvas packing failed'
           settledRef.current = { data, collapsed: false, height: 0 }
           errorsRef.current = [{ message: reason, count: 1 }]
@@ -334,11 +341,13 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
   }, [data, reloadNonce, resourceAddress, readRelated, addResource, setResources, reportFirstPaint, sizing, signal])
 
   const live = frame !== undefined && frame.data === data && frame.reloadNonce === reloadNonce
-  const pushTheme = useCanvasThemeBridge(iframeRef, rootRef, frame?.nonce, live)
+  const bridgeLive = live && !navigatedAway
+  const pushTheme = useCanvasThemeBridge(iframeRef, rootRef, frame?.hostNonce, bridgeLive)
   const dv = useDvBridge({
     iframeRef,
     nonce: frame?.nonce,
-    live,
+    hostNonce: frame?.hostNonce,
+    live: bridgeLive,
     sessionId: props.sessionId,
     cardKey,
     ...(props.call !== undefined ? { call: props.call } : {}),
@@ -377,6 +386,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
         const ready = canvasReadyReportOf(event.data, nonce)
         if (ready !== undefined) {
           readyReported = true
+          readyReportedRef.current = true
           settledRef.current = { data, collapsed: ready.collapsed, height: ready.height }
           pushTheme()
           reportFirstPaint?.(resourceAddress, {
@@ -403,6 +413,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
       : <iframe
           key={frame.url}
           ref={iframeRef}
+          onLoad={() => { if (readyReportedRef.current) setNavigatedAway(true) }}
           className={sizing === 'content' ? 'dvui-canvas-frame dvui-canvas-frame-inline' : 'dvui-canvas-frame'}
           {...(frameStyle !== undefined ? { style: frameStyle } : {})}
           src={frame.url}
@@ -509,7 +520,7 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
     }
     void (async () => {
       try {
-        const result = await readBytes(sessionId, path, undefined, controller.signal)
+        const result = await readBytes(sessionId, path, {}, controller.signal)
         if (controller.signal.aborted) return
         if (!result.ok) {
           setState({ status: 'error', message: result.error.message ?? t('canvasFailed') })
@@ -529,7 +540,7 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
           for (const depAddr of watchedDepsRef.current) {
             const depFile = sessionFileOf(depAddr)
             if (!depFile) continue
-            const depRes = await readBytes(depFile.sessionId, depFile.path, undefined, controller.signal)
+            const depRes = await readBytes(depFile.sessionId, depFile.path, {}, controller.signal)
             if (controller.signal.aborted) return
             if (depRes.ok) {
               const prevDep = depBytesRef.current.get(depAddr)

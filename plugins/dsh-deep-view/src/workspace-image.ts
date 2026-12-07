@@ -17,7 +17,8 @@ export function isWorkspaceImagePath(value: unknown): value is string {
 }
 
 export type WorkspaceImageBytes = { ok: true; value: { data: Uint8Array<ArrayBuffer> } } | { ok: false; error?: unknown }
-export type ReadWorkspaceImageBytes = (sessionId: string, path: string, options: undefined, signal: AbortSignal) => Promise<WorkspaceImageBytes>
+export type ReadWorkspaceImageBytes = (sessionId: string, path: string, options: { baseFile?: string } | Record<string, never>, signal: AbortSignal) => Promise<WorkspaceImageBytes>
+const MAX_CACHED_IMAGES = 64
 export type WorkspaceImageResolver = ((src: string) => Promise<string | undefined>) & {
   /** Revoke every object URL this resolver handed out and drop its cache. */
   dispose(): void
@@ -53,7 +54,8 @@ export function subscribeWorkspaceImageReader(listener: () => void): () => void 
  */
 export function createWorkspaceImageResolver(getRead: () => ReadWorkspaceImageBytes | undefined, sessionId: string): WorkspaceImageResolver {
   const cache = new Map<string, Promise<string | undefined>>()
-  const urls = new Set<string>()
+  const urlsByPath = new Map<string, string>()
+  const controller = new AbortController()
   let disposed = false
   const revoke = (url: string) => { if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url) }
   const resolve = async (src: string) => {
@@ -64,13 +66,22 @@ export function createWorkspaceImageResolver(getRead: () => ReadWorkspaceImageBy
       const read = getRead()
       if (read === undefined || typeof URL.createObjectURL !== 'function' || typeof Blob !== 'function') return undefined
       try {
-        const result = await read(sessionId, src, undefined, new AbortController().signal)
+        // `remote.workspaceFiles.readBytes` requires an options object (`{}`), never `undefined`.
+        const result = await read(sessionId, src, {}, controller.signal)
         if (!result?.ok) return undefined
         const extension = src.slice(src.lastIndexOf('.') + 1).toLowerCase()
         const url = URL.createObjectURL(new Blob([result.value.data], { type: IMAGE_TYPES[extension] ?? 'application/octet-stream' }))
         // A read that lands after the card went away must not leave an object URL behind.
         if (disposed) { revoke(url); return undefined }
-        urls.add(url)
+        urlsByPath.set(src, url)
+        while (urlsByPath.size > MAX_CACHED_IMAGES) {
+          const oldest = urlsByPath.keys().next().value
+          if (oldest === undefined) break
+          const oldUrl = urlsByPath.get(oldest)
+          urlsByPath.delete(oldest)
+          cache.delete(oldest)
+          if (oldUrl !== undefined) revoke(oldUrl)
+        }
         return url
       } catch { return undefined }
     })()
@@ -82,9 +93,10 @@ export function createWorkspaceImageResolver(getRead: () => ReadWorkspaceImageBy
   }
   const dispose = () => {
     disposed = true
+    controller.abort()
     cache.clear()
-    for (const url of urls) revoke(url)
-    urls.clear()
+    for (const url of urlsByPath.values()) revoke(url)
+    urlsByPath.clear()
     live.delete(resolver)
   }
   const resolver: WorkspaceImageResolver = Object.assign(resolve, { dispose })

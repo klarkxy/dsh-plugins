@@ -530,4 +530,18 @@ describe('bounded views and formulas', () => {
     expect(validateViewAnswer(view, 'pick', { selected: ['Forged'] }).error).toContain('select at least one')
     expect(validateViewAnswer(view, 'missing', {}).error).toContain('no interactive component')
   })
+
+  it('rejects forbidden prototype identifiers and unknown inline badge properties in tables', () => {
+    for (const bad of ['__proto__', 'constructor', 'prototype']) {
+      expect(checkShownView('', { type: 'slider', id: bad, label: 'X', min: 0, max: 10 }).error).toBeTruthy()
+      expect(checkShownView('', { type: 'stack', let: { [bad]: '1' }, children: [{ type: 'text', text: 'hi' }] }).error).toBeTruthy()
+      expect(checkShownView('', { type: 'flow', id: 'f', nodes: [{ id: bad, label: 'N' }], edges: [] }).error).toBeTruthy()
+    }
+    const badBadge = checkShownView('', {
+      type: 'table',
+      columns: [{ key: 's', label: 'Status' }],
+      rows: [[{ type: 'badge', text: 'OK', extra: 'nope' }]],
+    })
+    expect(badBadge.error).toContain('unknown property')
+  })
 })

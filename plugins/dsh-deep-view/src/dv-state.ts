@@ -61,7 +61,12 @@ export function createDvStateStore(maxCards: number = DV_STATE_MAX_CARDS): DvSta
         const targetKey = `${toSessionId}${key.slice(fromSessionId.length)}`
         const existing = cards.get(targetKey)
         cards.delete(targetKey)
-        cards.set(targetKey, existing === undefined ? state : { ...state, ...existing })
+        if (existing === undefined) {
+          cards.set(targetKey, state)
+        } else {
+          const merged = mergeDvState(state, existing)
+          cards.set(targetKey, 'error' in merged ? existing : merged.state)
+        }
       }
       return moved.length
     },

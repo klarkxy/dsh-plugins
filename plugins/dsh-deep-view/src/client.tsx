@@ -339,7 +339,7 @@ export function isActivityView(view: ViewNode): boolean {
   return view.type === 'progress' || view.type === 'steps' || (view.children ?? []).some(isActivityView)
 }
 
-export function ActivityDock(props: ToolViewProps & { call(endpoint: string, payload: unknown): Promise<unknown>; store: ViewStore; board?: BoardClient }) {
+export function ActivityDock(props: ToolViewProps & { call(endpoint: string, payload: unknown): Promise<unknown>; store: ViewStore; board?: BoardClient; openBoard?: () => void }) {
   const pending = useLatestPending(props.store, props.sessionId)
   const progress = useViewProgress(props.store, props.sessionId)
   const running = props.useSession?.(snapshot => snapshot.running) ?? true
@@ -418,7 +418,7 @@ const sameCards = (left: ToolViewProps['block'][], right: ToolViewProps['block']
 
 /** Native turn surface: answers and revised final snapshots settle at the tail;
  * initial display views stay at their tool position while work is running. */
-export function ReplyView(props: ReplyViewProps & { store: ViewStore; board?: BoardClient }) {
+export function ReplyView(props: ReplyViewProps & { store: ViewStore; board?: BoardClient; openBoard?: () => void }) {
   const cards = props.useChat(snapshot => {
     const latest = new Map<string, ToolViewProps['block']>()
     for (const block of replyCards(snapshot, props.turn.turn)) {
@@ -440,7 +440,7 @@ export function ReplyView(props: ReplyViewProps & { store: ViewStore; board?: Bo
     <ToolCallView key={`${props.sessionId}:${block.callId}`} sessionId={props.sessionId} callId={block.callId}
       phase="result" block={block} t={props.t} call={props.call} store={props.store} surface="history"
       inputActions={props.inputActions} useInput={props.useInput} useSession={props.useSession} useChat={props.useChat}
-      board={props.board}
+      board={props.board} openBoard={props.openBoard}
       restoredAnswer={isRecord(block.meta) && typeof block.meta.viewId === 'string' ? answers.get(block.meta.viewId) : undefined} />)}</div>
 }
 
@@ -921,7 +921,7 @@ type Client = Context & {
   /** Stage one of the Sidebar's tab registration; absent on a host without it. */
   sidebarRightTabs?: { register(definition: BoardTabDefinition): () => void }
   /** Optional text-gesture registry; a host without it gets no selection popover. */
-  uiConversation?: { interactions?: { register(definition: { id: string; onInteraction(request: SelectionGesture & { open(): void }): void }): () => void } }
+  uiConversation?: { interactions?: { register(definition: { id: string; onInteraction(request: SelectionGesture & { open(): void; preventDefault?(): void }): void }): () => void } }
 }
 
 type CanvasClientScope = CanvasScope & {
@@ -984,14 +984,26 @@ export function apply(ctx: Context): void {
   const call = (endpoint: string, payload: unknown) => client.connection.rpc.call(RPC_CHANNEL, endpoint, payload)
   const canvasRuntime = createCanvasRuntimeStore()
   const board = createBoardClient(call)
+  const cards = createCards(call, client.locale)
+  client.provide(CARDS_SERVICE, cards)
+  const store = cards.store
+  ctx.effect(() => client.locale.register(LOCALE, { zh: { ...uiZh }, en: { ...uiEn } }), 'deep-view.locale')
+  ctx.effect(() => () => disposeWorkspaceImageResolvers(), 'deep-view.images')
+  ctx.effect(() => typeof ctx.on === 'function' ? ctx.on('connection/reset' as never, (() => { board.reset() }) as never) : () => {}, 'deep-view.board-reset')
   // Revealing the board is a navigation gesture: a host with no session surface
   // mounted refuses it, and a pin that succeeded must not fail because of that.
   const openBoard = () => {
     try { canvasRuntime.getSnapshot().sidebarRight?.openTab?.(BOARD_TAB_KIND) } catch { /* nothing on screen to open into */ }
   }
-  ctx.inject?.(['sidebarRight', 'sidebarRightTabs'], injected => {
+  // Keep sidebarRight and sidebarRightTabs independent so hosts without the tab
+  // registry still open show_canvas previews in the right sidebar.
+  ctx.inject?.(['sidebarRight'], injected => {
     const scope = injected as unknown as Client
     canvasRuntime.update({ sidebarRight: scope.sidebarRight })
+    scope.effect(() => () => { canvasRuntime.update({ sidebarRight: undefined }) })
+  })
+  ctx.inject?.(['sidebarRightTabs'], injected => {
+    const scope = injected as unknown as Client
     scope.effect(() => {
       const dispose = registerBoardTab({
         sidebarRightTabs: scope.sidebarRightTabs,
@@ -999,14 +1011,13 @@ export function apply(ctx: Context): void {
         locale: LOCALE,
         board,
         ...(typeof client.locale.bind === 'function' ? { t: client.locale.bind(LOCALE) } : {}),
-        useT: () => useViewT(cards.store, key => key),
+        useT: fallback => useViewT(store, fallback ?? (key => key)),
         viewT: translate => viewT(translate as UiT),
         useLabels: translate => useMarkdownLabels(translate as UiT),
         Markdown: ViewMarkdown,
       })
       return () => { dispose() }
     }, 'deep-view.board')
-    scope.effect(() => () => { canvasRuntime.update({ sidebarRight: undefined }) })
   })
   const reportFirstPaint = (address: string, report: CanvasFirstPaintReport) => {
     const file = sessionFileOf(address)
@@ -1023,12 +1034,22 @@ export function apply(ctx: Context): void {
       }
     }).catch(() => {})
   }
+  // Register the workspace image reader independently of documentPreviews/configForms.
+  ctx.inject?.(['remote', 'remote.workspaceFiles'], injected => {
+    const scope = injected as unknown as Client & CanvasClientScope
+    const readWorkspaceBytes: ReadWorkspaceCanvasBytes | undefined = typeof scope.remote?.workspaceFiles?.readBytes === 'function'
+      ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts ?? {}, sig)
+      : undefined
+    setWorkspaceImageReader(readWorkspaceBytes)
+    scope.effect(() => () => {
+      if (getWorkspaceImageReader() === readWorkspaceBytes) setWorkspaceImageReader(undefined)
+    })
+  })
   ctx.inject?.(['documentPreviews', 'configForms', 'remote', 'remote.workspaceFiles'], injected => {
     const scope = injected as unknown as Client & CanvasClientScope
     const readCanvasBytes: ReadWorkspaceCanvasBytes | undefined = typeof scope.remote?.workspaceFiles?.readBytes === 'function'
-      ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts, sig)
+      ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts ?? {}, sig)
       : undefined
-    setWorkspaceImageReader(readCanvasBytes)
     const subscribeResource: SubscribeCanvasResource | undefined = typeof scope.resources?.subscribe === 'function'
       ? (addr, fn) => scope.resources!.subscribe!(addr, fn)
       : typeof scope.remote?.workspaceFiles?.subscribe === 'function'
@@ -1056,7 +1077,6 @@ export function apply(ctx: Context): void {
       })
       return () => {
         dispose()
-        setWorkspaceImageReader(undefined)
         canvasRuntime.update({
           developerTools: undefined,
           readCanvasBytes: undefined,
@@ -1079,16 +1099,12 @@ export function apply(ctx: Context): void {
       }
     })
   })
-  const cards = createCards(call, client.locale)
-  client.provide(CARDS_SERVICE, cards)
-  const store = cards.store
-  ctx.effect(() => client.locale.register(LOCALE, { zh: { ...uiZh }, en: { ...uiEn } }), 'deep-view.locale')
-  ctx.effect(() => () => disposeWorkspaceImageResolvers(), 'deep-view.images')
   ctx.effect(() => {
     if (typeof document === 'undefined') return () => {}
     const style = document.createElement('style')
     style.setAttribute('data-plugin', PLUGIN_NAME)
-    style.textContent = officialUiCss(['dvui-root']) + themeStyles + viewStyles + mathStyles + richStyles + vendorCss
+    // Vendor CSS precedes authored styles so richStyles dark-mode overrides win.
+    style.textContent = officialUiCss(['dvui-root']) + themeStyles + vendorCss + viewStyles + mathStyles + richStyles
     document.head.appendChild(style)
     const stopScheme = watchDvuiColorScheme(document)
     return () => { stopScheme(); style.remove() }
@@ -1107,7 +1123,7 @@ export function apply(ctx: Context): void {
   }, WidgetToolCall)), 'deep-view.widget-tool')
   for (const language of DEEP_VIEW_FENCE_LANGUAGES) ctx.effect(() => client.slots.inject('conversation.chat.markdown.fence', () => client.slots.register({
     name: 'conversation.chat.markdown.fence', id: 'deep-view', key: language, locale: LOCALE,
-    inject: () => ({ board }),
+    inject: () => ({ board, openBoard }),
   }, DeepViewFenceSlot)), `deep-view.fence.${language}`)
   for (const language of DEEP_VIEW_HTML_FENCE_LANGUAGES) ctx.effect(() => client.slots.inject('conversation.chat.markdown.fence', () => client.slots.register({
     name: 'conversation.chat.markdown.fence', id: 'deep-view', key: language, locale: LOCALE,
@@ -1123,7 +1139,12 @@ export function apply(ctx: Context): void {
     scope.effect(() => {
       const dispose = scope.uiConversation?.interactions?.register({
         id: SELECTION_INTERACTION_ID,
-        onInteraction(request) { if (admitsSelection(request)) request.open() },
+        onInteraction(request) {
+          if (admitsSelection(request)) {
+            if (request.trigger === 'contextmenu') request.preventDefault?.()
+            request.open()
+          }
+        },
       })
       return () => { dispose?.() }
     }, 'deep-view.selection-interaction')
