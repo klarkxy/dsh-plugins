@@ -8,7 +8,7 @@
 import type { RootPlacement, TimedCall } from './model.ts'
 import { SOLO_PLACEMENT, contiguousOverlap, placeContiguousRoots, visibleToolRun } from './model.ts'
 import type { ToolBlock } from './project.ts'
-import { timedCallsFromRoot } from './project.ts'
+import { rootTimedCall } from './project.ts'
 
 export interface RootSnapNode {
   readonly kind?: string
@@ -49,7 +49,7 @@ export function placementFor(snap: RootSnap, key: string): RootPlacement {
       members.push(gap(id, members.length))
       continue
     }
-    const call = timedCallsFromRoot(root, locationOf(node))[0]
+    const call = rootTimedCall(root, locationOf(node))
     members.push(call ? { ...call, id } : gap(id, members.length))
   }
   return placeContiguousRoots(contiguousOverlap(members, key), key, edges)

@@ -33,6 +33,40 @@ describe('non-crossing fork curves', () => {
     expect(colorLane(0)).toBe(0)
     expect(colorLane(1)).toBe(1)
     expect(colorLane(4)).toBe(1)
+    expect(paths.filter(path => path.role === 'join')).toHaveLength(0)
+  })
+
+  it('keeps a finished side lane continuous until the join and leaves a running lane open', () => {
+    const root: TimedCall = { id: 'root', name: 'run_code', turn: 1, step: 1, start: 0, end: 40, parentId: null, order: 0, error: false }
+    const done = [
+      call({ id: 'early', start: 1, end: 20, order: 0 }),
+      call({ id: 'late', start: 2, end: 30, order: 1 }),
+    ]
+    const finished = railPaths(layoutTree([root], childrenIndex([root, ...done])), estimateBoxes(3))
+    const earlyStem = finished.find(path => path.role === 'stem' && path.lane === 1 && path.d.includes('V'))
+    expect(earlyStem?.d.endsWith('V 70')).toBe(true)
+    expect(finished.some(path => path.role === 'join' && path.lane === 1)).toBe(true)
+    expect(finished.some(path => path.role === 'stem' && path.lane === 1 && path.d.startsWith('M 32 28'))).toBe(false)
+
+    const open = [
+      call({ id: 'early', start: 1, end: null, order: 0 }),
+      call({ id: 'late', start: 2, end: 10, order: 1 }),
+    ]
+    const running = railPaths(layoutTree([root], childrenIndex([root, ...open])), estimateBoxes(3))
+    expect(running.some(path => path.role === 'join' && path.lane === 1)).toBe(false)
+    expect(running.some(path => path.role === 'join' && path.lane === 2)).toBe(true)
+  })
+
+  it('anchors a tall row on its title instead of the middle of the detail', () => {
+    const root: TimedCall = { id: 'root', name: 'run_code', turn: 1, step: 1, start: 0, end: 40, parentId: null, order: 0, error: false }
+    const child = call({ id: 'agent', name: 'subagent', start: 1, end: 10 })
+    const graph = layoutTree([root], childrenIndex([root, child]))
+    const boxes = [
+      { top: 0, height: 200, anchor: 14 },
+      { top: 200, height: 28, anchor: 14 },
+    ]
+    const fork = railPaths(graph, boxes).find(path => path.role === 'fork')
+    expect(fork?.d.endsWith('214')).toBe(true)
   })
 })
 

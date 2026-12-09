@@ -32,6 +32,7 @@
     "icon.svg",
     "locale/*.json",
     "lib",
+    "!lib/client.inner.*",
     "cordis.patch.yml",
     "README.md",
     "README.en.md",

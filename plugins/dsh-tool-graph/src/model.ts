@@ -60,7 +60,9 @@ export function intervalOf(call: TimedCall): readonly [number, number] | null {
  * ends at the instant the next starts) stay serial.
  */
 export function callsOverlap(left: TimedCall, right: TimedCall): boolean {
-  if (left.step !== right.step) return false
+  // A new turn numbers steps from 1 again. An unfinished call must not braid
+  // with the next turn's step 1 just because the step numbers match.
+  if (left.turn !== right.turn || left.step !== right.step) return false
   const a = intervalOf(left)
   const b = intervalOf(right)
   if (!a || !b) return false
@@ -295,6 +297,8 @@ export interface RootPlacement {
   readonly batch: boolean
   /** Lanes drawn through this row so adjacent tool rows share one rail. */
   readonly throughLanes: readonly number[]
+  /** Side lanes whose root call is still running, so the rail does not merge them. */
+  readonly liveLanes: readonly number[]
   readonly forkHere: boolean
   readonly joinHere: boolean
   readonly continueUp: boolean
@@ -306,6 +310,7 @@ export const SOLO_PLACEMENT: RootPlacement = {
   laneCount: 1,
   batch: false,
   throughLanes: [0],
+  liveLanes: [],
   forkHere: false,
   joinHere: false,
   continueUp: false,
@@ -333,6 +338,7 @@ export function placeContiguousRoots(
     laneCount: members.length + 1,
     batch: true,
     throughLanes,
+    liveLanes: members.flatMap((member, memberIndex) => member.end === null ? [memberIndex + 1] : []),
     forkHere: index === 0,
     joinHere: index === members.length - 1,
     continueUp: edges.continueUp,

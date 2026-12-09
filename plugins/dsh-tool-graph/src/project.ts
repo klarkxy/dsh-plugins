@@ -37,29 +37,59 @@ export interface CallLocation {
 }
 
 const SUMMARY_KEYS = ['command', 'cmd', 'path', 'file_path', 'filePath', 'file', 'pattern', 'query', 'url', 'description', 'prompt', 'title', 'target']
+const TEXT_LIMIT = 4000
+
+function assignId(block: ToolBlock, fallback: string, seen: Map<string, number>): string {
+  const raw = typeof block.callId === 'string' && block.callId !== '' ? block.callId : fallback
+  const count = seen.get(raw) ?? 0
+  seen.set(raw, count + 1)
+  return count === 0 ? raw : `${raw}#${count}`
+}
+
+function failed(block: ToolBlock): boolean {
+  return block.isError === true || (block.error != null && typeof block.error === 'object')
+}
+
+function toTimed(
+  block: ToolBlock,
+  id: string,
+  parent: CallLocation | null,
+  order: number,
+  parentId: string | null,
+  located: CallLocation,
+): TimedCall {
+  const settled = block.kind === 'tool-result'
+  const name = (settled ? block.call?.name || block.name : block.name) || ''
+  const turn = finite(block.turn) ?? parent?.turn ?? finite(located.turn) ?? 0
+  const step = finite(block.step) ?? parent?.step ?? finite(located.step) ?? 0
+  const start = settled ? finite(block.callTime) : finite(block.time)
+  const end = settled ? finite(block.time) : null
+  return {
+    id,
+    name,
+    turn,
+    step,
+    start: start ?? null,
+    end: end ?? null,
+    parentId,
+    order,
+    error: failed(block),
+  }
+}
+
+/** The root call only. Sibling placement does not need the nested tree. */
+export function rootTimedCall(root: ToolBlock, located: CallLocation = {}): TimedCall {
+  return toTimed(root, assignId(root, 'call:0', new Map()), null, 0, null, located)
+}
 
 export function timedCallsFromRoot(root: ToolBlock, located: CallLocation = {}): TimedCall[] {
   const out: TimedCall[] = []
+  const seen = new Map<string, number>()
   const walk = (block: ToolBlock, parent: CallLocation | null, order: number, parentId: string | null) => {
-    const id = typeof block.callId === 'string' && block.callId !== '' ? block.callId : `call:${out.length}`
-    const settled = block.kind === 'tool-result'
-    const name = (settled ? block.call?.name || block.name : block.name) || ''
-    const turn = finite(block.turn) ?? parent?.turn ?? finite(located.turn) ?? 0
-    const step = finite(block.step) ?? parent?.step ?? finite(located.step) ?? 0
-    const start = settled ? finite(block.callTime) : finite(block.time)
-    const end = settled ? finite(block.time) : null
-    out.push({
-      id,
-      name,
-      turn,
-      step,
-      start: start ?? null,
-      end: end ?? null,
-      parentId,
-      order,
-      error: block.isError === true,
-    })
-    block.subCalls?.forEach((child, index) => walk(child, { turn, step }, index, id))
+    const id = assignId(block, `call:${out.length}`, seen)
+    const call = toTimed(block, id, parent, order, parentId, located)
+    out.push(call)
+    block.subCalls?.forEach((child, index) => walk(child, { turn: call.turn, step: call.step }, index, id))
   }
   walk(root, null, 0, null)
   return out
@@ -76,22 +106,30 @@ export interface CallText {
 }
 
 export function callText(block: ToolBlock): CallText {
-  const argumentsText = argsRawOf(block)
-  const summary = oneLine(summaryOf(argumentsText, block.args), 120)
+  const raw = argsRawOf(block)
+  const summary = oneLine(summaryOf(raw, block.args), 120)
   const result = resultOf(block)
-  const failure = block.isError ? (block.error?.reason || block.error?.code || '') : ''
-  const resultText = [failure, result].filter(part => part !== '').join('\n')
-  return { summary, argumentsText, resultText }
+  const failure = failed(block) ? (block.error?.reason || block.error?.code || '') : ''
+  const resultText = cap([failure, result].filter(part => part !== '').join('\n'))
+  return { summary, argumentsText: cap(raw), resultText }
 }
 
 export function indexBlocks(root: ToolBlock): Map<string, ToolBlock> {
   const map = new Map<string, ToolBlock>()
+  const seen = new Map<string, number>()
+  let ordinal = 0
   const visit = (block: ToolBlock) => {
-    if (typeof block.callId === 'string' && block.callId !== '') map.set(block.callId, block)
+    const id = assignId(block, `call:${ordinal}`, seen)
+    ordinal += 1
+    map.set(id, block)
     for (const child of block.subCalls ?? []) visit(child)
   }
   visit(root)
   return map
+}
+
+function cap(value: string): string {
+  return value.length <= TEXT_LIMIT ? value : `${value.slice(0, TEXT_LIMIT - 1)}…`
 }
 
 function argsRawOf(block: ToolBlock): string {

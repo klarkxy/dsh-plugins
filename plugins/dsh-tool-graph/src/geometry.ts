@@ -14,6 +14,8 @@ export const FORK_DROP = 12
 export interface RowBox {
   readonly top: number
   readonly height: number
+  /** Distance from the row top to the node. An expanded detail keeps the node on the title. */
+  readonly anchor?: number
 }
 
 export interface RailPath {
@@ -38,7 +40,11 @@ export function railWidth(laneCount: number): number {
 }
 
 export function estimateBoxes(rowCount: number): RowBox[] {
-  return Array.from({ length: rowCount }, (_, index) => ({ top: index * ROW_HEIGHT, height: ROW_HEIGHT }))
+  return Array.from({ length: rowCount }, (_, index) => ({
+    top: index * ROW_HEIGHT,
+    height: ROW_HEIGHT,
+    anchor: ROW_HEIGHT / 2,
+  }))
 }
 
 export function boxesFor(rowCount: number, measured: readonly RowBox[] | undefined): RowBox[] {
@@ -61,9 +67,10 @@ export function forkPath(x0: number, x1: number, y0: number, y1: number): string
   return `M ${round(x0)} ${round(y0)} C ${round(x0)} ${round(mid)} ${round(x1)} ${round(mid)} ${round(x1)} ${round(y1)}`
 }
 
-function center(boxes: readonly RowBox[], index: number): number {
-  const box = boxes[index] ?? { top: index * ROW_HEIGHT, height: ROW_HEIGHT }
-  return box.top + box.height / 2
+/** Node center. Uses the title anchor when a row is taller than its button. */
+export function rowAnchor(boxes: readonly RowBox[], index: number): number {
+  const box = boxes[index] ?? { top: index * ROW_HEIGHT, height: ROW_HEIGHT, anchor: ROW_HEIGHT / 2 }
+  return box.top + (box.anchor ?? box.height / 2)
 }
 
 function bottom(boxes: readonly RowBox[], index: number): number {
@@ -75,10 +82,31 @@ function liveLane(graph: TrajectoryGraph, batch: GraphBatch, lane: number): bool
   return batch.memberIds.some((id, index) => batch.lanes[index] === lane && graph.rows.find(row => row.id === id)?.call.end === null)
 }
 
-/** Stems, shared-window forks, and joins for the calls inside one node. */
+/** Row indexes whose side-lane stem is drawn by the batch, not by the row box. */
+function batchSideRows(graph: TrajectoryGraph): Set<number> {
+  const covered = new Set<number>()
+  for (const batch of graph.batches) {
+    const lanes = new Set(batch.lanes.filter(lane => lane !== batch.parentLane))
+    for (let index = batch.landRow; index <= batch.joinRow; index++) {
+      const row = graph.rows[index]
+      if (row && lanes.has(row.lane)) covered.add(index)
+    }
+  }
+  return covered
+}
+
+/**
+ * Stems, shared-window forks, and joins for the calls inside one node.
+ * A side lane runs from the shared landing height through every member to the
+ * join. It does not stick out above the fork or below the merge, and a call
+ * that is still running keeps the lane open instead of curving back.
+ */
 export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): RailPath[] {
   const paths: RailPath[] = []
+  const covered = batchSideRows(graph)
+  const graphBottom = boxes.length === 0 ? 0 : bottom(boxes, boxes.length - 1)
   for (let index = 0; index < graph.rows.length; index++) {
+    if (covered.has(index)) continue
     const row = graph.rows[index]!
     const box = boxes[index] ?? { top: index * ROW_HEIGHT, height: ROW_HEIGHT }
     paths.push({
@@ -89,12 +117,10 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
     })
   }
   for (const batch of graph.batches) {
-    const forkY = center(boxes, batch.forkRow)
-    const landY = Math.max(center(boxes, batch.landRow), forkY)
-    const joinY = center(boxes, batch.joinRow)
+    const forkY = rowAnchor(boxes, batch.forkRow)
+    const landY = Math.max(rowAnchor(boxes, batch.landRow), forkY)
+    const joinY = rowAnchor(boxes, batch.joinRow)
     const joinEnd = Math.max(bottom(boxes, batch.joinRow), joinY)
-    // The member rows sit on side lanes, so the trunk has to be drawn across
-    // the braid or it disappears between the fork and the join.
     const trunkTop = boxes[batch.forkRow]?.top ?? forkY
     paths.push({
       d: `M ${round(laneX(batch.parentLane))} ${round(trunkTop)} V ${round(joinEnd)}`,
@@ -102,30 +128,34 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
       role: 'stem',
       live: false,
     })
-    batch.lanes.forEach((lane, index) => {
-      const memberId = batch.memberIds[index]
-      const memberRow = graph.rows.findIndex(row => row.id === memberId)
-      const memberY = memberRow >= 0 ? center(boxes, memberRow) : landY
+    const seen = new Set<number>()
+    batch.lanes.forEach(lane => {
+      if (lane === batch.parentLane || seen.has(lane)) return
+      seen.add(lane)
+      const live = liveLane(graph, batch, lane)
+      const endY = live ? Math.max(joinEnd, graphBottom) : joinY
       paths.push({
         d: forkPath(laneX(batch.parentLane), laneX(lane), forkY, landY),
         lane,
         role: 'fork',
-        live: liveLane(graph, batch, lane),
+        live,
       })
-      if (memberY > landY) {
+      if (endY > landY) {
         paths.push({
-          d: `M ${round(laneX(lane))} ${round(landY)} V ${round(memberY)}`,
+          d: `M ${round(laneX(lane))} ${round(landY)} V ${round(endY)}`,
           lane,
           role: 'stem',
-          live: liveLane(graph, batch, lane),
+          live,
         })
       }
-      paths.push({
-        d: forkPath(laneX(lane), laneX(batch.parentLane), joinY, joinEnd),
-        lane,
-        role: 'join',
-        live: false,
-      })
+      if (!live) {
+        paths.push({
+          d: forkPath(laneX(lane), laneX(batch.parentLane), joinY, joinEnd),
+          lane,
+          role: 'join',
+          live: false,
+        })
+      }
     })
   }
   return paths
@@ -139,30 +169,37 @@ export function rootOverlayPaths(placement: RootPlacement, height: number, rootC
   if (!placement.batch && !placement.continueUp && !placement.continueDown) return []
   const paths: RailPath[] = []
   const span = Math.max(height, rootCenterY + FORK_DROP)
+  const landY = Math.min(Math.max(rootCenterY, FORK_DROP), span)
+  const joinY = Math.max(span - FORK_DROP, rootCenterY)
+  const live = new Set(placement.liveLanes)
   for (const lane of placement.throughLanes) {
+    // This node's own lane is the graph stem. The overlay only continues the
+    // trunk and the sibling lanes that are not drawn here.
+    if (lane !== 0 && lane === placement.lane) continue
+    const y0 = lane > 0 && placement.forkHere ? landY : 0
+    const y1 = lane > 0 && placement.joinHere && !live.has(lane) ? joinY : span
+    if (y1 <= y0) continue
     paths.push({
-      d: `M ${round(laneX(lane))} 0 V ${round(span)}`,
+      d: `M ${round(laneX(lane))} ${round(y0)} V ${round(y1)}`,
       lane,
       role: 'stem',
-      live: false,
+      live: live.has(lane),
     })
   }
   if (placement.forkHere) {
-    const landY = Math.min(Math.max(rootCenterY, FORK_DROP), span)
     for (const lane of placement.throughLanes) {
       if (lane === 0) continue
       paths.push({
         d: forkPath(laneX(0), laneX(lane), 0, landY),
         lane,
         role: 'fork',
-        live: false,
+        live: live.has(lane),
       })
     }
   }
   if (placement.joinHere) {
-    const joinY = Math.max(span - FORK_DROP, rootCenterY)
     for (const lane of placement.throughLanes) {
-      if (lane === 0) continue
+      if (lane === 0 || live.has(lane)) continue
       paths.push({
         d: forkPath(laneX(lane), laneX(0), joinY, span),
         lane,

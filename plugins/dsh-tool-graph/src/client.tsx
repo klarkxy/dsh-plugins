@@ -7,7 +7,7 @@ import {
 } from './contracts.ts'
 import {
   ROW_HEIGHT, boxesFor, colorLane, estimateBoxes, laneX, pipFractions,
-  railPaths, railWidth, rootOverlayPaths, type RowBox,
+  railPaths, railWidth, rootOverlayPaths, rowAnchor, type RowBox,
 } from './geometry.ts'
 import { childrenIndex, layoutTree, type GraphRow, type TrajectoryGraph } from './model.ts'
 import { placementFor, type RootSnap, type RootSnapNode } from './placement.ts'
@@ -46,6 +46,8 @@ function placementEqual(left: ReturnType<typeof placementFor>, right: ReturnType
     && left.continueDown === right.continueDown
     && left.throughLanes.length === right.throughLanes.length
     && left.throughLanes.every((lane, index) => lane === right.throughLanes[index])
+    && left.liveLanes.length === right.liveLanes.length
+    && left.liveLanes.every((lane, index) => lane === right.liveLanes[index])
 }
 
 function useLocale(locale: LocaleSource | undefined): CopyLocale {
@@ -65,7 +67,7 @@ function located(node: RootSnapNode): { turn?: number; step?: number } {
 
 function boxesEqual(left: readonly RowBox[], right: readonly RowBox[]): boolean {
   if (left.length !== right.length) return false
-  return left.every((box, index) => box.top === right[index]?.top && box.height === right[index]?.height)
+  return left.every((box, index) => box.top === right[index]?.top && box.height === right[index]?.height && box.anchor === right[index]?.anchor)
 }
 
 /** The keyed tool-call renderer. Display only: it never starts or joins a tool. */
@@ -104,25 +106,41 @@ export function ToolGraphNode(props: ToolGraphProps) {
     const measure = () => {
       const next = Array.from(list.children).map(child => {
         const row = child as HTMLElement
-        return { top: row.offsetTop, height: row.offsetHeight }
+        const button = row.querySelector('.tgr-row-button')
+        const buttonHeight = button instanceof HTMLElement ? button.offsetHeight : 0
+        return {
+          top: row.offsetTop,
+          height: row.offsetHeight,
+          anchor: buttonHeight > 0 ? buttonHeight / 2 : row.offsetHeight / 2,
+        }
       })
       setMeasured(prev => prev && boxesEqual(prev, next) ? prev : next)
+      const scroller = scrollRef.current
+      if (!scroller) return
+      const nextScroll = { top: scroller.scrollTop, height: scroller.scrollHeight, client: scroller.clientHeight }
+      setScroll(prev => prev.top === nextScroll.top && prev.height === nextScroll.height && prev.client === nextScroll.client ? prev : nextScroll)
     }
     measure()
     if (typeof ResizeObserver !== 'function') return
     const observer = new ResizeObserver(measure)
     observer.observe(list)
     for (const child of list.children) observer.observe(child)
+    if (scrollRef.current) observer.observe(scrollRef.current)
     return () => observer.disconnect()
   }, [collapsed, graph, openKey])
-  const boxes = boxesFor(graph.rows.length, measured)
+  const boxes = useMemo(() => boxesFor(graph.rows.length, measured), [graph.rows.length, measured])
+  const texts = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof callText>>()
+    for (const row of graph.rows) map.set(row.id, callText(blocks.get(row.id) ?? { callId: row.id, name: row.call.name }))
+    return map
+  }, [graph, blocks])
   const laneCount = Math.max(graph.laneCount, placement.laneCount, 1)
   const width = railWidth(laneCount)
   const height = boxes.length === 0 ? 0 : boxes[boxes.length - 1]!.top + boxes[boxes.length - 1]!.height
-  const paths = [
+  const paths = useMemo(() => [
     ...railPaths(graph, boxes),
-    ...rootOverlayPaths(placement, height, boxes[0] ? boxes[0].top + boxes[0].height / 2 : ROW_HEIGHT / 2),
-  ]
+    ...rootOverlayPaths(placement, height, boxes[0] ? rowAnchor(boxes, 0) : ROW_HEIGHT / 2),
+  ], [graph, boxes, placement, height])
   const long = graph.rows.length >= 8
   const summary = graph.rows.length === 0 ? copy.empty : trajectorySummary(stats, locale)
   return (
@@ -162,12 +180,12 @@ export function ToolGraphNode(props: ToolGraphProps) {
                 />
               ))}
               {graph.rows.map((row, index) => (
-                <Glyph key={row.id} row={row} cx={laneX(row.lane)} cy={boxes[index]!.top + boxes[index]!.height / 2} />
+                <Glyph key={row.id} row={row} cx={laneX(row.lane)} cy={rowAnchor(boxes, index)} />
               ))}
             </svg>
             <ol className="tgr-rows" ref={listRef} style={{ paddingLeft: width }}>
               {graph.rows.map(row => {
-                const text = callText(blocks.get(row.id) ?? { callId: row.id, name: row.call.name })
+                const text = texts.get(row.id) ?? callText({ callId: row.id, name: row.call.name })
                 const expanded = open.has(row.id)
                 return (
                   <li key={row.id} className="tgr-row">
@@ -216,7 +234,6 @@ export function ToolGraphNode(props: ToolGraphProps) {
           {long ? (
             <Minimap
               rows={graph.rows}
-              label={copy.minimap}
               scroll={scroll}
               onJump={ratio => {
                 const scroller = scrollRef.current
@@ -266,7 +283,6 @@ function Glyph(props: { row: GraphRow; cx: number; cy: number }) {
 
 function Minimap(props: {
   rows: readonly GraphRow[]
-  label: string
   scroll: { top: number; height: number; client: number }
   onJump(ratio: number): void
 }) {
@@ -282,7 +298,7 @@ function Minimap(props: {
     <div
       className="tgr-minimap"
       data-minimap="true"
-      aria-label={props.label}
+      aria-hidden="true"
       onPointerDown={jump}
     >
       <div className="tgr-minimap-spine" />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parallelGroups } from './model.ts'
-import { callText, timedCallsFromRoot, type ToolBlock } from './project.ts'
+import { callText, indexBlocks, timedCallsFromRoot, type ToolBlock } from './project.ts'
 import { placementFor, type RootSnap } from './placement.ts'
 
 describe('tool record projection', () => {
@@ -40,6 +40,26 @@ describe('tool record projection', () => {
     }
     const calls = timedCallsFromRoot(root, { turn: 1, step: 2 })
     expect(parallelGroups(calls.filter(call => call.parentId === 'root'))).toEqual([])
+  })
+
+  it('keeps duplicate and missing ids addressable and treats an error object as a failure', () => {
+    const root: ToolBlock = {
+      phase: 'start', callId: 'root', name: 'run_code', time: 1,
+      subCalls: [
+        { phase: 'start', name: 'read', time: 2 },
+        { phase: 'start', callId: 'same', name: 'grep', time: 3 },
+        { phase: 'start', callId: 'same', name: 'grep', time: 4 },
+        { kind: 'tool-result', callId: 'bad', call: { name: 'bash', argsRaw: 'x'.repeat(5000) }, callTime: 5, time: 6, error: { code: 'EXIT', reason: 'failed' } },
+      ],
+    }
+    const calls = timedCallsFromRoot(root)
+    expect(calls.map(call => call.id)).toEqual(['root', 'call:1', 'same', 'same#1', 'bad'])
+    expect(calls[4]?.error).toBe(true)
+    const blocks = indexBlocks(root)
+    expect(blocks.get('call:1')?.name).toBe('read')
+    expect(blocks.get('same#1')?.callId).toBe('same')
+    expect(callText(root.subCalls![3]!).argumentsText.length).toBe(4000)
+    expect(callText(root.subCalls![3]!).resultText).toContain('failed')
   })
 
   it('fans adjacent overlapping root nodes and stops the braid at a reasoning row', () => {

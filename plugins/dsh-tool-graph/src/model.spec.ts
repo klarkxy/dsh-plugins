@@ -33,6 +33,12 @@ describe('parallel overlap grouping', () => {
     expect(parallelGroups([first, second])).toEqual([])
   })
 
+  it('does not braid the same step number across turns', () => {
+    const unfinished = call({ id: 'a', turn: 1, step: 1, start: 0, end: null })
+    const nextTurn = call({ id: 'b', turn: 2, step: 1, start: 5, end: 9, order: 1 })
+    expect(callsOverlap(unfinished, nextTurn)).toBe(false)
+  })
+
   it('does not group calls from different steps or calls with no start time', () => {
     const known = call({ id: 'a', start: 0, end: 10, step: 1 })
     const otherStep = call({ id: 'b', start: 1, end: 4, step: 2, order: 1 })
