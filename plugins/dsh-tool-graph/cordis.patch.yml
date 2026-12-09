@@ -1,0 +1,5 @@
+# Enabled when installed. The client shadows the tool-call chat row; this patch only mounts the plugin.
+- insert:
+    - id: tool-graph
+      name: '@klarkxy/dsh-tool-graph'
+      disabled: false

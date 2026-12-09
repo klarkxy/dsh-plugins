@@ -1,0 +1,36 @@
+# Tool trajectory
+
+<!-- release-state-note -->
+
+[简体中文](README.md) / English
+
+Draws each tool call in the conversation as a Git-style trajectory. The call itself stays on the trunk. Nested calls whose times overlap bend onto colored side lanes and curve back when they finish. A subtask takes a side lane of its own and merges with a double ring. The trajectory can collapse. A long one grows a thin minimap on the right.
+
+## Install
+
+This plugin is in local development and is not on npm yet. From the repository root, build the package with its client bundle, then install that directory:
+
+```sh
+pnpm --filter @klarkxy/dsh-tool-graph build
+dsh plugin --profile web add ./plugins/dsh-tool-graph
+```
+
+After it is published, install it by package name:
+
+```sh
+dsh plugin --profile web add @klarkxy/dsh-tool-graph
+```
+
+Replace `web` with your profile name, then restart that profile or reload the page.
+
+## Use
+
+Once the plugin is enabled, the conversation's tool-call tree is this trajectory. The summary at the top collapses and expands it. A row opens the arguments and result that were recorded for that call.
+
+A side lane means those nested calls overlapped in time. The host stores a start and a finish, not a batch id, so calls in the same step that overlap are drawn as parallel. A call that is still running has no finish time, keeps its lane, and the line shimmers slightly.
+
+## Limits
+
+- **Display only.** It does not change how tools run. DeepSeek Harness already runs tools in parallel.
+- **One trajectory is one top-level tool call**, plus the calls nested inside it. Top-level calls that ran side by side are still separate rows in the conversation. When those rows sit against each other, the vertical line continues from the bottom of one into the top of the next, and overlapping rows take different side lanes. A reasoning row or anything else between them breaks the line, and each row returns to the trunk.
+- **The original tool cards are not kept.** Diffs, terminals, and the views other plugins draw inside a tool card do not appear on this trajectory. A row shows the call name, a one-line summary, and, when opened, the argument and result text.

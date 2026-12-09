@@ -344,6 +344,14 @@
       }
     },
     {
+      "name": "@klarkxy/dsh-tool-graph",
+      "state": "draft",
+      "reason": {
+        "zh": "用 Git 式轨迹重绘对话中的工具调用，只改显示；待完成首次发布验收。",
+        "en": "Redraws conversation tool calls as a Git-style trajectory. Display only; awaiting first-release acceptance."
+      }
+    },
+    {
       "name": "@klarkxy/dsh-unrestricted",
       "state": "published",
       "reason": {
