@@ -137,10 +137,14 @@ export function ToolGraphNode(props: ToolGraphProps) {
   const laneCount = Math.max(graph.laneCount, placement.laneCount, 1)
   const width = railWidth(laneCount)
   const height = boxes.length === 0 ? 0 : boxes[boxes.length - 1]!.top + boxes[boxes.length - 1]!.height
-  const paths = useMemo(() => [
-    ...railPaths(graph, boxes, placement),
-    ...rootOverlayPaths(placement, height, boxes[0] ? rowAnchor(boxes, 0) : ROW_HEIGHT / 2),
-  ], [graph, boxes, placement, height])
+  const paths = useMemo(() => {
+    const anchor = boxes[0] ? rowAnchor(boxes, 0) : ROW_HEIGHT / 2
+    const joinAnchor = boxes.length > 1 ? rowAnchor(boxes, boxes.length - 1) : undefined
+    return [
+      ...railPaths(graph, boxes, placement),
+      ...rootOverlayPaths(placement, height, anchor, joinAnchor),
+    ]
+  }, [graph, boxes, placement, height])
   const long = graph.rows.length >= 8
   const summary = graph.rows.length === 0 ? copy.empty : trajectorySummary(stats, locale)
   return (
@@ -253,10 +257,15 @@ const MiniGraph = memo(function MiniGraph(props: { graph: TrajectoryGraph; laneC
   const rowCount = props.graph.rows.length
   const width = railWidth(props.laneCount)
   const height = Math.max(rowCount * ROW_HEIGHT, ROW_HEIGHT)
-  const paths = useMemo(
-    () => railPaths(props.graph, estimateBoxes(rowCount), props.placement),
-    [props.graph, props.placement, rowCount],
-  )
+  const paths = useMemo(() => {
+    const boxes = estimateBoxes(rowCount)
+    const anchor = boxes[0] ? rowAnchor(boxes, 0) : ROW_HEIGHT / 2
+    const joinAnchor = boxes.length > 1 ? rowAnchor(boxes, boxes.length - 1) : undefined
+    return [
+      ...railPaths(props.graph, boxes, props.placement),
+      ...rootOverlayPaths(props.placement, height, anchor, joinAnchor),
+    ]
+  }, [props.graph, props.placement, rowCount, height])
   return (
     <svg className="tgr-mini" viewBox={`0 0 ${width} ${height}`} width="22" height="16" aria-hidden="true">
       {paths.map((path, index) => (

@@ -109,6 +109,21 @@ describe('nested and root-batch rails', () => {
     expect(paths.some(path => path.role === 'fork' && path.lane === 1 && path.d.endsWith('32 14'))).toBe(true)
     expect(paths.some(path => path.role === 'join' && path.lane === 1 && path.d.endsWith('16 28'))).toBe(true)
   })
+
+  it('keeps the trunk through a second side branch and forks only after the first rejoins', () => {
+    const root: TimedCall = { id: 'root', name: 'run_code', turn: 1, step: 1, start: 0, end: null, parentId: null, order: 0, error: false }
+    const first = call({ id: 'one', name: 'subagent', parentId: 'root', start: 1, end: 10, order: 0 })
+    const second = call({ id: 'two', name: 'subagent', parentId: 'root', start: 20, end: 30, order: 1 })
+    const graph = layoutTree([root], childrenIndex([root, first, second]))
+    const paths = railPaths(graph, estimateBoxes(graph.rows.length))
+    const trunk = paths.filter(path => path.role === 'stem' && path.lane === 0).map(vertical)
+    expect(trunk.some(([, y0, y1]) => y0 <= 56 && y1 >= 84)).toBe(true)
+    const firstJoin = paths.find(path => path.role === 'join' && path.d.includes('42'))
+    const secondFork = paths.filter(path => path.role === 'fork').at(-1)
+    const joinEnd = firstJoin ? Number(firstJoin.d.split(' ').at(-1)) : 0
+    const forkStart = secondFork ? Number(secondFork.d.split(' ')[2]) : 0
+    expect(forkStart).toBeGreaterThanOrEqual(joinEnd)
+  })
 })
 
 describe('minimap pips', () => {

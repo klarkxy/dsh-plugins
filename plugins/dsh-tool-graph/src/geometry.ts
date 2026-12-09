@@ -105,6 +105,23 @@ function batchSideRows(graph: TrajectoryGraph): Set<number> {
  * When this side lane is itself merged by an outer braid on the same last row,
  * curves should meet that outer trunk. Otherwise they meet the immediate parent.
  */
+/** An enclosing braid already draws this parent lane, so this batch must not draw it again. */
+function parentLaneOwned(graph: TrajectoryGraph, batch: GraphBatch): boolean {
+  return graph.batches.some(other =>
+    other.id !== batch.id
+    && other.landRow <= batch.landRow
+    && other.joinRow >= batch.joinRow
+    && other.lanes.some(lane => lane === batch.parentLane && lane !== other.parentLane))
+}
+
+function parentCallLive(graph: TrajectoryGraph, batch: GraphBatch): boolean {
+  for (let index = Math.min(batch.forkRow, graph.rows.length - 1); index >= 0; index--) {
+    const row = graph.rows[index]
+    if (row && row.lane === batch.parentLane) return row.call.end === null
+  }
+  return false
+}
+
 function joinTarget(graph: TrajectoryGraph, batch: GraphBatch): number {
   let lane = batch.parentLane
   const seen = new Set<string>([batch.id])
@@ -125,7 +142,9 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[], plac
   const covered = batchSideRows(graph)
   const graphBottom = boxes.length === 0 ? 0 : bottom(boxes, boxes.length - 1)
   const rootLand = Math.min(Math.max(rowAnchor(boxes, 0), FORK_DROP), Math.max(graphBottom, FORK_DROP))
-  const rootJoin = Math.max(graphBottom - FORK_DROP, rowAnchor(boxes, 0))
+  const rootJoin = boxes.length > 1
+    ? Math.max(rowAnchor(boxes, boxes.length - 1), rootLand)
+    : Math.max(graphBottom - FORK_DROP, rootLand)
   const clip = (lane: number, y0: number, y1: number): readonly [number, number] | null => {
     if (!placement || placement.lane <= 0 || lane !== placement.lane) return [y0, y1]
     let start = y0
@@ -151,18 +170,28 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[], plac
     stem(row.lane, box.top, box.top + box.height, row.call.end === null)
   }
   for (const batch of graph.batches) {
-    const forkY = rowAnchor(boxes, batch.forkRow)
+    const forkRow = graph.rows[batch.forkRow]
+    // The previous row is another side branch, not the parent. Fork from where
+    // that branch rejoined the parent, or the two curves cross.
+    const forkY = forkRow && forkRow.lane !== batch.parentLane
+      ? bottom(boxes, batch.forkRow)
+      : rowAnchor(boxes, batch.forkRow)
     const landY = Math.max(rowAnchor(boxes, batch.landRow), forkY)
     const joinY = rowAnchor(boxes, batch.joinRow)
     const joinEnd = Math.max(bottom(boxes, batch.joinRow), joinY)
-    const target = joinTarget(graph, batch)
-    // An outer braid already owns this parent lane. Drawing it again from the
-    // row top sticks a stub out above the fork that landed on the node.
-    if (!covered.has(batch.forkRow)) {
-      const parentLive = graph.rows[batch.forkRow]?.call.end === null
+    let target = joinTarget(graph, batch)
+    if (
+      placement
+      && placement.lane > 0
+      && placement.joinHere
+      && !placement.liveLanes.includes(placement.lane)
+      && batch.joinRow === graph.rows.length - 1
+      && target === placement.lane
+    ) target = 0
+    if (!parentLaneOwned(graph, batch)) {
       const from = bottom(boxes, batch.forkRow)
       const to = target === batch.parentLane ? joinEnd : joinY
-      if (to > from) stem(batch.parentLane, from, to, parentLive === true && target === batch.parentLane)
+      if (to > from) stem(batch.parentLane, from, to, parentCallLive(graph, batch) && target === batch.parentLane)
     }
     const seen = new Set<number>()
     batch.lanes.forEach(lane => {
@@ -194,12 +223,12 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[], plac
  * Pieces of a braid whose other roots are sibling chat nodes. Curves stay
  * inside this node; verticals run to the edges so the next tool row can continue them.
  */
-export function rootOverlayPaths(placement: RootPlacement, height: number, rootCenterY: number): RailPath[] {
+export function rootOverlayPaths(placement: RootPlacement, height: number, rootCenterY: number, joinAnchor?: number): RailPath[] {
   if (!placement.batch && !placement.continueUp && !placement.continueDown) return []
   const paths: RailPath[] = []
   const span = Math.max(height, rootCenterY + FORK_DROP)
   const landY = Math.min(Math.max(rootCenterY, FORK_DROP), span)
-  const joinY = Math.max(span - FORK_DROP, rootCenterY)
+  const joinY = joinAnchor ?? Math.max(span - FORK_DROP, rootCenterY)
   const live = new Set(placement.liveLanes)
   for (const lane of placement.throughLanes) {
     // This node's own lane is the graph stem. The overlay only continues the
