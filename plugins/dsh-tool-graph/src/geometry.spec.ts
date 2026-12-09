@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { branchX, colorLane, estimateBoxes, pipFractions, railPaths } from './geometry.ts'
-import { childrenIndex, layoutTree, type TimedCall } from './model.ts'
+import { branchX, colorLane, estimateBoxes, pipFractions, railPaths, rootOverlayPaths } from './geometry.ts'
+import { childrenIndex, layoutTree, type RootPlacement, type TimedCall } from './model.ts'
 
 function call(partial: Partial<TimedCall> & Pick<TimedCall, 'id'>): TimedCall {
   return {
@@ -67,6 +67,47 @@ describe('non-crossing fork curves', () => {
     ]
     const fork = railPaths(graph, boxes).find(path => path.role === 'fork')
     expect(fork?.d.endsWith('214')).toBe(true)
+  })
+})
+
+function vertical(path: { d: string }): readonly [number, number, number] {
+  const match = /^M ([0-9.]+) ([0-9.]+) V ([0-9.]+)$/.exec(path.d)
+  if (!match) throw new Error(path.d)
+  return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+describe('nested and root-batch rails', () => {
+  it('keeps a subagent lane free of stubs when its own calls run in parallel', () => {
+    const root: TimedCall = { id: 'root', name: 'run_code', turn: 1, step: 1, start: 0, end: 50, parentId: null, order: 0, error: false }
+    const agent = call({ id: 'agent', name: 'subagent', parentId: 'root', start: 1, end: 40, order: 0 })
+    const left = call({ id: 'left', name: 'bash', parentId: 'agent', start: 2, end: 10, order: 0 })
+    const right = call({ id: 'right', name: 'bash', parentId: 'agent', start: 3, end: 12, order: 1 })
+    const graph = layoutTree([root], childrenIndex([root, agent, left, right]))
+    const paths = railPaths(graph, estimateBoxes(graph.rows.length))
+    for (const [, y0, y1] of paths.filter(path => path.role === 'stem' && path.lane === 1).map(vertical)) {
+      expect(y0).toBeGreaterThanOrEqual(42)
+      expect(y1).toBeLessThanOrEqual(98)
+    }
+    for (const path of paths.filter(path => path.role === 'join' && (path.lane === 2 || path.lane === 3))) {
+      expect(path.d.endsWith('16 112')).toBe(true)
+    }
+  })
+
+  it('clips a top-level side lane to the fork landing and the join', () => {
+    const root: TimedCall = { id: 'a', name: 'read', turn: 1, step: 1, start: 0, end: 10, parentId: null, order: 0, error: false }
+    const graph = layoutTree([root], () => [], 1)
+    const boxes = estimateBoxes(1)
+    const placement: RootPlacement = {
+      lane: 1, laneCount: 2, batch: true, throughLanes: [0, 1], liveLanes: [],
+      forkHere: true, joinHere: true, continueUp: false, continueDown: false,
+    }
+    const paths = [...railPaths(graph, boxes, placement), ...rootOverlayPaths(placement, 28, 14)]
+    for (const [, y0, y1] of paths.filter(path => path.role === 'stem' && path.lane === 1).map(vertical)) {
+      expect(y0).toBeGreaterThanOrEqual(14)
+      expect(y1).toBeLessThanOrEqual(16)
+    }
+    expect(paths.some(path => path.role === 'fork' && path.lane === 1 && path.d.endsWith('32 14'))).toBe(true)
+    expect(paths.some(path => path.role === 'join' && path.lane === 1 && path.d.endsWith('16 28'))).toBe(true)
   })
 })
 

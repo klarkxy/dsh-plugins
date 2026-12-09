@@ -45,7 +45,7 @@ export function placementFor(snap: RootSnap, key: string): RootPlacement {
   for (const id of run) {
     const node = snap.nodes.get(id)
     const root = node?.data?.root
-    if (!node || !root?.callId) {
+    if (!node || !root) {
       members.push(gap(id, members.length))
       continue
     }

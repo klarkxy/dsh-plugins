@@ -84,4 +84,17 @@ describe('tool record projection', () => {
     expect(placementFor(snap, 'b')).toMatchObject({ lane: 2, batch: true, joinHere: true, continueUp: true, continueDown: false })
     expect(placementFor(snap, 'c')).toMatchObject({ lane: 0, batch: false, continueUp: false })
   })
+
+  it('braids a root that has a start time before its call id arrives', () => {
+    const tool = (time: number): RootSnap['nodes'] extends { get(key: string): infer Node } ? Node : never => ({
+      kind: 'tool-call',
+      location: { kind: 'step', turn: { turn: 1 }, step: { step: 1 } },
+      data: { root: { phase: 'start', name: 'read', time, turn: 1, step: 1 } },
+    })
+    const snap: RootSnap = {
+      order: ['a', 'b'],
+      nodes: { get: key => key === 'a' ? tool(0) : key === 'b' ? tool(1) : undefined },
+    }
+    expect(placementFor(snap, 'a')).toMatchObject({ lane: 1, batch: true })
+  })
 })

@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   PLUGIN_NAME, TOOL_CALL_KEY, TOOL_CALL_PRIORITY, TOOL_CALL_SLOT,
   copyLocale, trajectoryCopy, trajectorySummary, type CopyLocale, type TrajectoryStats,
@@ -138,7 +138,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
   const width = railWidth(laneCount)
   const height = boxes.length === 0 ? 0 : boxes[boxes.length - 1]!.top + boxes[boxes.length - 1]!.height
   const paths = useMemo(() => [
-    ...railPaths(graph, boxes),
+    ...railPaths(graph, boxes, placement),
     ...rootOverlayPaths(placement, height, boxes[0] ? rowAnchor(boxes, 0) : ROW_HEIGHT / 2),
   ], [graph, boxes, placement, height])
   const long = graph.rows.length >= 8
@@ -157,7 +157,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
         aria-label={collapsed ? copy.expand : copy.collapse}
         onClick={() => setCollapsed(value => !value)}
       >
-        <MiniGraph graph={graph} laneCount={laneCount} />
+        <MiniGraph graph={graph} laneCount={laneCount} placement={placement} />
         <span className="tgr-summary-text">{summary}</span>
       </button>
       {collapsed ? null : (
@@ -249,11 +249,14 @@ export function ToolGraphNode(props: ToolGraphProps) {
   )
 }
 
-function MiniGraph(props: { graph: TrajectoryGraph; laneCount: number }) {
-  const boxes = estimateBoxes(props.graph.rows.length)
+const MiniGraph = memo(function MiniGraph(props: { graph: TrajectoryGraph; laneCount: number; placement: ReturnType<typeof placementFor> }) {
+  const rowCount = props.graph.rows.length
   const width = railWidth(props.laneCount)
-  const height = Math.max(boxes.at(-1) ? boxes.at(-1)!.top + boxes.at(-1)!.height : ROW_HEIGHT, 1)
-  const paths = railPaths(props.graph, boxes)
+  const height = Math.max(rowCount * ROW_HEIGHT, ROW_HEIGHT)
+  const paths = useMemo(
+    () => railPaths(props.graph, estimateBoxes(rowCount), props.placement),
+    [props.graph, props.placement, rowCount],
+  )
   return (
     <svg className="tgr-mini" viewBox={`0 0 ${width} ${height}`} width="22" height="16" aria-hidden="true">
       {paths.map((path, index) => (
@@ -261,7 +264,7 @@ function MiniGraph(props: { graph: TrajectoryGraph; laneCount: number }) {
       ))}
     </svg>
   )
-}
+})
 
 function Glyph(props: { row: GraphRow; cx: number; cy: number }) {
   const tone = props.row.call.error ? 'tgr-glyph-error' : `tgr-lane-${colorLane(props.row.lane)}`

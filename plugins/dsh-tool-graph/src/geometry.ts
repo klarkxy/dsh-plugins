@@ -101,33 +101,69 @@ function batchSideRows(graph: TrajectoryGraph): Set<number> {
  * join. It does not stick out above the fork or below the merge, and a call
  * that is still running keeps the lane open instead of curving back.
  */
-export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): RailPath[] {
+/**
+ * When this side lane is itself merged by an outer braid on the same last row,
+ * curves should meet that outer trunk. Otherwise they meet the immediate parent.
+ */
+function joinTarget(graph: TrajectoryGraph, batch: GraphBatch): number {
+  let lane = batch.parentLane
+  const seen = new Set<string>([batch.id])
+  for (;;) {
+    const outer = graph.batches.find(other =>
+      !seen.has(other.id)
+      && other.joinRow === batch.joinRow
+      && other.lanes.some(member => member === lane && member !== other.parentLane)
+      && !liveLane(graph, other, lane))
+    if (!outer) return lane
+    seen.add(outer.id)
+    lane = outer.parentLane
+  }
+}
+
+export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[], placement?: RootPlacement): RailPath[] {
   const paths: RailPath[] = []
   const covered = batchSideRows(graph)
   const graphBottom = boxes.length === 0 ? 0 : bottom(boxes, boxes.length - 1)
+  const rootLand = Math.min(Math.max(rowAnchor(boxes, 0), FORK_DROP), Math.max(graphBottom, FORK_DROP))
+  const rootJoin = Math.max(graphBottom - FORK_DROP, rowAnchor(boxes, 0))
+  const clip = (lane: number, y0: number, y1: number): readonly [number, number] | null => {
+    if (!placement || placement.lane <= 0 || lane !== placement.lane) return [y0, y1]
+    let start = y0
+    let end = y1
+    if (placement.forkHere) start = Math.max(start, rootLand)
+    if (placement.joinHere && !placement.liveLanes.includes(lane)) end = Math.min(end, rootJoin)
+    return end > start ? [start, end] : null
+  }
+  const stem = (lane: number, y0: number, y1: number, live: boolean) => {
+    const span = clip(lane, y0, y1)
+    if (!span) return
+    paths.push({
+      d: `M ${round(laneX(lane))} ${round(span[0])} V ${round(span[1])}`,
+      lane,
+      role: 'stem',
+      live,
+    })
+  }
   for (let index = 0; index < graph.rows.length; index++) {
     if (covered.has(index)) continue
     const row = graph.rows[index]!
     const box = boxes[index] ?? { top: index * ROW_HEIGHT, height: ROW_HEIGHT }
-    paths.push({
-      d: `M ${round(laneX(row.lane))} ${round(box.top)} V ${round(box.top + box.height)}`,
-      lane: row.lane,
-      role: 'stem',
-      live: row.call.end === null,
-    })
+    stem(row.lane, box.top, box.top + box.height, row.call.end === null)
   }
   for (const batch of graph.batches) {
     const forkY = rowAnchor(boxes, batch.forkRow)
     const landY = Math.max(rowAnchor(boxes, batch.landRow), forkY)
     const joinY = rowAnchor(boxes, batch.joinRow)
     const joinEnd = Math.max(bottom(boxes, batch.joinRow), joinY)
-    const trunkTop = boxes[batch.forkRow]?.top ?? forkY
-    paths.push({
-      d: `M ${round(laneX(batch.parentLane))} ${round(trunkTop)} V ${round(joinEnd)}`,
-      lane: batch.parentLane,
-      role: 'stem',
-      live: false,
-    })
+    const target = joinTarget(graph, batch)
+    // An outer braid already owns this parent lane. Drawing it again from the
+    // row top sticks a stub out above the fork that landed on the node.
+    if (!covered.has(batch.forkRow)) {
+      const parentLive = graph.rows[batch.forkRow]?.call.end === null
+      const from = bottom(boxes, batch.forkRow)
+      const to = target === batch.parentLane ? joinEnd : joinY
+      if (to > from) stem(batch.parentLane, from, to, parentLive === true && target === batch.parentLane)
+    }
     const seen = new Set<number>()
     batch.lanes.forEach(lane => {
       if (lane === batch.parentLane || seen.has(lane)) return
@@ -140,17 +176,10 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
         role: 'fork',
         live,
       })
-      if (endY > landY) {
-        paths.push({
-          d: `M ${round(laneX(lane))} ${round(landY)} V ${round(endY)}`,
-          lane,
-          role: 'stem',
-          live,
-        })
-      }
+      if (endY > landY) stem(lane, landY, endY, live)
       if (!live) {
         paths.push({
-          d: forkPath(laneX(lane), laneX(batch.parentLane), joinY, joinEnd),
+          d: forkPath(laneX(lane), laneX(target), joinY, joinEnd),
           lane,
           role: 'join',
           live: false,
