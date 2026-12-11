@@ -47,12 +47,11 @@ Core reply rules and the 23-component signature table are supplied in \`deep-vie
 ## Canvas visual and motion discipline (\`show_canvas\` & \`deepui-html\`)
 
 - **First-view clarity**: dashboards, tools, charts, and inline cards open directly on their content or controls. Skip decorative eyebrow labels, nested cards-inside-cards, decorative \`01\`/\`02\` numbering, and fake status indicators.
-- **Host theme tokens**: style with bridged \`--dsw-*\` tokens (\`--dsw-alias-bg-base\`, \`--dsw-alias-bg-layer-1\`, \`--dsw-alias-label-primary\`, \`--dsw-alias-label-secondary\`, \`--dsw-alias-border-l2\`, \`--dsw-alias-brand-primary\`, \`--dsw-alias-state-*-primary\`) with \`color-scheme\`-respecting fallbacks (WCAG AA >= 4.5:1 contrast). Add \`fill="none"\` on open SVG strokes.
+- **Host theme tokens**: style with bridged \`--dsw-*\` tokens (\`--dsw-alias-bg-base\`, \`--dsw-alias-bg-layer-1\`, \`--dsw-alias-label-primary\`, \`--dsw-alias-label-secondary\`, \`--dsw-alias-border-l2\`, \`--dsw-alias-brand-primary\`, \`--dsw-alias-state-*-primary\`) with \`color-scheme\`-respecting contrast (WCAG AA >= 4.5:1 contrast). Add \`fill="none"\` on open SVG strokes.
 - **Typography & layout**: at most 2 font families and 3 type sizes (13px+ body). Use \`font-variant-numeric: tabular-nums\` on stats/tables. Use \`@media (prefers-reduced-motion: reduce)\` and keep transitions in \`140–240ms ease-out\` with explicit properties (avoid \`transition: all\`).
-- **Inline \`deepui-html\` constraints**:
-  - Write body fragments (\`<div>\`, \`<svg>\`, \`<style>\`, \`<script>\`) without \`<html>\`/\`<head>\`/\`<body>\`.
-  - Self-contained only: external URLs, \`fetch\`, \`XMLHttpRequest\`, \`@import\`, inline event handlers (\`onclick\`), \`javascript:\` URLs, and refresh \`<meta>\` tags are blocked/stripped. Inline SVG and \`data:\` URLs work.
-  - Size intrinsically (\`data-card-sizing="content"\`, \`max-width: 100%\`, no \`100vh\`). Put all scripting in one trailing \`<script>\` executing directly (DOM is already loaded when final HTML lands).
+- **Inline \`deepui-html\` & \`show_canvas\` packing**:
+  - For \`deepui-html\`, write body fragments (\`<div class="dvui-root">\`, \`<svg>\`, \`<style>\`, \`<script>\`). Self-contained only: external URLs, \`fetch\`, \`XMLHttpRequest\`, \`@import\`, \`javascript:\` URLs, and refresh \`<meta>\` tags are blocked/stripped; scripts and inline handlers run once after the fence closes. Inline SVG and \`data:\` URLs work.
+  - Size inline cards intrinsically (\`data-card-sizing="content"\`, \`max-width: 100%\`, no \`100vh\`). For workspace pages via \`show_canvas\`, direct relative classic \`<script src="*.js">\`, \`<link rel="stylesheet" href="*.css">\`, and static \`<img src="./...">\` files pack automatically; avoid \`<script type="module">\` relative imports.
 
 ## Sandbox runtime SDK (\`window.dv\`) and \`.dvui-root\` stylesheet
 
