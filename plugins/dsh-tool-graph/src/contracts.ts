@@ -19,7 +19,8 @@ export function copyLocale(active: string | undefined): CopyLocale {
 
 export interface TrajectoryStats {
   readonly calls: number
-  readonly parallelBatches: number
+  /** Side lanes drawn for overlapping calls, not the number of batches. */
+  readonly parallelBranches: number
   readonly subagents: number
   readonly running: number
 }
@@ -63,7 +64,7 @@ export function trajectoryCopy(locale: CopyLocale) {
 export function trajectorySummary(stats: TrajectoryStats, locale: CopyLocale): string {
   const copy = COPY[locale]
   const parts = [copy.calls(stats.calls)]
-  if (stats.parallelBatches > 0) parts.push(copy.parallel(stats.parallelBatches))
+  if (stats.parallelBranches > 0) parts.push(copy.parallel(stats.parallelBranches))
   if (stats.subagents > 0) parts.push(copy.subtasks(stats.subagents))
   if (stats.running > 0) parts.push(copy.running)
   return parts.join(' · ')

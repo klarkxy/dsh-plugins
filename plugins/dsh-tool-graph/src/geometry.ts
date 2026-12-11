@@ -269,8 +269,13 @@ export function rootOverlayPaths(placement: RootPlacement, height: number, rootC
   return paths
 }
 
-/** Pip centers in 0..1 for the scroll rail, one per row. */
-export function pipFractions(rowCount: number): number[] {
-  if (rowCount <= 0) return []
-  return Array.from({ length: rowCount }, (_, index) => (index + 0.5) / rowCount)
+/**
+ * Pip centers in 0..1. Measured rows use their title anchor over the content
+ * height, so an expanded detail does not leave its pip on an even slot.
+ */
+export function pipFractions(boxes: readonly RowBox[]): number[] {
+  if (boxes.length === 0) return []
+  const total = boxes[boxes.length - 1]!.top + boxes[boxes.length - 1]!.height
+  if (total <= 0) return boxes.map((_, index) => (index + 0.5) / boxes.length)
+  return boxes.map(box => Math.min(1, Math.max(0, (box.top + (box.anchor ?? box.height / 2)) / total)))
 }

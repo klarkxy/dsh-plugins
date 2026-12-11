@@ -83,15 +83,17 @@ export function ToolGraphNode(props: ToolGraphProps) {
   )
   const graph = useMemo(() => {
     const children = childrenIndex(calls)
-    return layoutTree(calls.filter(call => call.parentId === null), children, placement.lane)
-  }, [calls, placement.lane])
+    const floor = placement.batch ? placement.laneCount : 0
+    return layoutTree(calls.filter(call => call.parentId === null), children, placement.lane, floor)
+  }, [calls, placement.lane, placement.batch, placement.laneCount])
   const blocks = useMemo(() => root ? indexBlocks(root) : new Map<string, ToolBlock>(), [root])
   const stats = useMemo<TrajectoryStats>(() => ({
     calls: graph.rows.length,
-    parallelBatches: graph.batches.filter(batch => batch.memberIds.length >= 2).length + (placement.batch ? 1 : 0),
+    parallelBranches: graph.batches.reduce((sum, batch) => sum + (batch.memberIds.length >= 2 ? batch.memberIds.length : 0), 0)
+      + (placement.batch ? Math.max(placement.laneCount - 1, 0) : 0),
     subagents: graph.rows.filter(row => row.kind === 'subagent').length,
     running: graph.rows.filter(row => row.call.end === null).length,
-  }), [graph, placement.batch])
+  }), [graph, placement.batch, placement.laneCount])
   const [collapsed, setCollapsed] = useState(false)
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
   const listRef = useRef<HTMLOListElement>(null)
@@ -238,12 +240,14 @@ export function ToolGraphNode(props: ToolGraphProps) {
           {long ? (
             <Minimap
               rows={graph.rows}
+              boxes={boxes}
               scroll={scroll}
               onJump={ratio => {
                 const scroller = scrollRef.current
                 if (!scroller) return
                 const room = scroller.scrollHeight - scroller.clientHeight
-                scroller.scrollTop = Math.max(0, ratio * room)
+                const target = ratio * scroller.scrollHeight - scroller.clientHeight / 2
+                scroller.scrollTop = Math.min(room, Math.max(0, target))
               }}
             />
           ) : null}
@@ -295,10 +299,13 @@ function Glyph(props: { row: GraphRow; cx: number; cy: number }) {
 
 function Minimap(props: {
   rows: readonly GraphRow[]
+  boxes: readonly RowBox[]
   scroll: { top: number; height: number; client: number }
   onJump(ratio: number): void
 }) {
-  const fractions = pipFractions(props.rows.length)
+  const fractions = props.boxes.length === props.rows.length
+    ? pipFractions(props.boxes)
+    : pipFractions(estimateBoxes(props.rows.length))
   const lensTop = props.scroll.height <= 0 ? 0 : props.scroll.top / props.scroll.height
   const lensHeight = props.scroll.height <= 0 ? 1 : Math.min(1, props.scroll.client / props.scroll.height)
   const jump = (event: ReactPointerEvent<HTMLDivElement>) => {

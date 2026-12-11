@@ -193,12 +193,14 @@ export function layoutTree(
   roots: readonly TimedCall[],
   childrenOf: (id: string) => readonly TimedCall[],
   rootLane = 0,
+  /** First side lane available to the root. Keeps nested calls off sibling root lanes. */
+  laneFloor = 0,
 ): TrajectoryGraph {
   const rows: GraphRow[] = []
   const batches: GraphBatch[] = []
   let maxLane = rootLane
 
-  const emit = (call: TimedCall, lane: number, parentLane: number) => {
+  const emit = (call: TimedCall, lane: number, parentLane: number, floor: number) => {
     maxLane = Math.max(maxLane, lane)
     rows.push({
       id: call.id,
@@ -213,15 +215,15 @@ export function layoutTree(
     })
     for (const segment of siblingSegments(childrenOf(call.id))) {
       if (segment.kind === 'serial') {
-        for (const child of segment.members) emit(child, lane, lane)
+        for (const child of segment.members) emit(child, lane, lane, 0)
         continue
       }
       const startRow = rows.length
       const memberLanes: number[] = []
-      let cursor = lane + 1
+      let cursor = Math.max(lane + 1, floor)
       for (const child of segment.members) {
         memberLanes.push(cursor)
-        emit(child, cursor, lane)
+        emit(child, cursor, lane, 0)
         cursor = maxLane + 1
       }
       const joinRow = rows.length - 1
@@ -248,7 +250,7 @@ export function layoutTree(
     }
   }
 
-  for (const root of roots) emit(root, rootLane, rootLane)
+  for (const root of roots) emit(root, rootLane, rootLane, laneFloor)
   return { rows, batches, laneCount: rows.length === 0 ? 1 : maxLane + 1 }
 }
 

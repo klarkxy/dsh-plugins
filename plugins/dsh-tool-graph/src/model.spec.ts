@@ -104,6 +104,17 @@ describe('graph layout', () => {
     expect(graph.rows[0]).toMatchObject({ id: 'root', lane: 2 })
     expect(graph.laneCount).toBe(3)
   })
+
+  it('places nested parallel calls to the right of the sibling root lanes', () => {
+    const read = call({ id: 'read', name: 'read', parentId: 'root', start: 2, end: 10, order: 0 })
+    const grep = call({ id: 'grep', name: 'grep', parentId: 'root', start: 3, end: 9, order: 1 })
+    const graph = layoutTree([root], childrenIndex([root, read, grep]), 1, 3)
+    expect(graph.rows.map(row => [row.id, row.lane])).toEqual([
+      ['root', 1],
+      ['read', 3],
+      ['grep', 4],
+    ])
+  })
 })
 
 describe('adjacent root calls', () => {

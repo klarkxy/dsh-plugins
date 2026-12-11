@@ -128,11 +128,18 @@ describe('nested and root-batch rails', () => {
 
 describe('minimap pips', () => {
   it('places one pip per row, strictly down the rail', () => {
-    const pips = pipFractions(4)
+    const pips = pipFractions(estimateBoxes(4))
     expect(pips).toHaveLength(4)
     expect(pips[0]).toBeGreaterThan(0)
     expect(pips.at(-1)).toBeLessThan(1)
     expect([...pips].sort((a, b) => a - b)).toEqual(pips)
-    expect(pipFractions(0)).toEqual([])
+    expect(pipFractions([])).toEqual([])
+    const uneven = pipFractions([
+      { top: 0, height: 300, anchor: 150 },
+      { top: 300, height: 28, anchor: 14 },
+    ])
+    expect(uneven[0]).toBeCloseTo(150 / 328)
+    expect(uneven[1]).toBeCloseTo(314 / 328)
+    expect(uneven[0]).toBeGreaterThan(0.25)
   })
 })

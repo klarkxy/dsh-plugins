@@ -105,9 +105,9 @@ describe('trajectory rendering', () => {
     expect(lane('grep')).toBe('2')
     expect(view.element.querySelector('[data-call-id="read"]')?.getAttribute('data-glyph')).toBe('bullet')
     expect(view.element.querySelector('.tgr-summary-text')?.textContent).toContain('3 个调用')
-    expect(view.element.querySelector('.tgr-summary-text')?.textContent).toContain('1 路并行')
+    expect(view.element.querySelector('.tgr-summary-text')?.textContent).toContain('2 路并行')
     expect(view.element.querySelector('.tgr-summary-text')?.textContent).not.toContain('batch')
-    expect(trajectorySummary({ calls: 1, parallelBatches: 0, subagents: 0, running: 0 }, 'en')).toBe('1 call')
+    expect(trajectorySummary({ calls: 1, parallelBranches: 0, subagents: 0, running: 0 }, 'en')).toBe('1 call')
   })
 
   it('opens the recorded arguments without rendering a second view tab', () => {
@@ -119,7 +119,7 @@ describe('trajectory rendering', () => {
     mounted = view.root
     const button = view.element.querySelector('[data-call-id="read"]') as HTMLButtonElement
     act(() => { button.click() })
-    expect(view.element.textContent).toContain('execution.py')
+    expect(view.element.querySelector('.tgr-detail pre')?.textContent).toContain('{"path":"execution.py"}')
     expect(view.element.querySelector('[data-call-id="read"]')?.getAttribute('aria-expanded')).toBe('true')
   })
 })
