@@ -202,12 +202,27 @@ describe('inline HTML card sandbox shell', () => {
     expect(counters(page).__nav).toBeUndefined()
     expect(counters(page).__clicked).toBeUndefined()
 
-    // The same rules hold for the final body, where the author's scripts do run.
-    feed(page, body, true)
-    await pause(page)
-    expect(rootOf(page).querySelector('#card')?.hasAttribute('onclick')).toBe(false)
+    // On finalization, navigation vectors stay stripped while inline event handlers activate after scripts run.
+    const finalBody = body + '<script>window.onCardClick=function(){window.__clicked=(window.__clicked||0)+1}</script>'
+      .replace('window.__clicked=1', 'window.__clicked=1')
+    feed(page, finalBody.replace('onclick="window.__clicked=1"', 'onclick="window.onCardClick()"'), true)
+    await waitFor(page, () => typeof (page.window as unknown as { onCardClick?: unknown }).onCardClick === 'function')
     expect(rootOf(page).querySelector('#link')?.hasAttribute('href')).toBe(false)
+    expect(rootOf(page).querySelector('#form')?.hasAttribute('action')).toBe(false)
     expect(rootOf(page).querySelectorAll('meta')).toHaveLength(0)
+    expect(rootOf(page).querySelector('#card')?.getAttribute('onclick')).toBe('window.onCardClick()')
+    rootOf(page).querySelector('#card')?.dispatchEvent(new page.window.Event('click', { bubbles: true }))
+    expect(counters(page).__clicked).toBe(1)
+    page.window.close()
+  })
+
+  it('forwards <body> class and inline style onto the sandbox container when full HTML is passed', async () => {
+    const { page } = openSandbox()
+    feed(page, '<!doctype html><html><body class="dvui-root custom-shell" style="padding: 16px"><div class="dv-card">ok</div></body></html>', true)
+    await waitFor(page, () => rootOf(page).querySelector('.dv-card') !== null)
+    expect(rootOf(page).classList.contains('dvui-root')).toBe(true)
+    expect(rootOf(page).classList.contains('custom-shell')).toBe(true)
+    expect(rootOf(page).style.padding).toBe('16px')
     page.window.close()
   })
 

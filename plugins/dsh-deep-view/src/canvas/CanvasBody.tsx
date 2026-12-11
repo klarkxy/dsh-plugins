@@ -37,6 +37,7 @@ export type CanvasFirstPaintReport = {
   readonly collapsed: boolean
   readonly height: number
   readonly errors: readonly string[]
+  readonly byteLength?: number
 }
 
 const mountedSettlements = new Map<string, (expectedByteLength?: number) => CanvasFirstPaintReport | undefined>()
@@ -61,6 +62,24 @@ export function notifySessionInlineCanvases(sessionId: string): void {
     for (const fn of set) notified.add(fn)
   }
   for (const fn of notified) fn()
+}
+
+/** Resolve a POSIX relative asset path against a workspace-relative base file path. */
+function resolveRelativeCanvasPath(baseFile: string, relativePath: string): string | undefined {
+  const cleanRel = relativePath.replace(/\\/gu, '/').split(/[?#]/u)[0] ?? ''
+  if (cleanRel === '' || cleanRel.startsWith('/')) return undefined
+  const baseParts = baseFile.replace(/\\/gu, '/').split('/').filter(Boolean)
+  baseParts.pop()
+  for (const seg of cleanRel.split('/')) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') {
+      if (baseParts.length === 0) return undefined
+      baseParts.pop()
+    } else {
+      baseParts.push(seg)
+    }
+  }
+  return baseParts.length > 0 ? baseParts.join('/') : undefined
 }
 
 /** Owner share of the keyed `sidebar.right.tab.document` slot plus injected canvas props. */
@@ -127,18 +146,19 @@ export type CanvasErrorBarProps = {
 /**
  * Aggregated sandbox errors under a preview, with the fill-composer repair
  * chain: a non-empty draft asks before it is replaced, nothing is ever sent,
- * and the same list can be copied instead.
+ * and the same list can be copied or dismissed until a different report arrives.
  */
 export function CanvasErrorBar(props: CanvasErrorBarProps): ReactNode {
   const { errors, path, t, input } = props
   const [copied, setCopied] = useState(false)
   const [draftChoice, setDraftChoice] = useState(false)
   const [filled, setFilled] = useState<boolean | undefined>()
+  const [dismissedKey, setDismissedKey] = useState<string | undefined>()
   const reportText = errors.map((error, index) =>
     `${index + 1}. ${formatCanvasError(error)}${error.count > 1 ? ` (x${error.count})` : ''}`).join('\n')
   const reportKey = props.reportKey ?? 'canvasReport'
   // A different file, report template or error list is a different report: the
-  // previous fill, copy and draft-conflict state must not survive into it.
+  // previous fill, copy, dismiss and draft-conflict state must not survive into it.
   const stateKey = `${path}\u0000${reportKey}\u0000${reportText}`
   const lastStateKey = useRef(stateKey)
   useEffect(() => {
@@ -159,7 +179,7 @@ export function CanvasErrorBar(props: CanvasErrorBarProps): ReactNode {
       void navigator.clipboard.writeText(fillText()).then(() => setCopied(true), () => setCopied(false))
     } catch { setCopied(false) }
   }, [reportText, reportKey, path, t])
-  if (errors.length === 0) return null
+  if (errors.length === 0 || dismissedKey === stateKey) return null
   return <div className="dvui-canvas-errors" role="group" aria-label={t('canvasErrors')}>
     <ul className="dvui-canvas-errors-list">
       {errors.map((error, index) => <li key={index}>
@@ -169,6 +189,7 @@ export function CanvasErrorBar(props: CanvasErrorBarProps): ReactNode {
     <div className="dvui-canvas-actions dvui-actions">
       {props.inputActions ? <Button variant="primary" onClick={() => input.draft.trim() === '' ? fill(false) : setDraftChoice(true)}>{t('fillDraft')}</Button> : null}
       <Button onClick={copy}>{copied ? t('copied') : t('copy')}</Button>
+      <Button variant="ghost" onClick={() => setDismissedKey(stateKey)}>{t('dismissView')}</Button>
     </div>
     {filled === true ? <p className="dvui-status" role="status">{t('filled')}</p> : null}
     {filled === false ? <p className="dvui-tool-error" role="alert">{t('fillFailed')}</p> : null}
@@ -228,7 +249,8 @@ export function useCanvasThemeBridge(
 export function CanvasBody(props: CanvasBodyProps): ReactNode {
   const { resourceAddress, readRelated, addResource, setResources, reportFirstPaint, t } = props
   const sizing: CanvasSizingMode = props.sizing === 'content' ? 'content' : 'viewport'
-  const reloadNonce = props.reloadNonce ?? 0
+  const [localReload, setLocalReload] = useState(0)
+  const reloadNonce = (props.reloadNonce ?? 0) + localReload
   const data = props.content.kind === 'bytes' && props.content.data !== undefined ? props.content.data : undefined
   const signal = props.useTabInfo?.().tab.signal ?? NEVER
   const [frame, setFrame] = useState<CanvasFrame>()
@@ -242,8 +264,6 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
   const rootRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const input = props.useInput?.(value => value) ?? { draft: '', phase: 'plain' as const }
-  // The sidebar slot renders inside the right sidebar, so it always has a
-  // target: it focuses the resource through the sidebar service.
   const openSidebar = props.openSidebar
     ?? (props.openResource !== undefined ? () => { props.openResource?.(resourceAddress) } : undefined)
 
@@ -256,6 +276,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
         collapsed: snap.collapsed,
         height: snap.height,
         errors: errorsRef.current.map(formatCanvasError),
+        byteLength: snap.data.byteLength,
       }
     }
     mountedSettlements.set(resourceAddress, getter)
@@ -309,7 +330,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
           const reason = packError instanceof Error ? packError.message : 'Canvas packing failed'
           settledRef.current = { data, collapsed: false, height: 0 }
           errorsRef.current = [{ message: reason, count: 1 }]
-          reportFirstPaint?.(resourceAddress, { collapsed: false, height: 0, errors: [reason] })
+          reportFirstPaint?.(resourceAddress, { collapsed: false, height: 0, errors: [reason], byteLength: data.byteLength })
         }
       } finally {
         if (!controller.signal.aborted && !signal.aborted) setResources([...resources])
@@ -371,6 +392,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
             collapsed: ready.collapsed,
             height: ready.height,
             errors: errorsRef.current.map(formatCanvasError),
+            byteLength: data.byteLength,
           })
         }
       }
@@ -400,6 +422,12 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
           data-deep-view-canvas
           data-card-sizing={sizing}
         />}
+    {navigatedAway ? <div className="dvui-canvas-errors" role="status">
+      <p className="dvui-canvas-card-notice">{t('canvasNavigatedAway')}</p>
+      <div className="dvui-canvas-actions dvui-actions">
+        <Button onClick={() => setLocalReload(v => v + 1)}>{t('canvasReload')}</Button>
+      </div>
+    </div> : null}
     <CanvasErrorBar errors={errors} path={path} t={t} input={input}
       {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})} />
     {dv.status ? <p className={dv.status.tone === 'alert' ? 'dvui-tool-error' : 'dvui-status'} role={dv.status.tone === 'alert' ? 'alert' : 'status'}>{t(dv.status.copyKey)}</p> : null}
@@ -436,6 +464,13 @@ export type InlineCanvasCardProps = {
   readonly openSidebar?: () => void
 }
 
+type TrackedDep = {
+  readonly targetSession: string
+  readonly baseFile: string
+  readonly relativePath: string
+  data: Uint8Array<ArrayBuffer> | undefined
+}
+
 /** Chat-stream inline sandboxed HTML/SVG card (`data-card-sizing="content"`). */
 export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
   const { sessionId, address, path, reloadSeq = 0, revalidateToken, preferredWidth, readBytes, subscribeResource, reportFirstPaint, t } = props
@@ -444,25 +479,27 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
   const [watchTick, setWatchTick] = useState(0)
   const [depRev, setDepRev] = useState(0)
   const prevTargetRef = useRef(`${sessionId}:${path}`)
-  const watchedDepsRef = useRef<readonly string[]>([])
-  const depBytesRef = useRef<Map<string, Uint8Array<ArrayBuffer>>>(new Map())
-  watchedDepsRef.current = watchedDeps
+  const rootBytesRef = useRef<Uint8Array<ArrayBuffer> | undefined>(undefined)
+  const packedDepsRef = useRef<Map<string, TrackedDep>>(new Map())
+  const extraAliasesRef = useRef<Set<string>>(new Set())
 
   const addResource = useCallback((depAddress: string) => {
     setWatchedDeps(prev => prev.includes(depAddress) ? prev : [...prev, depAddress])
   }, [])
 
   const setResources = useCallback((addresses: readonly string[]) => {
+    const merged = [...new Set([...addresses, ...extraAliasesRef.current])]
     setWatchedDeps(prev => (
-      prev.length === addresses.length && prev.every((item, idx) => item === addresses[idx])
+      prev.length === merged.length && prev.every((item, idx) => item === merged[idx])
         ? prev
-        : [...addresses]
+        : merged
     ))
   }, [])
 
-  // Subscribe to root HTML + packed dependency addresses (plus window focus recovery) so edits refresh inline cards automatically without reloading unchanged frames.
+  // Subscribe to root HTML + packed dependency addresses (both workspace-relative and Host-reported
+  // absolute addresses, plus window focus recovery) so edits refresh inline cards automatically.
   useEffect(() => {
-    const targets = [address, ...watchedDeps]
+    const targets = [...new Set([address, ...watchedDeps])]
     const trigger = () => setWatchTick(v => v + 1)
     const cleanups: (() => void)[] = []
     for (const target of targets) {
@@ -490,7 +527,9 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
     const targetKey = `${sessionId}:${path}`
     if (prevTargetRef.current !== targetKey) {
       prevTargetRef.current = targetKey
-      depBytesRef.current.clear()
+      rootBytesRef.current = undefined
+      packedDepsRef.current.clear()
+      extraAliasesRef.current.clear()
       setWatchedDeps([])
       setState({ status: 'loading' })
     }
@@ -499,37 +538,53 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
         const result = await readBytes(sessionId, path, {}, controller.signal)
         if (controller.signal.aborted) return
         if (!result.ok) {
+          rootBytesRef.current = undefined
           setState({ status: 'error', message: result.error.message ?? t('canvasFailed') })
           return
         }
         const nextBytes = result.value.data
-        let rootUnchanged = false
-        setState(prev => {
-          if (prev.status === 'ready' && bytesEqual(prev.data, nextBytes)) {
-            rootUnchanged = true
-            return prev
-          }
-          return { status: 'ready', data: nextBytes }
-        })
-        if (rootUnchanged && watchedDepsRef.current.length > 0) {
-          let depChanged = false
-          for (const depAddr of watchedDepsRef.current) {
-            const depFile = sessionFileOf(depAddr)
-            if (!depFile) continue
-            const depRes = await readBytes(depFile.sessionId, depFile.path, {}, controller.signal)
+        const prevRoot = rootBytesRef.current
+        const rootUnchanged = prevRoot !== undefined && bytesEqual(prevRoot, nextBytes)
+        if (!rootUnchanged) {
+          rootBytesRef.current = nextBytes
+          packedDepsRef.current.clear()
+          extraAliasesRef.current.clear()
+          setState({ status: 'ready', data: nextBytes })
+          return
+        }
+        if (packedDepsRef.current.size > 0) {
+          const pendingUpdates: { dep: TrackedDep; next: Uint8Array<ArrayBuffer> | undefined; absAddr?: string }[] = []
+          for (const dep of packedDepsRef.current.values()) {
+            const depRes = await readBytes(dep.targetSession, dep.relativePath, { baseFile: dep.baseFile }, controller.signal)
             if (controller.signal.aborted) return
             if (depRes.ok) {
-              const prevDep = depBytesRef.current.get(depAddr)
-              if (!prevDep || !bytesEqual(prevDep, depRes.value.data)) {
-                depBytesRef.current.set(depAddr, depRes.value.data)
-                depChanged = true
+              if (dep.data === undefined || !bytesEqual(dep.data, depRes.value.data)) {
+                pendingUpdates.push({
+                  dep,
+                  next: depRes.value.data,
+                  ...(depRes.value.absolutePath !== undefined
+                    ? { absAddr: sessionFileAddress(dep.targetSession, depRes.value.absolutePath) }
+                    : {}),
+                })
               }
+            } else if (dep.data !== undefined) {
+              pendingUpdates.push({ dep, next: undefined })
             }
           }
-          if (depChanged && !controller.signal.aborted) setDepRev(v => v + 1)
+          if (pendingUpdates.length > 0 && !controller.signal.aborted) {
+            for (const update of pendingUpdates) {
+              update.dep.data = update.next
+              if (update.absAddr !== undefined) {
+                extraAliasesRef.current.add(update.absAddr)
+                addResource(update.absAddr)
+              }
+            }
+            setDepRev(v => v + 1)
+          }
         }
       } catch (error) {
         if (controller.signal.aborted) return
+        rootBytesRef.current = undefined
         setState({ status: 'error', message: error instanceof Error ? error.message : t('canvasFailed') })
       }
     })()
@@ -541,11 +596,23 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
     const baseFile = file?.path ?? path
     const targetSession = file?.sessionId ?? sessionId
     const res = await readBytes(targetSession, relativePath, { baseFile }, signal)
-    if (res.ok && res.value.absolutePath !== undefined) {
-      depBytesRef.current.set(sessionFileAddress(targetSession, res.value.absolutePath), res.value.data)
+    const resolvedRel = resolveRelativeCanvasPath(baseFile, relativePath)
+    const relAddr = resolvedRel !== undefined ? sessionFileAddress(targetSession, resolvedRel) : undefined
+    if (relAddr !== undefined) {
+      extraAliasesRef.current.add(relAddr)
+      addResource(relAddr)
     }
+    if (res.ok && res.value.absolutePath !== undefined) {
+      extraAliasesRef.current.add(sessionFileAddress(targetSession, res.value.absolutePath))
+    }
+    packedDepsRef.current.set(`${targetSession}:${baseFile}:${relativePath}`, {
+      targetSession,
+      baseFile,
+      relativePath,
+      data: res.ok ? res.value.data : undefined,
+    })
     return res
-  }, [sessionId, path, readBytes])
+  }, [sessionId, path, readBytes, addResource])
 
   const shellStyle: CSSProperties | undefined = preferredWidth !== undefined
     ? { maxWidth: `${preferredWidth}px` }

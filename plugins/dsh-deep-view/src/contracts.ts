@@ -201,10 +201,13 @@ export type CanvasProbeDescriptor = {
   surface?: CanvasSurface
   preferredWidth?: number
 }
+export type CanvasProbeSkipReason = 'coding-view-disabled'
 /** Single-turn first-paint health payload reported back through `canvas.report`. */
 export type CanvasHealthReport = {
   collapsed: boolean
   errors: readonly string[]
+  byteLength?: number
+  skipped?: CanvasProbeSkipReason
 }
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

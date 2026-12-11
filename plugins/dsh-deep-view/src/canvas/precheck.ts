@@ -4,6 +4,7 @@
 // (Agent Showcard 1.0 Specification §7.3, https://github.com/liliMozi/showcard).
 import { Script } from 'node:vm'
 import { parse, type DefaultTreeAdapterMap } from 'parse5'
+import { imageMimeOf, type CanvasAssetKind } from './html-source.ts'
 
 type Document = DefaultTreeAdapterMap['document']
 type Element = DefaultTreeAdapterMap['element']
@@ -17,6 +18,7 @@ export type CanvasPrecheckCode =
   | 'svg-open-path-fill'
   | 'secret-pattern'
   | 'inline-viewport-unit'
+  | 'inline-external-resource'
 
 export type CanvasPrecheckFinding = {
   readonly code: CanvasPrecheckCode
@@ -56,6 +58,19 @@ function attribute(element: Element, name: string): string | undefined {
 
 function isRelativeReference(reference: string): boolean {
   return reference.length > 0 && !/^(?:[a-z][a-z\d+.-]*:|[/#?\\])/iu.test(reference) && !reference.includes('\0')
+}
+
+function isExternalNetworkReference(reference: string): boolean {
+  return /^(?:https?:)?\/\//iu.test(reference.trim())
+}
+
+function hasRelativeModuleImport(code: string): boolean {
+  const stripped = code
+    .replace(/\/\*[\s\S]*?\*\//gu, '')
+    .replace(/(?:^|[^:])\/\/.*$/gmu, '')
+  return /\b(?:import|export)\b[^;'"]*?\bfrom\s*['"]\.\.?\//u.test(stripped)
+    || /\bimport\s*\(\s*['"]\.\.?\//u.test(stripped)
+    || /\bimport\s*['"]\.\.?\//u.test(stripped)
 }
 
 function normalizeRelativeAssetPath(reference: string): string {
@@ -120,7 +135,6 @@ export function scanCanvasSecrets(text: string, fileLabel: string): CanvasPreche
 export function checkClassicScriptSyntax(code: string, fileLabel: string, lineOffset = 0): CanvasPrecheckFinding | undefined {
   if (code.trim() === '') return undefined
   try {
-    // `new Script(...)` compiles the AST to check syntax only; it never runs the script.
     void new Script(code, { filename: fileLabel, lineOffset })
     return undefined
   } catch (error) {
@@ -152,7 +166,7 @@ function inlineTextOf(element: Element): string {
 
 /**
  * Run fast static prechecks on an HTML document and its packed relative classic
- * `.js` / `.css` dependencies before returning `show_canvas` to the model.
+ * `.js` / `.css` / static image dependencies before returning `show_canvas` to the model.
  */
 export async function precheckCanvasHtml(
   html: string,
@@ -162,12 +176,22 @@ export async function precheckCanvasHtml(
 ): Promise<CanvasPrecheckFinding[]> {
   const findings: CanvasPrecheckFinding[] = [...scanCanvasSecrets(html, filePath)]
   const doc = parse(html, { sourceCodeLocationInfo: true })
-  const queuedAssets: { kind: 'script' | 'stylesheet'; rawRef: string; cleanPath: string; line?: number }[] = []
+  const queuedAssets: { kind: CanvasAssetKind; rawRef: string; cleanPath: string; line?: number }[] = []
   const seenAssets = new Set<string>()
   let hasBaseHref = false
   let svgWarnings = 0
   let inlineVhWarned = false
   const isInline = options?.surface === 'inline'
+
+  const flagInlineExternal = (tagLabel: string, rawUrl: string, line?: number) => {
+    findings.push({
+      code: 'inline-external-resource',
+      severity: 'error',
+      file: filePath,
+      ...(line !== undefined ? { line } : {}),
+      message: `Inline card references external ${tagLabel} "${rawUrl.slice(0, 140)}" at ${filePath}${line !== undefined ? `:${line}` : ''}, which is blocked by the inline self-contained CSP; inline the asset/library or switch show_canvas to surface: "sidebar".`,
+    })
+  }
 
   const visit = (node: Document | Element, inSvg: boolean, inheritedFill: boolean, inheritedStroke: boolean): void => {
     for (const child of node.childNodes) {
@@ -212,7 +236,7 @@ export async function precheckCanvasHtml(
             severity: 'warn',
             file: filePath,
             ...(line !== undefined ? { line } : {}),
-            message: `<base href> at ${filePath}${line !== undefined ? `:${line}` : ''} disables local .js/.css packing in the sandboxed canvas; remove <base> to pack relative files.`,
+            message: `<base href> at ${filePath}${line !== undefined ? `:${line}` : ''} disables local .js/.css/<img> packing in the sandboxed canvas; remove <base> to pack relative files.`,
           })
         }
         hasBaseHref = true
@@ -221,7 +245,9 @@ export async function precheckCanvasHtml(
         const src = attribute(element, 'src')?.trim()
         const isClassic = type === '' || type === 'text/javascript' || type === 'application/javascript'
         if (src !== undefined && src !== '') {
-          if (type === 'module' && isRelativeReference(src)) {
+          if (isInline && isExternalNetworkReference(src)) {
+            flagInlineExternal('<script>', src, line)
+          } else if (type === 'module' && isRelativeReference(src)) {
             findings.push({
               code: 'local-module-script',
               severity: 'warn',
@@ -241,15 +267,43 @@ export async function precheckCanvasHtml(
           const startLine = element.sourceCodeLocation?.startTag?.endLine ?? line ?? 1
           const syntaxError = checkClassicScriptSyntax(code, filePath, Math.max(0, startLine - 1))
           if (syntaxError !== undefined) findings.push(syntaxError)
+        } else if (type === 'module') {
+          const code = inlineTextOf(element)
+          if (hasRelativeModuleImport(code)) {
+            findings.push({
+              code: 'local-module-script',
+              severity: 'warn',
+              file: filePath,
+              ...(line !== undefined ? { line } : {}),
+              message: `Inline <script type="module"> at ${filePath}${line !== undefined ? `:${line}` : ''} imports a relative module path, which cannot resolve inside the opaque Blob sandbox; inline module code or use classic <script src="...">.`,
+            })
+          }
         }
       } else if (tag === 'link') {
         const rel = attribute(element, 'rel')?.toLowerCase().split(/\s+/u) ?? []
         const href = attribute(element, 'href')?.trim()
-        if (rel.includes('stylesheet') && href !== undefined && isRelativeReference(href)) {
-          const cleanPath = normalizeRelativeAssetPath(href)
-          if (/\.css$/iu.test(cleanPath) && !seenAssets.has(`stylesheet:${cleanPath}`) && queuedAssets.length < MAX_PRECHECK_ASSETS) {
-            seenAssets.add(`stylesheet:${cleanPath}`)
-            queuedAssets.push({ kind: 'stylesheet', rawRef: href, cleanPath, ...(line !== undefined ? { line } : {}) })
+        if (rel.includes('stylesheet') && href !== undefined && href !== '') {
+          if (isInline && isExternalNetworkReference(href)) {
+            flagInlineExternal('<link rel="stylesheet">', href, line)
+          } else if (isRelativeReference(href)) {
+            const cleanPath = normalizeRelativeAssetPath(href)
+            if (/\.css$/iu.test(cleanPath) && !seenAssets.has(`stylesheet:${cleanPath}`) && queuedAssets.length < MAX_PRECHECK_ASSETS) {
+              seenAssets.add(`stylesheet:${cleanPath}`)
+              queuedAssets.push({ kind: 'stylesheet', rawRef: href, cleanPath, ...(line !== undefined ? { line } : {}) })
+            }
+          }
+        }
+      } else if (tag === 'img') {
+        const src = attribute(element, 'src')?.trim()
+        if (src !== undefined && src !== '') {
+          if (isInline && isExternalNetworkReference(src)) {
+            flagInlineExternal('<img>', src, line)
+          } else if (isRelativeReference(src)) {
+            const cleanPath = normalizeRelativeAssetPath(src)
+            if (imageMimeOf(cleanPath) !== undefined && !seenAssets.has(`image:${cleanPath}`) && queuedAssets.length < MAX_PRECHECK_ASSETS) {
+              seenAssets.add(`image:${cleanPath}`)
+              queuedAssets.push({ kind: 'image', rawRef: src, cleanPath, ...(line !== undefined ? { line } : {}) })
+            }
           }
         }
       } else if (nextSvg && svgWarnings < MAX_SVG_WARNINGS && !nextFill) {
@@ -283,7 +337,6 @@ export async function precheckCanvasHtml(
 
   visit(doc, false, false, false)
 
-  // When <base href> is present, relative module scripts resolve against the base URL rather than local Blob packing.
   const normalizedFindings = hasBaseHref
     ? findings.filter(item => item.code !== 'local-module-script')
     : findings
@@ -307,7 +360,7 @@ export async function precheckCanvasHtml(
         })
         continue
       }
-      if (dep.text !== undefined) {
+      if (dep.text !== undefined && item.kind !== 'image') {
         normalizedFindings.push(...scanCanvasSecrets(dep.text, decodedRef))
         if (item.kind === 'script') {
           const syntaxError = checkClassicScriptSyntax(dep.text, decodedRef, 0)

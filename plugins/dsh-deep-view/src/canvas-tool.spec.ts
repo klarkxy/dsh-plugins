@@ -374,4 +374,54 @@ describe('show_canvas inline surface, preferred_width clamping, and 100vh preche
       preferredWidth: 240,
     })
   })
+
+  it('flags external CDN resources in inline surface, relative imports in inline module scripts, missing local images, byteLength mismatches, and coding-view-disabled skips', async () => {
+    const inlineExternal = await precheckCanvasHtml(
+      '<!doctype html><html><head><script src="https://cdn.example.com/chart.js"></script><script type="module">import { run } from "./mod.js"; run();</script></head><body><img src="./missing.png" alt="plot"></body></html>',
+      'inline.html',
+      async () => ({ exists: false }),
+      { surface: 'inline' },
+    )
+    const codes = inlineExternal.map(f => f.code)
+    expect(codes).toContain('inline-external-resource')
+    expect(codes).toContain('local-module-script')
+    expect(codes).toContain('missing-asset')
+
+    const { host, exec } = hostFixture({ cwd: '/work' })
+    const probes = new Map<string, CanvasProbeWaiter>()
+    const rpc = createRpc(host, new Map(), new Map(), undefined, new Map(), new Map(), probes)
+    const htmlBytes = new TextEncoder().encode('<!doctype html><html><body>hello</body></html>')
+    const ws: CanvasServices['workspaceFiles'] = {
+      stat: async () => ({ absolutePath: '/work/demo.html', size: htmlBytes.byteLength }),
+      readBytes: async () => ({ data: htmlBytes }),
+    }
+    const tool = createShowCanvasTool(host, services({ workspaceFiles: ws }), undefined, probes, {
+      makeId: () => 'probe-bytes',
+      probeTimeoutMs: 400,
+    }) as unknown as Tool
+
+    const pending = tool.execute({ path: 'demo.html' }, exec)
+    await new Promise<void>(r => setTimeout(r, 15))
+    // Stale report from an older byteLength must not settle the active probe.
+    const stale = await rpc('canvas.report', {
+      sessionId: 'session-test',
+      probeId: 'probe-bytes',
+      byteLength: htmlBytes.byteLength - 5,
+      collapsed: true,
+      errors: ['stale error'],
+    }, new AbortController().signal)
+    expect(stale).toEqual({ ok: true, value: { accepted: false } })
+
+    const skipped = await rpc('canvas.report', {
+      sessionId: 'session-test',
+      probeId: 'probe-bytes',
+      skipped: 'coding-view-disabled',
+      collapsed: false,
+      errors: [],
+    }, new AbortController().signal)
+    expect(skipped).toEqual({ ok: true, value: { accepted: true } })
+    const settled = await pending
+    expect(String(settled.summary)).toContain('Show coding view')
+    expect(String(settled.summary)).not.toContain('stale error')
+  })
 })

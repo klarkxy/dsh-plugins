@@ -954,3 +954,221 @@ describe('canvas card state key and sidebar opener', () => {
     await act(async () => root.unmount())
   })
 })
+
+describe('canvas resiliency regressions', () => {
+  const bytes = (text: string) => new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>
+
+  it('installs an in-memory Storage and History fallback in opaque sandboxes and sets an explicit sans-serif font stack', async () => {
+    const html = [
+      '<!doctype html><html><head>',
+      createCaptureScript('nonce-storage', { sizing: 'content' }),
+      '</head><body><div class="dvui-root"><script>',
+      'localStorage.setItem("k","v1");sessionStorage.setItem("s","v2");history.replaceState(null,"","/virtual");window.__ok=localStorage.getItem("k")+":"+sessionStorage.getItem("s")+":"+localStorage.length;',
+      '</script></div></body></html>',
+    ].join('')
+    const page = new JSDOM(html, {
+      url: 'https://canvas.test/opaque',
+      runScripts: 'dangerously',
+      virtualConsole: new VirtualConsole(),
+      beforeParse(win) {
+        const deny = () => { throw new win.DOMException('Storage disabled in opaque origin', 'SecurityError') }
+        Object.defineProperty(win, 'localStorage', { configurable: true, get: deny })
+        Object.defineProperty(win, 'sessionStorage', { configurable: true, get: deny })
+        win.history.replaceState = () => { throw new win.DOMException('History disabled in blob origin', 'SecurityError') }
+      },
+    })
+    expect((page.window as unknown as { __ok?: string }).__ok).toBe('v1:v2:1')
+    const sizingText = page.window.document.getElementById('dvui-sizing-bridge')?.textContent ?? ''
+    const designText = page.window.document.getElementById('dvui-design-system')?.textContent ?? ''
+    expect(sizingText).toContain('system-ui')
+    expect(designText).toContain('system-ui')
+    expect(designText).not.toContain('font-family: inherit;')
+    page.window.close()
+  })
+
+  it('packs relative local <img> binary files into typed Blob URLs and revokes on pagehide instead of load', async () => {
+    const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) as Uint8Array<ArrayBuffer>
+    const bundle = await packCanvasHtml(
+      bytes('<!doctype html><html><body><img id="hero" src="./assets/plot.png?v=1" alt="Plot"></body></html>'),
+      async ref => ({ data: pngHeader, absolutePath: `/work/${ref.split('?')[0]}` }),
+      new AbortController().signal,
+    )
+    expect(bundle.assets).toHaveLength(1)
+    expect(bundle.assets[0]!.kind).toBe('image')
+    const doc = createHtmlDocument(bundle, '<script></script>')
+    expect(doc).toContain('pagehide')
+    let createdMime = ''
+    const page = new JSDOM(doc, {
+      url: 'https://canvas.test/img',
+      runScripts: 'dangerously',
+      beforeParse(win) {
+        win.URL.createObjectURL = (b: Blob) => { createdMime = b.type; return 'blob:packed-png' }
+        win.URL.revokeObjectURL = () => {}
+      },
+    })
+    await new Promise<void>(r => page.window.setTimeout(r, 10))
+    expect(createdMime).toBe('image/png')
+    expect(page.window.document.getElementById('hero')?.getAttribute('src')).toBe('blob:packed-png')
+    page.window.close()
+  })
+
+  it('reloads an inline card when a packed .js dependency changes while root HTML bytes remain unchanged, and supports dismissing CanvasErrorBar', async () => {
+    const inlineMeta = {
+      owner: 'deep-view/canvas',
+      path: 'app.html',
+      address: 'dsh-resource://file/session/s1/app.html',
+      title: 'App',
+      surface: 'inline',
+    }
+    const rootHtml = '<!doctype html><html><head><script src="./dep.js"></script></head><body>ok</body></html>'
+    let depJs = 'window.__v = 1;'
+    const readCanvasBytes = async (_sid: string, path: string) => {
+      if (path === 'app.html') return { ok: true as const, value: { data: bytes(rootHtml), absolutePath: '/work/app.html' } }
+      return { ok: true as const, value: { data: bytes(depJs), absolutePath: '/work/dep.js' } }
+    }
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<CanvasToolCall
+      sessionId="s1"
+      callId="call-dep-hot"
+      t={t}
+      readCanvasBytes={readCanvasBytes}
+      phase="result"
+      block={metaBlock('call-dep-hot', inlineMeta)}
+    />))
+    await act(async () => { await new Promise<void>(r => setTimeout(r, 30)) })
+    const firstSrc = document.querySelector('iframe')?.getAttribute('src')
+    expect(firstSrc).toMatch(/^blob:/)
+
+    depJs = 'window.__v = 2;'
+    await act(async () => {
+      notifyInlineCanvasResource('dsh-resource://file/session/s1/dep.js')
+      await new Promise<void>(r => setTimeout(r, 35))
+    })
+    const secondSrc = document.querySelector('iframe')?.getAttribute('src')
+    expect(secondSrc).not.toBe(firstSrc)
+    await act(async () => root.unmount())
+
+    // Dismissing CanvasErrorBar hides the current error list and re-opens when a new error arrives.
+    const errRoot = createRoot(document.getElementById('root')!)
+    const input = { draft: '', phase: 'plain' as const }
+    await act(async () => errRoot.render(<CanvasErrorBar errors={[{ message: 'warn 1', count: 1 }]} path="app.html" t={t} input={input} />))
+    const dismissBtn = [...document.querySelectorAll('button')].find(b => b.textContent === 'dismissView')
+    expect(dismissBtn).toBeTruthy()
+    await act(async () => { dismissBtn!.click() })
+    expect(document.querySelector('.dvui-canvas-errors')).toBeNull()
+    await act(async () => errRoot.render(<CanvasErrorBar errors={[{ message: 'warn 2', count: 1 }]} path="app.html" t={t} input={input} />))
+    expect(document.querySelector('.dvui-canvas-errors-list')?.textContent).toContain('warn 2')
+    await act(async () => errRoot.unmount())
+  })
+
+  it('waits for delayed previewMounted hydration without dropping sidebar auto-open when coding view is already enabled', async () => {
+    const opened: string[] = []
+    const runtime = createCanvasRuntimeStore({
+      sidebarRight: { openResource: addr => { opened.push(addr) } },
+      developerTools: { getSnapshot: () => true, subscribe: () => () => {} },
+      hasWorkspaceFiles: true,
+      previewMounted: false,
+    })
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<CanvasToolCall sessionId="s1" callId="call-hydrate-1" t={t} runtime={runtime} phase="start" block={{ callId: 'call-hydrate-1', args: argsView({ path: 'hydrate.html' }) }} />))
+    await act(async () => root.render(<CanvasToolCall sessionId="s1" callId="call-hydrate-1" t={t} runtime={runtime} phase="result" block={metaBlock('call-hydrate-1', { ...shownMeta, path: 'hydrate.html', address: 'dsh-resource://file/session/s1/hydrate.html' })} />))
+    expect(opened).toEqual([])
+    await act(async () => { runtime.update({ previewMounted: true }) })
+    expect(opened).toEqual(['dsh-resource://file/session/s1/hydrate.html'])
+    await act(async () => root.unmount())
+  })
+
+  it('breaks runaway 100vh ResizeObserver feedback loops until a real DOM mutation arrives, and recovers from navigatedAway via Reload', async () => {
+    let roCallback: (() => void) | undefined
+    let mockHeight = 220
+    const script = createCaptureScript('nonce-runaway', { sizing: 'content' })
+    const page = new JSDOM(`<!doctype html><html><head>${script}</head><body><div id="box">hi</div></body></html>`, {
+      url: 'https://canvas.test/runaway',
+      runScripts: 'dangerously',
+      virtualConsole: new VirtualConsole(),
+      beforeParse(win) {
+        ;(win as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+          constructor(cb: () => void) { roCallback = cb }
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        }
+      },
+    })
+    const heights: number[] = []
+    page.window.addEventListener('message', ev => {
+      const r = canvasResizeReportOf(ev.data, 'nonce-runaway')
+      if (r) heights.push(r.height)
+    })
+    Object.defineProperty(page.window.document.body, 'scrollHeight', { configurable: true, get: () => mockHeight })
+    expect(roCallback).toBeTypeOf('function')
+    await new Promise<void>(r => page.window.setTimeout(r, 65))
+    // Simulate a 100vh child growing monotonically across async resize frames without any DOM mutation:
+    for (let step = 0; step < 8; step++) {
+      mockHeight += 48
+      roCallback!()
+      await Promise.resolve()
+    }
+    await new Promise<void>(r => page.window.setTimeout(r, 10))
+    // Growth freezes after the 3rd monotonic DOM-unchanged feedback step instead of climbing to 1600px:
+    expect(heights.length).toBeLessThanOrEqual(4)
+    expect(heights.at(-1)).toBeLessThan(600)
+
+    // A genuine DOM mutation resets the epoch so legitimate height growth resumes immediately:
+    const countBefore = heights.length
+    page.window.document.getElementById('box')!.appendChild(page.window.document.createElement('p'))
+    await new Promise<void>(r => page.window.setTimeout(r, 10))
+    mockHeight = 640
+    roCallback!()
+    await new Promise<void>(r => page.window.setTimeout(r, 10))
+    expect(heights.length).toBeGreaterThan(countBefore)
+    expect(heights.at(-1)).toBe(640)
+    page.window.close()
+
+    // Navigated-away recovery on CanvasBody:
+    let lastBootstrap = ''
+    const OrigBlob = globalThis.Blob
+    globalThis.Blob = class extends OrigBlob {
+      constructor(parts?: BlobPart[], opts?: BlobPropertyBag) {
+        super(parts, opts)
+        if (parts && typeof parts[0] === 'string') lastBootstrap = parts[0]
+      }
+    } as typeof Blob
+    const root = createRoot(document.getElementById('root')!)
+    try {
+      await act(async () => root.render(<CanvasBody
+        resourceAddress="dsh-resource://file/session/s1/nav.html"
+        content={{ kind: 'bytes', data: bytes('<!doctype html><html><body>ok</body></html>') }}
+        addResource={() => {}}
+        setResources={() => {}}
+        readRelated={async () => ({ ok: true, value: { data: new Uint8Array() } })}
+        sessionId="s1"
+        t={t}
+      />))
+      await act(async () => { await new Promise<void>(r => setTimeout(r, 20)) })
+      const firstFrame = document.querySelector('iframe') as HTMLIFrameElement
+      const firstUrl = firstFrame.getAttribute('src')
+      const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(/JSON\.parse\(text\("([^"]+)"\)\)/.exec(lastBootstrap)![1]!), c => c.charCodeAt(0))))
+      const nonce = /\}\)\("([^"]+)"(?:,|\);<\/script>)/.exec(payload.html)![1]!
+      await act(async () => {
+        window.dispatchEvent(new window.MessageEvent('message', {
+          data: { type: 'dvui-canvas-ready', nonce, collapsed: false, height: 180 },
+          source: firstFrame.contentWindow,
+        }))
+      })
+      await act(async () => { firstFrame.dispatchEvent(new dom.window.Event('load')) })
+      expect(document.body.textContent).toContain('canvasNavigatedAway')
+      const reloadBtn = [...document.querySelectorAll('button')].find(b => b.textContent === 'canvasReload')!
+      expect(reloadBtn).toBeTruthy()
+      await act(async () => {
+        reloadBtn.click()
+        await new Promise<void>(r => setTimeout(r, 20))
+      })
+      expect(document.body.textContent).not.toContain('canvasNavigatedAway')
+      expect(document.querySelector('iframe')?.getAttribute('src')).not.toBe(firstUrl)
+    } finally {
+      globalThis.Blob = OrigBlob
+      await act(async () => root.unmount())
+    }
+  })
+})
