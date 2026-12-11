@@ -2,6 +2,8 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import LlmPlugin from '@deepseek-ai/dsh-llm'
 import { Config } from '@deepseek-ai/dsh-llm-pi-ai'
 import { resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai/src/config.ts'
 import { NewApiRuntime } from './index.js'
@@ -51,11 +53,18 @@ async function chat(baseUrl: string, key: string, model: string) {
 }
 
 describe('live pi-ai profile generation', () => {
-  live('ticks vip/cheap, stores working keys, writes valid pi-ai profiles, and unticks live', async () => {
+  live('ticks vip/cheap, stores working keys, registers live pi-ai routes, and unticks live', async () => {
     const parsed = JSON.parse(await readFile(credsPath!, 'utf8')) as { sites: Array<{ baseUrl: string; pat: string; userId: string; label: string }> }
     const settings = memorySettings()
     const credentials = memoryCredentials()
-    const runtime = new NewApiRuntime({ credentials, get(name: string) { return name === 'settings' ? settings : undefined }, logger: { warn() {} } } as never, options, await mkdtemp(join(tmpdir(), 'newapi-live-')))
+    const root = new Context()
+    root.provide('settings', undefined, true)
+    root.provide('credentials', undefined, true)
+    ;(root as unknown as Record<string, unknown>).settings = settings
+    ;(root as unknown as Record<string, unknown>).credentials = credentials
+    root.plugin(LlmPlugin)
+    await new Promise(resolve => setTimeout(resolve, 30))
+    const runtime = new NewApiRuntime(root as never, options, await mkdtemp(join(tmpdir(), 'newapi-live-')))
     await runtime.load()
     for (const row of parsed.sites) await runtime.addSite(row)
     for (const row of runtime.state.sites) await runtime.syncSite(row.id)
@@ -74,17 +83,19 @@ describe('live pi-ai profile generation', () => {
     expect(await chat(parsed.sites[0].baseUrl, credentials.refs.get(vip.credentialRef!)!, 'mock-reasoner')).toContain('via site-a')
     expect(await chat(parsed.sites[1].baseUrl, credentials.refs.get(cheap.credentialRef!)!, 'mock-gpt')).toContain('via site-b')
 
-    const parsedConfig = (Config as never as (value: unknown) => { providers: Record<string, never> })({ providers: settings.state.user.providers })
-    expect(() => resolveProfiles(settings.state.user.providers as never, 'strict')).not.toThrow()
-    const vipProfile = settings.state.user.providers[vip.providerId!] as Record<string, unknown>
-    const cheapProfile = settings.state.user.providers[cheap.providerId!] as Record<string, unknown>
+    const registered = runtime.bridge.registeredProfiles()
+    ;(Config as never as (value: unknown) => { providers: Record<string, never> })({ providers: registered })
+    expect(() => resolveProfiles(registered as never, 'strict')).not.toThrow()
+    const vipProfile = registered[vip.providerId!] as unknown as Record<string, unknown>
+    const cheapProfile = registered[cheap.providerId!] as unknown as Record<string, unknown>
     expect(vipProfile).toMatchObject({ api: 'openai-completions', baseURL: `${parsed.sites[0].baseUrl}/v1`, apiKeyEnv: vip.credentialRef })
     expect(cheapProfile).toMatchObject({ api: 'openai-completions', baseURL: `${parsed.sites[1].baseUrl}/v1`, apiKeyEnv: cheap.credentialRef })
     expect(JSON.stringify(vipProfile)).toContain('mock-reasoner ·')
     expect(JSON.stringify(cheapProfile)).toContain('mock-gpt ·')
+    expect(settings.state.user.providers).toEqual({})
 
     await runtime.setGroupEnabled(siteB.id, 'cheap', false)
-    expect(settings.state.user.providers[cheap.providerId!]).toBeUndefined()
+    expect(runtime.bridge.registeredProfiles()[cheap.providerId!]).toBeUndefined()
     expect(credentials.refs.get(cheap.credentialRef!)).toBeUndefined()
     runtime.dispose()
   }, 180_000)

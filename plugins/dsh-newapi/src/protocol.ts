@@ -158,7 +158,7 @@ export interface SiteStateSnapshot {
 export interface NewapiStateSnapshot {
   sites: SiteStateSnapshot[]
   activeAlerts: ChangelogEvent[]
-  /** Whether the dormant native llm-pi-ai settings namespace is mounted. */
+  /** Whether the host llm runtime is mounted and accepting adapter registrations. */
   piAiAvailable: boolean
 }
 

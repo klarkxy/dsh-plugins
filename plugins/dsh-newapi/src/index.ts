@@ -22,6 +22,7 @@ import { applyAccessEvent, sameAccessState, scopeLabel, type AccessEvent } from 
 import { SiteCatalogWatcher, siteDataDir, type NormalizedSitePayload } from './host/watcher.js'
 import { ReferenceGroupKeyStore } from './host/group-keys.js'
 import { buildPiAiProviderProfile, ensureGroupProviderRecord, type PiAiProviderProfileValue } from './host/pi-ai-profiles.js'
+import { PiAiAdapterBridge, type LlmRegistryLike } from './host/pi-ai-bridge.js'
 import { PiAiSettingsWriter } from './host/pi-ai-settings.js'
 
 export const name = '@klarkxy/dsh-newapi'
@@ -100,6 +101,7 @@ export class NewApiRuntime {
   readonly modelsDev: ModelsDevCatalog
   readonly billing: DebouncedBalanceTracker
   readonly piAi: PiAiSettingsWriter
+  readonly bridge: PiAiAdapterBridge
   state: PersistedState = emptyState()
   catalogs = new Map<string, SiteCatalogContext>()
   snapshots = new Map<string, SiteStateSnapshot>()
@@ -121,7 +123,29 @@ export class NewApiRuntime {
     this.modelsDev = new ModelsDevCatalog({ dataDir: stateDir })
     this.log = (...args) => ctx.logger?.warn?.('dsh-newapi', ...args)
     this.billing = new DebouncedBalanceTracker({ onUpdated: (siteId, snapshot) => this.patchSnapshot(siteId, { balance: snapshot }) })
-    this.piAi = new PiAiSettingsWriter(ctx.get('settings') as never)
+    this.piAi = new PiAiSettingsWriter(ctx.get?.('settings' as never) as never)
+    this.bridge = new PiAiAdapterBridge()
+    const llm = ctx.get?.('llm' as never) as LlmRegistryLike | undefined
+    if (llm) this.bridge.attach(ctx, llm)
+  }
+
+  attachLlm(scopeCtx: Context): () => void {
+    if (this.disposed) return () => {}
+    return this.bridge.attach(scopeCtx, scopeCtx.get?.('llm' as never) as LlmRegistryLike | undefined)
+  }
+
+  private ownedCredentialMap(): Map<string, string> {
+    const owned = new Map<string, string>()
+    for (const site of this.state.sites) {
+      for (const record of Object.values(site.groupProviders)) {
+        owned.set(record.providerId, record.credentialRef)
+      }
+    }
+    return owned
+  }
+
+  async purgeLegacyPiAiProfiles(): Promise<{ changed: boolean; ops: number }> {
+    return this.piAi.purgeLegacy(this.ownedCredentialMap())
   }
 
   async load(): Promise<void> {
@@ -141,6 +165,11 @@ export class NewApiRuntime {
 
   async start(): Promise<void> {
     await this.load()
+    await this.purgeLegacyPiAiProfiles().catch(error => this.log('failed to clean legacy pi-ai profiles', error))
+    for (const site of this.state.sites) {
+      if (this.disposed) return
+      await this.reconcileSiteProfiles(site).catch(error => this.log('failed to restore site routes', site.id, error))
+    }
     const syncAll = () => {
       if (this.disposed) return
       for (const site of this.state.sites.filter(row => row.enabled !== false)) {
@@ -156,6 +185,7 @@ export class NewApiRuntime {
     this.disposed = true
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
+    this.bridge.dispose()
   }
 
   async save(): Promise<void> {
@@ -375,7 +405,17 @@ export class NewApiRuntime {
 
   async provisionEnabledGroups(site: NewapiSite, client: NewApiClient, usableGroups: ReadonlySet<string>): Promise<Map<string, string>> {
     const keys = new Map<string, string>()
-    for (const record of Object.values(site.groupProviders).filter(row => row.enabled)) {
+    const aborted = async (record: StoredGroupProvider): Promise<boolean> => {
+      if (!this.isLive(site)) return true
+      if (!(record as { enabled: boolean }).enabled) {
+        await this.groupKeys.deleteGroupToken(site.id, record.group)
+        return true
+      }
+      return false
+    }
+    for (const record of Object.values(site.groupProviders)) {
+      if (!this.isLive(site)) break
+      if (!record.enabled) continue
       if (!usableGroups.has(record.group)) {
         record.tokenStatus = 'unknown'
         record.lastError = 'group no longer available'
@@ -384,17 +424,24 @@ export class NewApiRuntime {
       }
       try {
         let key = await this.groupKeys.readGroupToken(site.id, record.group)
+        if (await aborted(record)) continue
         if (!key) key = await this.tokens.getOrCreateGroupKey(site.id, record.group, client)
+        if (await aborted(record)) continue
         let verification = await verifyInferenceKey(site, key)
+        if (await aborted(record)) continue
         if (verification.unauthorized && record.tokenStatus !== 'invalid') {
           await this.tokens.invalidateGroupKey(site.id, record.group)
+          if (await aborted(record)) continue
           key = await this.tokens.createFreshGroupKey(site.id, record.group, client)
+          if (await aborted(record)) continue
           verification = await verifyInferenceKey(site, key)
+          if (await aborted(record)) continue
         }
         keys.set(record.group, key)
         record.tokenStatus = verification.ok ? 'ready' : verification.unauthorized ? 'invalid' : 'unknown'
         record.lastError = verification.ok ? undefined : verification.error
       } catch (error) {
+        if (!record.enabled) continue
         record.tokenStatus = 'missing'
         record.lastError = error instanceof Error ? error.message : String(error)
       }
@@ -405,19 +452,26 @@ export class NewApiRuntime {
   }
 
   async reconcileSiteProfiles(site: NewapiSite): Promise<{ available: boolean; changed: boolean; ops: number }> {
+    await this.purgeLegacyPiAiProfiles().catch(error => this.log('failed to clean legacy pi-ai profiles', error))
+    if (this.disposed) return { available: false, changed: false, ops: 0 }
     const catalog = this.catalogs.get(site.id)
     const enabledModels = catalog?.models.filter(model => !site.disabledModels.includes(model.bareModel)) ?? []
     const owned = Object.values(site.groupProviders).map(row => row.providerId)
     const desired = new Map<string, PiAiProviderProfileValue | undefined>()
     for (const record of Object.values(site.groupProviders)) {
       let profile: PiAiProviderProfileValue | undefined
-      const key = record.enabled ? await this.groupKeys.readGroupToken(site.id, record.group).catch(() => undefined) : undefined
-      if (site.enabled !== false && record.enabled && key && catalog) {
+      const active = this.state.sites.includes(site)
+        && !this.removing.has(site.id)
+        && site.enabled !== false
+        && record.enabled
+        && record.tokenStatus !== 'invalid'
+      const key = active ? await this.groupKeys.readGroupToken(site.id, record.group).catch(() => undefined) : undefined
+      if (active && record.enabled && record.tokenStatus !== 'invalid' && key && catalog) {
         profile = buildPiAiProviderProfile({ site, group: record, models: enabledModels })
       }
       desired.set(record.providerId, profile)
     }
-    return this.piAi.apply({ desired, ownedProviderIds: owned })
+    return this.bridge.apply({ desired, ownedProviderIds: owned })
   }
 
   async doSyncSite(siteId: string): Promise<{ ok: boolean; error?: string }> {
@@ -564,7 +618,7 @@ export class NewApiRuntime {
     if (nextPat) await this.secrets.writePat(site.id, nextPat)
     await this.save()
     if (site.enabled === false) {
-      await this.reconcileSiteProfiles(site).catch(error => this.log('failed to remove generated providers', error))
+      await this.reconcileSiteProfiles(site)
       this.catalogs.delete(site.id)
       this.patchSnapshot(site.id, {
         enabled: false,
@@ -587,7 +641,9 @@ export class NewApiRuntime {
     try {
       await this.syncing.get(siteId)?.catch(() => {})
       const owned = Object.values(site.groupProviders).map(row => row.providerId)
-      await this.piAi.apply({ desired: new Map(owned.map(id => [id, undefined])), ownedProviderIds: owned }).catch(error => this.log('failed to unset generated providers', error))
+      const emptyDesired = new Map(owned.map(id => [id, undefined]))
+      this.bridge.apply({ desired: emptyDesired, ownedProviderIds: owned })
+      await this.piAi.apply({ desired: emptyDesired, ownedProviderIds: owned }).catch(error => this.log('failed to unset legacy providers', error))
       await this.groupKeys.deleteSite(siteId)
       this.state.sites = this.state.sites.filter(row => row.id !== siteId)
       this.catalogs.delete(siteId)
@@ -606,8 +662,21 @@ export class NewApiRuntime {
     record.lastError = error instanceof Error ? error.message : String(error)
     record.updatedAt = Date.now()
     await this.save()
+    await this.reconcileSiteProfiles(site)
     this.patchSnapshot(site.id, { groups: this.groupViews(site, this.catalogs.get(site.id)?.usableGroups ?? []) })
     throw error
+  }
+
+  private reservedProviderIds(): Set<string> {
+    const ownedProviderIds = new Set(this.state.sites.flatMap(row => Object.values(row.groupProviders).map(record => record.providerId)))
+    const reserved = new Set<string>()
+    for (const id of this.piAi.providerIds()) {
+      if (!ownedProviderIds.has(id)) reserved.add(id)
+    }
+    for (const id of this.bridge.foreignProviderIds()) {
+      if (!ownedProviderIds.has(id)) reserved.add(id)
+    }
+    return reserved
   }
 
   async setGroupEnabled(siteId: string, group: string, enabled: boolean): Promise<StoredGroupProvider> {
@@ -615,34 +684,58 @@ export class NewApiRuntime {
     if (!site) throw new Error('site not found')
     const name = group.trim()
     if (!name) throw new Error('group is required')
-    if (enabled && site.enabled === false) throw new Error('site disabled')
-    const catalog = this.catalogs.get(siteId)
-    if (enabled && catalog && catalog.usableGroups.length > 0 && !catalog.usableGroups.some(row => row.name === name)) throw new Error(`group is not available: ${name}`)
-    const ownedProviderIds = new Set(this.state.sites.flatMap(row => Object.values(row.groupProviders).map(record => record.providerId)))
-    const reservedProviderIds = new Set([...this.piAi.providerIds()].filter(id => !ownedProviderIds.has(id)))
-    const record = ensureGroupProviderRecord(site, name, this.state.sites, reservedProviderIds)
-    record.enabled = enabled
-    record.updatedAt = Date.now()
-    await this.save()
-    if (enabled) {
-      try {
-        const client = await this.clientFor(site)
-        let key = await this.tokens.getOrCreateGroupKey(siteId, name, client)
-        let verification = await verifyInferenceKey(site, key)
-        if (verification.unauthorized) {
-          await this.tokens.invalidateGroupKey(siteId, name)
-          key = await this.tokens.createFreshGroupKey(siteId, name, client)
-          verification = await verifyInferenceKey(site, key)
-        }
-        record.tokenStatus = verification.ok ? 'ready' : verification.unauthorized ? 'invalid' : 'unknown'
-        record.lastError = verification.ok ? undefined : verification.error
-      } catch (error) {
-        return this.recordGroupFailure(site, record, error)
-      }
-    } else {
-      await this.groupKeys.deleteGroupToken(siteId, name)
+    if (!enabled) {
+      const record = ensureGroupProviderRecord(site, name, this.state.sites, this.reservedProviderIds())
+      record.enabled = false
       record.tokenStatus = 'missing'
       record.lastError = undefined
+      record.updatedAt = Date.now()
+      this.bridge.apply({ desired: new Map([[record.providerId, undefined]]), ownedProviderIds: [record.providerId] })
+      await this.syncing.get(siteId)?.catch(() => {})
+      await this.groupKeys.deleteGroupToken(siteId, name)
+      if (!(record as { enabled: boolean }).enabled) {
+        record.tokenStatus = 'missing'
+        record.lastError = undefined
+        record.updatedAt = Date.now()
+      }
+      await this.save()
+      await this.reconcileSiteProfiles(site)
+      this.patchSnapshot(siteId, { groups: this.groupViews(site, this.catalogs.get(siteId)?.usableGroups ?? []) })
+      return record
+    }
+
+    if (site.enabled === false) throw new Error('site disabled')
+    await this.syncing.get(siteId)?.catch(() => {})
+    if (!this.state.sites.includes(site) || this.removing.has(siteId)) throw new Error('site not found')
+    if ((site as { enabled?: boolean }).enabled === false) throw new Error('site disabled')
+    const catalog = this.catalogs.get(siteId)
+    if (catalog && catalog.usableGroups.length > 0 && !catalog.usableGroups.some(row => row.name === name)) {
+      throw new Error(`group is not available: ${name}`)
+    }
+    await this.purgeLegacyPiAiProfiles().catch(error => this.log('failed to clean legacy pi-ai profiles', error))
+    const record = ensureGroupProviderRecord(site, name, this.state.sites, this.reservedProviderIds())
+    record.enabled = true
+    record.updatedAt = Date.now()
+    await this.save()
+    try {
+      const client = await this.clientFor(site)
+      let key = await this.tokens.getOrCreateGroupKey(siteId, name, client)
+      let verification = await verifyInferenceKey(site, key)
+      if (verification.unauthorized) {
+        await this.tokens.invalidateGroupKey(siteId, name)
+        key = await this.tokens.createFreshGroupKey(siteId, name, client)
+        verification = await verifyInferenceKey(site, key)
+      }
+      if (!(record as { enabled: boolean }).enabled) {
+        await this.groupKeys.deleteGroupToken(siteId, name)
+        record.tokenStatus = 'missing'
+        record.lastError = undefined
+      } else {
+        record.tokenStatus = verification.ok ? 'ready' : verification.unauthorized ? 'invalid' : 'unknown'
+        record.lastError = verification.ok ? undefined : verification.error
+      }
+    } catch (error) {
+      return this.recordGroupFailure(site, record, error)
     }
     record.updatedAt = Date.now()
     await this.save()
@@ -684,7 +777,7 @@ export class NewApiRuntime {
     return {
       sites: this.state.sites.map(site => this.snapshots.get(site.id) ?? this.emptySnapshot(site)),
       activeAlerts: clone(this.activeAlerts),
-      piAiAvailable: this.piAi.available,
+      piAiAvailable: this.bridge.available,
     }
   }
 
@@ -737,6 +830,9 @@ export function apply(ctx: Context, config: { syncIntervalMinutes: number; defau
   const profile = ctx.get('profileContext') as { dir?: string } | undefined
   if (!profile?.dir) throw new Error('dsh-newapi requires a profile directory')
   const runtime = new NewApiRuntime(ctx, config, join(profile.dir, 'newapi'))
+  ctx.inject(['llm'], (child) => {
+    child.effect(() => runtime.attachLlm(child), 'dsh-newapi llm adapter')
+  })
   ctx.effect(() => {
     void runtime.start().catch(error => ctx.logger?.warn?.('dsh-newapi', 'startup sync failed', error))
     return () => runtime.dispose()

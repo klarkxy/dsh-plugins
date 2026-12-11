@@ -3,6 +3,9 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import LlmPlugin from '@deepseek-ai/dsh-llm'
+import * as NewApiPlugin from './index.js'
 import { NewApiRuntime, type SiteCatalogContext } from './index.js'
 import type { MergedModelCatalogItem, NewapiSite } from './protocol.js'
 import { siteDataDir } from './host/watcher.js'
@@ -148,21 +151,67 @@ function fakeNewApi() {
   }
   return { state, requests, hooks, seedToken, fetchImpl, remoteCatalog, behavior }
 }
-async function setup(settings: ReturnType<typeof memorySettings>, site = siteRow()) {
+function memoryLlm() {
+  const routes = new Map<string, { id: string; name: string; adapter: { providerInfo(id: string): { id: string; name: string } } }>()
+  const ops: Array<{ op: 'register' | 'replace' | 'dispose'; routes: string[] }> = []
+  return {
+    routes,
+    ops,
+    listProviders() {
+      return [...routes.values()].map(row => ({ id: row.id, name: row.name }))
+    },
+    registerAdapter(providers: string[], adapter: { providerInfo(id: string): { id: string; name: string } }) {
+      const owned = new Set<string>()
+      const commit = (next: string[]) => {
+        for (const id of owned) routes.delete(id)
+        owned.clear()
+        for (const id of next) {
+          const info = adapter.providerInfo(id)
+          routes.set(id, { id: info.id, name: info.name, adapter })
+          owned.add(id)
+        }
+      }
+      commit(providers)
+      ops.push({ op: 'register', routes: [...providers] })
+      const handle = Object.assign(() => {
+        for (const id of owned) routes.delete(id)
+        owned.clear()
+        ops.push({ op: 'dispose', routes: [] })
+      }, {
+        replace(next: string[]) {
+          commit(next)
+          ops.push({ op: 'replace', routes: [...next] })
+        },
+      })
+      return handle
+    },
+  }
+}
+async function setup(settings: ReturnType<typeof memorySettings>, site = siteRow(), includeLlm = true) {
   const credentials = memoryCredentials()
-  const ctx = { credentials, get(name: string) { return name === 'settings' ? settings : undefined }, logger: { warn() {} } }
+  const llm = includeLlm ? memoryLlm() : undefined
+  const ctx = {
+    credentials,
+    get(name: string) {
+      if (name === 'settings') return settings
+      if (name === 'llm') return llm
+      if (name === 'credentials') return credentials
+      return undefined
+    },
+    logger: { warn() {} },
+  }
   const runtime = new NewApiRuntime(ctx as never, options, await mkdtemp(join(tmpdir(), 'newapi-groups-')))
   runtime.state.sites.push(site)
   runtime.catalogs.set(site.id, catalog(site.id))
   await runtime.secrets.writePat(site.id, 'nap_test_secret')
-  return { runtime, credentials, site, ctx }
+  return { runtime, credentials, site, ctx, llm }
 }
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('runtime group provider flows', () => {
-  it('tick creates a token, stores its credential, and writes one owned pi-ai provider without touching user providers', async () => {
+  it('tick creates a token, stores its credential, and registers one owned llm provider without touching user settings', async () => {
     const settings = memorySettings()
-    const { runtime, credentials } = await setup(settings)
+    const { runtime, credentials, llm } = await setup(settings)
     const remote = fakeNewApi()
     vi.stubGlobal('fetch', remote.fetchImpl)
 
@@ -171,42 +220,41 @@ describe('runtime group provider flows', () => {
     expect(record.credentialRef).toBe('NEWAPI_SITE_A_VIP')
     expect(credentials.refs.get(record.credentialRef)).toBe('sk-token-0000000000000001')
     expect(credentials.calls.set).toBe(1)
-    expect(settings.mutations).toHaveLength(1)
-    expect(settings.mutations[0]).toMatchObject({ ns: 'llm-pi-ai', expectedRevision: 1 })
-    expect(settings.mutations[0].ops).toHaveLength(1)
-    expect(settings.mutations[0].ops[0]).toMatchObject({ op: 'set', path: ['providers', record.providerId] })
-    expect(settings.user.providers[record.providerId]).toMatchObject({ displayName: 'site-a · vip', apiKeyEnv: record.credentialRef })
+    expect(settings.mutations).toHaveLength(0)
+    expect(settings.user.providers[record.providerId]).toBeUndefined()
+    expect(llm!.listProviders()).toEqual([{ id: record.providerId, name: 'site-a · vip' }])
+    expect(runtime.bridge.registeredProfiles()[record.providerId]).toMatchObject({ displayName: 'site-a · vip', apiKeyEnv: record.credentialRef })
     expect(settings.user.providers['my-gateway']).toBe(userProvider)
     runtime.dispose()
+    expect(llm!.listProviders()).toEqual([])
   })
 
-  it('untick unsets only the owned provider and credential reference', async () => {
+  it('untick unregisters only the owned provider and credential reference', async () => {
     const settings = memorySettings()
-    const { runtime, credentials } = await setup(settings)
+    const { runtime, credentials, llm } = await setup(settings)
     const remote = fakeNewApi()
     vi.stubGlobal('fetch', remote.fetchImpl)
     const record = await runtime.setGroupEnabled('site-a', 'vip', true)
-    settings.mutations.length = 0
+    expect(llm!.listProviders()).toEqual([{ id: record.providerId, name: 'site-a · vip' }])
 
     await runtime.setGroupEnabled('site-a', 'vip', false)
     expect(credentials.refs.get(record.credentialRef)).toBeUndefined()
     expect(credentials.calls.unset).toBe(1)
-    expect(settings.mutations).toHaveLength(1)
-    expect(settings.mutations[0].ops).toEqual([{ op: 'unset', path: ['providers', record.providerId] }])
-    expect(settings.user.providers[record.providerId]).toBeUndefined()
+    expect(llm!.listProviders()).toEqual([])
+    expect(runtime.bridge.registeredProfiles()[record.providerId]).toBeUndefined()
     expect(settings.user.providers['my-gateway']).toBe(userProvider)
     runtime.dispose()
   })
 
   it('sync provisioning recreates a token after /v1/models 401 while the generated profile remains unchanged', async () => {
     const settings = memorySettings()
-    const { runtime, credentials, site } = await setup(settings)
+    const { runtime, credentials, site, llm } = await setup(settings)
     const remote = fakeNewApi()
     vi.stubGlobal('fetch', remote.fetchImpl)
     const record = await runtime.setGroupEnabled('site-a', 'vip', true)
-    const before = JSON.stringify(settings.user.providers[record.providerId])
+    const before = JSON.stringify(runtime.bridge.registeredProfiles()[record.providerId])
     remote.state.validKeys.delete('sk-token-0000000000000001')
-    settings.mutations.length = 0
+    llm!.ops.length = 0
 
     await runtime.provisionEnabledGroups(site, await runtime.clientFor(site), new Set(['vip']))
     expect(remote.state.createCount).toBe(2)
@@ -214,15 +262,15 @@ describe('runtime group provider flows', () => {
     expect(record.tokenStatus).toBe('ready')
     const result = await runtime.reconcileSiteProfiles(site)
     expect(result).toMatchObject({ available: true, changed: false, ops: 0 })
-    expect(settings.mutations).toHaveLength(0)
-    expect(JSON.stringify(settings.user.providers[record.providerId])).toBe(before)
+    expect(llm!.ops).toHaveLength(0)
+    expect(JSON.stringify(runtime.bridge.registeredProfiles()[record.providerId])).toBe(before)
     expect(settings.user.providers['my-gateway']).toBe(userProvider)
     runtime.dispose()
   })
 
-  it('keeps key management working but writes nothing when the pi-ai namespace is missing', async () => {
+  it('keeps key management working when the host llm service is missing', async () => {
     const settings = memorySettings(true)
-    const { runtime, credentials } = await setup(settings)
+    const { runtime, credentials } = await setup(settings, siteRow(), false)
     const remote = fakeNewApi()
     vi.stubGlobal('fetch', remote.fetchImpl)
 
@@ -376,7 +424,7 @@ describe('runtime group provider flows', () => {
     vi.stubGlobal('fetch', remote.fetchImpl)
     const record = await runtime.setGroupEnabled('site-a', 'vip', true)
     expect((await runtime.syncSite('site-a')).ok).toBe(true)
-    expect(settings.user.providers[record.providerId]).toBeDefined()
+    expect(runtime.bridge.registeredProfiles()[record.providerId]).toBeDefined()
     const siteDir = siteDataDir(runtime.stateDir, 'site-a')
     expect(existsSync(join(siteDir, 'snapshot.json'))).toBe(true)
 
@@ -399,6 +447,7 @@ describe('runtime group provider flows', () => {
 
     await expect(syncPromise).resolves.toEqual({ ok: false, error: 'site removed or disabled' })
     await removePromise
+    expect(runtime.bridge.registeredProfiles()[record.providerId]).toBeUndefined()
     expect(settings.user.providers[record.providerId]).toBeUndefined()
     expect(existsSync(siteDir)).toBe(false)
     runtime.dispose()
@@ -433,6 +482,7 @@ describe('runtime group provider flows', () => {
     expect((await runtime.syncSite('site-a')).ok).toBe(true)
     expect(record.tokenStatus).toBe('unknown')
     expect(record.lastError).toBe('group no longer available')
+    expect(runtime.bridge.registeredProfiles()[record.providerId]).toBeUndefined()
     expect(settings.user.providers[record.providerId]).toBeUndefined()
     expect(remote.state.createCount).toBe(1)
     expect((await runtime.syncSite('site-a')).ok).toBe(true)
@@ -455,6 +505,7 @@ describe('runtime group provider flows', () => {
     expect((await runtime.syncSite('site-a')).ok).toBe(true)
     expect(record.tokenStatus).toBe('unknown')
     expect(remote.state.createCount).toBe(1)
+    expect(runtime.bridge.registeredProfiles()[record.providerId]).toBeUndefined()
     expect(settings.user.providers[record.providerId]).toBeUndefined()
     remote.remoteCatalog.userGroups.vip = { desc: 'VIP', ratio: 0.5 }
 
@@ -463,7 +514,7 @@ describe('runtime group provider flows', () => {
     expect(credentials.refs.get(record.credentialRef)).not.toBe(oldKey)
     expect(credentials.refs.get(record.credentialRef)).toMatch(/^sk-token-/)
     expect(record.tokenStatus).toBe('ready')
-    expect(settings.user.providers[record.providerId]).toMatchObject({ apiKeyEnv: record.credentialRef })
+    expect(runtime.bridge.registeredProfiles()[record.providerId]).toMatchObject({ apiKeyEnv: record.credentialRef })
     runtime.dispose()
   })
 
@@ -518,7 +569,7 @@ describe('runtime group provider flows', () => {
     expect((await runtime.syncSite('site-a')).ok).toBe(true)
     const catalogB = () => JSON.parse(JSON.stringify(runtime.catalogs.get('site-a')?.models.find(row => row.bareModel === 'model-b')))
     const profileB = () => {
-      const provider = settings.user.providers[record.providerId] as { models?: Array<{ id: string }> }
+      const provider = runtime.bridge.registeredProfiles()[record.providerId] as { models?: Array<{ id: string }> }
       return JSON.parse(JSON.stringify(provider.models?.find(row => row.id === 'model-b')))
     }
     const onlineCatalogB = catalogB()
@@ -537,22 +588,24 @@ describe('runtime group provider flows', () => {
 
 
 
-  it('does not resurrect a provider when removal starts during the settings write', async () => {
+  it('does not resurrect a provider when removal starts during profile reconciliation', async () => {
     const settings = memorySettings()
-    const { runtime } = await setup(settings)
+    const { runtime, llm } = await setup(settings)
     const remote = fakeNewApi()
     vi.stubGlobal('fetch', remote.fetchImpl)
     const record = await runtime.setGroupEnabled('site-a', 'vip', true)
     expect((await runtime.syncSite('site-a')).ok).toBe(true)
     const siteDir = siteDataDir(runtime.stateDir, 'site-a')
     expect(existsSync(siteDir)).toBe(true)
-    delete settings.user.providers[record.providerId]
+    settings.user.providers[record.providerId] = {
+      displayName: 'site-a · vip', api: 'openai-completions', baseURL: 'http://newapi.test/v1', apiKeyEnv: record.credentialRef, models: [],
+    }
 
     let releaseMutate!: () => void
     let markMutateEntered!: () => void
     const mutateGate = new Promise<void>(resolve => { releaseMutate = resolve })
     const mutateEntered = new Promise<void>(resolve => { markMutateEntered = resolve })
-    let armed = false
+    let armed = true
     const baseMutate = settings.mutate
     settings.mutate = async (ns, ops, expectedRevision) => {
       if (armed) {
@@ -562,7 +615,6 @@ describe('runtime group provider flows', () => {
       }
       return baseMutate(ns, ops, expectedRevision)
     }
-    armed = true
     const syncPromise = runtime.syncSite('site-a')
     await mutateEntered
     const removePromise = runtime.removeSite('site-a')
@@ -570,6 +622,8 @@ describe('runtime group provider flows', () => {
 
     await syncPromise
     await removePromise
+    expect(llm!.listProviders()).toEqual([])
+    expect(runtime.bridge.registeredProfiles()[record.providerId]).toBeUndefined()
     expect(settings.user.providers[record.providerId]).toBeUndefined()
     expect(existsSync(siteDir)).toBe(false)
     runtime.dispose()
@@ -604,6 +658,7 @@ describe('runtime group provider flows', () => {
 
     await syncPromise
     await removePromise
+    expect(runtime.bridge.registeredProfiles()[record.providerId]).toBeUndefined()
     expect(settings.user.providers[record.providerId]).toBeUndefined()
     expect(existsSync(siteDir)).toBe(false)
     runtime.dispose()
@@ -627,4 +682,164 @@ describe('runtime group provider flows', () => {
   })
 
 
+})
+
+describe('provider and plugin lifecycle cleanup regressions', () => {
+  async function bootCordisHarness(seedLegacyProviders: Record<string, unknown> = {}) {
+    const settings = memorySettings()
+    Object.assign(settings.user.providers, seedLegacyProviders)
+    const credentials = memoryCredentials()
+    const profileDir = await mkdtemp(join(tmpdir(), 'newapi-cordis-'))
+    const root = new Context()
+    for (const [svc, impl] of [
+      ['settings', settings],
+      ['credentials', credentials],
+      ['profileContext', { dir: profileDir }],
+      ['webServer', { register() { return () => {} } }],
+      ['connection', { registerChannel() { return () => {} } }],
+    ] as const) {
+      root.provide(svc)
+      ;(root as unknown as { set(name: string, value: unknown): void }).set(svc, impl)
+    }
+    root.plugin(LlmPlugin)
+    await new Promise(resolve => setTimeout(resolve, 30))
+    return { root, settings, credentials, profileDir }
+  }
+
+  it('registers routes on ctx.llm without writing to cordis.patch.yml settings and removes all routes when plugin fiber disposes', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const { root, settings, credentials, profileDir } = await bootCordisHarness()
+    const runtime = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    runtime.state.sites.push(site)
+    runtime.catalogs.set(site.id, catalog(site.id))
+    await runtime.secrets.writePat(site.id, 'nap_test_secret')
+
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    expect(settings.user.providers[record.providerId]).toBeUndefined()
+    const llm = (root as unknown as { llm: { listProviders(): Array<{ id: string; name: string }>; listModels(p: string): Promise<Array<{ id: string }>> } }).llm
+    expect(llm.listProviders()).toEqual([{ id: record.providerId, name: 'site-a · vip' }])
+    expect((await llm.listModels(record.providerId)).map(m => m.id)).toEqual(['mock-reasoner'])
+
+    runtime.dispose()
+    expect(llm.listProviders()).toEqual([])
+    expect(credentials.refs.get(record.credentialRef)).toBe('sk-token-0000000000000001')
+  })
+
+  it('purges legacy 0.1.5 llm-pi-ai entries on startup while preserving manual user providers', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const manual = { displayName: 'Manual', api: 'openai-completions', models: [] }
+    const legacyOwned = { displayName: 'site-a · vip', api: 'openai-completions', baseURL: 'http://newapi.test/v1', apiKeyEnv: 'NEWAPI_SITE_A_VIP', models: [] }
+    const legacyOrphan = { displayName: 'old-site · cheap', api: 'openai-completions', baseURL: 'http://old.test/v1', apiKeyEnv: 'NEWAPI_OLD_SITE_CHEAP', models: [] }
+    const { root, settings, profileDir } = await bootCordisHarness({
+      'newapi-manual': manual,
+      'newapi-site-a-vip': legacyOwned,
+      'newapi-old-site-cheap': legacyOrphan,
+    })
+    const runtime = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    site.groupProviders.vip = {
+      group: 'vip', providerId: 'newapi-site-a-vip', credentialRef: 'NEWAPI_SITE_A_VIP',
+      enabled: false, tokenStatus: 'missing', createdAt: 1, updatedAt: 1,
+    }
+    await mkdir(join(profileDir, 'newapi'), { recursive: true })
+    await writeFile(join(profileDir, 'newapi', 'sites.json'), JSON.stringify({ version: 1, sites: [site] }))
+
+    await runtime.start()
+    expect(settings.user.providers['newapi-site-a-vip']).toBeUndefined()
+    expect(settings.user.providers['newapi-old-site-cheap']).toBeUndefined()
+    expect(settings.user.providers['newapi-manual']).toBe(manual)
+    expect(settings.user.providers['my-gateway']).toBe(userProvider)
+    runtime.dispose()
+  })
+
+  it('does not resurrect a group provider or credential when unticked during an in-flight sync', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const { root, credentials, profileDir } = await bootCordisHarness()
+    const runtime = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    runtime.state.sites.push(site)
+    runtime.catalogs.set(site.id, catalog(site.id))
+    await runtime.secrets.writePat(site.id, 'nap_test_secret')
+
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    const llm = (root as unknown as { llm: { listProviders(): Array<{ id: string }> } }).llm
+    expect(llm.listProviders().map(p => p.id)).toEqual([record.providerId])
+
+    let releaseVerify!: () => void
+    let verifyEntered!: () => void
+    const verifyGate = new Promise<void>(resolve => { releaseVerify = resolve })
+    const verifySeen = new Promise<void>(resolve => { verifyEntered = resolve })
+    let armed = true
+    remote.hooks.onRequest = async url => {
+      if (armed && url.pathname === '/v1/models') {
+        armed = false
+        verifyEntered()
+        await verifyGate
+      }
+    }
+
+    const syncPromise = runtime.syncSite('site-a')
+    await verifySeen
+    const disablePromise = runtime.setGroupEnabled('site-a', 'vip', false)
+    releaseVerify()
+
+    await syncPromise
+    await disablePromise
+    expect(runtime.state.sites[0].groupProviders.vip.enabled).toBe(false)
+    expect(credentials.refs.get(record.credentialRef)).toBeUndefined()
+    expect(llm.listProviders()).toEqual([])
+    runtime.dispose()
+  })
+
+  it('withdraws provider routes whose inference token fails verification with 401 (invalid)', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const { root, profileDir } = await bootCordisHarness()
+    const runtime = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    runtime.state.sites.push(site)
+    runtime.catalogs.set(site.id, catalog(site.id))
+    await runtime.secrets.writePat(site.id, 'nap_test_secret')
+
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    const llm = (root as unknown as { llm: { listProviders(): Array<{ id: string }> } }).llm
+    expect(llm.listProviders().map(p => p.id)).toEqual([record.providerId])
+
+    remote.state.validKeys.clear()
+    remote.behavior.acceptNewKeys = false
+    expect((await runtime.syncSite('site-a')).ok).toBe(true)
+    expect(record.tokenStatus).toBe('invalid')
+    expect(llm.listProviders()).toEqual([])
+    runtime.dispose()
+  })
+
+  it('unregisters all New API providers and models when the Cordis plugin fiber is disabled', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const { root, settings, profileDir } = await bootCordisHarness()
+    const seed = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    seed.state.sites.push(site)
+    seed.catalogs.set(site.id, catalog(site.id))
+    await seed.secrets.writePat(site.id, 'nap_test_secret')
+    const record = await seed.setGroupEnabled('site-a', 'vip', true)
+    expect((await seed.syncSite('site-a')).ok).toBe(true)
+    seed.dispose()
+
+    const llm = (root as unknown as { llm: { listProviders(): Array<{ id: string; name: string }> } }).llm
+    expect(llm.listProviders()).toEqual([])
+
+    const fiber = root.plugin(NewApiPlugin as never, options)
+    await vi.waitFor(() => {
+      expect(llm.listProviders()).toEqual([{ id: record.providerId, name: 'site-a · vip' }])
+    })
+    expect(settings.user.providers[record.providerId]).toBeUndefined()
+
+    await fiber.dispose()
+    expect(llm.listProviders()).toEqual([])
+  })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildPiAiProviderProfile, createGroupProviderRecord, pickerPriceBadge } from './pi-ai-profiles.js'
-import { PiAiSettingsWriter, planProfileMutations } from './pi-ai-settings.js'
+import { isLegacyGeneratedPiAiProfile, PiAiSettingsWriter, planProfileMutations } from './pi-ai-settings.js'
 import type { MergedModelCatalogItem, NewapiSite, StoredGroupProvider } from '../protocol.js'
 import { buildMergedCatalog } from './sync-engine.js'
 
@@ -160,5 +160,15 @@ describe('pi-ai settings mutation planning', () => {
     const result = await writer.apply({ desired: new Map([[owned[0], desiredValue]]), ownedProviderIds: owned })
     expect(result).toMatchObject({ available: true, changed: true, ops: 1 })
     expect(calls).toBe(2)
+  })
+  it('identifies legacy 0.1.5 generated profiles while leaving manual custom providers intact', () => {
+    expect(isLegacyGeneratedPiAiProfile('newapi-site-a-vip', desiredValue)).toBe(true)
+    expect(isLegacyGeneratedPiAiProfile('newapi-custom', {
+      displayName: 'NewAPI · Custom', api: 'openai-completions', apiKeyEnv: 'NEWAPI_CUSTOM_API_KEY', models: [],
+    })).toBe(false)
+    expect(isLegacyGeneratedPiAiProfile('newapi-manual', {
+      displayName: 'Manual', api: 'openai-completions', models: [],
+    })).toBe(false)
+    expect(isLegacyGeneratedPiAiProfile('my-gateway', desiredValue)).toBe(false)
   })
 })

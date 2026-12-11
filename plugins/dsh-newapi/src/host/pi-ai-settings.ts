@@ -22,6 +22,21 @@ function providersOf(layer: unknown): Record<string, unknown> {
   return providers && typeof providers === 'object' && !Array.isArray(providers) ? providers as Record<string, unknown> : {}
 }
 
+/**
+ * Match provider entries written into `llm-pi-ai` by `dsh-newapi` <= 0.1.5 while
+ * excluding manual custom providers (whose default env refs end in `_API_KEY` or
+ * omit `NEWAPI_*` + `<site> · <group>` metadata).
+ */
+export function isLegacyGeneratedPiAiProfile(providerId: string, value: unknown): boolean {
+  if (!providerId.startsWith('newapi-') || !value || typeof value !== 'object' || Array.isArray(value)) return false
+  const row = value as Record<string, unknown>
+  if (row.api !== 'openai-completions') return false
+  if (typeof row.apiKeyEnv !== 'string' || !/^NEWAPI_[A-Z0-9_]+$/.test(row.apiKeyEnv) || row.apiKeyEnv.endsWith('_API_KEY')) {
+    return false
+  }
+  return typeof row.displayName === 'string' && row.displayName.includes(' · ')
+}
+
 /** Plan edits exclusively for provider keys present in `ownedProviderIds`. */
 export function planProfileMutations(params: {
   userLayer: unknown
@@ -51,7 +66,7 @@ function isRevisionConflict(error: unknown): boolean {
   return row?.code === 'SETTINGS_CONFLICT' || /changed since it was read|revision/i.test(String(row?.message ?? error))
 }
 
-/** Revision-fenced writer for the dormant native `llm-pi-ai` namespace. */
+/** Revision-fenced writer for migrating legacy generated entries out of `llm-pi-ai`. */
 export class PiAiSettingsWriter {
   constructor(private readonly settings: SettingsServiceLike | undefined, readonly ns = 'llm-pi-ai') {}
 
@@ -66,6 +81,33 @@ export class PiAiSettingsWriter {
   providerIds(): Set<string> {
     const descriptor = this.descriptor()
     return new Set([...Object.keys(providersOf(descriptor?.user)), ...Object.keys(providersOf(descriptor?.value))])
+  }
+
+  legacyGeneratedIds(ownedCredentials: ReadonlyMap<string, string>): string[] {
+    const descriptor = this.descriptor()
+    if (!descriptor) return []
+    const merged = { ...providersOf(descriptor.value), ...providersOf(descriptor.user) }
+    const ids: string[] = []
+    for (const [providerId, value] of Object.entries(merged)) {
+      const expectedRef = ownedCredentials.get(providerId)
+      const apiKeyEnv = value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>).apiKeyEnv
+        : undefined
+      if ((expectedRef !== undefined && apiKeyEnv === expectedRef) || isLegacyGeneratedPiAiProfile(providerId, value)) {
+        ids.push(providerId)
+      }
+    }
+    return ids
+  }
+
+  async purgeLegacy(ownedCredentials: ReadonlyMap<string, string>): Promise<{ changed: boolean; ops: number }> {
+    const ids = this.legacyGeneratedIds(ownedCredentials)
+    if (ids.length === 0) return { changed: false, ops: 0 }
+    const result = await this.apply({
+      desired: new Map(ids.map(id => [id, undefined])),
+      ownedProviderIds: ids,
+    })
+    return { changed: result.changed, ops: result.ops }
   }
 
   async apply(params: {
