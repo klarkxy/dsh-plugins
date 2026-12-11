@@ -1018,11 +1018,14 @@ export function ComposerModelSeat(props: InjectedSeatProps): ReactNode {
   const groups = state.groups
   const current = state.current
   const outsideKey = outsideCatalogKey(groups, current)
-  const choices = useMemo(() => directoryChoices(
-    groups,
-    outsideKey === '' ? undefined : { provider: outsideKey.slice(0, outsideKey.indexOf('\0')), model: outsideKey.slice(outsideKey.indexOf('\0') + 1) },
-  ), [groups, outsideKey])
-  const selectedChoice = choices.find(choice => choice.provider === current?.provider && choice.model === current.model)
+  const catalogChoices = useMemo(() => directoryChoices(groups), [groups])
+  const fallbackChoices = useMemo(() => outsideKey === ''
+    ? catalogChoices
+    : directoryChoices(
+      groups,
+      { provider: outsideKey.slice(0, outsideKey.indexOf('\0')), model: outsideKey.slice(outsideKey.indexOf('\0') + 1) },
+    ), [catalogChoices, groups, outsideKey])
+  const selectedChoice = catalogChoices.find(choice => choice.provider === current?.provider && choice.model === current.model)
   const reasoning = current ? reasoningOf(groups, current.provider, current.model) : undefined
   const efforts = useMemo(() => [...(selectedChoice?.efforts ?? [])], [selectedChoice])
   const busy = state.status === 'selecting' || state.pending !== null
@@ -1077,7 +1080,7 @@ export function ComposerModelSeat(props: InjectedSeatProps): ReactNode {
   const fallback = <ModelMenuFallback
     t={t}
     state={state}
-    choices={choices}
+    choices={fallbackChoices}
     efforts={efforts}
     savedEffort={current?.reasoningEffort}
     effortLabel={effortLabel}
@@ -1091,7 +1094,7 @@ export function ComposerModelSeat(props: InjectedSeatProps): ReactNode {
   />
 
   const pickerProps: ModelPickerInternalProps = {
-    choices,
+    choices: catalogChoices,
     selected: current ? { provider: current.provider, model: current.model } : undefined,
     onPick: pickModel,
     onPickWithEffort: pickCard,
