@@ -110,6 +110,7 @@ export class NewApiRuntime {
   private timer: ReturnType<typeof setInterval> | undefined
   private syncing = new Map<string, Promise<unknown>>()
   private removing = new Set<string>()
+  private groupEpochs = new Map<string, number>()
   private saveQueue: Promise<void> = Promise.resolve()
   private catalogInputHook?: (siteId: string) => Promise<void>
   private readonly log: (...args: unknown[]) => void
@@ -183,6 +184,7 @@ export class NewApiRuntime {
 
   dispose(): void {
     this.disposed = true
+    this.groupEpochs.clear()
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
     this.bridge.dispose()
@@ -394,6 +396,21 @@ export class NewApiRuntime {
     return !this.disposed && !this.removing.has(site.id) && this.state.sites.includes(site) && site.enabled !== false
   }
 
+  private groupEpochKey(siteId: string, group: string): string {
+    return `${siteId}\0${group}`
+  }
+
+  private bumpGroupEpoch(siteId: string, group: string): number {
+    const key = this.groupEpochKey(siteId, group)
+    const next = (this.groupEpochs.get(key) ?? 0) + 1
+    this.groupEpochs.set(key, next)
+    return next
+  }
+
+  private bumpSiteGroupEpochs(site: NewapiSite): void {
+    for (const group of Object.keys(site.groupProviders)) this.bumpGroupEpoch(site.id, group)
+  }
+
   async syncSite(siteId: string): Promise<{ ok: boolean; error?: string }> {
     if (this.removing.has(siteId)) return { ok: false, error: 'site is being removed' }
     const running = this.syncing.get(siteId)
@@ -454,22 +471,23 @@ export class NewApiRuntime {
   async reconcileSiteProfiles(site: NewapiSite): Promise<{ available: boolean; changed: boolean; ops: number }> {
     await this.purgeLegacyPiAiProfiles().catch(error => this.log('failed to clean legacy pi-ai profiles', error))
     if (this.disposed) return { available: false, changed: false, ops: 0 }
-    const catalog = this.catalogs.get(site.id)
-    const enabledModels = catalog?.models.filter(model => !site.disabledModels.includes(model.bareModel)) ?? []
     const owned = Object.values(site.groupProviders).map(row => row.providerId)
     const desired = new Map<string, PiAiProviderProfileValue | undefined>()
     for (const record of Object.values(site.groupProviders)) {
       let profile: PiAiProviderProfileValue | undefined
-      const active = this.state.sites.includes(site)
-        && !this.removing.has(site.id)
-        && site.enabled !== false
-        && record.enabled
-        && record.tokenStatus !== 'invalid'
-      const key = active ? await this.groupKeys.readGroupToken(site.id, record.group).catch(() => undefined) : undefined
-      if (active && record.enabled && record.tokenStatus !== 'invalid' && key && catalog) {
+      const shouldRead = this.isLive(site) && record.enabled && record.tokenStatus !== 'invalid'
+      const key = shouldRead ? await this.groupKeys.readGroupToken(site.id, record.group).catch(() => undefined) : undefined
+      if (this.disposed) return { available: false, changed: false, ops: 0 }
+      const catalog = this.catalogs.get(site.id)
+      if (this.isLive(site) && record.enabled && record.tokenStatus !== 'invalid' && key && catalog) {
+        const enabledModels = catalog.models.filter(model => !site.disabledModels.includes(model.bareModel))
         profile = buildPiAiProviderProfile({ site, group: record, models: enabledModels })
       }
       desired.set(record.providerId, profile)
+    }
+    if (this.disposed) return { available: false, changed: false, ops: 0 }
+    if (!this.isLive(site)) {
+      for (const id of owned) desired.set(id, undefined)
     }
     return this.bridge.apply({ desired, ownedProviderIds: owned })
   }
@@ -613,7 +631,10 @@ export class NewApiRuntime {
     site.relayBaseUrl = nextRelayBaseUrl
     if (input.alias !== undefined) site.alias = input.alias.trim() || undefined
     if (input.enabled !== undefined) site.enabled = Boolean(input.enabled)
-    if (site.enabled === false) await evictGroupKeys()
+    if (site.enabled === false) {
+      this.bumpSiteGroupEpochs(site)
+      await evictGroupKeys()
+    }
     site.updatedAt = Date.now()
     if (nextPat) await this.secrets.writePat(site.id, nextPat)
     await this.save()
@@ -638,6 +659,7 @@ export class NewApiRuntime {
     const site = this.state.sites.find(row => row.id === siteId)
     if (!site) throw new Error('site not found')
     this.removing.add(siteId)
+    this.bumpSiteGroupEpochs(site)
     try {
       await this.syncing.get(siteId)?.catch(() => {})
       const owned = Object.values(site.groupProviders).map(row => row.providerId)
@@ -658,6 +680,10 @@ export class NewApiRuntime {
   }
 
   private async recordGroupFailure(site: NewapiSite, record: StoredGroupProvider, error: unknown): Promise<never> {
+    if (!this.isLive(site) || !(record as { enabled: boolean }).enabled) {
+      await this.groupKeys.deleteCredentialRef(record.credentialRef).catch(() => {})
+      throw error
+    }
     record.tokenStatus = 'missing'
     record.lastError = error instanceof Error ? error.message : String(error)
     record.updatedAt = Date.now()
@@ -684,6 +710,7 @@ export class NewApiRuntime {
     if (!site) throw new Error('site not found')
     const name = group.trim()
     if (!name) throw new Error('group is required')
+    const epoch = this.bumpGroupEpoch(siteId, name)
     if (!enabled) {
       const record = ensureGroupProviderRecord(site, name, this.state.sites, this.reservedProviderIds())
       record.enabled = false
@@ -692,7 +719,8 @@ export class NewApiRuntime {
       record.updatedAt = Date.now()
       this.bridge.apply({ desired: new Map([[record.providerId, undefined]]), ownedProviderIds: [record.providerId] })
       await this.syncing.get(siteId)?.catch(() => {})
-      await this.groupKeys.deleteGroupToken(siteId, name)
+      await this.groupKeys.deleteCredentialRef(record.credentialRef).catch(() => {})
+      if (!this.state.sites.includes(site) || this.removing.has(siteId)) return record
       if (!(record as { enabled: boolean }).enabled) {
         record.tokenStatus = 'missing'
         record.lastError = undefined
@@ -705,38 +733,64 @@ export class NewApiRuntime {
     }
 
     if (site.enabled === false) throw new Error('site disabled')
+    const epochKey = this.groupEpochKey(siteId, name)
+    const superseded = () => this.disposed || this.groupEpochs.get(epochKey) !== epoch
     await this.syncing.get(siteId)?.catch(() => {})
     if (!this.state.sites.includes(site) || this.removing.has(siteId)) throw new Error('site not found')
     if ((site as { enabled?: boolean }).enabled === false) throw new Error('site disabled')
+    if (superseded()) return ensureGroupProviderRecord(site, name, this.state.sites, this.reservedProviderIds())
     const catalog = this.catalogs.get(siteId)
     if (catalog && catalog.usableGroups.length > 0 && !catalog.usableGroups.some(row => row.name === name)) {
       throw new Error(`group is not available: ${name}`)
     }
     await this.purgeLegacyPiAiProfiles().catch(error => this.log('failed to clean legacy pi-ai profiles', error))
+    if (!this.state.sites.includes(site) || this.removing.has(siteId)) throw new Error('site not found')
+    if ((site as { enabled?: boolean }).enabled === false) throw new Error('site disabled')
+    if (superseded()) return ensureGroupProviderRecord(site, name, this.state.sites, this.reservedProviderIds())
     const record = ensureGroupProviderRecord(site, name, this.state.sites, this.reservedProviderIds())
     record.enabled = true
     record.updatedAt = Date.now()
     await this.save()
-    try {
-      const client = await this.clientFor(site)
-      let key = await this.tokens.getOrCreateGroupKey(siteId, name, client)
-      let verification = await verifyInferenceKey(site, key)
-      if (verification.unauthorized) {
-        await this.tokens.invalidateGroupKey(siteId, name)
-        key = await this.tokens.createFreshGroupKey(siteId, name, client)
-        verification = await verifyInferenceKey(site, key)
-      }
-      if (!(record as { enabled: boolean }).enabled) {
-        await this.groupKeys.deleteGroupToken(siteId, name)
+
+    const invalidated = () => !this.isLive(site) || superseded() || !(record as { enabled: boolean }).enabled
+    const cleanupInvalidated = async (): Promise<StoredGroupProvider> => {
+      if (this.isLive(site) && (record as { enabled: boolean }).enabled) return record
+      await this.groupKeys.deleteCredentialRef(record.credentialRef).catch(() => {})
+      if (!this.state.sites.includes(site) || this.removing.has(siteId) || this.disposed) return record
+      if (!(record as { enabled: boolean }).enabled || site.enabled === false) {
         record.tokenStatus = 'missing'
         record.lastError = undefined
-      } else {
-        record.tokenStatus = verification.ok ? 'ready' : verification.unauthorized ? 'invalid' : 'unknown'
-        record.lastError = verification.ok ? undefined : verification.error
+        record.updatedAt = Date.now()
+        await this.save().catch(() => {})
+        await this.reconcileSiteProfiles(site).catch(() => {})
+        this.patchSnapshot(siteId, { groups: this.groupViews(site, this.catalogs.get(siteId)?.usableGroups ?? []) })
       }
+      return record
+    }
+
+    if (invalidated()) return cleanupInvalidated()
+    try {
+      const client = await this.clientFor(site)
+      if (invalidated()) return cleanupInvalidated()
+      let key = await this.tokens.getOrCreateGroupKey(siteId, name, client)
+      if (invalidated()) return cleanupInvalidated()
+      let verification = await verifyInferenceKey(site, key)
+      if (invalidated()) return cleanupInvalidated()
+      if (verification.unauthorized) {
+        await this.tokens.invalidateGroupKey(siteId, name)
+        if (invalidated()) return cleanupInvalidated()
+        key = await this.tokens.createFreshGroupKey(siteId, name, client)
+        if (invalidated()) return cleanupInvalidated()
+        verification = await verifyInferenceKey(site, key)
+        if (invalidated()) return cleanupInvalidated()
+      }
+      record.tokenStatus = verification.ok ? 'ready' : verification.unauthorized ? 'invalid' : 'unknown'
+      record.lastError = verification.ok ? undefined : verification.error
     } catch (error) {
+      if (invalidated()) return cleanupInvalidated()
       return this.recordGroupFailure(site, record, error)
     }
+    if (invalidated()) return cleanupInvalidated()
     record.updatedAt = Date.now()
     await this.save()
     await this.reconcileSiteProfiles(site)

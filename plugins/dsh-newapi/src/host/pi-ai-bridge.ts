@@ -12,6 +12,10 @@ export interface LlmRegistryLike {
   listProviders?(): ReadonlyArray<{ id: string; name: string }>
 }
 
+interface CredentialsLike {
+  resolve?(ref: string): Promise<{ value?: string } | undefined>
+}
+
 /**
  * Fiber-scoped bridge onto `@deepseek-ai/dsh-llm-pi-ai` that registers active
  * New API group routes directly on `ctx.llm` without persisting them into
@@ -38,6 +42,14 @@ export class PiAiAdapterBridge {
     return new Set(rows.map(row => row.id).filter(id => !this.registeredRouteIds.has(id)))
   }
 
+  private ownedRoutes(routes: readonly string[]): string[] {
+    return routes.filter(id => Object.hasOwn(this.currentProfiles, id))
+  }
+
+  private isOwnedCredentialRef(ref: string): boolean {
+    return Object.values(this.currentProfiles).some(profile => profile.apiKeyEnv === ref)
+  }
+
   attach(scopeCtx: Context, llm: LlmRegistryLike | undefined): () => void {
     this.detach()
     if (!llm || typeof llm.registerAdapter !== 'function') return () => {}
@@ -48,18 +60,20 @@ export class PiAiAdapterBridge {
       registerConfigurableProviders: () => noopDirectory,
       registerModelDiscovery: () => () => {},
       registerAdapter: (routes: string[], adapter: unknown): AdapterHandleLike => {
-        const raw = llm.registerAdapter(routes, adapter)
+        const filtered = this.ownedRoutes(routes)
+        const raw = llm.registerAdapter(filtered, adapter)
         this.registeredRouteIds.clear()
-        for (const id of routes) this.registeredRouteIds.add(id)
+        for (const id of filtered) this.registeredRouteIds.add(id)
         const wrapped = (() => {
           this.registeredRouteIds.clear()
           if (this.activeHandle === wrapped) this.activeHandle = undefined
           raw()
         }) as AdapterHandleLike
         wrapped.replace = (next: string[]) => {
-          raw.replace(next)
+          const filteredNext = this.ownedRoutes(next)
+          raw.replace(filteredNext)
           this.registeredRouteIds.clear()
-          for (const id of next) this.registeredRouteIds.add(id)
+          for (const id of filteredNext) this.registeredRouteIds.add(id)
         }
         this.activeHandle = wrapped
         return wrapped
@@ -71,6 +85,15 @@ export class PiAiAdapterBridge {
       warn: (...args: unknown[]) => rawLogger?.warn?.(...args),
       error: (...args: unknown[]) => rawLogger?.error?.(...args),
       debug: (...args: unknown[]) => rawLogger?.debug?.(...args),
+    }
+    const scopedCredentials = () => {
+      const raw = (scopeCtx.get?.('credentials' as never) ?? (scopeCtx as unknown as { credentials?: unknown }).credentials) as CredentialsLike | undefined
+      if (!raw) return undefined
+      return {
+        resolve: async (ref: string) => (this.isOwnedCredentialRef(ref) ? raw.resolve?.(ref) : undefined),
+        readRecord: async () => undefined,
+        listRecords: async () => [],
+      }
     }
     const bridgeCtx = {
       fiber: { entry: { options: { id: 'dsh-newapi' } } },
@@ -84,9 +107,7 @@ export class PiAiAdapterBridge {
       get: (key: string) => {
         if (key === 'settings' || key === 'authorization') return undefined
         if (key === 'llm') return adapterLlm
-        if (key === 'credentials') {
-          return scopeCtx.get?.('credentials' as never) ?? (scopeCtx as unknown as { credentials?: unknown }).credentials
-        }
+        if (key === 'credentials') return scopedCredentials()
         return scopeCtx.get?.(key as never)
       },
       waterfall: (name: string, request: unknown, headers: Headers, next: () => Headers) => {
