@@ -64,7 +64,8 @@ export function imageMimeOf(reference: string): string | undefined {
   const path = suffix === -1 ? reference : reference.slice(0, suffix)
   const dot = path.lastIndexOf('.')
   if (dot === -1) return undefined
-  return IMAGE_MIME_BY_EXT[path.slice(dot + 1).toLowerCase()]
+  const ext = path.slice(dot + 1).toLowerCase()
+  return Object.hasOwn(IMAGE_MIME_BY_EXT, ext) ? IMAGE_MIME_BY_EXT[ext] : undefined
 }
 
 /** Whether this reference can be read relative to the original document, never the parent application URL. */

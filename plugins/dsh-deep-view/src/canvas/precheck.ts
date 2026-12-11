@@ -68,7 +68,7 @@ function hasRelativeModuleImport(code: string): boolean {
   const stripped = code
     .replace(/\/\*[\s\S]*?\*\//gu, '')
     .replace(/(?:^|[^:])\/\/.*$/gmu, '')
-  return /\b(?:import|export)\b[\s\S]*?\bfrom\s*['"]\.\.?\//u.test(stripped)
+  return /\b(?:import|export)\b[^;'"]*?\bfrom\s*['"]\.\.?\//u.test(stripped)
     || /\bimport\s*\(\s*['"]\.\.?\//u.test(stripped)
     || /\bimport\s*['"]\.\.?\//u.test(stripped)
 }

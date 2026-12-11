@@ -104,7 +104,7 @@ export function createCaptureScript(nonce: string, options?: CaptureScriptOption
     'clear:function(){map=Object.create(null)},',
     'key:function(i){var keys=Object.keys(map);var n=Number(i)||0;return n>=0&&n<keys.length?keys[n]:null}',
     '};',
-    'Object.defineProperty(api,"length",{enumerable:true,get:function(){return Object.keys(map).length}});',
+    'Object.defineProperty(api,"length",{configurable:true,enumerable:false,get:function(){return Object.keys(map).length}});',
     'if(typeof Proxy==="function"){',
     'return new Proxy(api,{',
     'get:function(t,p){if(typeof p==="string"&&!(p in t)&&Object.prototype.hasOwnProperty.call(map,p))return map[p];var v=t[p];return typeof v==="function"?v.bind(t):v},',

@@ -468,7 +468,7 @@ type TrackedDep = {
   readonly targetSession: string
   readonly baseFile: string
   readonly relativePath: string
-  data: Uint8Array<ArrayBuffer>
+  data: Uint8Array<ArrayBuffer> | undefined
 }
 
 /** Chat-stream inline sandboxed HTML/SVG card (`data-card-sizing="content"`). */
@@ -553,16 +553,34 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
           return
         }
         if (packedDepsRef.current.size > 0) {
-          let depChanged = false
+          const pendingUpdates: { dep: TrackedDep; next: Uint8Array<ArrayBuffer> | undefined; absAddr?: string }[] = []
           for (const dep of packedDepsRef.current.values()) {
             const depRes = await readBytes(dep.targetSession, dep.relativePath, { baseFile: dep.baseFile }, controller.signal)
             if (controller.signal.aborted) return
-            if (depRes.ok && !bytesEqual(dep.data, depRes.value.data)) {
-              dep.data = depRes.value.data
-              depChanged = true
+            if (depRes.ok) {
+              if (dep.data === undefined || !bytesEqual(dep.data, depRes.value.data)) {
+                pendingUpdates.push({
+                  dep,
+                  next: depRes.value.data,
+                  ...(depRes.value.absolutePath !== undefined
+                    ? { absAddr: sessionFileAddress(dep.targetSession, depRes.value.absolutePath) }
+                    : {}),
+                })
+              }
+            } else if (dep.data !== undefined) {
+              pendingUpdates.push({ dep, next: undefined })
             }
           }
-          if (depChanged && !controller.signal.aborted) setDepRev(v => v + 1)
+          if (pendingUpdates.length > 0 && !controller.signal.aborted) {
+            for (const update of pendingUpdates) {
+              update.dep.data = update.next
+              if (update.absAddr !== undefined) {
+                extraAliasesRef.current.add(update.absAddr)
+                addResource(update.absAddr)
+              }
+            }
+            setDepRev(v => v + 1)
+          }
         }
       } catch (error) {
         if (controller.signal.aborted) return
@@ -578,23 +596,21 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
     const baseFile = file?.path ?? path
     const targetSession = file?.sessionId ?? sessionId
     const res = await readBytes(targetSession, relativePath, { baseFile }, signal)
-    if (res.ok) {
-      const resolvedRel = resolveRelativeCanvasPath(baseFile, relativePath)
-      const relAddr = resolvedRel !== undefined ? sessionFileAddress(targetSession, resolvedRel) : undefined
-      if (relAddr !== undefined) {
-        extraAliasesRef.current.add(relAddr)
-        addResource(relAddr)
-      }
-      if (res.value.absolutePath !== undefined) {
-        extraAliasesRef.current.add(sessionFileAddress(targetSession, res.value.absolutePath))
-      }
-      packedDepsRef.current.set(`${targetSession}:${baseFile}:${relativePath}`, {
-        targetSession,
-        baseFile,
-        relativePath,
-        data: res.value.data,
-      })
+    const resolvedRel = resolveRelativeCanvasPath(baseFile, relativePath)
+    const relAddr = resolvedRel !== undefined ? sessionFileAddress(targetSession, resolvedRel) : undefined
+    if (relAddr !== undefined) {
+      extraAliasesRef.current.add(relAddr)
+      addResource(relAddr)
     }
+    if (res.ok && res.value.absolutePath !== undefined) {
+      extraAliasesRef.current.add(sessionFileAddress(targetSession, res.value.absolutePath))
+    }
+    packedDepsRef.current.set(`${targetSession}:${baseFile}:${relativePath}`, {
+      targetSession,
+      baseFile,
+      relativePath,
+      data: res.ok ? res.value.data : undefined,
+    })
     return res
   }, [sessionId, path, readBytes, addResource])
 
