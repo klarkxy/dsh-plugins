@@ -135,11 +135,11 @@ describe('minimap pips', () => {
     expect([...pips].sort((a, b) => a - b)).toEqual(pips)
     expect(pipFractions([])).toEqual([])
     const uneven = pipFractions([
-      { top: 0, height: 300, anchor: 150 },
+      { top: 0, height: 300, anchor: 14 },
       { top: 300, height: 28, anchor: 14 },
     ])
-    expect(uneven[0]).toBeCloseTo(150 / 328)
+    expect(uneven[0]).toBeCloseTo(14 / 328)
     expect(uneven[1]).toBeCloseTo(314 / 328)
-    expect(uneven[0]).toBeGreaterThan(0.25)
+    expect(uneven[0]).toBeLessThan(0.1)
   })
 })

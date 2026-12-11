@@ -215,7 +215,7 @@ export function layoutTree(
     })
     for (const segment of siblingSegments(childrenOf(call.id))) {
       if (segment.kind === 'serial') {
-        for (const child of segment.members) emit(child, lane, lane, 0)
+        for (const child of segment.members) emit(child, lane, lane, floor)
         continue
       }
       const startRow = rows.length
@@ -223,7 +223,7 @@ export function layoutTree(
       let cursor = Math.max(lane + 1, floor)
       for (const child of segment.members) {
         memberLanes.push(cursor)
-        emit(child, cursor, lane, 0)
+        emit(child, cursor, lane, floor)
         cursor = maxLane + 1
       }
       const joinRow = rows.length - 1

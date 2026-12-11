@@ -115,6 +115,19 @@ describe('graph layout', () => {
       ['grep', 4],
     ])
   })
+
+  it('keeps the lane floor through a serial child before a parallel fan', () => {
+    const child = call({ id: 'read', name: 'read', parentId: 'root', start: 20, end: 80, order: 0 })
+    const grep = call({ id: 'grep', name: 'grep', parentId: 'read', start: 30, end: 50, order: 0 })
+    const glob = call({ id: 'glob', name: 'glob', parentId: 'read', start: 40, end: 60, order: 1 })
+    const graph = layoutTree([root], childrenIndex([root, child, grep, glob]), 1, 3)
+    expect(graph.rows.map(row => [row.id, row.lane])).toEqual([
+      ['root', 1],
+      ['read', 1],
+      ['grep', 3],
+      ['glob', 4],
+    ])
+  })
 })
 
 describe('adjacent root calls', () => {
