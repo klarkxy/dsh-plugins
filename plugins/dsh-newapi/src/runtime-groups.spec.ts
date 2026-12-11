@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmPlugin from '@deepseek-ai/dsh-llm'
+import * as PiAiPlugin from '@deepseek-ai/dsh-llm-pi-ai'
 import * as NewApiPlugin from './index.js'
 import { NewApiRuntime, type SiteCatalogContext } from './index.js'
 import type { MergedModelCatalogItem, NewapiSite } from './protocol.js'
@@ -841,5 +842,229 @@ describe('provider and plugin lifecycle cleanup regressions', () => {
 
     await fiber.dispose()
     expect(llm.listProviders()).toEqual([])
+  })
+
+  it('coexists with host llm-pi-ai built-in keys and keeps host routes untouched on dispose', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const { root, credentials, profileDir } = await bootCordisHarness()
+    credentials.refs.set('OPENAI_API_KEY', 'sk-host-openai-secret')
+    root.plugin(PiAiPlugin as never, {
+      providers: {
+        openai: { displayName: 'OpenAI', apiKeyEnv: 'OPENAI_API_KEY' },
+      },
+    })
+    await new Promise(resolve => setTimeout(resolve, 30))
+
+    const runtime = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    runtime.state.sites.push(site)
+    runtime.catalogs.set(site.id, catalog(site.id))
+    await runtime.secrets.writePat(site.id, 'nap_test_secret')
+
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    const llm = (root as unknown as { llm: { listProviders(): Array<{ id: string }> } }).llm
+    expect(llm.listProviders().map(p => p.id).sort()).toEqual([record.providerId, 'openai'])
+    expect(runtime.bridge.foreignProviderIds().has('openai')).toBe(true)
+
+    runtime.dispose()
+    expect(llm.listProviders().map(p => p.id)).toEqual(['openai'])
+  })
+
+  it('does not resurrect routes when removeSite finishes while reconcileSiteProfiles awaits readGroupToken', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const { root, profileDir } = await bootCordisHarness()
+    const runtime = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    runtime.state.sites.push(site)
+    runtime.catalogs.set(site.id, catalog(site.id))
+    await runtime.secrets.writePat(site.id, 'nap_test_secret')
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    const llm = (root as unknown as { llm: { listProviders(): Array<{ id: string }> } }).llm
+    expect(llm.listProviders().map(p => p.id)).toEqual([record.providerId])
+
+    const rawRead = runtime.groupKeys.readGroupToken.bind(runtime.groupKeys)
+    let releaseRead!: () => void
+    let markReadEntered!: () => void
+    const readGate = new Promise<void>(resolve => { releaseRead = resolve })
+    const readEntered = new Promise<void>(resolve => { markReadEntered = resolve })
+    let armed = true
+    runtime.groupKeys.readGroupToken = async (sid, grp) => {
+      const value = await rawRead(sid, grp)
+      if (armed) {
+        armed = false
+        markReadEntered()
+        await readGate
+      }
+      return value
+    }
+
+    const reconcilePromise = runtime.reconcileSiteProfiles(site)
+    await readEntered
+    await runtime.removeSite('site-a')
+    releaseRead()
+    await reconcilePromise
+
+    expect(llm.listProviders()).toEqual([])
+    expect(runtime.bridge.registeredProfiles()[record.providerId]).toBeUndefined()
+    runtime.dispose()
+  })
+
+  it('does not resurrect routes or mutate currentProfiles when dispose runs during reconcileSiteProfiles readGroupToken', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const { root, profileDir } = await bootCordisHarness()
+    const runtime = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    runtime.state.sites.push(site)
+    runtime.catalogs.set(site.id, catalog(site.id))
+    await runtime.secrets.writePat(site.id, 'nap_test_secret')
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    const llm = (root as unknown as { llm: { listProviders(): Array<{ id: string }> } }).llm
+
+    const rawRead = runtime.groupKeys.readGroupToken.bind(runtime.groupKeys)
+    let releaseRead!: () => void
+    let markReadEntered!: () => void
+    const readGate = new Promise<void>(resolve => { releaseRead = resolve })
+    const readEntered = new Promise<void>(resolve => { markReadEntered = resolve })
+    let armed = true
+    runtime.groupKeys.readGroupToken = async (sid, grp) => {
+      const value = await rawRead(sid, grp)
+      if (armed) {
+        armed = false
+        markReadEntered()
+        await readGate
+      }
+      return value
+    }
+
+    const reconcilePromise = runtime.reconcileSiteProfiles(site)
+    await readEntered
+    runtime.dispose()
+    releaseRead()
+    await reconcilePromise
+
+    expect(llm.listProviders()).toEqual([])
+    expect(runtime.bridge.registeredProfiles()[record.providerId]).toBeUndefined()
+  })
+
+  it('aborts setGroupEnabled(true) when unticked during purgeLegacyPiAiProfiles', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const { root, settings, credentials, profileDir } = await bootCordisHarness({
+      'newapi-old-site-cheap': {
+        displayName: 'old-site · cheap', api: 'openai-completions', baseURL: 'http://old.test/v1', apiKeyEnv: 'NEWAPI_OLD_SITE_CHEAP', models: [],
+      },
+    })
+    const runtime = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    runtime.state.sites.push(site)
+    runtime.catalogs.set(site.id, catalog(site.id))
+    await runtime.secrets.writePat(site.id, 'nap_test_secret')
+
+    let releasePurge!: () => void
+    let markPurgeEntered!: () => void
+    const purgeGate = new Promise<void>(resolve => { releasePurge = resolve })
+    const purgeEntered = new Promise<void>(resolve => { markPurgeEntered = resolve })
+    const baseMutate = settings.mutate
+    let armed = true
+    settings.mutate = async (ns, ops, expectedRevision) => {
+      if (armed) {
+        armed = false
+        markPurgeEntered()
+        await purgeGate
+      }
+      return baseMutate(ns, ops, expectedRevision)
+    }
+
+    const enablePromise = runtime.setGroupEnabled('site-a', 'vip', true)
+    await purgeEntered
+    const disablePromise = runtime.setGroupEnabled('site-a', 'vip', false)
+    releasePurge()
+
+    await enablePromise
+    await disablePromise
+    const llm = (root as unknown as { llm: { listProviders(): Array<{ id: string }> } }).llm
+    expect(site.groupProviders.vip.enabled).toBe(false)
+    expect(remote.state.createCount).toBe(0)
+    expect(credentials.refs.size).toBe(0)
+    expect(llm.listProviders()).toEqual([])
+    runtime.dispose()
+  })
+
+  it('cleans up newly created group credentials when removeSite completes during setGroupEnabled(true)', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const { root, credentials, profileDir } = await bootCordisHarness()
+    const runtime = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    runtime.state.sites.push(site)
+    runtime.catalogs.set(site.id, catalog(site.id))
+    await runtime.secrets.writePat(site.id, 'nap_test_secret')
+
+    let releaseCreate!: () => void
+    let markCreateEntered!: () => void
+    const createGate = new Promise<void>(resolve => { releaseCreate = resolve })
+    const createEntered = new Promise<void>(resolve => { markCreateEntered = resolve })
+    let armed = true
+    remote.hooks.onRequest = async (url, init) => {
+      if (armed && url.pathname === '/api/token/' && init?.method === 'POST') {
+        armed = false
+        markCreateEntered()
+        await createGate
+      }
+    }
+
+    const enablePromise = runtime.setGroupEnabled('site-a', 'vip', true)
+    await createEntered
+    const removePromise = runtime.removeSite('site-a')
+    releaseCreate()
+
+    await enablePromise
+    await removePromise
+    const llm = (root as unknown as { llm: { listProviders(): Array<{ id: string }> } }).llm
+    expect(llm.listProviders()).toEqual([])
+    expect(credentials.refs.size).toBe(0)
+    expect(runtime.getStateSnapshot().sites).toEqual([])
+    runtime.dispose()
+  })
+
+  it('cleans up credentials and preserves clean disabled state if remote token refresh throws after concurrent untick', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const { root, credentials, profileDir } = await bootCordisHarness()
+    const runtime = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    runtime.state.sites.push(site)
+    runtime.catalogs.set(site.id, catalog(site.id))
+    await runtime.secrets.writePat(site.id, 'nap_test_secret')
+
+    let releaseCreate!: () => void
+    let markCreateEntered!: () => void
+    const createGate = new Promise<void>(resolve => { releaseCreate = resolve })
+    const createEntered = new Promise<void>(resolve => { markCreateEntered = resolve })
+    let armed = true
+    remote.hooks.onRequest = async (url, init) => {
+      if (armed && url.pathname === '/api/token/' && init?.method === 'POST') {
+        armed = false
+        markCreateEntered()
+        await createGate
+        throw new Error('simulated remote token creation error')
+      }
+    }
+
+    const enablePromise = runtime.setGroupEnabled('site-a', 'vip', true)
+    await createEntered
+    const disablePromise = runtime.setGroupEnabled('site-a', 'vip', false)
+    releaseCreate()
+
+    await enablePromise
+    await disablePromise
+    const record = site.groupProviders.vip
+    expect(record.enabled).toBe(false)
+    expect(record.lastError).toBeUndefined()
+    expect(credentials.refs.get(record.credentialRef)).toBeUndefined()
+    runtime.dispose()
   })
 })

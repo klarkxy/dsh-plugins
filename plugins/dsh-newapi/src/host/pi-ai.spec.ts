@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildPiAiProviderProfile, createGroupProviderRecord, pickerPriceBadge } from './pi-ai-profiles.js'
+import { PiAiAdapterBridge } from './pi-ai-bridge.js'
 import { isLegacyGeneratedPiAiProfile, PiAiSettingsWriter, planProfileMutations } from './pi-ai-settings.js'
 import type { MergedModelCatalogItem, NewapiSite, StoredGroupProvider } from '../protocol.js'
 import { buildMergedCatalog } from './sync-engine.js'
@@ -170,5 +171,53 @@ describe('pi-ai settings mutation planning', () => {
       displayName: 'Manual', api: 'openai-completions', models: [],
     })).toBe(false)
     expect(isLegacyGeneratedPiAiProfile('my-gateway', desiredValue)).toBe(false)
+  })
+})
+
+describe('pi-ai adapter bridge isolation', () => {
+  it('registers only owned routes and limits credentials resolution to owned apiKeyEnv refs', async () => {
+    const registered: string[][] = []
+    const bridge = new PiAiAdapterBridge()
+    const creds = new Map([
+      ['OPENAI_API_KEY', 'sk-host-openai'],
+      ['NEWAPI_SITE_A_VIP', 'sk-owned-vip'],
+    ])
+    const resolveCalls: string[] = []
+    let capturedLlm: { registerAdapter(routes: string[], adapter: unknown): { (): void; replace(next: string[]): void } } | undefined
+    const scopeCtx = {
+      get: (key: string) => {
+        if (key === 'credentials') {
+          return {
+            resolve: async (ref: string) => {
+              resolveCalls.push(ref)
+              const value = creds.get(ref)
+              return value ? { value } : undefined
+            },
+          }
+        }
+        return undefined
+      },
+    }
+    const hostLlm = {
+      listProviders: () => [{ id: 'openai', name: 'OpenAI' }, ...((registered.at(-1) ?? []).map(id => ({ id, name: id })))],
+      registerAdapter: (routes: string[]) => {
+        registered.push([...routes])
+        const handle = Object.assign(() => { registered.push([]) }, {
+          replace: (next: string[]) => { registered.push([...next]) },
+        })
+        return handle
+      },
+    }
+    capturedLlm = hostLlm
+    bridge.attach(scopeCtx as never, capturedLlm)
+    const desiredValue = buildPiAiProviderProfile({ site: site(), group: group(), models: [model({})] })!
+    bridge.apply({ desired: new Map([['newapi-site-a-vip', desiredValue]]), ownedProviderIds: ['newapi-site-a-vip'] })
+
+    expect(registered.at(-1)).toEqual(['newapi-site-a-vip'])
+    expect(bridge.foreignProviderIds().has('openai')).toBe(true)
+    expect(bridge.foreignProviderIds().has('newapi-site-a-vip')).toBe(false)
+    expect(resolveCalls).toEqual([])
+    bridge.dispose()
+    expect(registered.at(-1)).toEqual([])
   })
 })
