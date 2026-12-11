@@ -5,12 +5,12 @@
 // as text (no DOMParser round-trip) so textarea/pre leading newlines survive,
 // and rewrites packed asset attributes at their exact parse5 source ranges
 // through random markers — the iframe then substitutes each marker verbatim.
-import { decodeText, encodeText } from './bytes.ts'
-import { captureInsertion, type SourceRange } from './html-source.ts'
+import { decodeText, encodeBytes, encodeText } from './bytes.ts'
+import { captureInsertion, imageMimeOf, type CanvasAssetKind, type SourceRange } from './html-source.ts'
 
-/** One statically declared local script or stylesheet, already read under the source file's authority. */
+/** One statically declared local script, stylesheet, or image, already read under the source file's authority. */
 export interface HtmlAsset {
-  readonly kind: 'script' | 'stylesheet'
+  readonly kind: CanvasAssetKind
   /** Original HTML attribute, not a Host absolute path. */
   readonly reference: string
   /** Every `name="value"` occurrence of this asset's URL attribute in the decoded source. */
@@ -26,14 +26,19 @@ export interface HtmlBundle {
 
 /** One packed asset after source marking: the iframe swaps each marker for its fresh object URL. */
 export interface PreparedAsset {
-  readonly kind: 'script' | 'stylesheet'
+  readonly kind: CanvasAssetKind
   /** Normalized workspace-relative reference mapped back from runtime `blob:` URLs. */
   readonly reference: string
   /** URI-encoded `sourceURL` form when non-ASCII or spaces appear, so V8 stack frames map back cleanly. */
   readonly encodedRef?: string
   /** Random token replacing every URL attribute occurrence; unique within the source. */
   readonly marker: string
-  readonly text: string
+  /** UTF-8 text for classic scripts and stylesheets. */
+  readonly text?: string
+  /** Base64 bytes for binary assets such as local images. */
+  readonly base64?: string
+  /** Explicit MIME type for binary `Blob` construction inside the sandbox. */
+  readonly mime?: string
 }
 
 /** The author document with capture inserted and asset attributes marked, plus each asset's marker. */
@@ -119,6 +124,16 @@ export function prepareCanvasSource(
     taken.add(marker)
     const reference = cleanCanvasSourceUrl(asset.reference)
     const encodedRef = encodeURI(reference)
+    if (asset.kind === 'image') {
+      return {
+        kind: 'image',
+        reference,
+        ...(encodedRef !== reference ? { encodedRef } : {}),
+        marker,
+        base64: encodeBytes(asset.data),
+        mime: imageMimeOf(asset.reference) ?? 'application/octet-stream',
+      }
+    }
     const decoded = decodeText(asset.data)
     const text = asset.kind === 'script' && !hasSourceUrlDirective(decoded)
       ? `${decoded}\n//# sourceURL=${encodedRef}`
@@ -133,7 +148,7 @@ export function prepareCanvasSource(
   })
   const spans: { start: number; end: number; name: string; marker: string }[] = []
   bundle.assets.forEach((asset, index) => {
-    const name = asset.kind === 'script' ? 'src' : 'href'
+    const name = asset.kind === 'stylesheet' ? 'href' : 'src'
     for (const range of asset.ranges) spans.push({ start: range.start, end: range.end, name, marker: assets[index]!.marker })
   })
   // Descending order keeps the earlier offsets valid while splicing.
@@ -151,9 +166,8 @@ export function prepareCanvasSource(
 /**
  * Build the outer iframe document. Its resource URLs are created inside the sandbox,
  * because that opaque origin cannot load resource URLs created by the parent.
- * Packed `Blob` URLs are revoked once the written document finishes loading,
- * while `window.__dvuiAssets` stays populated so later runtime stack traces still
- * map `blob:` and encoded `sourceURL` filenames back to workspace relative paths.
+ * Packed `Blob` URLs stay alive until `pagehide` so lazy images and dynamically
+ * cloned stylesheets continue loading throughout the frame's lifetime.
  */
 export function createHtmlDocument(
   bundle: HtmlBundle,
@@ -176,7 +190,8 @@ export function createHtmlDocument(
     'const blobUrls=[];',
     'if(bundle.rootPath&&typeof location==="object"&&location.href)assetMap[location.href]=bundle.rootPath;',
     'for(const asset of bundle.assets){',
-    "const url=URL.createObjectURL(new Blob([asset.text],{type:asset.kind==='script'?'application/javascript':'text/css'}));",
+    "const blob=typeof asset.base64==='string'?new Blob([bytes(asset.base64)],{type:asset.mime||'application/octet-stream'}):new Blob([asset.text||''],{type:asset.kind==='script'?'application/javascript':'text/css'});",
+    'const url=URL.createObjectURL(blob);',
     'blobUrls.push(url);',
     'if(asset.reference){',
     'assetMap[url]=asset.reference;',
@@ -190,8 +205,7 @@ export function createHtmlDocument(
     'document.open();',
     'document.write(html);',
     'document.close();',
-    'if(document.readyState==="complete")setTimeout(revoke,0);',
-    'else addEventListener("load",()=>setTimeout(revoke,0),{once:true});',
+    'addEventListener("pagehide",revoke,{once:true});',
     '};',
     'setTimeout(write,0);',
     '})()</script>',

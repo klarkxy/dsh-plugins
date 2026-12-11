@@ -1,7 +1,7 @@
 // Adapted from @deepseek-ai/dsh-client-ui-sidebar-documentpreview 0.2.2-rc.5
 // (MIT License). Copyright (c) 2026 DeepSeek.
-// Finite HTML-declared classic scripts and stylesheets; no module, CSS
-// dependency or runtime fetch traversal.
+// Finite HTML-declared classic scripts, stylesheets, and local static images;
+// no module, CSS url()/import, or runtime fetch traversal.
 import type { HtmlAsset, HtmlBundle } from './bootstrap.ts'
 import { decodeText } from './bytes.ts'
 import { scanCanvasSource } from './html-source.ts'
@@ -27,8 +27,8 @@ const MAX_ASSETS = 64
 
 /**
  * Collect static dependencies without executing or mounting document elements in the parent page.
- * A base element leaves URL resolution to the browser. Only direct .js classic scripts and .css
- * links are packed; local CSS url/import, modules and dynamically constructed URLs are unsupported.
+ * A base element leaves URL resolution to the browser. Direct .js classic scripts, .css links,
+ * and local static `<img src>` assets are packed; CSS url/import, ES modules, and dynamic URLs are unsupported.
  * @param data - complete UTF-8 HTML bytes.
  * @param readRelative - original-document-scoped read, never exposed to the iframe.
  * @param signal - stops reads and prevents publication after cancellation.
@@ -55,7 +55,7 @@ export async function packCanvasHtml(
     if (size > MAX_ASSET_BYTES) throw new Error('HTML asset exceeds its byte limit')
     total += size
     if (total > MAX_TOTAL_BYTES) throw new Error('HTML package exceeds its total byte limit')
-    decodeText(asset.data)
+    if (candidate.kind !== 'image') decodeText(asset.data)
     assets.push({ kind: candidate.kind, reference: candidate.reference, ranges: candidate.ranges, data: asset.data })
   }
   return { data, assets }
