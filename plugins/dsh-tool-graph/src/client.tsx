@@ -148,7 +148,9 @@ export function ToolGraphNode(props: ToolGraphProps) {
     ]
   }, [graph, boxes, placement, height])
   const long = graph.rows.length >= 8
-  const summary = graph.rows.length === 0 ? copy.empty : trajectorySummary(stats, locale)
+  const statsLine = graph.rows.length === 0 ? copy.empty : trajectorySummary(stats, locale)
+  const rootText = root ? texts.get(graph.rows[0]?.id ?? '') : undefined
+  const summary = rootText?.labeled && rootText.summary ? `${rootText.summary} · ${statsLine}` : statsLine
   return (
     <div
       className="tgr-root"

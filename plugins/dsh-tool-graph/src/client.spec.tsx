@@ -107,6 +107,7 @@ describe('trajectory rendering', () => {
     expect(view.element.querySelector('.tgr-summary-text')?.textContent).toContain('3 个调用')
     expect(view.element.querySelector('.tgr-summary-text')?.textContent).toContain('2 路并行')
     expect(view.element.querySelector('.tgr-summary-text')?.textContent).not.toContain('batch')
+    expect(view.element.querySelector('.tgr-summary-text')?.textContent).not.toContain('pytest')
     expect(trajectorySummary({ calls: 1, parallelBranches: 0, subagents: 0, running: 0 }, 'en')).toBe('1 call')
   })
 
@@ -121,5 +122,40 @@ describe('trajectory rendering', () => {
     act(() => { button.click() })
     expect(view.element.querySelector('.tgr-detail pre')?.textContent).toContain('{"path":"execution.py"}')
     expect(view.element.querySelector('[data-call-id="read"]')?.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('shows a recorded label on the row and leads the summary with the root label', () => {
+    const block: ToolBlock = {
+      phase: 'start',
+      callId: 'root',
+      name: 'bash',
+      time: 0,
+      turn: 1,
+      step: 1,
+      argsRaw: '{"description":"List files in the workspace","command":"ls"}',
+      subCalls: [
+        { phase: 'start', callId: 'read', name: 'read', time: 10, turn: 1, step: 1, argsRaw: '{"path":"execution.py"}' },
+        {
+          phase: 'start', callId: 'child', name: 'subagent', time: 12, turn: 1, step: 1,
+          argsRaw: '{"name":"reviewer","description":"Fix the login bug","prompt":"Patch the login form."}',
+        },
+      ],
+    }
+    const view = render({
+      node: { key: 'tool', kind: 'tool-call', data: { root: block }, location: { kind: 'step', turn: { turn: 1 }, step: { step: 1 } } },
+      useChat: chat(block),
+      locale: { getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} },
+    })
+    mounted = view.root
+    const arg = (id: string) => view.element.querySelector(`[data-call-id="${id}"] .tgr-arg`)?.textContent
+    expect(arg('root')).toBe('List files in the workspace')
+    expect(arg('read')).toBe('execution.py')
+    expect(arg('child')).toBe('reviewer · Fix the login bug')
+    expect(view.element.querySelector('[data-call-id="root"] .tgr-name')?.textContent).toBe('bash')
+    expect(view.element.querySelector('.tgr-summary-text')?.textContent).toBe('List files in the workspace · 3 calls · 2 parallel branches · 1 subtask · Running')
+    const toggle = view.element.querySelector('.tgr-toggle') as HTMLButtonElement
+    act(() => { toggle.click() })
+    expect(view.element.querySelector('.tgr-row')).toBeNull()
+    expect(view.element.querySelector('.tgr-summary-text')?.textContent).toBe('List files in the workspace · 3 calls · 2 parallel branches · 1 subtask · Running')
   })
 })

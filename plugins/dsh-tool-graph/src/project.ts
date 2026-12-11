@@ -4,7 +4,7 @@
  * drops turn/step; those inherit the parent, then the chat location.
  */
 
-import type { TimedCall } from './model.ts'
+import { rowKind, type TimedCall } from './model.ts'
 
 export interface ToolArgsView {
   keys?: () => readonly string[]
@@ -36,6 +36,14 @@ export interface CallLocation {
   readonly step?: number
 }
 
+/**
+ * Human labels the host already stores on the call arguments.
+ * `bash` and `pwsh` require `description` as the one-line UI sentence.
+ * `subagent` requires `description` for display and may also record `name`.
+ * `schedule_create` records the task sentence in `title`.
+ * Command, path, query, and prompt stay the fallback when neither label is present.
+ */
+const LABEL_KEYS = ['title', 'description'] as const
 const SUMMARY_KEYS = ['command', 'cmd', 'path', 'file_path', 'filePath', 'file', 'pattern', 'query', 'url', 'description', 'prompt', 'title', 'target']
 const TEXT_LIMIT = 4000
 
@@ -101,17 +109,24 @@ function finite(value: unknown): number | undefined {
 
 export interface CallText {
   readonly summary: string
+  /** True when `summary` is a recorded title or description, not a command, path, or query. */
+  readonly labeled: boolean
   readonly argumentsText: string
   readonly resultText: string
 }
 
 export function callText(block: ToolBlock): CallText {
   const raw = argsRawOf(block)
-  const summary = oneLine(summaryOf(raw, block.args), 120)
+  const parsed = parseObject(raw)
+  const picked = summaryOf(raw, parsed, block.args)
+  const agent = picked.labeled && delegation(toolNameOf(block))
+    ? agentName(parsed, block.args)
+    : ''
+  const summary = oneLine(agent && agent !== picked.text ? `${agent} · ${picked.text}` : picked.text, 120)
   const result = resultOf(block)
   const failure = failed(block) ? (block.error?.reason || block.error?.code || '') : ''
   const resultText = cap([failure, result].filter(part => part !== '').join('\n'))
-  return { summary, argumentsText: cap(raw), resultText }
+  return { summary, labeled: picked.labeled, argumentsText: cap(raw), resultText }
 }
 
 export function indexBlocks(root: ToolBlock): Map<string, ToolBlock> {
@@ -138,22 +153,72 @@ function argsRawOf(block: ToolBlock): string {
   return ''
 }
 
-function summaryOf(raw: string, args: ToolArgsView | undefined): string {
-  const parsed = parseObject(raw)
+function summaryOf(
+  raw: string,
+  parsed: Record<string, unknown> | undefined,
+  args: ToolArgsView | undefined,
+): { text: string; labeled: boolean } {
+  const label = firstLabel(parsed) || labelFromArgs(args)
+  if (label) return { text: label, labeled: true }
   const fromRaw = firstField(parsed)
-  if (fromRaw) return fromRaw
-  if (!args || typeof args.text !== 'function' || typeof args.keys !== 'function') return oneLine(raw, 120)
+  if (fromRaw) return { text: fromRaw, labeled: false }
+  if (!args || typeof args.text !== 'function' || typeof args.keys !== 'function') {
+    return { text: raw, labeled: false }
+  }
   const keys = args.keys()
   for (const key of SUMMARY_KEYS) {
     if (!keys.includes(key)) continue
     const text = args.text(key)
-    if (text) return text
+    if (text) return { text, labeled: false }
   }
   for (const key of keys) {
     const text = args.text(key)
+    if (text) return { text, labeled: false }
+  }
+  return { text: '', labeled: false }
+}
+
+function toolNameOf(block: ToolBlock): string {
+  const settled = block.kind === 'tool-result'
+  return (settled ? block.call?.name || block.name : block.name) || ''
+}
+
+/** Subagent rows, plus the external-agent tool that records the same `name` and `description`. */
+function delegation(name: string): boolean {
+  return rowKind(name) === 'subagent' || name === 'subagent_oar'
+}
+
+function agentName(parsed: Record<string, unknown> | undefined, args: ToolArgsView | undefined): string {
+  return stringField(parsed, 'name') || argText(args, 'name')
+}
+
+function firstLabel(value: Record<string, unknown> | undefined): string {
+  if (!value) return ''
+  for (const key of LABEL_KEYS) {
+    const text = stringField(value, key)
     if (text) return text
   }
   return ''
+}
+
+function labelFromArgs(args: ToolArgsView | undefined): string {
+  for (const key of LABEL_KEYS) {
+    const text = argText(args, key)
+    if (text) return text
+  }
+  return ''
+}
+
+function argText(args: ToolArgsView | undefined, key: string): string {
+  if (!args || typeof args.text !== 'function' || typeof args.keys !== 'function') return ''
+  if (!args.keys().includes(key)) return ''
+  return args.text(key)?.trim() ?? ''
+}
+
+function stringField(value: Record<string, unknown> | undefined, key: string): string {
+  if (!value) return ''
+  const field = value[key]
+  return typeof field === 'string' ? field.trim() : ''
 }
 
 function parseObject(raw: string): Record<string, unknown> | undefined {

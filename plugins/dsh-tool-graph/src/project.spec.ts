@@ -3,6 +3,10 @@ import { parallelGroups } from './model.ts'
 import { callText, indexBlocks, timedCallsFromRoot, type ToolBlock } from './project.ts'
 import { placementFor, type RootSnap } from './placement.ts'
 
+function call(name: string, args: Record<string, unknown>): ToolBlock {
+  return { kind: 'tool-result', callId: name, call: { name, argsRaw: JSON.stringify(args) } }
+}
+
 describe('tool record projection', () => {
   it('reads start and result times and inherits a settled step from the chat location', () => {
     const root: ToolBlock = {
@@ -83,6 +87,48 @@ describe('tool record projection', () => {
     expect(placementFor(snap, 'a')).toMatchObject({ lane: 1, batch: true, forkHere: true, continueDown: true, continueUp: false })
     expect(placementFor(snap, 'b')).toMatchObject({ lane: 2, batch: true, joinHere: true, continueUp: true, continueDown: false })
     expect(placementFor(snap, 'c')).toMatchObject({ lane: 0, batch: false, continueUp: false })
+  })
+
+  it('prefers a recorded title or description over the command, path, or query', () => {
+    expect(callText(call('bash', { description: 'List files in the workspace', command: 'ls' })).summary).toBe('List files in the workspace')
+    expect(callText(call('bash', { title: 'Show the working tree', command: 'git status', description: 'longer note' })).summary).toBe('Show the working tree')
+    expect(callText(call('read', { description: 'Open the runner', path: 'execution.py' })).summary).toBe('Open the runner')
+    expect(callText(call('grep', { title: 'Find the batch id', pattern: 'batch', query: 'batch' })).summary).toBe('Find the batch id')
+    expect(callText(call('schedule_create', { title: 'Daily report', prompt: 'Summarize the inbox', target: 'this_session' })).summary).toBe('Daily report')
+    expect(callText(call('bash', { description: '  ', command: 'ls' })).summary).toBe('ls')
+    expect(callText(call('read', { path: 'a.py', files: [{ description: 'Deliverable' }] })).summary).toBe('a.py')
+  })
+
+  it('names a delegation with its agent name and task label', () => {
+    const named = call('subagent', {
+      name: 'reviewer',
+      description: 'Fix the login bug',
+      prompt: 'Investigate the login failure and patch it.',
+    })
+    expect(callText(named).summary).toBe('reviewer · Fix the login bug')
+    expect(callText(named).labeled).toBe(true)
+    const unnamed = call('subagent_fork', { description: 'Research rate limits', prompt: 'Find the documented limits.' })
+    expect(callText(unnamed).summary).toBe('Research rate limits')
+    const external = call('subagent_oar', { name: 'codex', description: 'Review the patch', prompt: 'Read the diff.' })
+    expect(callText(external).summary).toBe('codex · Review the patch')
+  })
+
+  it('keeps the command, path, or query when the call recorded no label', () => {
+    expect(callText(call('bash', { command: 'pytest -q' })).summary).toBe('pytest -q')
+    expect(callText(call('read', { path: 'a.py' })).summary).toBe('a.py')
+    expect(callText(call('grep', { pattern: 'batch' })).summary).toBe('batch')
+    expect(callText(call('web_search', { query: 'tool title' })).summary).toBe('tool title')
+    expect(callText(call('subagent', { name: 'reviewer', prompt: 'Investigate the login failure.' })).summary).toBe('Investigate the login failure.')
+    const fromArgs = callText({
+      phase: 'start',
+      name: 'bash',
+      args: {
+        keys: () => ['command', 'description'],
+        text: key => key === 'description' ? 'List files' : key === 'command' ? 'ls' : undefined,
+      },
+    })
+    expect(fromArgs.summary).toBe('List files')
+    expect(fromArgs.labeled).toBe(true)
   })
 
   it('braids a root that has a start time before its call id arrives', () => {

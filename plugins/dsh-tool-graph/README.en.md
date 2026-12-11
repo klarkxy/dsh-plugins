@@ -27,6 +27,8 @@ Replace `web` with your profile name, then restart that profile or reload the pa
 
 Once the plugin is enabled, the conversation's tool-call tree is this trajectory. The summary at the top collapses and expands it. A row opens the arguments and result that were recorded for that call.
 
+A row's summary prefers a title or description already recorded on that call. Bash and PowerShell record a short description for the UI, a scheduled task records a title, and a subtask records a task description. When the top call has that sentence, the summary line leads with it and then the call counts. A subtask that also recorded a name shows the name and the task sentence together. A call with neither a title nor a description still shows its command, path, or query.
+
 A side lane means those nested calls overlapped in time. The host stores a start and a finish, not a batch id, so calls in the same step that overlap are drawn as parallel. A call that is still running has no finish time, keeps its lane, and the line shimmers slightly.
 
 ## Limits
