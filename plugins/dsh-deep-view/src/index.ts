@@ -634,7 +634,7 @@ export function createShowCanvasTool(
     parameters: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'Workspace path of the .html/.htm file to preview (use .dsh/deep-view/<name>.html for conversational inline visuals to keep the project root clean).' },
+        path: { type: 'string', description: 'Workspace path of the .html/.htm file to preview (use a ```deepui-html fence instead when an inline visual needs no workspace file).' },
         title: { type: 'string', description: 'Optional short label for the preview card.' },
         surface: { type: 'string', enum: ['inline', 'sidebar'], description: 'Mounting surface: "inline" embeds an auto-resizing sandboxed card directly in the reply stream; "sidebar" (default) opens the full-height right Sidebar preview.' },
         preferred_width: { type: 'number', description: 'Optional preferred inline card width in CSS pixels (clamped to 240..1200; omit to use the chat stream width).' },
@@ -773,12 +773,15 @@ export function createShowCanvasTool(
         }
       }
 
+      const codingViewPaused = probeReport?.skipped === 'coding-view-disabled'
       const hasErrors = staticFindings.some(item => item.severity === 'error') || runtimeDiagnostics.length > 0
       const hasWarnings = staticFindings.some(item => item.severity === 'warn')
       const sections: string[] = [
-        surface === 'inline'
-          ? `Inline sandboxed canvas card mounted in the reply stream for ${path}. Subsequent edits with the edit tool refresh the card automatically.`
-          : `Canvas preview opened in the right Sidebar for ${path}. Subsequent edits with the edit tool refresh the preview automatically; call show_canvas again only if the user asks to reopen it.`,
+        codingViewPaused
+          ? `Canvas card mounted for ${path}, but runnable preview is paused because "Show coding view" is currently off on the client (the card offers a one-click button to enable and run it). Subsequent edits with the edit tool refresh automatically once enabled.`
+          : surface === 'inline'
+            ? `Inline sandboxed canvas card mounted in the reply stream for ${path}. Subsequent edits with the edit tool refresh the card automatically.`
+            : `Canvas preview opened in the right Sidebar for ${path}. Subsequent edits with the edit tool refresh the preview automatically; call show_canvas again only if the user asks to reopen it.`,
       ]
       if (staticFindings.length > 0) {
         sections.push(`Static precheck diagnostics:\n${staticFindings.map((item, idx) => `${idx + 1}. [${item.severity}] ${item.message}`).join('\n')}`)
@@ -860,6 +863,12 @@ export function createRpc(
       // Single-consumer idempotency: only the first matching client report settles the probe;
       // duplicate reports from extra tabs or late arrivals after timeout become safe no-ops.
       if (!waiter || waiter.sessionId !== sessionId) return ok({ accepted: false })
+      const reportedBytes = typeof payload.byteLength === 'number' && Number.isFinite(payload.byteLength) && payload.byteLength >= 0
+        ? Math.trunc(payload.byteLength)
+        : undefined
+      if (waiter.byteLength !== undefined && reportedBytes !== undefined && reportedBytes !== waiter.byteLength) {
+        return ok({ accepted: false })
+      }
       canvasProbes.delete(waiter.probeId)
       waiter.cleanup()
       const rawErrors = Array.isArray(payload.errors) ? payload.errors : []
@@ -867,7 +876,13 @@ export function createRpc(
         .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
         .slice(0, 20)
         .map(item => item.slice(0, 1000))
-      waiter.resolve({ collapsed: payload.collapsed === true, errors })
+      const skipped = payload.skipped === 'coding-view-disabled' ? 'coding-view-disabled' as const : undefined
+      waiter.resolve({
+        collapsed: payload.collapsed === true,
+        errors,
+        ...(reportedBytes !== undefined ? { byteLength: reportedBytes } : {}),
+        ...(skipped !== undefined ? { skipped } : {}),
+      })
       logger?.debug('canvas.probe-settled', 'Settled first-paint canvas health probe.', {
         sessionId,
         probeId: waiter.probeId,
