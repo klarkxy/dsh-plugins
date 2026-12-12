@@ -1067,4 +1067,157 @@ describe('provider and plugin lifecycle cleanup regressions', () => {
     expect(credentials.refs.get(record.credentialRef)).toBeUndefined()
     runtime.dispose()
   })
+
+  it('does not resurrect an unticked sibling group when multi-group reconcileSiteProfiles resumes', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const { root, credentials, profileDir } = await bootCordisHarness()
+    const runtime = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    runtime.state.sites.push(site)
+    runtime.catalogs.set(site.id, catalog(site.id, ['vip', 'cheap']))
+    await runtime.secrets.writePat(site.id, 'nap_test_secret')
+
+    const vip = await runtime.setGroupEnabled('site-a', 'vip', true)
+    const cheap = await runtime.setGroupEnabled('site-a', 'cheap', true)
+    const llm = (root as unknown as { llm: { listProviders(): Array<{ id: string }> } }).llm
+    expect(llm.listProviders().map(p => p.id).sort()).toEqual([cheap.providerId, vip.providerId].sort())
+
+    const rawRead = runtime.groupKeys.readGroupToken.bind(runtime.groupKeys)
+    let releaseCheapRead!: () => void
+    let markCheapEntered!: () => void
+    const cheapGate = new Promise<void>(resolve => { releaseCheapRead = resolve })
+    const cheapEntered = new Promise<void>(resolve => { markCheapEntered = resolve })
+    let armed = true
+    runtime.groupKeys.readGroupToken = async (sid, grp) => {
+      const value = await rawRead(sid, grp)
+      if (armed && grp === 'cheap') {
+        armed = false
+        markCheapEntered()
+        await cheapGate
+      }
+      return value
+    }
+
+    const reconcilePromise = runtime.reconcileSiteProfiles(site)
+    await cheapEntered
+    const disablePromise = runtime.setGroupEnabled('site-a', 'vip', false)
+    await vi.waitFor(() => {
+      expect(credentials.refs.get(vip.credentialRef)).toBeUndefined()
+    })
+    releaseCheapRead()
+    await Promise.all([reconcilePromise, disablePromise])
+
+    expect(site.groupProviders.vip.enabled).toBe(false)
+    expect(llm.listProviders().map(p => p.id)).toEqual([cheap.providerId])
+    expect(runtime.bridge.registeredProfiles()[vip.providerId]).toBeUndefined()
+    runtime.dispose()
+  })
+
+  it('preserves persisted group credentials when runtime.dispose runs during setGroupEnabled(true) or its failure path', async () => {
+    for (const shouldThrow of [false, true]) {
+      const remote = fakeNewApi()
+      vi.stubGlobal('fetch', remote.fetchImpl)
+      const { root, credentials, profileDir } = await bootCordisHarness()
+      const stateDir = join(profileDir, 'newapi')
+      const runtime = new NewApiRuntime(root as never, options, stateDir)
+      const site = siteRow()
+      runtime.state.sites.push(site)
+      runtime.catalogs.set(site.id, catalog(site.id))
+      await runtime.secrets.writePat(site.id, 'nap_test_secret')
+
+      let releaseVerify!: () => void
+      let markVerifyEntered!: () => void
+      const verifyGate = new Promise<void>(resolve => { releaseVerify = resolve })
+      const verifyEntered = new Promise<void>(resolve => { markVerifyEntered = resolve })
+      let armed = true
+      if (shouldThrow) {
+        const seeded = await runtime.setGroupEnabled('site-a', 'vip', true)
+        expect(credentials.refs.get(seeded.credentialRef)).toBeDefined()
+        runtime.secrets.readPat = async () => {
+          markVerifyEntered()
+          await verifyGate
+          throw new Error('aborted during dispose')
+        }
+        const testPromise = runtime.testGroup('site-a', 'vip').catch(() => undefined)
+        await verifyEntered
+        runtime.dispose()
+        releaseVerify()
+        await testPromise
+        expect(credentials.refs.get(seeded.credentialRef)).toBeDefined()
+        continue
+      }
+
+      remote.hooks.onRequest = async url => {
+        if (armed && url.pathname === '/v1/models') {
+          armed = false
+          markVerifyEntered()
+          await verifyGate
+        }
+      }
+
+      const enablePromise = runtime.setGroupEnabled('site-a', 'vip', true)
+      await verifyEntered
+      const refName = site.groupProviders.vip.credentialRef
+      expect(credentials.refs.get(refName)).toBeDefined()
+      runtime.dispose()
+      releaseVerify()
+      await enablePromise
+
+      expect(credentials.refs.get(refName)).toBeDefined()
+      expect(remote.state.createCount).toBe(1)
+
+      const restarted = new NewApiRuntime(root as never, options, stateDir)
+      await restarted.load()
+      restarted.catalogs.set('site-a', catalog('site-a'))
+      await restarted.reconcileSiteProfiles(restarted.state.sites[0])
+      const llm = (root as unknown as { llm: { listProviders(): Array<{ id: string }> } }).llm
+      expect(llm.listProviders().map(p => p.id)).toEqual([site.groupProviders.vip.providerId])
+      restarted.dispose()
+    }
+  })
+
+  it('skips stale setGroupEnabled(false) credential deletion when superseded by setGroupEnabled(true) during sync', async () => {
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+    const { root, credentials, profileDir } = await bootCordisHarness()
+    const runtime = new NewApiRuntime(root as never, options, join(profileDir, 'newapi'))
+    const site = siteRow()
+    runtime.state.sites.push(site)
+    runtime.catalogs.set(site.id, catalog(site.id))
+    await runtime.secrets.writePat(site.id, 'nap_test_secret')
+
+    const record = await runtime.setGroupEnabled('site-a', 'vip', true)
+    const initialKey = credentials.refs.get(record.credentialRef)
+    expect(initialKey).toBeDefined()
+    expect(remote.state.createCount).toBe(1)
+
+    let releasePricing!: () => void
+    let markPricingEntered!: () => void
+    const pricingGate = new Promise<void>(resolve => { releasePricing = resolve })
+    const pricingEntered = new Promise<void>(resolve => { markPricingEntered = resolve })
+    let armed = true
+    remote.hooks.onRequest = async url => {
+      if (armed && url.pathname === '/api/pricing') {
+        armed = false
+        markPricingEntered()
+        await pricingGate
+      }
+    }
+
+    const syncPromise = runtime.syncSite('site-a')
+    await pricingEntered
+    const disablePromise = runtime.setGroupEnabled('site-a', 'vip', false)
+    const reenablePromise = runtime.setGroupEnabled('site-a', 'vip', true)
+    releasePricing()
+
+    await Promise.all([syncPromise, disablePromise, reenablePromise])
+    const llm = (root as unknown as { llm: { listProviders(): Array<{ id: string }> } }).llm
+    expect(site.groupProviders.vip.enabled).toBe(true)
+    expect(credentials.calls.unset).toBe(0)
+    expect(credentials.refs.get(record.credentialRef)).toBe(initialKey)
+    expect(remote.state.createCount).toBe(1)
+    expect(llm.listProviders().map(p => p.id)).toEqual([record.providerId])
+    runtime.dispose()
+  })
 })
