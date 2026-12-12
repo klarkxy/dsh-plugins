@@ -4,10 +4,13 @@
 // library, a colour literal or a network request. Every rule stays under
 // `.dvui-root`: a page opts in by wrapping its content in that class, and
 // nothing here can restyle an author's own elements.
+
+export const SANDBOX_SANS_FONT_STACK = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
+
 export const SANDBOX_DESIGN_SYSTEM_CSS = `
 .dvui-root {
   color: var(--dsw-alias-label-primary);
-  font-family: inherit;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   font-size: 14px;
   line-height: 22px;
   min-width: 0;

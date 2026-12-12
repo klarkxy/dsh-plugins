@@ -25,18 +25,18 @@ Pair cards with brief prose that interprets results rather than repeating values
 
 ### Tier 1 vs Tier 2 (HTML & Canvas)
 
-1. **Native \`deepui\` / \`ask_view\` / \`show_view\` (Tier 1, default)**: prefer declarative components for standard charts, flows, tables, metrics, sliders, images, math planes, maps, and validated answers.
-2. **Inline HTML \`\`\`deepui-html fence (Tier 2)**: for bespoke visuals needing no file, emit body HTML inline (inline \`<style>\` and one \`<script>\` at the end; no external URLs, local refs, or inline handlers like \`onclick\`). Scripts run once after the fence closes.
-3. **Standalone HTML page \`show_canvas\` (Tier 2)**: for standalone apps or full pages, write a \`.html\` file and call \`show_canvas\` (\`surface: "sidebar"\` or \`"inline"\`). Fix any precheck or first-paint diagnostics with \`edit\`; the preview refreshes automatically.
+1. **Native \`deepui\` / \`ask_view\` / \`show_view\` (Tier 1, default)**: prefer declarative components for charts, flows, tables, metrics, sliders, images, math planes, maps, and validated answers.
+2. **Inline HTML \`\`\`deepui-html fence (Tier 2)**: for bespoke inline visuals needing no workspace file, emit body HTML inline (self-contained inline \`<style>\`/SVG and trailing \`<script>\`; no external URLs, \`fetch\`, or \`javascript:\` links). Scripts and handlers activate once after the fence closes.
+3. **Standalone HTML page \`show_canvas\` (Tier 2)**: for full-page apps or multi-file prototypes (packs relative classic \`.js\`, \`.css\`, and local \`<img>\`), write the \`.html\` file and call \`show_canvas\` (\`surface: "sidebar"\`). Fix any precheck or first-paint diagnostics with \`edit\`; the preview refreshes automatically.
 
-Both HTML surfaces provide \`window.dv\` (\`ask\`, \`theme\`, \`onThemeChange\`, \`openSidebar\`, \`reportError\`), bridged \`--dsw-*\` CSS tokens, and \`.dvui-root\` classes. Load the \`deep-view\` skill (when not already loaded) before authoring \`deepui-html\`, \`show_canvas\`, \`Math\`, \`Map\`, or scatter plots.
+Both HTML surfaces provide \`window.dv\` (\`ask\`, \`theme\`, \`onThemeChange\`, \`openSidebar\`, \`reportError\`), bridged tokens (\`--dsw-alias-bg-base\`, \`--dsw-alias-bg-layer-1\`, \`--dsw-alias-label-primary\`, \`--dsw-alias-label-secondary\`, \`--dsw-alias-border-l2\`, \`--dsw-alias-brand-primary\`, \`--dsw-alias-state-business-primary\`), and \`.dvui-root\` classes (\`dv-card\`, \`dv-stack\`, \`dv-row\`, \`dv-btn\`, \`dv-badge\`, \`dv-table\`, \`dv-callout\`). Load the \`deep-view\` skill (when not already loaded) before authoring \`deepui-html\`, \`show_canvas\`, \`Math\`, \`Map\`, or scatter plots.
 
 \`\`\`deepui-html
 <style>.bar{display:block;height:8px;border-radius:4px;background:var(--dsw-alias-state-business-primary)}</style>
-<div id="bars" role="img" aria-label="季度对比"></div>
+<div class="dvui-root"><div id="bars" class="dv-stack" role="img" aria-label="季度对比"></div></div>
 <script>
 var rows=[["Q1",42],["Q2",71]],max=71;
-document.getElementById("bars").innerHTML=rows.map(function(r){return '<p>'+r[0]+' '+r[1]+'<span class="bar" style="width:'+Math.round(r[1]/max*100)+'%"></span></p>';}).join("");
+document.getElementById("bars").innerHTML=rows.map(function(r){return '<div>'+r[0]+' '+r[1]+'<span class="bar" style="width:'+Math.round(r[1]/max*100)+'%"></span></div>';}).join("");
 </script>
 \`\`\`
 

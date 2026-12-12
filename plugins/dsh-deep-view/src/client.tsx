@@ -614,8 +614,18 @@ export function readCanvasCall(props: Pick<ToolViewProps, 'phase' | 'block'>): {
   }
 }
 
-/** Call ids whose live result already consumed its one-shot auto-open eligibility. */
+/** Bounded FIFO set of call ids whose live result already consumed its one-shot auto-open eligibility. */
 export const openedCanvasCalls = new Set<string>()
+const MAX_OPENED_CANVAS_CALLS = 512
+function rememberOpenedCanvasCall(callId: string): void {
+  openedCanvasCalls.delete(callId)
+  openedCanvasCalls.add(callId)
+  while (openedCanvasCalls.size > MAX_OPENED_CANVAS_CALLS) {
+    const oldest = openedCanvasCalls.values().next().value
+    if (oldest === undefined) break
+    openedCanvasCalls.delete(oldest)
+  }
+}
 
 /** The developer-tools preference the canvas renderer follows, structurally. */
 export type DeveloperToolsEnabled = {
@@ -720,9 +730,13 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
   const readDevTools = useCallback(() => devTools ? devTools.getSnapshot() : undefined, [devTools])
   const codingViewEnabled = useSyncExternalStore(subscribeDevTools, readDevTools, readDevTools)
   const codingViewDisabled = codingViewEnabled === false
-  const canRunCanvas = runtime !== undefined
+  const canRunSidebarCanvas = runtime !== undefined
     ? codingViewEnabled === true && runtimeSnap.previewMounted && runtimeSnap.hasWorkspaceFiles
     : !codingViewDisabled
+  const canRunInlineCanvas = runtime !== undefined
+    ? !codingViewDisabled && (readCanvasBytes !== undefined || runtimeSnap.hasWorkspaceFiles)
+    : !codingViewDisabled
+  const canRunCanvas = isInlineSurface ? canRunInlineCanvas : canRunSidebarCanvas
   const canToggleCodingView = typeof devTools?.setValue === 'function' || typeof devTools?.set === 'function'
   const pendingEnableOpenRef = useRef<string | undefined>(undefined)
 
@@ -752,8 +766,9 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
   const firstPhase = useRef(props.phase)
   useEffect(() => {
     if (firstPhase.current === 'result' || props.phase !== 'start') return
-    if (!props.call || !canRunCanvas || openedCanvasCalls.has(props.callId)) return
-    if (!isInlineSurface && openCanvas === undefined) return
+    if (!props.call || openedCanvasCalls.has(props.callId)) return
+    if (!codingViewDisabled && !canRunCanvas) return
+    if (!codingViewDisabled && !isInlineSurface && openCanvas === undefined) return
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let settleTimer: ReturnType<typeof setTimeout> | undefined
@@ -764,14 +779,25 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
         const envelope = res as RpcResult<CanvasProbeDescriptor | null> | undefined
         if (envelope?.ok && envelope.value?.address) {
           const { probeId, address: targetAddress, surface, byteLength } = envelope.value
+          if (codingViewDisabled) {
+            void props.call!('canvas.report', {
+              sessionId: props.sessionId,
+              probeId,
+              skipped: 'coding-view-disabled',
+              collapsed: false,
+              errors: [],
+            }).catch(() => {})
+            return
+          }
           if (surface === 'inline' || isInlineSurface) {
             setProbeReadyAddress(targetAddress)
             setInlineOpen(true)
           } else if (openCanvas !== undefined) {
-            openedCanvasCalls.add(props.callId)
+            rememberOpenedCanvasCall(props.callId)
             openCanvas(targetAddress)
           }
-          settleTimer = setTimeout(() => {
+          let settleTicks = 0
+          const checkSettle = () => {
             if (!active) return
             const existing = readMountedCanvasSettlement(targetAddress, byteLength)
             if (existing !== undefined) {
@@ -780,9 +806,16 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
                 probeId,
                 collapsed: existing.collapsed,
                 errors: existing.errors,
+                ...(existing.byteLength !== undefined ? { byteLength: existing.byteLength } : {}),
               }).catch(() => {})
+              return
             }
-          }, 120)
+            if (settleTicks < 16) {
+              settleTicks += 1
+              settleTimer = setTimeout(checkSettle, 60)
+            }
+          }
+          settleTimer = setTimeout(checkSettle, 60)
         } else if (attempts < 12) {
           attempts += 1
           timer = setTimeout(poll, 75)
@@ -795,24 +828,28 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
       if (timer !== undefined) clearTimeout(timer)
       if (settleTimer !== undefined) clearTimeout(settleTimer)
     }
-  }, [props.phase, props.call, props.sessionId, props.callId, openCanvas, canRunCanvas, isInlineSurface])
+  }, [props.phase, props.call, props.sessionId, props.callId, openCanvas, canRunCanvas, codingViewDisabled, isInlineSurface])
 
   useEffect(() => {
     if (firstPhase.current === 'result' || props.phase !== 'result') return
     if (isInlineSurface || !read.shown || address === undefined || openCanvas === undefined) return
     if (openedCanvasCalls.has(props.callId)) return
-    openedCanvasCalls.add(props.callId)
-    if (!canRunCanvas) return
+    if (codingViewDisabled) {
+      rememberOpenedCanvasCall(props.callId)
+      return
+    }
+    if (!canRunSidebarCanvas) return
+    rememberOpenedCanvasCall(props.callId)
     openCanvas(address)
-  }, [props.phase, read.shown, address, openCanvas, canRunCanvas, isInlineSurface, props.callId])
+  }, [props.phase, read.shown, address, openCanvas, canRunSidebarCanvas, codingViewDisabled, isInlineSurface, props.callId])
 
   useEffect(() => {
     const queued = pendingEnableOpenRef.current
-    if (queued === undefined || !canRunCanvas || openCanvas === undefined) return
+    if (queued === undefined || !canRunSidebarCanvas || openCanvas === undefined) return
     pendingEnableOpenRef.current = undefined
-    openedCanvasCalls.add(props.callId)
+    rememberOpenedCanvasCall(props.callId)
     openCanvas(queued)
-  }, [canRunCanvas, openCanvas, props.callId])
+  }, [canRunSidebarCanvas, openCanvas, props.callId])
 
   const enableCodingView = useCallback(() => {
     if (!isInlineSurface && address !== undefined && openCanvas !== undefined) {
@@ -829,7 +866,7 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
       : (devTools ? devTools.getSnapshot() === true : true)
     if (address !== undefined && openCanvas !== undefined && readyNow && pendingEnableOpenRef.current === address) {
       pendingEnableOpenRef.current = undefined
-      openedCanvasCalls.add(props.callId)
+      rememberOpenedCanvasCall(props.callId)
       openCanvas(address)
     }
   }, [address, openCanvas, devTools, runtime, isInlineSurface, props.callId])
@@ -845,7 +882,7 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
         {path ? <span className="dvui-canvas-card-path">{path}</span> : null}
       </div>
       {read.failure ? <p className="dvui-tool-error" role="alert">{read.failure}</p> : null}
-      {!read.failure && codingViewDisabled ? <p className="dvui-canvas-card-notice" role="status">{t('canvasCodingViewOff')}</p> : null}
+      {!read.failure && codingViewDisabled ? <p className="dvui-canvas-card-notice" role="status">{t(isInlineSurface ? 'canvasInlineCodingViewOff' : 'canvasCodingViewOff')}</p> : null}
       {canRenderInline && inlineOpen ? <InlineCanvasPreview
         sessionId={props.sessionId}
         address={address}
@@ -968,19 +1005,28 @@ export function apply(ctx: Context): void {
           probeId: envelope.value.probeId,
           collapsed: report.collapsed,
           errors: report.errors,
+          ...(report.byteLength !== undefined ? { byteLength: report.byteLength } : {}),
         }).catch(() => {})
       }
     }).catch(() => {})
   }
-  // Register the workspace image reader independently of documentPreviews/configForms.
+  // Register workspace byte reading independently of documentPreviews/configForms so workspace
+  // images and inline canvas previews remain operational when sidebar documentPreviews is absent.
   ctx.inject?.(['remote', 'remote.workspaceFiles'], injected => {
     const scope = injected as unknown as Client & CanvasClientScope
     const readWorkspaceBytes: ReadWorkspaceCanvasBytes | undefined = typeof scope.remote?.workspaceFiles?.readBytes === 'function'
       ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts ?? {}, sig)
       : undefined
     setWorkspaceImageReader(readWorkspaceBytes)
+    canvasRuntime.update({
+      readCanvasBytes: readWorkspaceBytes,
+      hasWorkspaceFiles: readWorkspaceBytes !== undefined,
+    })
     scope.effect(() => () => {
       if (getWorkspaceImageReader() === readWorkspaceBytes) setWorkspaceImageReader(undefined)
+      if (canvasRuntime.getSnapshot().readCanvasBytes === readWorkspaceBytes) {
+        canvasRuntime.update({ readCanvasBytes: undefined, hasWorkspaceFiles: false })
+      }
     })
   })
   ctx.inject?.(['documentPreviews', 'configForms', 'remote', 'remote.workspaceFiles'], injected => {

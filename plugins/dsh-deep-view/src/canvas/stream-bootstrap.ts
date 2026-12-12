@@ -2,14 +2,12 @@
 // mounted while the author HTML arrives: each prefix is parsed detached and
 // patched into the live container with a DOM diff (vendored morphdom) instead
 // of replacing the document, so there is no white flash and scroll, focus and
-// input state survive. Author <script> elements are held inert as
-// <script type="text/plain" data-dvui-held> placeholders while the body streams,
-// so their source never renders as text in the card, and run once, in document
-// order, after the final body arrives. Before anything reaches the live document
-// every prefix is also stripped of inline event handlers, `javascript:` URLs and
-// refresh `<meta>` tags, so a half-written body cannot navigate the frame, and
-// unfinished `img` / stylesheet sources are held so they cannot fail and leave a
-// permanent error or a placeholder on the finished card. Nothing here reads a
+// input state survive. Author <script> elements and inline `on*` handlers are
+// held inert while the body streams, so nothing executes prematurely and script
+// source never renders as text; scripts run once in document order after the
+// final body arrives, followed by activating inline event attributes. Every
+// pass strips `javascript:` URLs, `srcdoc`, refresh `<meta>` tags, and embedded
+// frame/plugin elements so the card cannot navigate away. Nothing here reads a
 // workspace file.
 import { INLINE_SELF_CONTAINED_CSP } from './bootstrap.ts'
 import { CANVAS_HTML_EVENT, CANVAS_HTML_PING_EVENT, CANVAS_HTML_READY_EVENT, createCaptureScript } from './capture.ts'
@@ -92,7 +90,19 @@ function streamRuntime(nonce: string, hostNonce: string): string {
     '}',
     'return false;',
     '}',
-    'function scrub(node){',
+    'function extractBodyShell(html){',
+    'if(!/<body\\b/i.test(html)||typeof DOMParser!=="function")return{cls:"",style:""};',
+    'try{',
+    'var doc=new DOMParser().parseFromString(html,"text/html");',
+    'var b=doc&&doc.body;',
+    'return{cls:(b&&b.getAttribute("class"))||"",style:(b&&b.getAttribute("style"))||""};',
+    '}catch(e){return{cls:"",style:""};}',
+    '}',
+    'function syncRootShell(shell){',
+    'if(shell.cls)root.setAttribute("class",shell.cls);else root.removeAttribute("class");',
+    'if(shell.style)root.setAttribute("style",shell.style);else root.removeAttribute("style");',
+    '}',
+    'function scrub(node,final){',
     'var all=node.querySelectorAll("*");',
     'for(var i=0;i<all.length;i++){',
     'var el=all[i];',
@@ -101,11 +111,31 @@ function streamRuntime(nonce: string, hostNonce: string): string {
     'if(SMIL_TAGS.indexOf(tag)!==-1&&isUnsafeSmil(el)){if(el.parentNode)el.parentNode.removeChild(el);continue;}',
     'if(tag==="META"&&/^\\s*refresh\\s*$/i.test(el.getAttribute("http-equiv")||"")){if(el.parentNode)el.parentNode.removeChild(el);continue;}',
     'var attrs=el.attributes;',
+    'var heldHandlers=null;',
     'for(var a=attrs.length-1;a>=0;a--){',
     'var at=attrs[a];',
     'var name=(at.name||"").toLowerCase();',
-    'if(name==="srcdoc"||name.indexOf("on")===0||isScriptUrl(name,at.value))el.removeAttribute(at.name);',
+    'if(name==="data-dvui-handlers"){el.removeAttribute(at.name);continue;}',
+    'if(name==="srcdoc"||isScriptUrl(name,at.value)){el.removeAttribute(at.name);continue;}',
+    'if(name.indexOf("on")===0){',
+    'if(final){if(!heldHandlers)heldHandlers=[];heldHandlers.push([name,at.value]);}',
+    'el.removeAttribute(at.name);',
     '}',
+    '}',
+    'if(heldHandlers)el.setAttribute("data-dvui-handlers",JSON.stringify(heldHandlers));',
+    '}',
+    '}',
+    'function restoreHandlers(){',
+    'var list=root.querySelectorAll("[data-dvui-handlers]");',
+    'for(var i=0;i<list.length;i++){',
+    'var el=list[i];',
+    'var raw=el.getAttribute("data-dvui-handlers");',
+    'el.removeAttribute("data-dvui-handlers");',
+    'if(!raw)continue;',
+    'try{',
+    'var pairs=JSON.parse(raw);',
+    'if(Array.isArray(pairs)){for(var j=0;j<pairs.length;j++){var p=pairs[j];if(Array.isArray(p)&&typeof p[0]==="string"&&p[0].indexOf("on")===0&&typeof p[1]==="string")el.setAttribute(p[0],p[1]);}}',
+    '}catch(e){}',
     '}',
     '}',
     'function hold(node,attr,held){if(node.hasAttribute(attr)){node.setAttribute(held,node.getAttribute(attr));node.removeAttribute(attr);}}',
@@ -129,10 +159,11 @@ function streamRuntime(nonce: string, hostNonce: string): string {
     '}',
     '}',
     'function parse(html,final){',
+    'syncRootShell(extractBodyShell(html));',
     'var tpl=document.createElement("template");',
     'tpl.innerHTML=html;',
     'neutralize(tpl.content);',
-    'scrub(tpl.content);',
+    'scrub(tpl.content,final);',
     'if(!final)deferLoads(tpl.content);',
     'var holder=document.createElement("div");',
     'holder.appendChild(tpl.content);',
@@ -153,11 +184,14 @@ function streamRuntime(nonce: string, hostNonce: string): string {
     'var finalized=false,pending=null,scheduled=false;',
     'function apply(html,final){',
     'var holder=parse(html,final);',
-    'morphdom(root,holder,{childrenOnly:true,onBeforeElUpdated:function(fromEl){',
-    'if(isControl(fromEl)&&(touched.indexOf(fromEl)!==-1||fromEl===document.activeElement))return false;',
+    'morphdom(root,holder,{childrenOnly:true,onBeforeElUpdated:function(fromEl,toEl){',
+    'if(isControl(fromEl)&&(touched.indexOf(fromEl)!==-1||fromEl===document.activeElement)){',
+    'if(final&&toEl&&toEl.hasAttribute("data-dvui-handlers"))fromEl.setAttribute("data-dvui-handlers",toEl.getAttribute("data-dvui-handlers"));',
+    'return false;',
+    '}',
     'return true;',
     '}});',
-    'if(final){finalized=true;runScripts();}',
+    'if(final){finalized=true;runScripts();restoreHandlers();}',
     '}',
     'function schedule(html,final){',
     'if(finalized)return;',

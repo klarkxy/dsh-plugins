@@ -41,14 +41,14 @@ dsh plugin --profile web add @klarkxy/dsh-deep-view
 - **正文界面（`deepui` 声明）**：模型在段落之间输出 `deepui` 声明块，写成逐行的 `deepui-lang`（每行一条 `name = 表达式`）：流式生成期间会边写边长出已通过校验的节点，尚未写到的引用先以对应形状的骨架占位并在定义到达后原位替换；骨架只在生成期间出现。卡片内的回答通过 **填入输入框** 写入草稿，填入后卡片自动折叠为单行摘要条，由你确认后发送。
 - **同步阻塞提问（`ask_view` 工具）**：当模型需要你的明确决定或多题参数才能继续当前回合时调用。卡片停靠在输入框上方等待提交，提交后直接唤醒当前工具调用继续执行；点击 **先让模型继续** 可降级为异步待答状态。开启插件配置 `replaceNativeAskUser: true` 可限制内置的 `ask_user_question` 并统一走 Deep View。
 - **任务与异步界面（`show_view` 工具）**：用于在回复正文出现前展示实时进度，或在回合末尾留下不阻塞的待答卡片；更新同一卡片时仅需传入变化的 `deepui-lang` 语句。
-- **正文内联 HTML 卡片（`deepui-html` 围栏）**：用于不需要写工作区文件的定制可视化片段。模型直接在回复里写 HTML 片段，卡片随流式输出使用 DOM diff 原地生长不闪白，围栏结束后统一执行其中的 `<script>`；运行在不透明沙箱（`sandbox="allow-scripts"`，从不启用 `allow-same-origin`）中，自动适配明暗主题，无网络访问且不受「显示代码工作视图」开关限制。
-- **沙箱画布与侧栏预览（`show_canvas` 工具）**：在右侧 Sidebar 打开全高可运行的 HTML/SVG 预览（或内联渲染工作区 `.html` 文件），适合独立原型、仪表盘或完整页面；先用 `write` 写入 `.html` 文件再调用一次，之后用 `edit` 修改会自动刷新预览。画布成为 `.html` / `.htm` 文件的默认渲染器。
+- **正文内联 HTML 卡片（`deepui-html` 围栏）**：用于不需要写工作区文件的定制可视化片段。模型直接在回复里写 HTML 片段，卡片随流式输出使用 DOM diff 原地生长不闪白，围栏结束后统一执行 `<script>` 并激活事件处理器；运行在不透明沙箱（`sandbox="allow-scripts"`，从不启用 `allow-same-origin`）中，自动适配明暗主题，无网络访问且不受「显示代码工作视图」开关限制。
+- **沙箱画布与侧栏预览（`show_canvas` 工具）**：在右侧 Sidebar 打开全高可运行的 HTML/SVG 预览，适合独立原型、仪表盘或完整页面；先用 `write` 写入 `.html` 文件再调用一次，之后用 `edit` 修改（含相对引用的 `.js`、`.css` 与静态图片）会自动刷新预览。画布成为 `.html` / `.htm` 文件的默认渲染器。
 - **沙箱运行时 SDK 与预置样式**：`deepui-html` 与 `show_canvas` 页面均可调用内置的 `window.dv`：`dv.ask` 只将追问填入输入框草稿（不静默发送）、`dv.theme` / `dv.onThemeChange` 读取并订阅宿主主题令牌与明暗、`dv.openSidebar` 请求在右侧栏展开画布、`dv.reportError` 上报运行错误。页面包在 `<div class="dvui-root">` 中即可启用基于 `--dsw-*` 令牌的预置样式，离线可用。
 
 ### 画布预览
 
-- **双尺寸体制与主题桥接**：沙箱始终保持不透明源隔离，自动设置 `data-card-sizing="content|viewport"`（内联流式 card 用内容高度并平滑跟随尺寸变化，侧栏用视口高度），只读桥接当前 `--dsw-*` 官方主题令牌与 `color-scheme`，并将断链 `<img>` 回退为 `alt` 占位。
-- **「显示代码工作视图」与自动刷新**：`show_canvas` 预览工作区文件时受宿主「显示代码工作视图」开关控制；运行错误汇总在预览下方错误条，可一键 **填入输入框** 交由模型修复，修复保存后自动重载并清空错误条。`show_canvas` 在返回前还会运行静态语法/资源/明文凭据脱敏预检及短窗口首屏探针，发现问题可在同一回合内自愈。
+- **双尺寸体制与主题桥接**：沙箱始终保持不透明源隔离，自动设置 `data-card-sizing="content|viewport"`（内联流式卡片用内容高度并平滑跟随尺寸变化，侧栏用视口高度），内置现代无衬线字体与内存态 Storage 兼容兜底，只读桥接当前 `--dsw-*` 官方主题令牌与 `color-scheme`，并将断链 `<img>` 回退为 `alt` 占位。
+- **「显示代码工作视图」与自动刷新**：`show_canvas` 预览工作区文件时受宿主「显示代码工作视图」开关控制；运行错误汇总在预览下方可关闭错误条，可一键 **填入输入框** 交由模型修复，修复保存后自动重载并清空错误条。`show_canvas` 在返回前还会运行静态语法/资源/明文凭据脱敏预检及短窗口首屏探针，发现问题可在同一回合内自愈。
 
 ### 组件、互动视图与公式
 
@@ -65,7 +65,7 @@ dsh plugin --profile web add @klarkxy/dsh-deep-view
 
 - **封闭原生控件与上限**：声明式 `deepui` / `show_view` / `ask_view` 不执行任意 JavaScript 或 HTML；组件数、层级、数据行数、节点连线与地点数均受上限约束。`map` 使用 OpenFreeMap 明暗底图与 OpenStreetMap 署名，不支持自定义瓦片样式；离线或无 WebGL 时仍可使用下方地点列表。
 - **会话与生命周期**：仅真人顶层会话中有效的 `ask_view` / `show_view` 可直接通过 Host 提交回答；内存中的待答状态会在重启后清空，已保存卡片与消息仍留在会话记录中。不要用卡片收集密码、密钥或 token。
-- **内联 HTML 与画布隔离边界**：`deepui-html` 与 `show_canvas` 始终以 `sandbox="allow-scripts"` 不透明源运行。`deepui-html` 上限 131072 字符，禁止外链与内联事件处理器，仅在围栏闭合后执行一次脚本。`show_canvas` 仅打包直接相对引用的经典 `<script src>` 与 `<link rel="stylesheet">`。`dv.ask` 仅填草稿不静默发送，`dv.openSidebar` 仅对 `show_canvas` 可用。
+- **内联 HTML 与画布隔离边界**：`deepui-html` 与 `show_canvas` 始终以 `sandbox="allow-scripts"` 不透明源运行。`deepui-html` 上限 131072 字符，禁止外链与 `javascript:` 跳转链接，流式输出期间冻结脚本与内联事件处理器，仅在围栏闭合后激活。`show_canvas` 仅打包直接相对引用的经典 `<script src>`、`<link rel="stylesheet">` 与静态 `<img src>`，不支持本地 ES Module 相对导入。`dv.ask` 仅填草稿不静默发送，`dv.openSidebar` 仅对 `show_canvas` 可用。
 
 ## 署名
 

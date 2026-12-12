@@ -93,6 +93,13 @@ describe('model-facing Deep View protocols', () => {
     }
     expect(DEEP_VIEW_PROMPT).not.toContain(tick + 'interval' + tick)
     expect(DEEP_VIEW_SKILL).toContain('click-to-select categories')
+    for (const token of ['--dsw-alias-bg-base', '--dsw-alias-bg-layer-1', '--dsw-alias-label-primary', '--dsw-alias-label-secondary', '--dsw-alias-border-l2', '--dsw-alias-brand-primary']) {
+      expect(DEEP_VIEW_PROMPT).toContain(token)
+    }
+    for (const cls of ['dv-card', 'dv-btn', 'dv-table']) {
+      expect(DEEP_VIEW_PROMPT).toContain(cls)
+    }
+    expect(DEEP_VIEW_PROMPT).not.toContain('.dsh/deep-view/')
   })
 
   it('keeps the inline card example script parseable', () => {

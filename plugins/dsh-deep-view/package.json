@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-deep-view",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Intelligent reply interfaces with streaming DSL, inline HTML cards, native visuals, interactive math, node graphs, maps and validated answers.",
   "icon": "./icon.svg",
   "license": "Apache-2.0",
@@ -197,6 +197,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "4db4c71c411e55a765160c29c35bf4bc8f77ad97eca1e914349ff6419a7d4524"
+    "contentHash": "7be6d40c52af599e587ecb1f662e092768dbc94c84e2a7d3eaf93311a4d49a3c"
   }
 }
