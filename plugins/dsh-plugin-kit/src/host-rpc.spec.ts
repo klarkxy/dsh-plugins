@@ -9,24 +9,31 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map(server => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))))
 })
 
-async function host(rejection?: number, omitPolicy = false, result: RpcResult = { ok: true, value: { configured: false } }) {
-  let handler: Parameters<HostRpcContext['webServer']['register']>[0]['handler']
-  const call = async () => result
-  const spy = { calls: 0, impl: call }
+type Route = Parameters<HostRpcContext['webServer']['register']>[0]
+
+async function host(
+  rejection?: number,
+  omitPolicy = false,
+  result: RpcResult = { ok: true, value: { configured: false } },
+  peer?: Parameters<Route['handler']>[2],
+  dispatch?: (signal: AbortSignal) => Promise<RpcResult>,
+) {
+  let route!: Route
+  const spy = { calls: 0, legacyChecks: 0, impl: dispatch ?? (async () => result) }
   registerHostRpc({
-    connection: omitPolicy ? {} : { requestRejection: () => rejection },
-    webServer: { register: route => { handler = route.handler; return () => {} } },
-  }, '/dsh-plugin-kit', async (...args) => {
+    connection: omitPolicy ? {} : { requestRejection: () => { spy.legacyChecks += 1; return rejection } },
+    webServer: { register: row => { route = row; return () => {} } },
+  }, '/dsh-plugin-kit', async (_endpoint, _payload, signal) => {
     spy.calls += 1
-    return spy.impl(...args)
+    return spy.impl(signal)
   })
-  const server = createServer((req, res) => { void handler(req, res) })
+  const server = createServer((req, res) => { void route.handler(req, res, peer) })
   servers.push(server)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('No server address')
-  return { spy, url: `http://127.0.0.1:${address.port}/dsh-plugin-kit/status` }
+  return { spy, auth: route.auth, url: `http://127.0.0.1:${address.port}/dsh-plugin-kit/status` }
 }
 
 function request(url: string, body: unknown = { type: 'client-request', rpcId: 'test', method: 'status', payload: {} }) {
@@ -55,6 +62,39 @@ it('fails closed when the host authorization policy is missing', async () => {
   const { spy, url } = await host(undefined, true)
   expect((await request(url)).status).toBe(503)
   expect(spy.calls).toBe(0)
+})
+
+it('accepts the admitted owner on an authenticated RC route without the legacy check', async () => {
+  const { spy, auth, url } = await host(undefined, true, undefined, { principal: { kind: 'owner' }, signal: new AbortController().signal })
+  expect(auth).toBe('required')
+  expect((await request(url)).status).toBe(200)
+  expect(spy.calls).toBe(1)
+  expect(spy.legacyChecks).toBe(0)
+})
+
+it.each([
+  { kind: 'remote-viewer', signal: new AbortController().signal, expected: 403 },
+  { kind: 'owner', signal: AbortSignal.abort(), expected: 401 },
+])('rejects a denied RC peer even if a legacy check would allow it: $expected', async ({ kind, signal, expected }) => {
+  const { spy, url } = await host(undefined, false, undefined, { principal: { kind }, signal })
+  expect((await request(url)).status).toBe(expected)
+  expect(spy.calls).toBe(0)
+  expect(spy.legacyChecks).toBe(0)
+})
+
+it('cancels dispatch and withholds its response when an admitted peer is revoked', async () => {
+  const peer = new AbortController()
+  let dispatchAborted = false
+  const { spy, url } = await host(undefined, true, undefined, { principal: { kind: 'owner' }, signal: peer.signal }, async signal => {
+    peer.abort()
+    dispatchAborted = signal.aborted
+    return { ok: true, value: 'not sent' }
+  })
+  const response = await request(url)
+  expect(response.status).toBe(401)
+  expect(await response.text()).not.toContain('not sent')
+  expect(spy.calls).toBe(1)
+  expect(dispatchAborted).toBe(true)
 })
 
 it('uses the existing client-request envelope and disables caching', async () => {
