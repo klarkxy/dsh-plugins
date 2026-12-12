@@ -262,7 +262,7 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
       <h2 className="dsh-ui-title">{text(zh, 'New API 网关', 'New API gateway')}</h2>
       <p className="dsh-ui-help">{text(zh, '使用个人访问令牌同步账户、模型与分组；勾选分组后生成原生自定义模型提供商。', 'Sync accounts, models and groups with a personal access token; enabled groups become native custom model providers.')}</p>
     </div>
-    {!state.piAiAvailable ? <div className="dsh-ui-banner dsh-ui-banner--danger" role="alert"><strong className="dsh-ui-banner-title">{text(zh, '原生 pi-ai 适配器不可用', 'Native pi-ai adapter unavailable')}</strong><p>{text(zh, '未找到 llm-pi-ai 设置命名空间；请升级或启用宿主内置 pi-ai 适配器。分组令牌可以管理，但不会生成模型提供商。', 'The llm-pi-ai settings namespace is missing; upgrade or enable the host pi-ai adapter. Group keys can be managed, but no model providers will be generated.')}</p></div> : null}
+    {!state.piAiAvailable ? <div className="dsh-ui-banner dsh-ui-banner--danger" role="alert"><strong className="dsh-ui-banner-title">{text(zh, '宿主模型服务不可用', 'Host LLM runtime unavailable')}</strong><p>{text(zh, '未找到宿主 llm 服务；请升级或启用宿主内置模型运行时。分组令牌可以管理，但不会注册模型提供商。', 'The host llm service is missing; upgrade or enable the host LLM runtime. Group keys can be managed, but no model providers will be registered.')}</p></div> : null}
     {error ? <div className="dsh-ui-banner dsh-ui-banner--danger" role="alert"><strong className="dsh-ui-banner-title">{text(zh, '操作失败', 'Operation failed')}</strong><p>{error}</p></div> : null}
     {notice ? <div className="dsh-ui-banner dsh-ui-banner--success" role="status"><p>{notice}</p></div> : null}
 

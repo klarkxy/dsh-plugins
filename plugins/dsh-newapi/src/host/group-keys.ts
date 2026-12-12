@@ -26,6 +26,10 @@ export class ReferenceGroupKeyStore {
     if (name) await this.credentials.unset(credentialRef(name))
   }
 
+  async deleteCredentialRef(name: string): Promise<void> {
+    if (name) await this.credentials.unset(credentialRef(name))
+  }
+
   async deleteSite(siteId: string): Promise<void> {
     const site = this.lookupSite(siteId)
     for (const row of Object.values(site?.groupProviders ?? {})) {

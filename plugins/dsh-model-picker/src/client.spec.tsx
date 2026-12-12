@@ -95,7 +95,7 @@ function jsdomEnv(options?: { viewMode?: 'cards' | 'list'; prefs?: Record<string
       // React 18 tracks input values: Simulate.change exercises the real
       // controlled-input path, then a pointerup commits the slider gesture.
       await act(async () => Simulate.change(el, { target: { value } } as never))
-      await act(() => { el.dispatchEvent(new dom.window.Event('pointerup', { bubbles: true })) })
+      await act(async () => { el.dispatchEvent(new dom.window.Event('pointerup', { bubbles: true })) })
     },
     async done(root: Root) {
       await act(async () => root.unmount())
@@ -1209,6 +1209,39 @@ describe('ComposerModelSeat', () => {
       expect(search.value).toBe('Tw')
       expect(groupsEl.scrollTop).toBe(48)
       expect(props.load).toHaveBeenCalledTimes(loads)
+    } finally { await env.done(root) }
+  })
+
+  it('drops removed providers from ModelPicker periodic cards and routes merged cards to surviving providers', async () => {
+    const env = jsdomEnv()
+    const root = mount(env.dom)
+    const kit = {
+      t: zhT,
+      useFactorySlot: (_name: string, fallback: unknown) => fallback,
+      useActiveLocale: (selector?: (s: { active: string }) => unknown) => selector ? selector({ active: 'zh-CN' }) : { active: 'zh-CN' },
+    }
+    const renderFactorySlot = (_name: string, slotProps: unknown) => <ModelPicker {...(kit as never)} {...(slotProps as never)} />
+
+    const { directory, set } = makeDirectory({
+      routable: false,
+      current: { provider: 'newapi-removed-vip', model: 'ghost-only' },
+    })
+    const props = seatProps({ directory: directory as never, renderFactorySlot })
+    try {
+      await act(async () => root.render(<ComposerModelSeat {...props} />))
+      await env.click(env.dom.window.document.querySelector('button')!)
+      expect(env.dom.window.document.body.textContent).toContain('不在可用目录中')
+      expect(env.dom.window.document.querySelector('[data-card-key="ghost-only"]')).toBeNull()
+
+      await act(async () => set({
+        routable: false,
+        current: { provider: 'newapi-removed-vip', model: 'one' },
+      }))
+      const sharedCard = env.dom.window.document.querySelector('[data-card-key="one"]')!
+      expect(sharedCard).not.toBeNull()
+      expect(sharedCard.querySelector('.dsh-model-picker-provText')?.textContent).toBe('Provider')
+      await env.click(sharedCard.querySelector('.dsh-model-picker-cardBody')!)
+      expect(props.select).toHaveBeenCalledWith({ provider: 'p', model: 'one', reasoningEffort: undefined })
     } finally { await env.done(root) }
   })
 })
