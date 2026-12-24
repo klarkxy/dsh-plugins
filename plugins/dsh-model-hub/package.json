@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-model-hub",
-  "version": "0.2.17",
+  "version": "0.2.18",
   "description": "Subagents: configure models and reasoning effort, and review each subagent's last-used model.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
@@ -114,6 +114,6 @@
   },
   "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/model-hub/",
   "dshRelease": {
-    "contentHash": "df21da8b1d5cdd29075bfb214eae0c26faddfa21323c15b6bdb8126573b403b3"
+    "contentHash": "8542d059aae5ad0e07a957f9d70e4bcf1c892770e8ee646432cbd24548d2ed98"
   }
 }
