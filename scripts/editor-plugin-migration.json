@@ -9,11 +9,6 @@
       "directory": "plugins/dsh-current-title"
     },
     {
-      "name": "@klarkxy/dsh-web-search-manager",
-      "version": "0.1.7",
-      "directory": "plugins/dsh-web-search-manager"
-    },
-    {
       "name": "@klarkxy/dsh-zhihu",
       "version": "0.1.7",
       "directory": "plugins/dsh-zhihu",

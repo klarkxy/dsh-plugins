@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Subagents",
-    "description": "Configure subagent models and reasoning effort, review their last-used models, and enable Delegation Mode per session."
+    "description": "Configure subagent models and reasoning effort, and review their last-used models."
   }
 }

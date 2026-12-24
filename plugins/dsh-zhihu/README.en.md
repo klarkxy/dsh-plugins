@@ -27,8 +27,6 @@ Open **Settings → Zhihu**, which provides four tabs:
 - **Knowledge base** (shown only in the **All** scope): browse Zhihu knowledge bases and upload reference files (up to 20 MB per file) for retrieval; uploaded files go to Zhihu cloud, so avoid unpublished manuscripts.
 - **Test**: manually test site search, web search, hot list, and Zhida direct answers (with expandable reasoning); the **All** scope adds knowledge-base search and open-platform queries (question recommendations, answer summaries, your content detail/comments, and creator stats), and inspect or copy structured JSON responses.
 
-With the Web Search plugin (`@klarkxy/dsh-web-search-manager`) installed, Zhihu Web Search also appears in its provider list.
-
 ## Drafts and Media
 
 - In **Settings → Zhihu → Settings**, configure the publisher credentials obtained from the [Zhihu publishing assistant](https://www.zhihu.com/playground/zhihu-publisher). These are separate from the search `Access Secret`.

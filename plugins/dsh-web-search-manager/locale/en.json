@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Web Search",
-    "description": "Configure multi-source web search (parallel RRF fusion, failover, single) and waterfall page reading in one settings page, with opt-in controls for paid sources across web_search and web_fetch."
-  }
-}

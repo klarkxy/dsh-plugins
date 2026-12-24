@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { apply as search } from '../../plugins/dsh-web-search-manager/src/client.tsx'
 import { apply as zhihu } from '../../plugins/dsh-zhihu/src/client.tsx'
 
 function documentFixture() {
@@ -37,7 +36,7 @@ function reloadUnrelatedModule(nodes) {
 }
 afterEach(() => vi.unstubAllGlobals())
 describe('settings stylesheet ownership', () => {
-  for (const [id, apply] of [['@klarkxy/dsh-web-search-manager', search], ['@klarkxy/dsh-zhihu', zhihu]]) {
+  for (const [id, apply] of [['@klarkxy/dsh-zhihu', zhihu]]) {
     it(`${id} survives another module's materialization and reload`, () => {
       const nodes = documentFixture()
       mount(apply)

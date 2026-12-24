@@ -74,26 +74,6 @@
       "directory": "plugins/dsh-git-commit"
     },
     {
-      "slug": "delegation",
-      "package": "@klarkxy/dsh-delegation",
-      "category": "workflow",
-      "kind": "plugin",
-      "title": {
-        "zh": "委派模式",
-        "en": "Delegation Mode"
-      },
-      "summary": {
-        "zh": "按会话开启委派模式：主代理负责拆解、委派和验收，子代理执行具体任务，支持多智能体协作。",
-        "en": "Per-session Delegation Mode: the main agent plans, delegates, and reviews while subagents carry out the work, enabling multi-agent orchestration."
-      },
-      "readme": {
-        "zh": "README.md",
-        "en": "README.en.md"
-      },
-      "repository": "https://github.com/klarkxy/dsh-plugins",
-      "directory": "plugins/dsh-delegation"
-    },
-    {
       "slug": "current-title",
       "package": "@klarkxy/dsh-current-title",
       "category": "sessions",
@@ -112,26 +92,6 @@
       },
       "repository": "https://github.com/klarkxy/dsh-plugins",
       "directory": "plugins/dsh-current-title"
-    },
-    {
-      "slug": "web-search-manager",
-      "package": "@klarkxy/dsh-web-search-manager",
-      "category": "models",
-      "kind": "plugin",
-      "title": {
-        "zh": "网页搜索",
-        "en": "Web Search"
-      },
-      "summary": {
-        "zh": "在一个设置页编排多源联网搜索（RRF 并发融合、主备降级、单源）与网页读取链式回退，内置 DuckDuckGo、Jina Reader、Exa、Tavily、Linkup、智谱等并整合插件搜索源，为模型提供 web_search 与 web_fetch。",
-        "en": "Orchestrate multi-source web search (parallel RRF fusion, failover, single; DuckDuckGo, Exa, Tavily, Brave, Bocha, Serper, Linkup, Zhipu, and plugin sources) and waterfall page reading (Jina Reader and plugin sources) in one settings page for web_search and web_fetch."
-      },
-      "readme": {
-        "zh": "README.md",
-        "en": "README.en.md"
-      },
-      "repository": "https://github.com/klarkxy/dsh-plugins",
-      "directory": "plugins/dsh-web-search-manager"
     },
     {
       "slug": "zhihu",
@@ -172,26 +132,6 @@
       },
       "repository": "https://github.com/klarkxy/dsh-plugins",
       "directory": "plugins/dsh-dev-index"
-    },
-    {
-      "slug": "safe-auto",
-      "package": "@klarkxy/dsh-safe-auto",
-      "category": "workflow",
-      "kind": "plugin",
-      "title": {
-        "zh": "Safe Auto",
-        "en": "Safe Auto"
-      },
-      "summary": {
-        "zh": "新增「Safe Auto」审批档位：需要审批的请求交给审核模型判断，通过才放行，并记录完整的审核历史。",
-        "en": "Adds a Safe Auto approval level: a reviewer model answers approval requests one call at a time, with full review history and audit trails."
-      },
-      "readme": {
-        "zh": "README.md",
-        "en": "README.en.md"
-      },
-      "repository": "https://github.com/klarkxy/dsh-plugins",
-      "directory": "plugins/dsh-safe-auto"
     },
     {
       "slug": "session-manager",
@@ -263,8 +203,8 @@
         "en": "Subagents"
       },
       "summary": {
-        "zh": "配置子代理模型与思考强度、查看最后使用的模型，并按会话开启委派模式。",
-        "en": "Configure subagent models and reasoning effort, review their last-used models, and enable Delegation Mode per session."
+        "zh": "配置子代理模型与思考强度，并查看最后使用的模型。",
+        "en": "Configure subagent models and reasoning effort, and review their last-used models."
       },
       "readme": {
         "zh": "README.md",
@@ -452,26 +392,6 @@
       },
       "repository": "https://github.com/klarkxy/dsh-plugins",
       "directory": "plugins/dsh-prompt-override"
-    },
-    {
-      "slug": "update",
-      "package": "@klarkxy/dsh-update",
-      "category": "dev",
-      "kind": "plugin",
-      "title": {
-        "zh": "更新与变更预览",
-        "en": "Update and Changelog Preview"
-      },
-      "summary": {
-        "zh": "拦截「新版本」自动下载并提供插件级更新能力，先展示版本区间的 Release 变更日志，用户确认后再更新生效。",
-        "en": "Intercepts automatic version downloads and adds plugin-level updates: preview the release changelog across the version range first, then apply after confirmation."
-      },
-      "readme": {
-        "zh": "README.md",
-        "en": "README.en.md"
-      },
-      "repository": "https://github.com/klarkxy/dsh-plugins",
-      "directory": "plugins/dsh-update"
     }
   ]
 }
