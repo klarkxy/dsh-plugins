@@ -44,7 +44,7 @@ async function useDom(run: (dom: JSDOM) => Promise<void>): Promise<void> {
 
 const initial: ConfigView = {
   recapMinutes: 15, compactMinutes: 60, continueText: '', continueMode: 'fixed', model: null, ghostModel: null, judgeModel: null, handoffModel: null, autoContinueMode: 'off', autoContinueMax: 3,
-  allowSelfFork: false, allowSendMessage: false,
+  allowSelfFork: false,
 }
 
 /** A model whose reads/writes run through a caller-owned "stored" view. */

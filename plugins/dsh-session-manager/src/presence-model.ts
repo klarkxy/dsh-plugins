@@ -235,7 +235,6 @@ function normalizeConfigView(view: ConfigView): ConfigView {
   return {
     ...view,
     allowSelfFork: view.allowSelfFork === true,
-    allowSendMessage: view.allowSendMessage === true,
   }
 }
 

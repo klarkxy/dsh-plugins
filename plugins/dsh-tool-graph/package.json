@@ -59,7 +59,7 @@
   },
   "devDependencies": {
     "@klarkxy/dsh-plugin-kit": "workspace:*",
-    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/cordis": "4.2.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@types/react": "~19.3",

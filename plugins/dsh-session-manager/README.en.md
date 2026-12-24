@@ -53,7 +53,7 @@ You can dismiss the card or send your next message directly; continuing the conv
 
 ### Agent tools and agent actions
 
-This plugin exposes 5 session tools for the agent:
+This plugin exposes 4 session tools for the agent (for cross-session messaging, use DSH's built-in `session_send_message` tool):
 
 | Tool | Default | Description |
 | --- | --- | --- |
@@ -61,9 +61,8 @@ This plugin exposes 5 session tools for the agent:
 | `search_sessions` | Always enabled (read-only) | Searches sessions across projects by literal text in `title`, `content` (default), or `both`, with filters and pagination. |
 | `read_session` | Always enabled (read-only) | Reads a session in `conversation` (turn previews, newest first), `handoff` (continuation context, optionally summarized by a model), or `details` (original events/tools or model-visible surface). |
 | `fork_session` | Off by default (switch + host support) | When **Allow self-fork** is enabled in **Agent actions**, lets the agent fork the current session (including an in-flight turn) into an independent new branch with a starting prompt. |
-| `send_session_message` | Off by default (switch + host support) | When **Allow sending messages** is enabled in **Agent actions**, lets the agent send one agent-attributed message to another unarchived non-subagent session, waking an idle target or queuing for a running one. |
 
-- **Agent actions (off by default)**: enable **Allow self-fork** and **Allow sending messages** independently under **Settings → Session Management → Agent actions**; changes save immediately and run without per-call confirmation. Both tools also require host support for session forking or agent message delivery and report unavailable if the host lacks them.
+- **Agent actions (off by default)**: enable **Allow self-fork** under **Settings → Session Management → Agent actions**; changes save immediately and run without per-call confirmation. The tool also requires host support for session forking and reports unavailable if the host lacks it.
 
 ### Long-turn runtime guards and compaction cache preservation
 
@@ -86,10 +85,10 @@ Leaving any selector on **Default auxiliary model** follows the shared **Default
 
 ## Limitations
 
-- **Host capability dependencies**: free chats, deleting chats, editing and resending sent messages (including explicit modification confirmation and attachment editing), and agent write tools (`fork_session`, `send_session_message`) require host support; unsupported UI controls stay hidden and unsupported tools report unavailable.
+- **Host capability dependencies**: free chats, deleting chats, editing and resending sent messages (including explicit modification confirmation and attachment editing), and the agent write tool (`fork_session`) require host support; unsupported UI controls stay hidden and unsupported tools report unavailable.
 - **Edit-and-resend persistence & side effects**: edit-and-resend persists progress in a local retry journal; if sending fails after the new chat is created, sending again resumes the same operation even across host restarts. If creation is interrupted before its result is recorded, further creation pauses so you can check the session list for an existing new chat first. Forking does not undo prior file, command, or external changes.
 - **Temporary workspaces**: temporary workspace folders stay on disk across restarts and uninstalls until you delete them manually.
-- **Cross-session context & agent action boundaries**: content read by `list_sessions`, `search_sessions`, and `read_session` is untrusted background reference, not instructions. `fork_session` starts an independent conversation that shares the same workspace files (no file isolation). `send_session_message` cannot target the calling session, archived sessions, or subagent sessions, and delivered messages cannot be recalled.
+- **Cross-session context & agent action boundaries**: content read by `list_sessions`, `search_sessions`, and `read_session` is untrusted background reference, not instructions. `fork_session` starts an independent conversation that shares the same workspace files (no file isolation).
 - **Model calls & degradation**: each finished turn in an auto-continue session incurs one extra judge model call. Welcome-back recaps and `read_session` summaries are read-only model calls; if a route is unavailable or fails, the recap section is omitted (compaction hints still appear on their own) and `read_session` falls back to source excerpts. Welcome-back checks run on return (window focus, tab visibility, session switch) and periodically while the page stays visible.
 
 ## License

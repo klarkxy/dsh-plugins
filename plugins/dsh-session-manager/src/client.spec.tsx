@@ -122,7 +122,7 @@ describe('session-manager settings item', () => {
   const values: ConfigView = {
     recapMinutes: 15, compactMinutes: 60, continueText: '', continueMode: 'fixed',
     model: null, ghostModel: null, judgeModel: null, handoffModel: null, autoContinueMode: 'off', autoContinueMax: 3,
-    allowSelfFork: false, allowSendMessage: false,
+    allowSelfFork: false,
   }
 
   it('mounts the settings body on first expand and keeps it mounted after collapsing', async () => {

@@ -143,8 +143,8 @@
         "en": "Session Manager"
       },
       "summary": {
-        "zh": "跨工作目录搜索和阅读 DeepSeek Harness 会话，使用临时工作区；空输入一键续写或自动继续，久离回来给出摘要与上下文压缩建议；可选择让 agent 分叉当前会话或向其他会话发送消息。",
-        "en": "Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue with one tap or automatically when a reply stops early, recap on return with context-compaction hints, and optionally let the agent fork the current session or message other sessions."
+        "zh": "跨工作目录搜索和阅读 DeepSeek Harness 会话，使用临时工作区；空输入一键续写或自动继续，久离回来给出摘要与上下文压缩建议；可选择让 agent 分叉当前会话。",
+        "en": "Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue with one tap or automatically when a reply stops early, recap on return with context-compaction hints, and optionally let the agent fork the current session."
       },
       "readme": {
         "zh": "README.md",
@@ -392,6 +392,46 @@
       },
       "repository": "https://github.com/klarkxy/dsh-plugins",
       "directory": "plugins/dsh-prompt-override"
+    },
+    {
+      "slug": "sidebar-layout",
+      "package": "@klarkxy/dsh-sidebar-layout",
+      "category": "workflow",
+      "kind": "plugin",
+      "title": {
+        "zh": "侧栏布局",
+        "en": "Sidebar Layout"
+      },
+      "summary": {
+        "zh": "在常规、抽屉、正文三种方式之间切换右侧边栏布局，并提供 open_sidebar 工具让智能体直接在侧栏打开文件或网页预览。",
+        "en": "Switch the right Sidebar between push, drawer overlay, and body-swap layouts, and let the agent open workspace files or HTTP(S) previews via open_sidebar."
+      },
+      "readme": {
+        "zh": "README.md",
+        "en": "README.en.md"
+      },
+      "repository": "https://github.com/klarkxy/dsh-plugins",
+      "directory": "plugins/dsh-sidebar-layout"
+    },
+    {
+      "slug": "tool-graph",
+      "package": "@klarkxy/dsh-tool-graph",
+      "category": "workflow",
+      "kind": "plugin",
+      "title": {
+        "zh": "工具轨迹",
+        "en": "Tool trajectory"
+      },
+      "summary": {
+        "zh": "把对话里的工具调用与嵌套调用画成 Git 式轨迹图，用彩色侧线展示并行重叠，并支持折叠与缩略滚动条。",
+        "en": "Draw each conversation tool call and its nested calls as a Git-style trajectory with colored side lanes, collapsing, and a minimap."
+      },
+      "readme": {
+        "zh": "README.md",
+        "en": "README.en.md"
+      },
+      "repository": "https://github.com/klarkxy/dsh-plugins",
+      "directory": "plugins/dsh-tool-graph"
     }
   ]
 }

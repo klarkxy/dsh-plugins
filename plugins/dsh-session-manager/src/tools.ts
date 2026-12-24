@@ -1,10 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { FORK_TOOL, LIST_TOOL, READ_TOOL, SEARCH_TOOL, SEND_TOOL, type ResolvedConfig } from './contracts.ts'
+import { FORK_TOOL, LIST_TOOL, READ_TOOL, SEARCH_TOOL, type ResolvedConfig } from './contracts.ts'
 import type { CursorKey } from './cursor.ts'
 import { listSessions, readSession, searchSessions, type ToolOutcome } from './query.ts'
-import { actionServices, forkSession, sendSessionMessage, type ActionHost } from './agent-actions.ts'
+import { actionServices, forkSession, type ActionHost } from './agent-actions.ts'
 import { nativeHandoffSummarizer } from './handoff.ts'
 import { callerFromExecution } from './caller.ts'
 import type { PresenceModelHost } from './welcome-back.ts'
@@ -153,21 +153,6 @@ export function registerSessionTools(
         prompt: field(args, 'prompt'),
       }, exec, mergedSignal(exec, lifetime), () => config.allowSelfFork && !lifetime.signal.aborted)),
       presentCall: () => ({ card: 'generic', title: 'Fork session', kind: 'other' }),
-    }))] : [],
-    ...config.allowSendMessage ? [host.tools.register(defineTool({
-      name: SEND_TOOL,
-      description: 'Deliver one agent-attributed message (stamped with your session id as sender) to another active, unarchived top-level session and wake its agent (or queue for its next turn if busy). Delivery is immediate and permanent.',
-      parameters: {
-        session_id: { type: 'string', required: true, description: 'Target top-level session id (discover via list_sessions or search_sessions; distinct from your own session id).' },
-        message: { type: 'string', required: true, description: 'Non-empty text delivered as one agent-attributed message.' },
-      },
-      output: TEXT_OUTPUT,
-      isConcurrencySafe: () => false,
-      execute: (args, exec) => run(() => sendSessionMessage(actionServices(host as ActionHost), {
-        sessionId: field(args, 'session_id'),
-        message: field(args, 'message'),
-      }, exec, mergedSignal(exec, lifetime), () => config.allowSendMessage && !lifetime.signal.aborted)),
-      presentCall: () => ({ card: 'generic', title: 'Send session message', kind: 'other' }),
     }))] : [],
   ]
   return () => {

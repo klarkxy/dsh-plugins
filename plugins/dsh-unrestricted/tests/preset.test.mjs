@@ -331,13 +331,14 @@ test("package manifest follows the repository release conventions", () => {
     bundle: { patch: "./cordis.patch.yml" },
     client: { platform: "web", inject: ["@deepseek-ai/dsh-client-locale"] },
   });
+  const dshBaseline = workspaceBaseline['@deepseek-ai/dsh'];
   const expectedDev = {
-    '@deepseek-ai/dsh-agent': '0.3.0-rc.1',
-    '@deepseek-ai/dsh-agent-preset-registry': '0.3.0-rc.1',
-    '@deepseek-ai/dsh-llm': '0.3.0-rc.1',
-    '@deepseek-ai/dsh-session': '0.3.0-rc.1',
-    '@deepseek-ai/dsh-system-prompt': '0.3.0-rc.1',
-    '@deepseek-ai/schemastery': '3.20.0',
+    '@deepseek-ai/dsh-agent': dshBaseline,
+    '@deepseek-ai/dsh-agent-preset-registry': dshBaseline,
+    '@deepseek-ai/dsh-llm': dshBaseline,
+    '@deepseek-ai/dsh-session': dshBaseline,
+    '@deepseek-ai/dsh-system-prompt': dshBaseline,
+    '@deepseek-ai/schemastery': workspaceBaseline['@deepseek-ai/schemastery'],
   };
   for (const [dependency, version] of Object.entries(expectedDev)) {
     assert.ok(manifest.peerDependencies[dependency]?.startsWith(">="), dependency);
