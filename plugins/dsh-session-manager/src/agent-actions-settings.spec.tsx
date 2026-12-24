@@ -1,6 +1,5 @@
 /**
- * The two agent-action switches: independent permissions, default off, one
- * sparse field per save.
+ * The agent-action self-fork switch: default off, one sparse field per save.
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -41,7 +40,7 @@ async function useDom(run: (dom: JSDOM) => Promise<void>): Promise<void> {
   }
 }
 
-/** A config view without the agent-action flags: an older host's answer. */
+/** A config view without the self-fork flag: an older host's answer. */
 const legacy: ConfigView = {
   recapMinutes: 15, compactMinutes: 60, continueText: '', continueMode: 'fixed',
   model: null, ghostModel: null, judgeModel: null, handoffModel: null, autoContinueMode: 'off', autoContinueMax: 3,

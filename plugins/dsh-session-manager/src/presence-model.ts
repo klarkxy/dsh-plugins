@@ -226,10 +226,10 @@ export interface PresenceConfigModel {
 }
 
 /**
- * A host that predates the agent-action flags returns a config view without
- * them, and a malformed one may carry a non-boolean. Both normalize to
- * false: an absent or unusable flag must never read as granted. Only a real
- * boolean true keeps the permission on.
+ * A host that predates the self-fork flag returns a config view without it,
+ * and a malformed one may carry a non-boolean. Either normalizes to false: an
+ * absent or unusable flag must never read as granted. Only a real boolean true
+ * keeps the permission on.
  */
 function normalizeConfigView(view: ConfigView): ConfigView {
   return {

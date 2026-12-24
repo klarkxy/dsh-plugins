@@ -4,7 +4,7 @@
 
 [简体中文](README.md) / English
 
-Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue replies with composer suggestions or auto-continue, show welcome-back recaps and compaction hints after time away, edit and resend messages, and optionally let the agent fork or message sessions.
+Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue replies with composer suggestions or auto-continue, show welcome-back recaps and compaction hints after time away, edit and resend messages, and optionally let the agent fork the current session.
 
 ## Demo
 
