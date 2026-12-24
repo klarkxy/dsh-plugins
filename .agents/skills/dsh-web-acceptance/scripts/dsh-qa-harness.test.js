@@ -140,7 +140,7 @@ test('node --check accepts the harness', () => {
 test('parseArgs defaults, repeats, and rejects unsafe values', () => {
   const opts = parseArgs([
     '--plugin', 'plugins/dsh-font',
-    '--plugin', '@klarkxy/dsh-shortcuts',
+    '--plugin', '@klarkxy/dsh-sidebar-layout',
     '--gif-name', 'demo.gif',
     '--viewport', '800x600',
     '--allow-env', 'OPENAI_API_KEY',
@@ -151,7 +151,7 @@ test('parseArgs defaults, repeats, and rejects unsafe values', () => {
   assert.equal(opts.viewportWidth, 800)
   assert.equal(opts.viewportHeight, 600)
   assert.deepEqual(opts.allowEnv, ['OPENAI_API_KEY'])
-  assert.deepEqual(opts.pluginSpecs, ['plugins/dsh-font', '@klarkxy/dsh-shortcuts'])
+  assert.deepEqual(opts.pluginSpecs, ['plugins/dsh-font', '@klarkxy/dsh-sidebar-layout'])
   assert.equal(opts.useMockShell, true)
   assert.equal(path.basename(opts.scenarioPath), 'mock-shell-scenario.mjs')
   assert.equal(parseArgs(['--help'], repoRoot).help, true)
@@ -364,12 +364,12 @@ test('workspace plugin lookup links dependencies and refuses registry specs', ()
   assert.equal(font, path.join(pluginsRoot, 'dsh-font'))
   assert.equal(byPath, font)
   assert.equal(byName, font)
-  const closure = resolvePluginClosure(['dsh-font', 'plugins/dsh-shortcuts'], { cwd: repoRoot, pluginsRoot })
+  const closure = resolvePluginClosure(['dsh-font', 'plugins/dsh-sidebar-layout'], { cwd: repoRoot, pluginsRoot })
   assert.deepEqual(closure.map(item => item.manifest.name), [
     '@klarkxy/dsh-model-route',
     '@klarkxy/dsh-plugin-kit',
     '@klarkxy/dsh-font',
-    '@klarkxy/dsh-shortcuts',
+    '@klarkxy/dsh-sidebar-layout',
   ])
   assert.throws(() => resolvePluginDir('left-pad', { cwd: repoRoot, pluginsRoot }), /workspace plugin/)
   assert.throws(() => resolvePluginDir('npm:left-pad', { cwd: repoRoot, pluginsRoot }), /Registry and URL/)

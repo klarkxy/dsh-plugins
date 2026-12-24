@@ -121,7 +121,7 @@ test("the Git market index stays aligned with the catalog", () => {
 function fixture() {
   const data = {};
   for (const [i, p] of catalog.plugins.entries()) {
-    const deps = p.package === "@klarkxy/dsh-zhihu" ? { "@klarkxy/dsh-web-search-manager": "^0.1.0" } : {};
+    const deps = p.package === "@klarkxy/dsh-zhihu" ? { "@klarkxy/dsh-model-picker": "^0.1.0" } : {};
     const runtimeDeps = p.package === "@klarkxy/dsh-dev-index" ? { "@klarkxy/dsh-plugin-kit": "0.3.4" } : {};
     data[p.package] = {
       name: p.package,
@@ -155,11 +155,11 @@ test("install commands cover the plugin and its required peers; dependencies com
   }
   // A required peer from the catalog is not installed for us, so it keeps its own command.
   const zhihu = files.get("plugins/zhihu/index.html");
-  const dep = zhihu.indexOf("add @klarkxy/dsh-web-search-manager");
+  const dep = zhihu.indexOf("add @klarkxy/dsh-model-picker");
   assert.ok(dep > 0 && dep < zhihu.indexOf("add @klarkxy/dsh-zhihu"));
   assert.match(zhihu, /这个插件需要先装/);
   assert.match(zhihu, /这个包没有中文 README/);
-  assert.match(files.get("plugins/web-search-manager/index.html"), /被依赖/);
+  assert.match(files.get("plugins/model-picker/index.html"), /被依赖/);
 
   // A plain dependency is installed by `pnpm add`, so only the plugin itself is spelled out.
   const docs = files.get("plugins/dev-index/index.html");
@@ -203,7 +203,7 @@ test("install commands cover the plugin and its required peers; dependencies com
     .plugins.find((p) => p.name === "@klarkxy/dsh-zhihu");
   assert.deepEqual(historical.versions.map((v) => v.version), [zhihuMarket.versions[0].version]);
   assert.equal(historical.versions.some((v) => v.version === "9.9.9"), false);
-  assert.deepEqual(json.plugins.find((p) => p.slug === "zhihu").dependsOn, ["@klarkxy/dsh-web-search-manager"]);
+  assert.deepEqual(json.plugins.find((p) => p.slug === "zhihu").dependsOn, ["@klarkxy/dsh-model-picker"]);
   assert.deepEqual(json.plugins.find((p) => p.slug === "dev-index").dependsOn, ["@klarkxy/dsh-plugin-kit"]);
   assert.deepEqual(json.plugins.find((p) => p.slug === "dev-index").install, ["dsh plugin --profile web add @klarkxy/dsh-dev-index"]);
   assert.match(files.get("404.html"), /areas/);
@@ -482,12 +482,8 @@ test("real workspace READMEs render cleanly with local overlay and stripSiteChro
     const start = html.indexOf('<article class="readme"');
     return html.slice(start, html.indexOf("</article>", start));
   };
-  assert.match(articleHtml("plugins/web-search-manager/index.html"), /更新插件后需重启 profile.*设置 → 网页搜索/);
-  assert.match(articleHtml("en/plugins/web-search-manager/index.html"), /updating the plugin.*Settings → Web Search/);
   assert.match(articleHtml("plugins/deep-view/index.html"), /刷新页面.*Host 与 Web Client/);
   assert.match(articleHtml("en/plugins/deep-view/index.html"), /reload the page.*Host and Web Client/);
-  assert.match(articleHtml("plugins/delegation/index.html"), /启用插件.*刷新页面或重启 profile/);
-  assert.match(articleHtml("en/plugins/delegation/index.html"), /enabling the plugin.*reloading the page or restarting the profile/);
   assert.deepEqual(missing, []);
 
   // Verify real dsh-deep-view LICENSE overlay with its published Apache-2.0 SPDX license.

@@ -24,7 +24,6 @@
     "site:test": "node --test site/*.test.mjs",
     "check": "pnpm release:check && pnpm test:acceptance && pnpm site:test && pnpm build && pnpm test:editor-build && pnpm typecheck && pnpm test && pnpm pack:check",
     "test:editor-build": "vitest run --config vitest.editor-plugins.config.ts scripts/editor-plugins",
-    "test:e2e:web-search": "node e2e/web-search-settings.mjs",
     "test:e2e:model-hub": "node e2e/model-hub-settings.mjs"
   },
   "devDependencies": {

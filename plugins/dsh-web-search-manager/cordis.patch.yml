@@ -1,4 +1,0 @@
-# Keep native provider rows and preset-scoped tool-web intact. The manager observes ctx.web.
-- insert:
-    - id: web-search-manager
-      name: '@klarkxy/dsh-web-search-manager'

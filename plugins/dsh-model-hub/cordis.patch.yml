@@ -1,8 +1,5 @@
-# Model settings hub and its bundled per-session delegation feature.
+# Model settings hub for subagent routing and usage visibility.
 - insert:
     - id: model-hub
       name: '@klarkxy/dsh-model-hub'
-      disabled: false
-    - id: delegation
-      name: '@klarkxy/dsh-delegation'
       disabled: false

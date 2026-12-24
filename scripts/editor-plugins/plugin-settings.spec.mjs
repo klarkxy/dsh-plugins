@@ -6,10 +6,8 @@ import { apply as currentTitle } from '../../plugins/dsh-current-title/src/clien
 import { apply as font } from '../../plugins/dsh-font/src/client.tsx'
 import { apply as gitCommit } from '../../plugins/dsh-git-commit/src/client.tsx'
 import { apply as modelHub } from '../../plugins/dsh-model-hub/src/client.tsx'
-import { apply as safeAuto } from '../../plugins/dsh-safe-auto/src/client.jsx'
 import { apply as secretManager } from '../../plugins/dsh-secret-manager/src/client.tsx'
 import { apply as sessionManager } from '../../plugins/dsh-session-manager/src/client.tsx'
-import { apply as webSearch } from '../../plugins/dsh-web-search-manager/src/client.tsx'
 import { apply as zhihu } from '../../plugins/dsh-zhihu/src/client.tsx'
 import {
   AUXILIARY_MODEL_SEAT_ID, AUXILIARY_MODEL_SEAT_ORDER, registerAuxiliaryModelSettings,
@@ -383,7 +381,6 @@ function createHost(initialSeats = []) {
 // settings.section owner receives `close`; merged group items receive none).
 const plugins = [
   { pkg: '@klarkxy/dsh-font', apply: font, seat: SECTION, id: 'font', order: 5 },
-  { pkg: '@klarkxy/dsh-web-search-manager', apply: webSearch, seat: SECTION, id: 'web-search-manager', order: 150 },
   { pkg: '@klarkxy/dsh-zhihu', apply: zhihu, seat: SECTION, id: 'zhihu', order: 160 },
   { pkg: '@klarkxy/dsh-secret-manager', apply: secretManager, seat: SECTION, id: 'secret-manager', order: 170 },
   { pkg: '@klarkxy/dsh-model-hub', apply: modelHub, seat: SECTION, id: 'model-hub', order: 180 },
@@ -461,42 +458,6 @@ describe('plugin settings registrations', () => {
       expect(h.registered).toEqual([])
     })
   }
-
-  it('@klarkxy/dsh-safe-auto keeps its permission entry on the composer seat and stays off every settings seat', async () => {
-    const h = createHost([...forbidden, ...settingsSeats])
-    safeAuto(h.ctx)
-    await settle()
-    // The reviewer configuration moved onto the shared Session Management
-    // column (see below): the shared kit page service may wait on
-    // settings.section from the root context, but the plugin itself holds no
-    // settings seat — only the shared page entry (id session-manager, owned
-    // by root) may appear on a settings seat.
-    expect(h.injected.filter(name => forbidden.includes(name))).toEqual([])
-    // Shared root-owned infrastructure rows are not business settings: the
-    // shared column page (session-manager) and the shared auxiliary-model
-    // card are the only entries a settings seat may show, and only from the
-    // root context. Everything else belongs to the plugin's own GUI.
-    expect(h.registered.filter(entry =>
-      (settingsSeats.includes(entry.spec.name) || forbidden.includes(entry.spec.name))
-      && !(entry.spec.name === SECTION && entry.spec.id === SECTION_ID && entry.owner === 'root')
-      && !isSharedAuxiliaryEntry(entry))).toEqual([])
-    h.declare(PERMISSION)
-    const menus = () => h.registered.filter(entry => entry.spec.name === PERMISSION)
-    expect(menus()).toHaveLength(1)
-    expect(menus()[0].spec.priority).toBeLessThan(0)
-    const props = menus()[0].spec.inject()
-    const menu = createElement(menus()[0].render, { sessionId: 'session-1', locked: false, ...props })
-    expect(renderToStaticMarkup(menu).length).toBeGreaterThan(0)
-    // Opening the control reads the session once it mounts; registering and
-    // rendering the menu itself must never write settings or select a preset.
-    expect(h.writes).toEqual([])
-    expect(h.calls.filter(([, endpoint]) => writeEndpoint.test(String(endpoint)))).toEqual([])
-    h.undeclare(PERMISSION)
-    expect(menus()).toEqual([])
-    await h.dispose(); h.declare(PERMISSION)
-    expect(h.registered).toEqual([])
-    expect(contributionIds(h.unmounts)).toEqual(contributionIds(h.mounted))
-  })
 
   it('@klarkxy/dsh-git-commit keeps model settings inside the commit action and off every settings seat', async () => {
     const h = createHost([...forbidden, ...settingsSeats])
@@ -767,12 +728,6 @@ describe('shared Session Management settings column', () => {
       pkg: '@klarkxy/dsh-current-title',
       apply: currentTitle,
       rows: [{ id: 'current-title', order: 70, marker: 'data-testid="current-title-settings-item"' }],
-      aux: true,
-    },
-    {
-      pkg: '@klarkxy/dsh-safe-auto',
-      apply: safeAuto,
-      rows: [{ id: 'safe-auto', order: 80, marker: 'data-testid="safe-auto-settings-item"' }],
       aux: true,
     },
   ]

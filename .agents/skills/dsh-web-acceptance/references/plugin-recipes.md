@@ -53,10 +53,10 @@ node .agents/skills/dsh-web-acceptance/scripts/dsh-qa-harness.js \
 ```sh
 node .agents/skills/dsh-web-acceptance/scripts/dsh-qa-harness.js \
   --plugin plugins/dsh-font \
-  --plugin plugins/dsh-shortcuts \
+  --plugin plugins/dsh-sidebar-layout \
   --scenario "<temp-dir>/two-plugins.mjs" \
-  --gif-name font-and-shortcuts.gif \
+  --gif-name font-and-sidebar-layout.gif \
   --out-dir "<temp-dir>/dsh-two-plugins"
 ```
 
-需要外部账号、搜索服务或模型的插件（例如知乎、网页搜索、模型枢纽）不要放进这条无服务冒烟里。要录它们的界面时，用假端点或本地夹具，不要把生产密钥或付费接口写进 `--allow-env`。
+需要外部账号、搜索服务或模型的插件（例如知乎、子代理）不要放进这条无服务冒烟里。要录它们的界面时，用假端点或本地夹具，不要把生产密钥或付费接口写进 `--allow-env`。
