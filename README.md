@@ -29,8 +29,10 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 | 工作方式 | [`@klarkxy/dsh-deep-view`](plugins/dsh-deep-view/README.md) | **Deep View 智能界面**：在正文中组合流式界面、内联 HTML 卡片、原生图表、交互数学、节点图、地图与可调估算，让模型用合适的界面表达并接收你的操作。 |
 | 工作方式 | [`@klarkxy/dsh-secret-manager`](plugins/dsh-secret-manager/README.md) | **密钥管理器**：在对话之外安全收集与管理密钥，工具只拿到引用，权限按会话限定。 |
 | 工作方式 | [`@klarkxy/dsh-prompt-override`](plugins/dsh-prompt-override/README.md) | **提示词优化**：为 DSH 原生系统提示词补上通用工作规范，并改写过于简略的内置工具指引，对所有会话生效。 |
+| 工作方式 | [`@klarkxy/dsh-sidebar-layout`](plugins/dsh-sidebar-layout/README.md) | **侧栏布局**：在常规、抽屉、正文三种方式之间切换右侧边栏布局，并提供 open_sidebar 工具让智能体直接在侧栏打开文件或网页预览。 |
+| 工作方式 | [`@klarkxy/dsh-tool-graph`](plugins/dsh-tool-graph/README.md) | **工具轨迹**：把对话里的工具调用与嵌套调用画成 Git 式轨迹图，用彩色侧线展示并行重叠，并支持折叠与缩略滚动条。 |
 | 会话与记忆 | [`@klarkxy/dsh-current-title`](plugins/dsh-current-title/README.md) | **自动标题**：会话标题跟随最新任务自动更新，手动改过的名字不会被覆盖；自动重命名与人工命名两不误。 |
-| 会话与记忆 | [`@klarkxy/dsh-session-manager`](plugins/dsh-session-manager/README.md) | **会话管理**：跨工作目录搜索和阅读 DeepSeek Harness 会话，使用临时工作区；空输入一键续写或自动继续，久离回来给出摘要与上下文压缩建议；可选择让 agent 分叉当前会话或向其他会话发送消息。 |
+| 会话与记忆 | [`@klarkxy/dsh-session-manager`](plugins/dsh-session-manager/README.md) | **会话管理**：跨工作目录搜索和阅读 DeepSeek Harness 会话，使用临时工作区；空输入一键续写或自动继续，久离回来给出摘要与上下文压缩建议；可选择让 agent 分叉当前会话。 |
 | 会话与记忆 | [`@klarkxy/dsh-context-cleaner`](plugins/dsh-context-cleaner/README.md) | **上下文面板清理**：隐藏 dsh-context 仪表盘顶部的插件信息与推广卡片。 |
 | 会话与记忆 | [`@klarkxy/dsh-workspace-folders`](plugins/dsh-workspace-folders/README.md) | **工作区文件夹**：为每个工作区添加多个文件夹，在 Agent 对话中一起使用。 |
 | 模型与联网 | [`@klarkxy/dsh-zhihu`](plugins/dsh-zhihu/README.md) | **知乎**：知乎站内与全网搜索、热榜、直答、知识库、问题与创作数据、草稿配图，以及深度研究、知乎观察和近 30 天速览的取证与本地报告。 |
@@ -48,8 +50,6 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 | 包 | 生命周期 | 说明 |
 | --- | --- | --- |
 | [@klarkxy/dsh-quick-review](plugins/dsh-quick-review/README.md) | 测试中 (`testing`) | 只读评审会话与侧边栏标签页已完成首次发布验收；首次 npm 发布走手动 first_release 流程。 |
-| [@klarkxy/dsh-sidebar-layout](plugins/dsh-sidebar-layout/README.md) | 已发布 (`published`) | 已有 npm 发布记录；后续版本按正常更新流程维护。 |
-| [@klarkxy/dsh-tool-graph](plugins/dsh-tool-graph/README.md) | 已发布 (`published`) | 已有 npm 发布记录；后续版本按正常更新流程维护。 |
 <!-- plugin-release-states:end -->
 
 ## 下载量

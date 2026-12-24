@@ -29,8 +29,10 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 | How the agent works | [`@klarkxy/dsh-deep-view`](plugins/dsh-deep-view/README.en.md) | **Deep View intelligent UI**: Compose streaming interfaces, inline HTML cards, native visuals, interactive math, node graphs, maps and adjustable estimates inside replies, then turn interactions into answers. |
 | How the agent works | [`@klarkxy/dsh-secret-manager`](plugins/dsh-secret-manager/README.en.md) | **Secret Manager**: Collect and manage secrets securely outside chat with per-session usage limits. |
 | How the agent works | [`@klarkxy/dsh-prompt-override`](plugins/dsh-prompt-override/README.en.md) | **Prompt Override**: Adds a working contract to DSH's native system prompt and rewrites its terse built-in tool guidance, in every session. |
+| How the agent works | [`@klarkxy/dsh-sidebar-layout`](plugins/dsh-sidebar-layout/README.en.md) | **Sidebar Layout**: Switch the right Sidebar between push, drawer overlay, and body-swap layouts, and let the agent open workspace files or HTTP(S) previews via open_sidebar. |
+| How the agent works | [`@klarkxy/dsh-tool-graph`](plugins/dsh-tool-graph/README.en.md) | **Tool trajectory**: Draw each conversation tool call and its nested calls as a Git-style trajectory with colored side lanes, collapsing, and a minimap. |
 | Sessions and memory | [`@klarkxy/dsh-current-title`](plugins/dsh-current-title/README.en.md) | **Auto Title**: Session titles follow the latest task automatically; names you set by hand stay put. Auto-rename and manual naming coexist. |
-| Sessions and memory | [`@klarkxy/dsh-session-manager`](plugins/dsh-session-manager/README.en.md) | **Session Manager**: Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue with one tap or automatically when a reply stops early, recap on return with context-compaction hints, and optionally let the agent fork the current session or message other sessions. |
+| Sessions and memory | [`@klarkxy/dsh-session-manager`](plugins/dsh-session-manager/README.en.md) | **Session Manager**: Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue with one tap or automatically when a reply stops early, recap on return with context-compaction hints, and optionally let the agent fork the current session. |
 | Sessions and memory | [`@klarkxy/dsh-context-cleaner`](plugins/dsh-context-cleaner/README.en.md) | **Context Cleaner**: Hides the plugin-info and promotion cards at the top of the dsh-context dashboard. |
 | Sessions and memory | [`@klarkxy/dsh-workspace-folders`](plugins/dsh-workspace-folders/README.en.md) | **Workspace Folders**: Add multiple folders to each workspace and use them together in Agent conversations. |
 | Models and the web | [`@klarkxy/dsh-zhihu`](plugins/dsh-zhihu/README.en.md) | **Zhihu**: Search Zhihu and the web, browse hot lists, Zhida, knowledge bases, Q&A, creator data, and drafts, and export local reports for deep research, opinion comparison, and rolling 30-day briefings. |
@@ -48,8 +50,6 @@ Published cataloged packages listed above follow the normal update workflow; the
 | Package | Lifecycle | Notes |
 | --- | --- | --- |
 | [@klarkxy/dsh-quick-review](plugins/dsh-quick-review/README.en.md) | Testing (`testing`) | Read-only review session and sidebar tab passed first-release acceptance; the first npm release goes through the manual first_release workflow. |
-| [@klarkxy/dsh-sidebar-layout](plugins/dsh-sidebar-layout/README.en.md) | Published (`published`) | Published on npm; subsequent versions follow the normal update workflow. |
-| [@klarkxy/dsh-tool-graph](plugins/dsh-tool-graph/README.en.md) | Published (`published`) | Published on npm; subsequent versions follow the normal update workflow. |
 <!-- plugin-release-states:end -->
 
 ## Downloads
