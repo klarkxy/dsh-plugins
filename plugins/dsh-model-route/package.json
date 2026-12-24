@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-model-route",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "Shared library that lets DSH plugins describe provider, model, and reasoning-effort settings consistently and share model lists and picker menus; installed automatically by dependent plugins.",
   "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/model-route/",
   "license": "SEE LICENSE IN LICENSE",
@@ -108,6 +108,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "7d9c35c8c55ffb53bbf7bd91d782761f81f79536acda1e1c6c88b9485cc0e948"
+    "contentHash": "877a01914fb672d3e4bcd426d499ee67264ca19d86637c180e43120e5c7416fe"
   }
 }
