@@ -161,7 +161,9 @@ describe('official UI contract', () => {
     expect(officialElevation('prominent')).toBe('border: 0; box-shadow: var(--dsw-elevation-prominent)')
     const css = officialUiCss('dsh-fixture')
     expect(css).toContain(':focus-visible')
+    expect(css).toContain(`& .dsh-ui-select:focus-visible { ${officialFocus('1px')}; border-color: var(--dsw-alias-state-business-primary); }`)
     expect(css).toContain('box-shadow: var(--dsw-elevation-stroke)')
+    expect(css).not.toMatch(/\boutline\s*:\s*(?:none|0)\b/i)
   })
 
   it('styles a native textarea with the select shell and only official tokens', () => {
@@ -178,7 +180,7 @@ describe('official UI contract', () => {
     expect(rule).toContain('font-size: 13px')
     expect(rule).toContain('line-height: 1.5')
     expect(rule).toContain('color: var(--dsw-alias-label-primary)')
-    expect(css).toContain('& .dsh-ui-textarea:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }')
+    expect(css).toContain(`& .dsh-ui-textarea:focus-visible { ${officialFocus('1px')}; border-color: var(--dsw-alias-state-business-primary); }`)
     expect(css).toContain('& .dsh-ui-textarea:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }')
     expect(css).toContain('& .dsh-ui-textarea::placeholder { color: var(--dsw-alias-label-dimmed); }')
     const textareaCss = css.slice(css.indexOf('&.dsh-ui-textarea'), css.indexOf('/* Long panels'))
@@ -209,6 +211,64 @@ describe('official UI contract', () => {
         offenders.push(`${relative}: var(${token}, <literal>)`)
       }
     }
+    expect(offenders).toEqual([])
+  })
+
+  it('never suppresses focus outlines without a paired :focus-visible indicator', () => {
+    // Removing native focus outlines (`outline: none` / `outline: 0`) without a
+    // visible `:focus-visible` ring violates WCAG 2.2 SC 2.4.7 (Failure F78).
+    // If a component legitimately resets outline on a base rule and restores it
+    // in another file, annotate the rule with `/* focus-outline-ok: <reason> */`.
+    const hasVisibleFocusRing = (body: string) =>
+      /\boutline\s*:(?!\s*(?:none|0)\b)/i.test(body)
+      || /\bofficialFocus\s*\(/.test(body)
+      || /--dsw-focus-ring-width\b/.test(body)
+      || /\bstroke-opacity\s*:\s*1\b/.test(body)
+
+    const rulePattern = /([^{};/\n][^{}]*?)\{((?:[^{}]|\$\{[^{}]*\})*)\}/g
+    const offenders: string[] = []
+
+    for (const file of filesWithStyling()) {
+      const relative = file.slice(repoRoot.length).replaceAll('\\', '/')
+      const text = readFileSync(file, 'utf8')
+      if (!/\boutline\s*:\s*(?:none|0)\b/i.test(text)) continue
+
+      const rules = [...text.matchAll(rulePattern)].map(match => ({
+        selector: match[1]!.trim(),
+        body: match[2]!,
+        index: match.index ?? 0,
+      }))
+      const restoringRules = rules.filter(
+        rule => rule.selector.includes(':focus-visible') && hasVisibleFocusRing(rule.body),
+      )
+
+      for (const rule of rules) {
+        if (!/\boutline\s*:\s*(?:none|0)\b/i.test(rule.body)) continue
+        const before = text.slice(Math.max(0, rule.index - 160), rule.index)
+        if (/\/\*\s*focus-outline-ok:/i.test(rule.body) || /\/\*\s*focus-outline-ok:/i.test(before)) continue
+
+        if (rule.selector.includes(':focus-visible')) {
+          offenders.push(`${relative}: ${rule.selector} suppresses :focus-visible outline`)
+          continue
+        }
+
+        const classes = [...rule.selector.matchAll(/\.[A-Za-z0-9_-]+/g)].map(m => m[0])
+        const targetClass = classes.at(-1)
+        const paired = restoringRules.some(restoring => {
+          if (!targetClass) return true
+          if (restoring.selector.includes(targetClass)) return true
+          // Allow element-level `:focus-visible` rules (e.g. `input:focus-visible`)
+          // to pair with a base input class such as `.dvui-input`.
+          const suffix = targetClass.match(/-(input|textarea|select|button|summary)$/)?.[1]
+          return suffix ? new RegExp(`\\b${suffix}:focus-visible\\b`).test(restoring.selector) : false
+        })
+
+        if (!paired) {
+          offenders.push(`${relative}: ${rule.selector} sets outline: none/0 without a paired :focus-visible ring`)
+        }
+      }
+    }
+
     expect(offenders).toEqual([])
   })
 })
