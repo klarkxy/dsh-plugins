@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { Input, SegmentedTabs, Switch, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import { modelRouteKey, parseModelMenuChoices } from '@klarkxy/dsh-model-route'
-import { ModelMenu, ModelCatalogStatus, useModelCatalog } from '@klarkxy/dsh-model-route/ui'
-import { renderModelPicker, useModelMenuAnchor, type RenderFactorySlot } from '@klarkxy/dsh-plugin-kit/model-picker'
 import { DEFAULT_COMPACT_MINUTES, DEFAULT_RECAP_MINUTES, type ConfigPatch, type ConfigView } from './contracts.ts'
 import type { PresenceConfigModel, PresenceConfigSnapshot } from './presence-model.ts'
 import { FREE_CHAT_ROOT } from './styles.ts'
@@ -22,8 +19,6 @@ function autoMaxOf(text: string): number | undefined {
   return Number.isSafeInteger(value) && value >= 1 && value <= 10 ? value : undefined
 }
 
-const missingCatalog = async (): Promise<unknown> => { throw new Error('Model catalog service unavailable') }
-
 interface RowProps {
   model: PresenceConfigModel
   locale: CopyLocale
@@ -34,11 +29,9 @@ function copy(locale: CopyLocale, key: UiTextKey): string {
 }
 
 /**
- * Sparse save-on-change writer shared by every row. Each patch holds only the
- * keys that changed, so an untouched model selector can never overwrite a
- * stored route's reasoningEffort. The single-flight model drops a second save
- * while one is in flight, so edits queue as one merged patch and flush when
- * the current save settles.
+ * Sparse save-on-change writer shared by every row. The single-flight model
+ * drops a second save while one is in flight, so edits queue as one merged
+ * patch and flush when the current save settles.
  */
 interface PatchWriter {
   send(patch: ConfigPatch, row: symbol): void
@@ -142,12 +135,13 @@ function useTextSetting<T>(props: {
 }
 
 /** Per-row write status: one line under the controls, only while it has something to say. */
-function SaveStatus(props: { snapshot: PresenceConfigSnapshot; locale: CopyLocale; owns: () => boolean }): React.ReactElement | null {
+function SaveStatus(props: { snapshot: PresenceConfigSnapshot; locale: CopyLocale; owns: () => boolean; className?: string }): React.ReactElement | null {
   const { snapshot, locale } = props
   if (!props.owns()) return null
-  if (snapshot.saving) return <p className="dsh-ui-notice" role="status">{copy(locale, 'settingsSaving')}</p>
-  if (snapshot.failure) return <p className="dsh-ui-notice dsh-ui-notice--error" role="alert">{failureText(locale, snapshot.failure)}</p>
-  if (snapshot.saved) return <p className="dsh-ui-notice" role="status">{copy(locale, 'settingsSaved')}</p>
+  const extra = props.className ? ` ${props.className}` : ''
+  if (snapshot.saving) return <p className={`dsh-ui-notice${extra}`} role="status">{copy(locale, 'settingsSaving')}</p>
+  if (snapshot.failure) return <p className={`dsh-ui-notice dsh-ui-notice--error${extra}`} role="alert">{failureText(locale, snapshot.failure)}</p>
+  if (snapshot.saved) return <p className={`dsh-ui-notice${extra}`} role="status">{copy(locale, 'settingsSaved')}</p>
   return null
 }
 
@@ -174,7 +168,7 @@ function useRowGate(props: RowProps): { snapshot: PresenceConfigSnapshot; values
 }
 
 /** 输入框建议 / Composer suggestion row. */
-export function ComposerSettings(props: RowProps & CatalogProps): React.ReactElement {
+export function ComposerSettings(props: RowProps): React.ReactElement {
   const { snapshot, values, gate } = useRowGate(props)
   const { send, owns } = useConfigPatch(props.model)
   const tabsId = useId()
@@ -225,7 +219,7 @@ export function ComposerSettings(props: RowProps & CatalogProps): React.ReactEle
           hidden={values.continueMode !== 'auto'}
         >
           {values.continueMode === 'auto'
-            ? <ModelField {...props} field="ghostModel" labelKey="ghostModelLabel" route={values.ghostModel} send={send} />
+            ? <p className="dsh-ui-hint">{copy(props.locale, 'composerAutoHint')}</p>
             : null}
         </div>
         <p className="dsh-ui-hint">{copy(props.locale, 'composerUsageHint')}</p>
@@ -236,7 +230,7 @@ export function ComposerSettings(props: RowProps & CatalogProps): React.ReactEle
 }
 
 /** 自动继续 / Auto-continue row. */
-export function AutoContinueSettings(props: RowProps & CatalogProps): React.ReactElement {
+export function AutoContinueSettings(props: RowProps): React.ReactElement {
   const { snapshot, values, gate } = useRowGate(props)
   const { send, owns } = useConfigPatch(props.model)
   const errorId = useId()
@@ -264,8 +258,6 @@ export function AutoContinueSettings(props: RowProps & CatalogProps): React.Reac
         </label>
         <p className="dsh-ui-hint">{copy(props.locale, 'autoContinueMaxHint')}</p>
         {field.invalid ? <p id={`${errorId}-max-error`} className="dsh-ui-error" role="alert">{copy(props.locale, 'autoContinueMaxInvalid')}</p> : null}
-        <ModelField {...props} field="judgeModel" labelKey="judgeModelLabel" route={values.judgeModel} send={send} />
-        <p className="dsh-ui-hint">{copy(props.locale, 'judgeModelHint')}</p>
         <p className="dsh-ui-hint">{copy(props.locale, 'autoContinueModeHint')}</p>
         <SaveStatus snapshot={snapshot} locale={props.locale} owns={owns} />
       </div>
@@ -281,8 +273,6 @@ function ThresholdBlock(props: RowProps & {
   minutes: number | undefined
   fallback: number
   send: (patch: ConfigPatch) => void
-  /** Extra options that belong to this feature, gated with its switch. */
-  extra?: (enabled: boolean) => React.ReactNode
 }): React.ReactElement {
   const enabled = (props.minutes ?? 0) > 0
   const errorId = useId()
@@ -333,14 +323,13 @@ function ThresholdBlock(props: RowProps & {
           </span>
         </label>
         {enabled && input.invalid ? <p id={`${errorId}-minutes-error`} className="dsh-ui-error" role="alert">{copy(props.locale, 'minutesInvalid')}</p> : null}
-        {props.extra?.(enabled)}
       </div>
     </div>
   )
 }
 
 /** 回到会话时 / When you return row. */
-export function ReturnSettings(props: RowProps & CatalogProps): React.ReactElement {
+export function ReturnSettings(props: RowProps): React.ReactElement {
   const { snapshot, values, gate } = useRowGate(props)
   const { send, owns } = useConfigPatch(props.model)
   if (gate !== undefined || values === undefined) return gate ?? <></>
@@ -354,9 +343,6 @@ export function ReturnSettings(props: RowProps & CatalogProps): React.ReactEleme
         minutes={values.recapMinutes}
         fallback={DEFAULT_RECAP_MINUTES}
         send={send}
-        extra={enabled => (
-          <ModelField {...props} field="model" labelKey="recapModelLabel" route={values.model} send={send} disabled={!enabled} />
-        )}
       />
       <ThresholdBlock
         {...props}
@@ -372,130 +358,42 @@ export function ReturnSettings(props: RowProps & CatalogProps): React.ReactEleme
   )
 }
 
-type ModelField = 'model' | 'ghostModel' | 'judgeModel' | 'handoffModel'
-
-/** Catalog wiring for the rows that carry a model picker. */
-interface CatalogProps {
-  modelCatalog?: () => Promise<unknown>
-  subscribeCatalog?: (onChange: () => void) => (() => void) | undefined
-  /** Framework-composed factory renderer; absent under direct test renders. */
-  renderFactorySlot?: RenderFactorySlot
-}
-
 /**
- * One feature's model picker. The catalog loads with the row (first expand);
- * a stored route missing from the catalog stays selectable so a refresh or a
- * partial outage never hides the current choice.
- */
-function ModelField(props: RowProps & CatalogProps & {
-  field: ModelField
-  labelKey: UiTextKey
-  route: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null
-  send: (patch: ConfigPatch) => void
-  disabled?: boolean
-}): React.ReactElement {
-  const catalog = useModelCatalog(props.modelCatalog ?? missingCatalog, { subscribe: props.subscribeCatalog })
-  const [open, setOpen] = useState(false)
-  const label = copy(props.locale, props.labelKey)
-  const selected = props.route === null ? undefined : { provider: props.route.provider, model: props.route.model }
-  const choices = parseModelMenuChoices(catalog.catalog)
-  if (selected && !choices.some(choice => choice.provider === selected.provider && choice.model === selected.model)) {
-    choices.push({ provider: selected.provider, model: selected.model, label: `${selected.provider} / ${selected.model}`, efforts: [] })
-  }
-  const key = selected === undefined ? '' : modelRouteKey(selected.provider, selected.model)
-  const value = choices.find(choice => modelRouteKey(choice.provider, choice.model) === key)?.label
-    ?? copy(props.locale, 'modelFollowOption')
-  const anchor = useModelMenuAnchor(`${label}: ${value}`, undefined, () => setOpen(false))
-  const pick = (route: { provider: string; model: string }) => {
-    // Re-picking the same route writes nothing: an unchanged selection
-    // must not strip a stored route's reasoningEffort.
-    if (selected && route.provider === selected.provider && route.model === selected.model) return
-    props.send({ [props.field]: { provider: route.provider, model: route.model } })
-  }
-  return (
-    <div className="dsm-model-field">
-      <div className="dsm-model-choice">
-      <span className="dsh-ui-label">{label}</span>
-      {renderModelPicker(props.renderFactorySlot, {
-        locale: props.locale,
-        disabled: props.disabled,
-        onOpenChange: next => setOpen(next && !props.disabled),
-        listClassName: FREE_CHAT_ROOT,
-        choices,
-        selected,
-        onPick: pick,
-        leading: [{ id: 'follow', label: copy(props.locale, 'modelFollowOption'), selected: selected === undefined }],
-        onPickLeading: () => { if (props.route !== null) props.send({ [props.field]: null }) },
-        triggerLabel: value,
-        modelValue: value,
-      }, {
-        anchor,
-        fallback: <ModelMenu
-          locale={props.locale}
-          open={open && !props.disabled}
-          onOpenChange={next => setOpen(next && !props.disabled)}
-          listClassName={FREE_CHAT_ROOT}
-          anchor={<button type="button" className="dsh-model-menu-trigger" disabled={props.disabled} aria-label={`${label}: ${value}`} aria-haspopup="menu" aria-expanded={open}>
-            <span className="dsh-model-menu-triggerLabel">{value}</span>
-            <IconChevronDownOutlineRegular className={`dsh-model-menu-chevron${open ? ' dsh-model-menu-chevronOpen' : ''}`} />
-          </button>}
-          choices={choices}
-          selected={selected}
-          onPick={pick}
-          leading={[{ id: 'follow', label: copy(props.locale, 'modelFollowOption'), selected: selected === undefined }]}
-          onPickLeading={() => { if (props.route !== null) props.send({ [props.field]: null }) }}
-          modelValue={value}
-        />,
-      })}
-      </div>
-      <ModelCatalogStatus state={catalog} locale={props.locale} />
-    </div>
-  )
-}
-
-/** 会话交接 / Session handoff row: the model behind read_session handoff summaries. */
-export function HandoffSettings(props: RowProps & CatalogProps): React.ReactElement {
-  const { snapshot, values, gate } = useRowGate(props)
-  const { send, owns } = useConfigPatch(props.model)
-  if (gate !== undefined || values === undefined) return gate ?? <></>
-  return (
-    <div className="dsm-settings">
-      <div className="dsm-feature">
-        <ModelField {...props} field="handoffModel" labelKey="handoffModelLabel" route={values.handoffModel} send={send} />
-        <p className="dsh-ui-hint">{copy(props.locale, 'handoffModelHint')}</p>
-        <SaveStatus snapshot={snapshot} locale={props.locale} owns={owns} />
-      </div>
-    </div>
-  )
-}
-
-/**
- * 代理操作 / Agent actions row.
- *
- * Self-fork defaults to off; once enabled, the agent decides on its own
- * without per-call approval. Cross-session messaging is handled by DSH's
- * built-in `session_send_message` tool.
+ * Direct toggle row for self-fork (`允许自我 fork` / `Allow self-fork`).
+ * Rendered directly in the Session Management list matching native row styling
+ * instead of wrapping a single switch inside a collapsible accordion.
  */
 export function AgentActionsSettings(props: RowProps): React.ReactElement {
-  const { snapshot, values, gate } = useRowGate(props)
+  const snapshot = useSyncExternalStore(props.model.subscribe, props.model.getSnapshot, props.model.getSnapshot)
   const { send, owns } = useConfigPatch(props.model)
-  if (gate !== undefined || values === undefined) return gate ?? <></>
+  useEffect(() => {
+    if (snapshot.phase === 'loading') void props.model.load()
+  }, [props.model, snapshot.phase])
+  const values = snapshot.phase === 'ready' ? snapshot.values : undefined
   return (
-    <div className="dsm-settings">
-      <div className="dsm-feature">
-        <div className="dsh-ui-toggle-row">
-          <span className="dsh-ui-toggle-text">
-            <span className="dsh-ui-toggle-label">{copy(props.locale, 'allowSelfForkLabel')}</span>
-            <span className="dsh-ui-hint">{copy(props.locale, 'allowSelfForkHint')}</span>
-          </span>
-          <Switch
-            label={copy(props.locale, 'allowSelfForkLabel')}
-            checked={values.allowSelfFork === true}
-            onChange={next => { send({ allowSelfFork: next }) }}
-          />
-        </div>
+    <div
+      className={`${FREE_CHAT_ROOT} dsm-item dsm-toggle-item`}
+      data-testid="session-manager-agent-actions-settings-item"
+    >
+      <div className="dsm-toggle-item-row">
+        <span className="dsm-toggle-item-text">
+          <span className="dsm-item-title">{copy(props.locale, 'allowSelfForkLabel')}</span>
+          <span className="dsm-item-desc">{copy(props.locale, 'allowSelfForkHint')}</span>
+        </span>
+        <Switch
+          label={copy(props.locale, 'allowSelfForkLabel')}
+          checked={values?.allowSelfFork === true}
+          disabled={values === undefined}
+          onChange={next => { send({ allowSelfFork: next }) }}
+        />
       </div>
-      <SaveStatus snapshot={snapshot} locale={props.locale} owns={owns} />
+      {snapshot.phase === 'unavailable' ? (
+        <p className="dsh-ui-error dsm-toggle-item-status" role="alert">
+          {snapshot.failure ? failureText(props.locale, snapshot.failure) : copy(props.locale, 'settingsUnavailable')}
+        </p>
+      ) : (
+        <SaveStatus snapshot={snapshot} locale={props.locale} owns={owns} className="dsm-toggle-item-status" />
+      )}
     </div>
   )
 }
@@ -503,8 +401,8 @@ export function AgentActionsSettings(props: RowProps): React.ReactElement {
 /**
  * One collapsible row in the shared Session Management section: a named
  * details group. The body mounts on the first expand only — opening the page
- * must not fire every feature's config and model reads — and stays mounted
- * afterwards so collapsing never drops an in-progress text draft.
+ * must not fire every feature's config reads — and stays mounted afterwards
+ * so collapsing never drops an in-progress text draft.
  */
 export function SessionSettingsDetails(props: {
   testId: string

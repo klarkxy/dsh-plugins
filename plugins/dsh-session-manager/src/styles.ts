@@ -1,12 +1,10 @@
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
-import { modelMenuCss } from '@klarkxy/dsh-model-route/ui'
 
 export const FREE_CHAT_ROOT = 'dsh-free-chat'
 
 /** Host tokens and official scaffolding. Only the edit draft, the inline action row,
  * and the alert line survive the panel removal; the modals reuse the root class. */
 export const freeChatCss = `${officialUiCss(FREE_CHAT_ROOT)}
-${modelMenuCss}
 .${FREE_CHAT_ROOT} .dsh-free-draft {
   width: 100%;
   min-height: 8em;
@@ -165,6 +163,16 @@ ${modelMenuCss}
 }
 .${FREE_CHAT_ROOT}.dsm-item[open] > .dsm-item-summary .dsm-item-chevron { transform: rotate(180deg); }
 .${FREE_CHAT_ROOT} .dsm-item-body { padding: 0 0 16px; }
+/* Direct toggle row in the Session Management settings list, matching native row metrics. */
+.${FREE_CHAT_ROOT} .dsm-toggle-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 16px 0;
+}
+.${FREE_CHAT_ROOT} .dsm-toggle-item-text { min-width: 0; }
+.${FREE_CHAT_ROOT} .dsm-toggle-item-status { padding: 0 0 12px; }
 /* Settings row bodies: each collapsible row edits its own keys and saves on
  * change, so the body is one flat reading surface — a feature block per
  * switch/section, dependent controls indented underneath. */
@@ -195,53 +203,6 @@ ${modelMenuCss}
 .${FREE_CHAT_ROOT} .dsm-feature-options[data-disabled='true'] .dsh-ui-label,
 .${FREE_CHAT_ROOT} .dsm-feature-options[data-disabled='true'] .dsh-ui-meta {
   color: var(--dsw-alias-label-tertiary);
-}
-/* A feature's model picker: label on the left, the menu trigger on the right;
- * narrow widths wrap the trigger under the label. */
-.${FREE_CHAT_ROOT} .dsm-model-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.${FREE_CHAT_ROOT} .dsm-model-choice .dsh-model-menu-trigger:disabled {
-  color: var(--dsw-alias-label-tertiary);
-  cursor: not-allowed;
-}
-.${FREE_CHAT_ROOT} .dsm-model-choice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 16px;
-}
-.${FREE_CHAT_ROOT} .dsm-model-choice > .dsh-ui-label {
-  flex: 1 1 120px;
-  min-width: 120px;
-}
-.${FREE_CHAT_ROOT} .dsm-model-choice .dsh-model-menu-root {
-  flex: 1 1 200px;
-  min-width: min(200px, 100%);
-  max-width: 280px;
-}
-.${FREE_CHAT_ROOT} .dsm-model-choice .dsh-model-menu-trigger {
-  display: flex;
-  justify-content: space-between;
-  width: 100%;
-  height: 32px;
-  padding: 0 10px;
-  border: 0.5px solid var(--dsw-alias-border-l4);
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-layer-3);
-  color: var(--dsw-alias-label-primary);
-}
-.${FREE_CHAT_ROOT} .dsm-model-choice .dsh-model-menu-triggerLabel {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .${FREE_CHAT_ROOT} .dsm-minutes-control {
   display: flex;

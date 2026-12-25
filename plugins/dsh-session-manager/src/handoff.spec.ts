@@ -8,25 +8,35 @@ const turns: TurnPage[] = [{ turnId: 'turn:0', state: 'completed', boundary: 're
 }]
 const valid = { objective: [{ text: 'Repair the menu', references: ['r0'] }], decisions: [], reportedOutcomes: [{ text: 'Reported menu repair', references: ['r1'] }],
   outstanding: [{ text: 'Restart still pending', references: ['r1'] }], nextSteps: [], constraints: [] }
+
 interface HostProbe {
   prepared: Record<string, unknown>[]
   sessionIds: unknown[]
   userTexts: string[]
 }
-function host(text: string, probe: HostProbe = { prepared: [], sessionIds: [], userTexts: [] }, aux?: { provider: string; model: string }) {
+
+function host(
+  text: string,
+  probe: HostProbe = { prepared: [], sessionIds: [], userTexts: [] },
+  options: {
+    callerHeader?: { provider: string; model: string; reasoningEffort?: string }
+    callerPending?: { provider: string; model: string } | null
+    aux?: { provider: string; model: string }
+  } = {},
+) {
   const services = new Map<string, unknown>()
-  if (aux !== undefined) {
-    services.set('dshAuxiliaryModel', { ready: Promise.resolve(), snapshot: () => ({ revision: 1, model: aux }) })
+  if (options.aux !== undefined) {
+    services.set('dshAuxiliaryModel', { ready: Promise.resolve(), snapshot: () => ({ revision: 1, model: options.aux }) })
   }
   const prepareCall = vi.fn(async (config: any, _signal: AbortSignal) => {
     probe.prepared.push(config)
     return {
       config: { ...config, model: 'resolved-model' },
-      stream: async function* (options: any) {
-        expect(options.signal).toBeInstanceOf(AbortSignal)
-        expect(options.purpose).toBeUndefined()
-        probe.sessionIds.push(options.sessionId)
-        probe.userTexts.push((options.messages ?? [])
+      stream: async function* (streamOpts: any) {
+        expect(streamOpts.signal).toBeInstanceOf(AbortSignal)
+        expect(streamOpts.purpose).toBeUndefined()
+        probe.sessionIds.push(streamOpts.sessionId)
+        probe.userTexts.push((streamOpts.messages ?? [])
           .flatMap((message: any) => message.content ?? [])
           .filter((part: any) => part.type === 'text')
           .map((part: any) => part.text ?? '')
@@ -35,8 +45,21 @@ function host(text: string, probe: HostProbe = { prepared: [], sessionIds: [], u
       },
     }
   })
+  const callerSession = options.callerHeader || options.callerPending !== undefined
+    ? {
+      requestHeader: () => options.callerHeader ? { config: options.callerHeader } : undefined,
+    }
+    : undefined
   return {
     llm: { prepareCall },
+    agents: {
+      get: (id: string) => id === 'caller-1' && callerSession ? { session: callerSession } : undefined,
+    },
+    sessionProjections: {
+      stateOf: (_session: unknown, key: string) => key === 'modelSelection'
+        ? { pending: options.callerPending ?? null }
+        : undefined,
+    },
     agentDefaultModel: { currentSelection: () => ({ provider: 'fixture', model: 'requested-model' }) },
     root: {
       get: (name: string) => services.get(name),
@@ -84,25 +107,28 @@ it('retains local handoff when the model route is absent or fails, and never con
   await expect(active).rejects.toThrow()
 })
 
-it('routes the summary through the explicit handoff override, then the shared auxiliary default', async () => {
+it('resolves directly to caller session model -> host default chat model and ignores any auxiliary model', async () => {
   const probe: HostProbe = { prepared: [], sessionIds: [], userTexts: [] }
-  const ctx = host(JSON.stringify(valid), probe, { provider: 'aux-p', model: 'aux-m' })
-  const explicit = await nativeHandoffSummarizer(ctx, 'caller-1', {
-    savedHandoff: () => ({ provider: 'handoff-p', model: 'handoff-m' }),
-  })(turns, extractHandoff(turns), new AbortController().signal, 4_000)
-  expect(explicit.summaryStatus).toBe('generated')
-  expect(explicit.requestedModel).toEqual({ provider: 'handoff-p', model: 'handoff-m' })
-  expect(probe.prepared[0]).toMatchObject({ provider: 'handoff-p', model: 'handoff-m' })
-  // The call is attributed to the reading session while fact references stay
-  // bound to the supplying target session — never the caller's.
+  const ctxWithCaller = host(JSON.stringify(valid), probe, {
+    callerHeader: { provider: 'caller-p', model: 'caller-m' },
+    aux: { provider: 'aux-p', model: 'aux-m' },
+  })
+  const fromCaller = await nativeHandoffSummarizer(ctxWithCaller, 'caller-1')(
+    turns, extractHandoff(turns), new AbortController().signal, 4_000)
+  expect(fromCaller.summaryStatus).toBe('generated')
+  expect(fromCaller.requestedModel).toEqual({ provider: 'caller-p', model: 'caller-m' })
+  expect(probe.prepared[0]).toMatchObject({ provider: 'caller-p', model: 'caller-m' })
   expect(probe.sessionIds[0]).toBe('caller-1')
-  expect(explicit.sections.objective.facts[0]?.references[0]?.sessionId).toBe('s')
+  expect(fromCaller.sections.objective.facts[0]?.references[0]?.sessionId).toBe('s')
 
-  const auxed = await nativeHandoffSummarizer(ctx, 'caller-1', {
-    savedHandoff: () => null,
-  })(turns, extractHandoff(turns), new AbortController().signal, 4_000)
-  expect(auxed.requestedModel).toEqual({ provider: 'aux-p', model: 'aux-m' })
-  expect(probe.prepared[1]).toMatchObject({ provider: 'aux-p', model: 'aux-m' })
+  // Without a live caller session, falls back straight to host default — never auxiliary.
+  const ctxDefault = host(JSON.stringify(valid), probe, {
+    aux: { provider: 'aux-p', model: 'aux-m' },
+  })
+  const fromDefault = await nativeHandoffSummarizer(ctxDefault, 'caller-1')(
+    turns, extractHandoff(turns), new AbortController().signal, 4_000)
+  expect(fromDefault.requestedModel).toEqual({ provider: 'fixture', model: 'requested-model' })
+  expect(probe.prepared[1]).toMatchObject({ provider: 'fixture', model: 'requested-model' })
 })
 
 it('packs the handoff excerpts as stable context under its own feature bucket', async () => {
@@ -115,28 +141,9 @@ it('packs the handoff excerpts as stable context under its own feature bucket', 
   expect(envelope).not.toBeNull()
   const context = JSON.parse(envelope![1]!) as Record<string, unknown>
   const requestBody = JSON.parse(envelope![2]!) as Record<string, unknown>
-  // Stable material only: source excerpts with ids and target references.
   expect(Object.keys(context)).toEqual(['excerpts'])
   const excerpts = context.excerpts as { id: string; reference: { sessionId: string }; text: string }[]
   expect(excerpts.map(item => item.id)).toEqual(['r0', 'r1'])
   expect(excerpts.every(item => item.reference.sessionId === 's')).toBe(true)
   expect(Object.keys(requestBody).sort()).toEqual(['coverage', 'executionHistory'])
-})
-
-it('degrades without billing the caller chat model once the shared auxiliary store broke', async () => {
-  const probe: HostProbe = { prepared: [], sessionIds: [], userTexts: [] }
-  const ctx = host('unused', probe)
-  const original = extractHandoff(turns)
-  const broken = await nativeHandoffSummarizer(ctx, 'caller-1', { auxBroken: true })(
-    turns, original, new AbortController().signal, 4_000)
-  expect(broken).toMatchObject({ source: 'extractive', summaryStatus: 'unavailable', sections: original.sections })
-  expect(ctx.llm.prepareCall).not.toHaveBeenCalled()
-  // An explicit handoff route still applies: the fallback chain is what is broken.
-  const explicit = await nativeHandoffSummarizer(ctx, 'caller-1', {
-    auxBroken: true,
-    savedHandoff: () => ({ provider: 'handoff-p', model: 'handoff-m' }),
-  })(turns, original, new AbortController().signal, 4_000)
-  expect(explicit.requestedModel).toEqual({ provider: 'handoff-p', model: 'handoff-m' })
-  expect(ctx.llm.prepareCall).toHaveBeenCalledOnce()
-  expect(probe.prepared[0]).toMatchObject({ provider: 'handoff-p', model: 'handoff-m' })
 })
