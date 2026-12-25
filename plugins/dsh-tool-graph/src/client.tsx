@@ -92,6 +92,18 @@ function soloMember(node: ToolGraphProps['node']): RunMember[] {
   return root ? [{ key: node.key, root, location: locationOf(node) }] : []
 }
 
+let nextNativeTreeId = 1
+const nativeTreeIds = new WeakMap<object, number>()
+function nativeTreeId(tree: ToolGraphProps['nativeTree']): number {
+  if (!tree) return 0
+  let id = nativeTreeIds.get(tree)
+  if (id === undefined) {
+    id = nextNativeTreeId++
+    nativeTreeIds.set(tree, id)
+  }
+  return id
+}
+
 /** The keyed tool-call renderer. Display only: it never starts or joins a tool. */
 export function ToolGraphNode(props: ToolGraphProps) {
   const { nativeTree, renderSlot, logger } = props
@@ -131,6 +143,8 @@ export function ToolGraphNode(props: ToolGraphProps) {
     [renderSlot],
   )
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
+  const [failedRows, setFailedRows] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const treeId = nativeTreeId(nativeTree)
   const listRef = useRef<HTMLOListElement>(null)
   const [measured, setMeasured] = useState<RowBox[] | undefined>(undefined)
   const renderBurstRef = useRef<BurstTracker>({ windowStart: 0, count: 0, lastWarnAt: -BURST_WARN_COOLDOWN_MS })
@@ -227,8 +241,10 @@ export function ToolGraphNode(props: ToolGraphProps) {
           const expanded = open.has(row.id)
           const preparing = row.call.preparing === true
           const live = !preparing && row.call.end === null
+          const phase = preparing ? 'preparing' : live ? 'running' : 'settled'
+          const resetKey = `${treeId}:${phase}`
           const rawName = row.call.name || row.id
-          const useNative = nativeTree !== undefined && block !== undefined
+          const useNative = nativeTree !== undefined && block !== undefined && failedRows.get(row.id) !== resetKey
           const fallbackRow = (
             <>
               <button
@@ -283,31 +299,37 @@ export function ToolGraphNode(props: ToolGraphProps) {
               data-chat-call-id={!useNative ? row.id : undefined}
             >
               {useNative ? (
-                <>
+                <NativeRowBoundary
+                  key={resetKey}
+                  resetKey={resetKey}
+                  fallback={fallbackRow}
+                  onError={(error, info) => {
+                    setFailedRows(current => {
+                      if (current.get(row.id) === resetKey) return current
+                      const next = new Map(current)
+                      next.set(row.id, resetKey)
+                      return next
+                    })
+                    logger?.warn('row.native.crashed', 'Native tool row crashed; degraded that row to fallback renderer.', error, {
+                      toolName: row.call.name || 'unknown',
+                      phase,
+                      lane: row.lane,
+                      hasComponentStack: Boolean(info.componentStack),
+                    })
+                  }}
+                >
                   <div className="tgr-native-host">
-                    <NativeRowBoundary
-                      fallback={fallbackRow}
-                      onError={(error, info) => {
-                        logger?.warn('row.native.crashed', 'Native tool row crashed; degraded that row to fallback renderer.', error, {
-                          toolName: row.call.name || 'unknown',
-                          phase: preparing ? 'preparing' : live ? 'running' : 'settled',
-                          lane: row.lane,
-                          hasComponentStack: Boolean(info.componentStack),
-                        })
-                      }}
-                    >
-                      <NativeToolRow
-                        NativeTree={nativeTree}
-                        hostProps={hostProps}
-                        baseNode={props.node}
-                        rowKey={row.id}
-                        block={block}
-                        renderToolview={renderToolview}
-                      />
-                    </NativeRowBoundary>
+                    <NativeToolRow
+                      NativeTree={nativeTree}
+                      hostProps={hostProps}
+                      baseNode={props.node}
+                      rowKey={row.id}
+                      block={block}
+                      renderToolview={renderToolview}
+                    />
                   </div>
                   {parallel ? <span className="tgr-parallel">{copy.parallel(parallel)}</span> : null}
-                </>
+                </NativeRowBoundary>
               ) : fallbackRow}
             </li>
           )

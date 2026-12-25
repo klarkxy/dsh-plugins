@@ -26,12 +26,12 @@ export const styles = `
   position: relative;
   margin: 0;
   min-width: 0;
-  min-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  min-height: calc(24px + var(--dsh-content-font-delta));
 }
 .tgr-root .tgr-native-host { min-width: 0; }
 .tgr-root .tgr-row[data-native][data-parallel] > .tgr-parallel {
   position: absolute;
-  top: calc((24px + var(--dsh-content-font-delta, 0px) - 18px) / 2);
+  top: calc((24px + var(--dsh-content-font-delta) - 18px) / 2);
   inset-inline-end: 0;
   pointer-events: none;
 }
@@ -42,7 +42,7 @@ export const styles = `
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  min-height: calc(24px + var(--dsh-content-font-delta));
   margin: 0;
   padding: 0 2px;
   border: 0;
@@ -50,8 +50,8 @@ export const styles = `
   background: transparent;
   color: var(--dsw-alias-label-tertiary);
   font: inherit;
-  font-size: var(--dsh-content-font-size-secondary, 13px);
-  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  font-size: var(--dsh-content-font-size-secondary);
+  line-height: calc(24px + var(--dsh-content-font-delta));
   text-align: start;
   cursor: pointer;
   transition: color 100ms ease;

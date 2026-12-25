@@ -38,6 +38,10 @@ function asDisposer(value: unknown): () => void {
   return typeof value === 'function' ? (value as () => void) : () => {}
 }
 
+function isReactComponent(value: unknown): value is ComponentType<Record<string, unknown>> {
+  return typeof value === 'function' || (typeof value === 'object' && value !== null && '$$typeof' in value)
+}
+
 function entryMetadata(entry: StoredSlotEntry): Record<string, unknown> {
   return {
     ...(entry.locale !== undefined ? { locale: entry.locale } : {}),
@@ -54,7 +58,7 @@ function findNativeToolCallEntry(
   const candidates = entries.filter(entry =>
     entry.options?.key === TOOL_CALL_KEY
     && entry.component !== ownComponent
-    && typeof entry.component === 'function'
+    && isReactComponent(entry.component)
     && entry.select === undefined)
   if (candidates.length === 0) return undefined
   candidates.sort((left, right) => (left.options?.priority ?? 0) - (right.options?.priority ?? 0))
@@ -86,7 +90,7 @@ function mirrorToolviews(slots: BridgeSlotRegistry, logger?: BridgeLogger): () =
     const nextByKey = new Map<string, StoredSlotEntry>()
     for (const entry of winners) {
       const key = entry.options?.key
-      if (typeof key !== 'string' || typeof entry.component !== 'function' || entry.select !== undefined) continue
+      if (typeof key !== 'string' || !isReactComponent(entry.component) || entry.select !== undefined) continue
       nextByKey.set(key, entry)
     }
 
@@ -115,7 +119,7 @@ function mirrorToolviews(slots: BridgeSlotRegistry, logger?: BridgeLogger): () =
         // Unknown child-slot ownership cannot be redeclared safely; let ToolCallTree fall back to GenericToolCard.
         if (skipped.get(key) !== entry) {
           skipped.set(key, entry)
-          logger?.debug('bridge.toolview.skipped', 'Skipped native toolview with unsupported child slots.', {
+          logger?.info('bridge.toolview.skipped', 'Skipped native toolview with unsupported child slots.', {
             key,
             childSlotCount: childKeys.length,
           })
@@ -138,7 +142,7 @@ function mirrorToolviews(slots: BridgeSlotRegistry, logger?: BridgeLogger): () =
     }
 
     if (added > 0 || removed > 0) {
-      logger?.debug('bridge.toolview.synced', 'Synced mirrored native toolviews.', {
+      logger?.info('bridge.toolview.synced', 'Synced mirrored native toolviews.', {
         mirroredCount: mirrored.size,
         added,
         removed,
@@ -170,7 +174,7 @@ function mirrorImages(slots: BridgeSlotRegistry, logger?: BridgeLogger): () => v
       if (!active) return
       const winner = slots.entriesOfSlot?.(NATIVE_IMAGES_SLOT)?.[0]
       const usable = winner
-        && typeof winner.component === 'function'
+        && isReactComponent(winner.component)
         && winner.children === undefined
         && winner.select === undefined
         ? winner
@@ -180,7 +184,7 @@ function mirrorImages(slots: BridgeSlotRegistry, logger?: BridgeLogger): () => v
       stopMirror = () => {}
       currentSource = undefined
       if (!usable) {
-        logger?.debug('bridge.images.synced', 'Cleared mirrored tool images slot.', { active: false })
+        logger?.info('bridge.images.synced', 'Cleared mirrored tool images slot.', { active: false })
         return
       }
       try {
@@ -189,7 +193,7 @@ function mirrorImages(slots: BridgeSlotRegistry, logger?: BridgeLogger): () => v
           ...entryMetadata(usable),
         }, usable.component))
         currentSource = usable
-        logger?.debug('bridge.images.synced', 'Mirrored native tool images slot.', { active: true })
+        logger?.info('bridge.images.synced', 'Mirrored native tool images slot.', { active: true })
       } catch (error) {
         currentSource = undefined
         logger?.warn('bridge.images.register_failed', 'Failed to mirror native tool images slot.', error, {
@@ -243,6 +247,7 @@ export function installToolGraphSlot(
     let syncing = false
     let pendingSync = false
     let currentNative: StoredSlotEntry | undefined
+    let failedNative: StoredSlotEntry | undefined
     let currentComponent: ((props: Record<string, unknown>) => ReactNode) | undefined
     let stopMain = () => {}
     let stopToolviews = () => {}
@@ -267,7 +272,8 @@ export function installToolGraphSlot(
       try {
         do {
           pendingSync = false
-          const nextNative = fallbackOnly ? undefined : findNativeToolCallEntry(slots, currentComponent)
+          const candidateNative = fallbackOnly ? undefined : findNativeToolCallEntry(slots, currentComponent)
+          const nextNative = candidateNative && candidateNative !== failedNative ? candidateNative : undefined
           if (mounted && nextNative === currentNative) continue
           teardown()
           currentNative = nextNative
@@ -290,6 +296,7 @@ export function installToolGraphSlot(
               }, component))
               stopToolviews = mirrorToolviews(slots, logger)
               stopImages = mirrorImages(slots, logger)
+              failedNative = undefined
               logger?.info('bridge.native.mounted', 'Bridged native ToolCallTree slot.', {
                 slot: TOOL_CALL_SLOT,
                 key: TOOL_CALL_KEY,
@@ -299,6 +306,7 @@ export function installToolGraphSlot(
               continue
             } catch (error) {
               registerFailed = true
+              failedNative = nextNative
               logger?.warn('bridge.native.register_failed', 'Failed to register native ToolCallTree bridge; falling back to built-in rows.', error, {
                 slot: TOOL_CALL_SLOT,
                 key: TOOL_CALL_KEY,
@@ -310,16 +318,25 @@ export function installToolGraphSlot(
 
           const fallbackComponent = (props: Record<string, unknown>) => renderNode(props, undefined)
           currentComponent = fallbackComponent
-          stopMain = asDisposer(slots.register({
-            name: TOOL_CALL_SLOT,
-            key: TOOL_CALL_KEY,
-            priority: TOOL_CALL_PRIORITY,
-          }, fallbackComponent))
-          logger?.info('bridge.fallback.mounted', 'Mounted fallback trajectory slot.', {
-            slot: TOOL_CALL_SLOT,
-            key: TOOL_CALL_KEY,
-            reason: fallbackOnly ? 'entry-error' : registerFailed ? 'register-failed' : 'native-absent',
-          })
+          try {
+            stopMain = asDisposer(slots.register({
+              name: TOOL_CALL_SLOT,
+              key: TOOL_CALL_KEY,
+              priority: TOOL_CALL_PRIORITY,
+            }, fallbackComponent))
+            logger?.info('bridge.fallback.mounted', 'Mounted fallback trajectory slot.', {
+              slot: TOOL_CALL_SLOT,
+              key: TOOL_CALL_KEY,
+              reason: fallbackOnly ? 'entry-error' : registerFailed ? 'register-failed' : 'native-absent',
+            })
+          } catch (error) {
+            mounted = false
+            currentComponent = undefined
+            logger?.error('bridge.fallback.register_failed', 'Failed to register fallback trajectory slot.', error, {
+              slot: TOOL_CALL_SLOT,
+              key: TOOL_CALL_KEY,
+            })
+          }
         } while (active && pendingSync)
       } finally {
         syncing = false
@@ -346,6 +363,7 @@ export function installToolGraphSlot(
       stopNodeSub()
       teardown()
       currentNative = undefined
+      failedNative = undefined
       currentComponent = undefined
       mounted = false
     }
@@ -353,15 +371,34 @@ export function installToolGraphSlot(
 }
 
 interface NativeRowBoundaryProps {
+  readonly resetKey?: string
   readonly fallback: ReactNode
   readonly onError?: (error: Error, info: ErrorInfo) => void
   readonly children: ReactNode
 }
 
-export class NativeRowBoundary extends Component<NativeRowBoundaryProps, { failed: boolean }> {
-  override state = { failed: false }
-  static getDerivedStateFromError(): { failed: boolean } {
+interface NativeRowBoundaryState {
+  readonly failed: boolean
+  readonly failedKey: string | null
+}
+
+export class NativeRowBoundary extends Component<NativeRowBoundaryProps, NativeRowBoundaryState> {
+  override state: NativeRowBoundaryState = { failed: false, failedKey: null }
+  static getDerivedStateFromError(): Partial<NativeRowBoundaryState> {
     return { failed: true }
+  }
+  static getDerivedStateFromProps(
+    props: NativeRowBoundaryProps,
+    state: NativeRowBoundaryState,
+  ): NativeRowBoundaryState | null {
+    const key = props.resetKey ?? ''
+    if (state.failed && state.failedKey === null) {
+      return { failed: true, failedKey: key }
+    }
+    if (state.failed && state.failedKey !== key) {
+      return { failed: false, failedKey: null }
+    }
+    return null
   }
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     this.props.onError?.(error, info)
