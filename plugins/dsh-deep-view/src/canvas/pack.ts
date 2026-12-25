@@ -25,6 +25,24 @@ export type ReadCanvasRelative = (reference: string, signal: AbortSignal) => Pro
 const MAX_ASSET_BYTES = 4 * 1024 * 1024
 const MAX_TOTAL_BYTES = 32 * 1024 * 1024
 const MAX_ASSETS = 64
+const SIBLING_ERROR_GRACE_MS = 50
+
+function waitForEarlierInFlight(tasks: readonly Promise<void>[], signal: AbortSignal, graceMs: number): Promise<void> {
+  if (tasks.length === 0 || signal.aborted) return Promise.resolve()
+  return new Promise<void>(resolve => {
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, graceMs)
+    signal.addEventListener('abort', finish, { once: true })
+    void Promise.all(tasks).then(finish)
+  })
+}
 
 /**
  * Collect static dependencies without executing or mounting document elements in the parent page.
@@ -54,6 +72,7 @@ export async function packCanvasHtml(
 
   let firstError: unknown
   let firstErrorIndex = Number.POSITIVE_INFINITY
+  const inFlightTasks = new Map<number, Promise<void>>()
 
   const isSiblingAbortError = (error: unknown): boolean =>
     error === siblingAbortReason
@@ -64,6 +83,9 @@ export async function packCanvasHtml(
       source.assets,
       async (candidate, index): Promise<HtmlAsset> => {
         childController.signal.throwIfAborted()
+        let resolveTask!: () => void
+        const taskDone = new Promise<void>(resolve => { resolveTask = resolve })
+        inFlightTasks.set(index, taskDone)
         try {
           const asset = await readRelative(candidate.reference, childController.signal)
           signal.throwIfAborted()
@@ -85,6 +107,9 @@ export async function packCanvasHtml(
             childController.abort(siblingAbortReason)
           }
           throw error
+        } finally {
+          inFlightTasks.delete(index)
+          resolveTask()
         }
       },
       { concurrency: DEFAULT_ASSET_CONCURRENCY, signal: childController.signal },
@@ -92,6 +117,16 @@ export async function packCanvasHtml(
     signal.throwIfAborted()
     return { data, assets }
   } catch (error) {
+    if (signal.aborted) signal.throwIfAborted()
+    if (firstErrorIndex > 0) {
+      const earlierTasks: Promise<void>[] = []
+      for (const [idx, task] of inFlightTasks) {
+        if (idx < firstErrorIndex) earlierTasks.push(task)
+      }
+      if (earlierTasks.length > 0) {
+        await waitForEarlierInFlight(earlierTasks, signal, SIBLING_ERROR_GRACE_MS)
+      }
+    }
     if (signal.aborted) signal.throwIfAborted()
     if (firstErrorIndex !== Number.POSITIVE_INFINITY) throw firstError
     throw error

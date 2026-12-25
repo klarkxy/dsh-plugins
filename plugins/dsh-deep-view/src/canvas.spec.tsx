@@ -714,6 +714,48 @@ describe('canvas HTML packing and bootstrap', () => {
       ),
     ).rejects.toThrow('fail.js broken')
   })
+  it('rejects promptly even when an in-flight sibling read ignores AbortSignal and never settles', async () => {
+    // Index 0 fails immediately while index 1 ignores signal and never settles: no earlier task to wait for.
+    const startedImmediate = Date.now()
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./fail.js"></script><script src="./slow.js"></script>'),
+        async (ref) => {
+          if (ref === './fail.js') throw new Error('disk read failed')
+          return new Promise(() => { /* ignores AbortSignal and never settles */ })
+        },
+        signal(),
+      ),
+    ).rejects.toThrow('disk read failed')
+    expect(Date.now() - startedImmediate).toBeLessThan(200)
+
+    // Index 1 fails while earlier index 0 ignores signal and never settles: bounded grace window prevents hanging.
+    const startedBounded = Date.now()
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./slow.js"></script><script src="./fail.js"></script>'),
+        async (ref) => {
+          if (ref === './fail.js') throw new Error('late index failed')
+          return new Promise(() => { /* ignores AbortSignal and never settles */ })
+        },
+        signal(),
+      ),
+    ).rejects.toThrow('late index failed')
+    expect(Date.now() - startedBounded).toBeLessThan(300)
+
+    // createReadCanvasRelative also rejects immediately on abort even if readRelated ignores signal.
+    const ac = new AbortController()
+    const related = createReadCanvasRelative(
+      () => new Promise(() => { /* ignores AbortSignal */ }),
+      'dsh-resource://file/session/s1/a.html',
+      new AbortController().signal,
+      () => {},
+    )
+    const startedAbort = Date.now()
+    setTimeout(() => ac.abort(new Error('tab-closed')), 5)
+    await expect(related('./hung.js', ac.signal)).rejects.toThrow('tab-closed')
+    expect(Date.now() - startedAbort).toBeLessThan(200)
+  })
   it('rejects non-relative and backslash dependency paths', async () => {
     const related = createReadCanvasRelative(async () => ({ ok: true as const, value: { data: bytes('x'), absolutePath: '/work/x' } }), 'dsh-resource://file/session/s1/a.html', new AbortController().signal, () => {})
     // `..` is a relative reference: it reaches the Host, which resolves it against the base file's directory.

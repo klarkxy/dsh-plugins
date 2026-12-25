@@ -8,10 +8,20 @@ export interface MapWithConcurrencyOptions {
   readonly signal?: AbortSignal
 }
 
+function abortReasonOf(signal: AbortSignal): unknown {
+  try {
+    signal.throwIfAborted()
+  } catch (reason) {
+    return reason
+  }
+  return signal.reason
+}
+
 /**
  * Run an async worker over `items` with at most `concurrency` in-flight promises,
  * returning results in exact input index order.
- * Stops launching new tasks immediately when `signal` aborts or any worker rejects.
+ * Stops launching new tasks and rejects immediately when `signal` aborts or any worker rejects,
+ * without waiting for unresponsive in-flight workers to settle.
  */
 export async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -27,30 +37,71 @@ export async function mapWithConcurrency<T, R>(
   const workerCount = Math.min(limit, items.length)
   const results = new Array<R>(items.length)
 
-  let nextIndex = 0
-  let failed = false
-  let firstError: unknown
+  return new Promise<R[]>((resolve, reject) => {
+    let nextIndex = 0
+    let activeWorkers = workerCount
+    let settled = false
 
-  const runWorker = async (): Promise<void> => {
-    while (!failed && !signal?.aborted) {
-      const index = nextIndex
-      if (index >= items.length) break
-      nextIndex = index + 1
-      try {
-        results[index] = await worker(items[index]!, index)
-      } catch (error) {
-        if (!failed) {
-          failed = true
-          firstError = error
-        }
-        break
+    const cleanup = () => {
+      if (signal !== undefined) {
+        signal.removeEventListener('abort', onAbort)
       }
     }
-  }
 
-  await Promise.all(Array.from({ length: workerCount }, () => runWorker()))
+    const fail = (error: unknown) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(error)
+    }
 
-  if (failed) throw firstError
-  signal?.throwIfAborted()
-  return results
+    const succeed = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (signal?.aborted) {
+        reject(abortReasonOf(signal))
+        return
+      }
+      resolve(results)
+    }
+
+    const onAbort = () => {
+      if (signal !== undefined) {
+        fail(abortReasonOf(signal))
+      }
+    }
+
+    if (signal !== undefined) {
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+
+    const runWorker = async (): Promise<void> => {
+      try {
+        while (!settled && !signal?.aborted) {
+          const index = nextIndex
+          if (index >= items.length) break
+          nextIndex = index + 1
+          try {
+            const value = await worker(items[index]!, index)
+            if (!settled) {
+              results[index] = value
+            }
+          } catch (error) {
+            fail(error)
+            return
+          }
+        }
+      } finally {
+        activeWorkers -= 1
+        if (activeWorkers === 0) {
+          succeed()
+        }
+      }
+    }
+
+    for (let i = 0; i < workerCount; i += 1) {
+      void runWorker()
+    }
+  })
 }

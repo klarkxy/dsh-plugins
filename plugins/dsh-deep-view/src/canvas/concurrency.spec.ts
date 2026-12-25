@@ -88,4 +88,45 @@ describe('mapWithConcurrency', () => {
 
     expect(launched).toEqual([0, 1])
   })
+
+  it('rejects immediately on worker error even when a sibling worker never settles', async () => {
+    let releaseSibling!: (err: Error) => void
+    const siblingSettled = new Promise<number>((_, reject) => {
+      releaseSibling = reject
+    })
+    const startedAt = Date.now()
+
+    await expect(
+      mapWithConcurrency(
+        [0, 1],
+        async (item) => {
+          if (item === 0) return siblingSettled
+          await new Promise<void>(resolve => setTimeout(resolve, 2))
+          throw new Error('fast-fail')
+        },
+        { concurrency: 2 },
+      ),
+    ).rejects.toThrow('fast-fail')
+
+    expect(Date.now() - startedAt).toBeLessThan(200)
+    // Later rejection from the lingering sibling must be absorbed without unhandled rejection.
+    releaseSibling(new Error('late-sibling-error'))
+    await new Promise<void>(resolve => setTimeout(resolve, 5))
+  })
+
+  it('rejects immediately on signal abort even when in-flight workers ignore the signal', async () => {
+    const controller = new AbortController()
+    const startedAt = Date.now()
+    setTimeout(() => controller.abort(new Error('aborted-while-hung')), 5)
+
+    await expect(
+      mapWithConcurrency(
+        [0, 1],
+        () => new Promise<number>(() => { /* never settles */ }),
+        { concurrency: 2, signal: controller.signal },
+      ),
+    ).rejects.toThrow('aborted-while-hung')
+
+    expect(Date.now() - startedAt).toBeLessThan(200)
+  })
 })
