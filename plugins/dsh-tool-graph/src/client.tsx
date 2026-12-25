@@ -6,7 +6,7 @@ import {
   copyLocale, toolVerb, trajectoryCopy, type CopyLocale, type TrajectoryCopy,
 } from './contracts.ts'
 import { boxesFor, colorLane, laneX, railPaths, railWidth, rowAnchor, type RowBox } from './geometry.ts'
-import { childrenIndex, layoutTree, type GraphRow } from './model.ts'
+import { childrenIndex, layoutTree, type GraphBatch, type GraphRow } from './model.ts'
 import { locationOf, toolRunEqual, toolRunFor, type RootSnap, type RootSnapNode, type RunMember } from './run.ts'
 import {
   argsRawOf, argsRecord, callText, changeStats, classifyPatchLines, displayPath,
@@ -113,10 +113,17 @@ export function ToolGraphNode(props: ToolGraphProps) {
     for (const child of Array.from(list.children)) observer.observe(child as Element)
     return () => observer.disconnect()
   }, [graph, openKey])
-  const boxes = boxesFor(graph.rows.length, measured)
+  const boxes = useMemo(() => boxesFor(graph.rows.length, measured), [graph.rows.length, measured])
   const height = boxes.length === 0 ? 0 : boxes[boxes.length - 1]!.top + boxes[boxes.length - 1]!.height
   const width = railWidth(graph.laneCount)
   const paths = useMemo(() => railPaths(graph, boxes), [graph, boxes])
+  const batchById = useMemo(() => {
+    const map = new Map<string, GraphBatch>()
+    for (const batch of graph.batches) {
+      if (!map.has(batch.id)) map.set(batch.id, batch)
+    }
+    return map
+  }, [graph])
 
   if (!selectedRun.leader || graph.rows.length === 0) return null
 
@@ -139,7 +146,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
           const block = projected.blocks.get(row.id)
           const text = texts.get(row.id)
           const stats = block ? changeStats(block) : undefined
-          const batch = row.batchId ? graph.batches.find(item => item.id === row.batchId) : undefined
+          const batch = row.batchId ? batchById.get(row.batchId) : undefined
           const parallel = row.fork && batch && batch.memberIds.length >= 2 ? batch.memberIds.length : 0
           const expanded = open.has(row.id)
           const preparing = row.call.preparing === true

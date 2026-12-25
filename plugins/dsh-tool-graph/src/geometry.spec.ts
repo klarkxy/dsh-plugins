@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { CURVE_SPAN, estimateBoxes, laneX, pathYs, railPaths, ROW_HEIGHT, type RowBox } from './geometry.ts'
-import { childrenIndex, layoutTree, type TimedCall } from './model.ts'
+import { boxesFor, CURVE_SPAN, estimateBoxes, laneX, pathYs, railPaths, ROW_HEIGHT, type RowBox } from './geometry.ts'
+import { childrenIndex, layoutTree, type TimedCall, type TrajectoryGraph } from './model.ts'
 
 function call(overrides: Partial<TimedCall> & { id: string }): TimedCall {
   return {
@@ -129,5 +129,83 @@ describe('run rail geometry', () => {
     const solo = call({ id: 'solo' })
     const graph = layoutTree([solo], childrenIndex([solo]), 0, 0)
     expect(railPaths(graph, estimateBoxes(1))).toEqual([])
+  })
+
+  it('returns the same reference from boxesFor when measured boxes are valid', () => {
+    const measured: RowBox[] = [
+      { top: 0, height: 26, anchor: 13 },
+      { top: 26, height: 40, anchor: 13 },
+    ]
+    expect(boxesFor(2, measured)).toBe(measured)
+    expect(boxesFor(2, undefined)).toEqual(estimateBoxes(2))
+    expect(boxesFor(3, measured)).toEqual(estimateBoxes(3))
+    expect(boxesFor(2, [{ top: 0, height: 0, anchor: 0 }, { top: 0, height: 26, anchor: 13 }])).toEqual(estimateBoxes(2))
+  })
+
+  it('produces identical paths on nested live and settled batches including outer join targets', () => {
+    const rootA = call({ id: 'a', start: 0, end: 20, order: 0 })
+    const rootB = call({ id: 'b', name: 'subagent', start: 5, end: null, order: 1 })
+    const mid1 = call({ id: 'm1', parentId: 'b', name: 'subagent', start: 6, end: 25, order: 0 })
+    const mid2 = call({ id: 'm2', parentId: 'b', name: 'subagent', start: 7, end: null, order: 1 })
+    const leaf1 = call({ id: 'l1', parentId: 'm1', start: 8, end: 14, order: 0 })
+    const leaf2 = call({ id: 'l2', parentId: 'm1', start: 9, end: 15, order: 1 })
+    const leaf3 = call({ id: 'l3', parentId: 'm2', start: 10, end: 16, order: 0 })
+    const leaf4 = call({ id: 'l4', parentId: 'm2', start: 11, end: 17, order: 1 })
+    const all = [rootA, rootB, mid1, mid2, leaf1, leaf2, leaf3, leaf4]
+    const graph = layoutTree([rootA, rootB], childrenIndex(all), 0, 0)
+    const boxes = estimateBoxes(graph.rows.length)
+    const paths = railPaths(graph, boxes)
+
+    const lane1Stem = paths.find(path => path.role === 'stem' && path.lane === 1)
+    const lane2Join = paths.find(path => path.role === 'join' && path.lane === 2)
+    const lane3Stem = paths.find(path => path.role === 'stem' && path.lane === 3)
+    const lane4Join = paths.find(path => path.role === 'join' && path.lane === 4)
+    expect(lane1Stem).toBeDefined()
+    expect(lane2Join).toBeDefined()
+    expect(lane3Stem).toBeDefined()
+    expect(lane4Join).toBeDefined()
+    // Live outer lane 1 covers leaf1/leaf2 joining onto lane 1; live inner lane 3 covers leaf3/leaf4 joining onto lane 3.
+    const lane2JoinEndY = Math.max(...pathYs(lane2Join!.d))
+    const lane4JoinEndY = Math.max(...pathYs(lane4Join!.d))
+    expect(vertical(lane1Stem!)[2]).toBeGreaterThanOrEqual(lane2JoinEndY)
+    expect(vertical(lane3Stem!)[2]).toBeGreaterThanOrEqual(lane4JoinEndY)
+    expect(lane4Join!.d.endsWith(`${laneX(3)} ${lane4JoinEndY}`)).toBe(true)
+
+    // When mid2 settles, leaf3/leaf4 chain through mid2's joinTarget onto live outer lane 1, extending lane 1's stem.
+    const settledMid2 = call({ id: 'm2', parentId: 'b', name: 'subagent', start: 7, end: 26, order: 1 })
+    const settledAll = [rootA, rootB, mid1, settledMid2, leaf1, leaf2, leaf3, leaf4]
+    const settledGraph = layoutTree([rootA, rootB], childrenIndex(settledAll), 0, 0)
+    const settledPaths = railPaths(settledGraph, estimateBoxes(settledGraph.rows.length))
+    const chainedJoin = settledPaths.find(path => path.role === 'join' && path.lane === 4)
+    const extendedLane1Stem = settledPaths.find(path => path.role === 'stem' && path.lane === 1)
+    expect(chainedJoin).toBeDefined()
+    expect(extendedLane1Stem).toBeDefined()
+    const chainedJoinEndY = Math.max(...pathYs(chainedJoin!.d))
+    expect(chainedJoin!.d.endsWith(`${laneX(1)} ${chainedJoinEndY}`)).toBe(true)
+    expect(vertical(extendedLane1Stem!)[2]).toBeGreaterThanOrEqual(chainedJoinEndY)
+
+    // Live side lane before the end of the run extends to full height.
+    const trailing = call({ id: 'tail', step: 2, start: 50, end: 60, order: 2 })
+    const withTail = layoutTree([rootA, rootB, trailing], childrenIndex([...all, trailing]), 0, 0)
+    const tailBoxes = estimateBoxes(withTail.rows.length)
+    const tailHeight = tailBoxes.at(-1)!.top + tailBoxes.at(-1)!.height
+    const tailLane1Stem = railPaths(withTail, tailBoxes).find(path => path.role === 'stem' && path.lane === 1)
+    expect(vertical(tailLane1Stem!)[2]).toBe(tailHeight)
+  })
+
+  it('guards against cyclic batch metadata when resolving join targets', () => {
+    const graph: TrajectoryGraph = {
+      rows: [
+        { id: 'r0', call: call({ id: 'r0' }), kind: 'read', glyph: 'bullet', lane: 1, parentLane: 2, batchId: 'b1', fork: true, join: false },
+        { id: 'r1', call: call({ id: 'r1' }), kind: 'read', glyph: 'bullet', lane: 2, parentLane: 1, batchId: 'b2', fork: false, join: true },
+      ],
+      batches: [
+        { id: 'b1', parentLane: 2, lanes: [1], memberIds: ['r0'], forkRow: 0, joinRow: 1, landRow: 0 },
+        { id: 'b2', parentLane: 1, lanes: [2], memberIds: ['r1'], forkRow: 0, joinRow: 1, landRow: 0 },
+      ],
+      laneCount: 3,
+    }
+    const paths = railPaths(graph, estimateBoxes(2))
+    expect(paths.some(path => path.role === 'join')).toBe(true)
   })
 })

@@ -6,7 +6,7 @@
  * of lower lanes at every height.
  */
 
-import type { GraphBatch, TrajectoryGraph } from './model.ts'
+import type { GraphBatch, GraphRow, TrajectoryGraph } from './model.ts'
 
 export const LANE_WIDTH = 14
 export const RAIL_PAD = 6
@@ -48,8 +48,8 @@ export function estimateBoxes(rowCount: number): RowBox[] {
   }))
 }
 
-export function boxesFor(rowCount: number, measured: readonly RowBox[] | undefined): RowBox[] {
-  if (measured && measured.length === rowCount && measured.every(box => box.height > 0)) return [...measured]
+export function boxesFor(rowCount: number, measured: readonly RowBox[] | undefined): readonly RowBox[] {
+  if (measured && measured.length === rowCount && measured.every(box => box.height > 0)) return measured
   return estimateBoxes(rowCount)
 }
 
@@ -73,24 +73,50 @@ function bottom(boxes: readonly RowBox[], index: number): number {
   return box.top + box.height
 }
 
-function liveLane(graph: TrajectoryGraph, batch: GraphBatch, lane: number): boolean {
-  return batch.memberIds.some((id, index) => {
-    if (batch.lanes[index] !== lane) return false
-    const row = graph.rows.find(item => item.id === id)
-    return row !== undefined && row.call.end === null && row.call.preparing !== true
-  })
+interface BatchInfo {
+  readonly batch: GraphBatch
+  readonly sideLanes: readonly number[]
+  readonly liveLanes: ReadonlySet<number>
+  readonly hasSettledSide: boolean
+  readonly forkStart: number
+  readonly forkEnd: number
+  readonly target: number
+  readonly joinStart: number
+  readonly joinEnd: number
+}
+
+function liveLanesFor(rowById: ReadonlyMap<string, GraphRow>, batch: GraphBatch): Set<number> {
+  const live = new Set<number>()
+  for (let index = 0; index < batch.memberIds.length; index++) {
+    const lane = batch.lanes[index]
+    if (lane === undefined) continue
+    const row = rowById.get(batch.memberIds[index]!)
+    if (row !== undefined && row.call.end === null && row.call.preparing !== true) {
+      live.add(lane)
+    }
+  }
+  return live
 }
 
 /** An enclosing braid already draws this parent lane, so a join can target the outer trunk. */
-function joinTarget(graph: TrajectoryGraph, batch: GraphBatch): number {
+function joinTarget(
+  batch: GraphBatch,
+  settledSideByJoinRow: ReadonlyMap<number, ReadonlyMap<number, readonly GraphBatch[]>>,
+): number {
   let lane = batch.parentLane
+  const byLane = settledSideByJoinRow.get(batch.joinRow)
+  if (!byLane) return lane
   const seen = new Set<string>([batch.id])
   for (;;) {
-    const outer = graph.batches.find(other =>
-      !seen.has(other.id)
-      && other.joinRow === batch.joinRow
-      && other.lanes.some(member => member === lane && member !== other.parentLane)
-      && !liveLane(graph, other, lane))
+    const candidates = byLane.get(lane)
+    if (!candidates) return lane
+    let outer: GraphBatch | undefined
+    for (const candidate of candidates) {
+      if (!seen.has(candidate.id)) {
+        outer = candidate
+        break
+      }
+    }
     if (!outer) return lane
     seen.add(outer.id)
     lane = outer.parentLane
@@ -193,29 +219,109 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
   if (graph.rows.length <= 1 && graph.batches.length === 0) return []
   const paths: RailPath[] = []
   const totalHeight = clampTotal(boxes)
-  const trunkRows = graph.rows.flatMap((row, index) => row.lane === 0 ? [index] : [])
+
+  const rowById = new Map<string, GraphRow>()
+  let firstTrunkRow = -1
+  let lastTrunkRow = -1
+  for (let index = 0; index < graph.rows.length; index++) {
+    const row = graph.rows[index]!
+    if (!rowById.has(row.id)) rowById.set(row.id, row)
+    if (row.lane === 0) {
+      if (firstTrunkRow < 0) firstTrunkRow = index
+      lastTrunkRow = index
+    }
+  }
 
   let trunkStart: number | undefined
   let trunkEnd: number | undefined
-  if (trunkRows.length > 0) {
-    trunkStart = rowAnchor(boxes, trunkRows[0]!)
-    trunkEnd = rowAnchor(boxes, trunkRows[trunkRows.length - 1]!)
+  if (firstTrunkRow >= 0) {
+    trunkStart = rowAnchor(boxes, firstTrunkRow)
+    trunkEnd = rowAnchor(boxes, lastTrunkRow)
   }
 
+  const batchSideLanes: number[][] = []
+  const batchLiveLanes: Set<number>[] = []
+  const settledSideByJoinRow = new Map<number, Map<number, GraphBatch[]>>()
+
   for (const batch of graph.batches) {
-    const sideLanes = batch.lanes.filter(lane => lane !== batch.parentLane)
-    if (sideLanes.length === 0) continue
-    const [forkStart] = batchForkWindow(graph, batch, boxes)
-    if (batch.parentLane === 0) {
-      trunkStart = trunkStart === undefined ? forkStart : Math.min(trunkStart, forkStart)
-      trunkEnd = trunkEnd === undefined ? forkStart : Math.max(trunkEnd, forkStart)
+    const seenSide = new Set<number>()
+    const sideLanes: number[] = []
+    for (const lane of batch.lanes) {
+      if (lane === batch.parentLane || seenSide.has(lane)) continue
+      seenSide.add(lane)
+      sideLanes.push(lane)
     }
-    const target = joinTarget(graph, batch)
+    const liveLanes = liveLanesFor(rowById, batch)
+    batchSideLanes.push(sideLanes)
+    batchLiveLanes.push(liveLanes)
+
+    for (const lane of sideLanes) {
+      if (liveLanes.has(lane)) continue
+      let byLane = settledSideByJoinRow.get(batch.joinRow)
+      if (!byLane) {
+        byLane = new Map<number, GraphBatch[]>()
+        settledSideByJoinRow.set(batch.joinRow, byLane)
+      }
+      let list = byLane.get(lane)
+      if (!list) {
+        list = []
+        byLane.set(lane, list)
+      }
+      list.push(batch)
+    }
+  }
+
+  const batchInfos: BatchInfo[] = []
+  const batchesByParentLane = new Map<number, BatchInfo[]>()
+  const settledBatchesByTarget = new Map<number, BatchInfo[]>()
+
+  for (let index = 0; index < graph.batches.length; index++) {
+    const batch = graph.batches[index]!
+    const sideLanes = batchSideLanes[index]!
+    const liveLanes = batchLiveLanes[index]!
+    const hasSettledSide = sideLanes.some(lane => !liveLanes.has(lane))
+    const [forkStart, forkEnd] = batchForkWindow(graph, batch, boxes)
+    const target = joinTarget(batch, settledSideByJoinRow)
     const [joinStart, joinEnd] = batchJoinWindow(graph, batch, boxes, target)
-    const hasSettledSide = sideLanes.some(lane => !liveLane(graph, batch, lane))
-    if (target === 0 && hasSettledSide && joinEnd > joinStart) {
-      trunkStart ??= forkStart
-      trunkEnd = Math.max(trunkEnd ?? 0, joinEnd)
+    const info: BatchInfo = {
+      batch,
+      sideLanes,
+      liveLanes,
+      hasSettledSide,
+      forkStart,
+      forkEnd,
+      target,
+      joinStart,
+      joinEnd,
+    }
+    batchInfos.push(info)
+
+    let byParent = batchesByParentLane.get(batch.parentLane)
+    if (!byParent) {
+      byParent = []
+      batchesByParentLane.set(batch.parentLane, byParent)
+    }
+    byParent.push(info)
+
+    if (hasSettledSide) {
+      let byTarget = settledBatchesByTarget.get(target)
+      if (!byTarget) {
+        byTarget = []
+        settledBatchesByTarget.set(target, byTarget)
+      }
+      byTarget.push(info)
+    }
+  }
+
+  for (const info of batchInfos) {
+    if (info.sideLanes.length === 0) continue
+    if (info.batch.parentLane === 0) {
+      trunkStart = trunkStart === undefined ? info.forkStart : Math.min(trunkStart, info.forkStart)
+      trunkEnd = trunkEnd === undefined ? info.forkStart : Math.max(trunkEnd, info.forkStart)
+    }
+    if (info.target === 0 && info.hasSettledSide && info.joinEnd > info.joinStart) {
+      trunkStart ??= info.forkStart
+      trunkEnd = Math.max(trunkEnd ?? 0, info.joinEnd)
     }
   }
   if (trunkStart !== undefined && trunkEnd !== undefined && trunkEnd > trunkStart) {
@@ -226,33 +332,36 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
     })
   }
 
-  for (const batch of graph.batches) {
-    const [forkStart, forkEnd] = batchForkWindow(graph, batch, boxes)
-    const target = joinTarget(graph, batch)
-    const [joinStart, joinEnd] = batchJoinWindow(graph, batch, boxes, target)
-    const seen = new Set<number>()
-    for (const lane of batch.lanes) {
-      if (lane === batch.parentLane || seen.has(lane)) continue
-      seen.add(lane)
-      const live = liveLane(graph, batch, lane)
-      let laneEndAnchor = rowAnchor(boxes, lastRowOnLane(graph, batch, lane))
+  const lastRowIndex = graph.rows.length - 1
+  for (const info of batchInfos) {
+    const { batch, sideLanes, liveLanes, forkStart, forkEnd, target, joinStart, joinEnd } = info
+    for (const lane of sideLanes) {
+      const live = liveLanes.has(lane)
+      let stemEnd: number
       if (live) {
-        for (const other of graph.batches) {
-          if (other.id === batch.id || other.landRow < batch.landRow || other.joinRow > batch.joinRow) continue
-          if (other.parentLane === lane) {
-            const [nestedForkStart] = batchForkWindow(graph, other, boxes)
-            laneEndAnchor = Math.max(laneEndAnchor, nestedForkStart)
+        if (batch.joinRow < lastRowIndex) {
+          stemEnd = totalHeight
+        } else {
+          let laneEndAnchor = rowAnchor(boxes, lastRowOnLane(graph, batch, lane))
+          const forkedChildren = batchesByParentLane.get(lane)
+          if (forkedChildren) {
+            for (const other of forkedChildren) {
+              if (other.batch.id === batch.id || other.batch.landRow < batch.landRow || other.batch.joinRow > batch.joinRow) continue
+              laneEndAnchor = Math.max(laneEndAnchor, other.forkStart)
+            }
           }
-          const nestedTarget = joinTarget(graph, other)
-          if (nestedTarget === lane && other.lanes.some(member => member !== other.parentLane && !liveLane(graph, other, member))) {
-            const [, nestedJoinEnd] = batchJoinWindow(graph, other, boxes, nestedTarget)
-            laneEndAnchor = Math.max(laneEndAnchor, nestedJoinEnd)
+          const joiningChildren = settledBatchesByTarget.get(lane)
+          if (joiningChildren) {
+            for (const other of joiningChildren) {
+              if (other.batch.id === batch.id || other.batch.landRow < batch.landRow || other.batch.joinRow > batch.joinRow) continue
+              laneEndAnchor = Math.max(laneEndAnchor, other.joinEnd)
+            }
           }
+          stemEnd = laneEndAnchor
         }
+      } else {
+        stemEnd = joinStart
       }
-      const stemEnd = live
-        ? (batch.joinRow < graph.rows.length - 1 ? totalHeight : laneEndAnchor)
-        : joinStart
       if (forkEnd > forkStart) {
         paths.push({
           d: forkPath(laneX(batch.parentLane), laneX(lane), forkStart, forkEnd),
