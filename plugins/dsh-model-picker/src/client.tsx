@@ -110,10 +110,41 @@ export function pickerCopy(locale: string | undefined): Translate {
  * ------------------------------------------------------------------------ */
 
 export const modelPickerCss = `${modelMenuCss}
+.dsh-model-picker-hostMenu[data-model-menu] {
+  display: flex;
+  flex-direction: column;
+  width: min(680px, calc(100vw - 24px));
+  max-width: min(680px, calc(100vw - 24px));
+  min-height: 0;
+  max-height: min(560px, var(--_host-max-h, calc(100dvh - 80px)), calc(100dvh - 80px));
+  overflow: hidden;
+  padding: 0;
+}
+.dsh-model-picker-hostMenu[data-model-menu] .dsh-model-picker-hostScroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.dsh-model-picker-periodicInlineWrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
 .dsh-model-picker-periodicSurface.dsh-model-picker-periodicInline {
-  position: relative; left: auto; top: auto; width: 100%;
-  min-width: 0; max-width: 100%; max-height: min(65vh, 36rem);
-  margin: 0; box-shadow: none;
+  position: relative; left: auto; top: auto; z-index: auto;
+  width: 100%; min-width: 0; max-width: 100%;
+  min-height: 0; max-height: min(65vh, 36rem); flex: 1 1 auto;
+  margin: 0; border-radius: 0; box-shadow: none; isolation: auto;
+}
+.dsh-model-picker-hostMenu[data-model-menu] .dsh-model-picker-periodicSurface.dsh-model-picker-periodicInline {
+  max-height: 100%;
+}
+.dsh-model-picker-hostMenu[data-model-menu] .dsh-model-picker-periodicSurface.dsh-model-picker-periodicInline::before {
+  display: none;
 }
 .dsh-model-picker-nativeRow {
   border: 0; border-radius: var(--dsw-radius-md); background: transparent; color: inherit;
