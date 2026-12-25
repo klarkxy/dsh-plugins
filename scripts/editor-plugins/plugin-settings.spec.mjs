@@ -463,23 +463,15 @@ describe('plugin settings registrations', () => {
     const h = createHost([...forbidden, ...settingsSeats])
     gitCommit(h.ctx)
     await settle()
-    // Model and fallback live in the commit popover's own GUI: the plugin
-    // itself registers nothing on a settings seat. The shared root-owned
-    // auxiliary-model card is infrastructure — the shared page install is its
-    // only settings-seat wait, exactly once each for the section seat, the
-    // shared item slot and the nav-icon seat.
-    expect(h.injected.filter(name =>
-      (settingsSeats.includes(name) && name !== SECTION) || forbidden.includes(name))).toEqual([])
-    expect(h.injected.filter(name => name === SECTION)).toHaveLength(1)
-    expect(h.injected.filter(name => name === ITEM_SLOT)).toHaveLength(1)
-    expect(h.injected.filter(name => name === ICON_SLOT)).toHaveLength(1)
-    expect(h.injected.filter(name => name === MODELS_FOOTER)).toEqual([])
+    // Model and fallback live in the commit popover's own GUI: enabling the
+    // plugin never touches any settings seat or mounts the shared
+    // auxiliary-model card on Session Management.
+    expect(h.injected.filter(name => settingsSeats.includes(name) || forbidden.includes(name))).toEqual([])
+    expect(h.injected.filter(name => name === ITEM_SLOT || name === ICON_SLOT)).toEqual([])
     expect(h.registered.filter(entry =>
-      (settingsSeats.includes(entry.spec.name) || forbidden.includes(entry.spec.name))
-      && !isSharedAuxiliaryEntry(entry)
-      // The shared page entry is the root-owned column itself, not business
-      // settings; the aux share retains it exactly like the participants do.
-      && !(entry.spec.name === SECTION && entry.spec.id === SECTION_ID && entry.owner === 'root'))).toEqual([])
+      settingsSeats.includes(entry.spec.name)
+      || forbidden.includes(entry.spec.name)
+      || isSharedAuxiliaryEntry(entry))).toEqual([])
     // The action contribution waits for its own seat like every other slot.
     h.declare(HEADER_ACTION)
     const actions = () => h.registered.filter(entry => entry.spec.name === HEADER_ACTION)
@@ -728,7 +720,7 @@ describe('shared Session Management settings column', () => {
       pkg: '@klarkxy/dsh-current-title',
       apply: currentTitle,
       rows: [{ id: 'current-title', order: 70, marker: 'data-testid="current-title-settings-item"' }],
-      aux: true,
+      aux: false,
     },
   ]
   const rowOrder = Object.fromEntries(participants.flatMap(entry => entry.rows.map(row => [row.id, row.order])))

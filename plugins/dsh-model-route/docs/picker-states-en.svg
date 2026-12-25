@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="350" viewBox="0 0 960 350" role="img" aria-label="Shared model picker menu interactions and status feedback diagram">
+  <defs>
+    <style>
+      .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }
+      .t-title { font-size: 18px; font-weight: 700; fill: #0f172a; }
+      .t-sub { font-size: 12.5px; fill: #475569; }
+      .t-step { font-size: 12px; font-weight: 700; fill: #1d4ed8; }
+      .t-row { font-size: 12.5px; font-weight: 500; fill: #0f172a; }
+      .t-dim { font-size: 11.5px; fill: #64748b; }
+      .t-grp { font-size: 10.5px; font-weight: 700; fill: #64748b; }
+      .t-warn { font-size: 12px; font-weight: 600; fill: #b45309; }
+      .t-ok { font-size: 11.5px; font-weight: 600; fill: #0f766e; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="956" height="346" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+
+  <text x="36" y="40" class="f t-title">Shared Picker Menu · Interaction &amp; Status States</text>
+  <text x="36" y="61" class="f t-sub">Matches DSH's native composer picker with keyboard navigation, grouped search, effort control, and retry feedback</text>
+
+  <!-- Panel 1: Root menu -->
+  <rect x="36" y="84" width="276" height="232" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="54" y="110" class="f t-step">1. Root Pane (Model + Effort)</text>
+
+  <rect x="54" y="128" width="240" height="36" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="68" y="151" class="f t-row">Model</text>
+  <text x="278" y="151" text-anchor="end" class="f t-dim">deepseek-reasoner ›</text>
+
+  <rect x="54" y="172" width="240" height="36" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="68" y="195" class="f t-row">Reasoning</text>
+  <text x="278" y="195" text-anchor="end" class="f t-dim">High ›</text>
+
+  <rect x="54" y="224" width="240" height="72" rx="10" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="68" y="248" class="f t-row" fill="#1e3a8a">Full keyboard support</text>
+  <text x="68" y="268" class="f t-dim">↑/↓ walk · Enter pick · Esc step back</text>
+  <text x="68" y="285" class="f t-dim">Optional inline reasoning slider</text>
+
+  <!-- Panel 2: Searchable list -->
+  <rect x="342" y="84" width="276" height="232" rx="14" fill="#ffffff" stroke="#2563eb" stroke-width="1.8"/>
+  <text x="360" y="110" class="f t-step">2. Grouped Searchable List</text>
+
+  <rect x="360" y="126" width="240" height="32" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="374" y="146" class="f t-dim">Search models or providers…</text>
+
+  <rect x="360" y="166" width="240" height="30" rx="6" fill="#f8fafc"/>
+  <text x="374" y="185" class="f t-row">Follow host default</text>
+
+  <text x="366" y="213" class="f t-grp">DEEPSEEK</text>
+  <rect x="360" y="220" width="240" height="32" rx="6" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="374" y="241" class="f t-row">deepseek-reasoner</text>
+  <text x="586" y="241" text-anchor="end" class="f t-step">✓</text>
+
+  <rect x="360" y="256" width="240" height="30" rx="6" fill="#ffffff"/>
+  <text x="374" y="275" class="f t-row">deepseek-chat</text>
+  <text x="586" y="275" text-anchor="end" class="f t-dim">$0.28 / $0.42</text>
+
+  <!-- Panel 3: Loading / Error / Retry -->
+  <rect x="648" y="84" width="276" height="232" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="666" y="110" class="f t-step">3. Loading, Error &amp; Retry</text>
+
+  <!-- Loading box -->
+  <rect x="666" y="128" width="240" height="50" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+  <circle cx="686" cy="153" r="6" fill="#3b82f6"/>
+  <text x="702" y="150" class="f t-row">Syncing model catalog…</text>
+  <text x="702" y="168" class="f t-dim">No blank menus or silent stalls</text>
+
+  <!-- Error + retry box -->
+  <rect x="666" y="190" width="240" height="56" rx="10" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="682" y="213" class="f t-warn">Failed to load catalog</text>
+  <text x="682" y="232" class="f t-dim">Saved route stays intact</text>
+  <rect x="838" y="203" width="56" height="28" rx="6" fill="#ffffff" stroke="#d97706"/>
+  <text x="866" y="221" text-anchor="middle" class="f t-warn">Retry</text>
+
+  <!-- Ready box -->
+  <rect x="666" y="258" width="240" height="40" rx="10" fill="#f0fdfa" stroke="#99f6e4"/>
+  <text x="682" y="283" class="f t-ok">Shared catalog cache across plugins</text>
+</svg>

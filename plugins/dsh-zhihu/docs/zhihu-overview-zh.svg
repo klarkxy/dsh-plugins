@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="410" viewBox="0 0 960 410" role="img" aria-label="知乎插件工具档位与调研工作流">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="410" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <text x="32" y="38" class="font" font-size="16" font-weight="700" fill="#0f172a">知乎工具三档分级 · 有预算取证报告 · 默认免费额度保护</text>
+  <text x="32" y="58" class="font" font-size="12" fill="#64748b">在「设置 → 知乎」实时切换模型可见的工具档位；检索凭据与草稿发布助手凭据相互独立</text>
+
+  <!-- Tier 1: Search -->
+  <rect x="32" y="80" width="284" height="148" rx="12" fill="#ffffff" stroke="#3b82f6" stroke-width="1.5"/>
+  <rect x="32" y="80" width="284" height="34" rx="12" fill="#eff6ff"/>
+  <rect x="32" y="102" width="284" height="12" fill="#eff6ff"/>
+  <text x="48" y="102" class="font" font-size="13" font-weight="700" fill="#1e3a8a">搜索档（默认）</text>
+  <rect x="236" y="87" width="66" height="20" rx="10" fill="#2563eb"/>
+  <text x="269" y="101" text-anchor="middle" class="font" font-size="10.5" font-weight="600" fill="#ffffff">Search</text>
+
+  <text x="48" y="136" class="mono" font-size="11.5" font-weight="700" fill="#1d4ed8">zhihu_research</text>
+  <text x="48" y="158" class="font" font-size="11.5" fill="#334155">• 站内搜索（支持赞同/时间过滤）</text>
+  <text x="48" y="178" class="font" font-size="11.5" fill="#334155">• 全网搜索（支持域名/时间条件）</text>
+  <text x="48" y="198" class="font" font-size="11.5" fill="#334155">• 知乎热榜 &amp; 知乎直答</text>
+  <text x="48" y="216" class="font" font-size="10.5" fill="#64748b">仅需 Access Secret</text>
+
+  <!-- Tier 2: Research -->
+  <rect x="338" y="80" width="284" height="148" rx="12" fill="#ffffff" stroke="#6366f1" stroke-width="1.5"/>
+  <rect x="338" y="80" width="284" height="34" rx="12" fill="#eef2ff"/>
+  <rect x="338" y="102" width="284" height="12" fill="#eef2ff"/>
+  <text x="354" y="102" class="font" font-size="13" font-weight="700" fill="#312e81">调研档（含搜索档）</text>
+  <rect x="536" y="87" width="72" height="20" rx="10" fill="#4f46e5"/>
+  <text x="572" y="101" text-anchor="middle" class="font" font-size="10.5" font-weight="600" fill="#ffffff">Research</text>
+
+  <text x="354" y="136" class="mono" font-size="11.5" font-weight="700" fill="#4338ca">zhihu_study + zhihu_study_report</text>
+  <text x="354" y="158" class="font" font-size="11.5" fill="#334155">• 深度研究（多子问题取证）</text>
+  <text x="354" y="178" class="font" font-size="11.5" fill="#334155">• 知乎观察（观点样本 + 回答摘要）</text>
+  <text x="354" y="198" class="font" font-size="11.5" fill="#334155">• 近况速览（最长 30 天窗口）</text>
+  <text x="354" y="216" class="font" font-size="10.5" fill="#64748b">单次最多 6 次上游请求 · 含 3 条技能路由</text>
+
+  <!-- Tier 3: All -->
+  <rect x="644" y="80" width="284" height="148" rx="12" fill="#ffffff" stroke="#10b981" stroke-width="1.5"/>
+  <rect x="644" y="80" width="284" height="34" rx="12" fill="#ecfdf5"/>
+  <rect x="644" y="102" width="284" height="12" fill="#ecfdf5"/>
+  <text x="660" y="102" class="font" font-size="13" font-weight="700" fill="#064e3b">全部档（含调研档）</text>
+  <rect x="862" y="87" width="52" height="20" rx="10" fill="#059669"/>
+  <text x="888" y="101" text-anchor="middle" class="font" font-size="10.5" font-weight="600" fill="#ffffff">All</text>
+
+  <text x="660" y="136" class="mono" font-size="11.5" font-weight="700" fill="#047857">knowledge + account + sync</text>
+  <text x="660" y="158" class="font" font-size="11.5" fill="#334155">• 知识库检索与资料上传（≤ 20 MB）</text>
+  <text x="660" y="178" class="font" font-size="11.5" fill="#334155">• 问题推荐、本人创作与数据统计</text>
+  <text x="660" y="198" class="font" font-size="11.5" fill="#334155">• 文章/提问/想法草稿校验与配图上传</text>
+  <text x="660" y="216" class="font" font-size="10.5" fill="#64748b">草稿配图需单独填发布助手凭据（不直发）</text>
+
+  <!-- Bottom Left: Study Pipeline -->
+  <rect x="32" y="248" width="590" height="134" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="48" y="274" class="font" font-size="13" font-weight="700" fill="#0f172a">调研报告生成流程</text>
+
+  <rect x="48" y="290" width="156" height="74" rx="10" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="126" y="314" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#3730a3">zhihu_study</text>
+  <text x="126" y="334" text-anchor="middle" class="font" font-size="11" fill="#475569">按预算采集证据包</text>
+  <text x="126" y="352" text-anchor="middle" class="font" font-size="10.5" fill="#64748b">摘录 + 来源 + 局限</text>
+
+  <line x1="208" y1="327" x2="236" y2="327" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="240" y="290" width="144" height="74" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="312" y="314" text-anchor="middle" class="font" font-size="12" font-weight="700" fill="#0f172a">模型综合分析</text>
+  <text x="312" y="334" text-anchor="middle" class="font" font-size="11" fill="#475569">交叉印证观点</text>
+  <text x="312" y="352" text-anchor="middle" class="font" font-size="10.5" fill="#64748b">标明证据边界</text>
+
+  <line x1="388" y1="327" x2="416" y2="327" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="420" y="290" width="186" height="74" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/>
+  <text x="513" y="314" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#065f46">zhihu_study_report</text>
+  <text x="513" y="334" text-anchor="middle" class="font" font-size="11" fill="#334155">导出本地研究报告</text>
+  <text x="513" y="352" text-anchor="middle" class="mono" font-size="10" fill="#047857">report.html / .md / .json</text>
+
+  <!-- Bottom Right: Cost Protection -->
+  <rect x="644" y="248" width="284" height="134" rx="12" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="660" y="274" class="font" font-size="13" font-weight="700" fill="#92400e">费用与额度保护（默认开启）</text>
+  <text x="660" y="298" class="font" font-size="11.5" fill="#78350f">• 默认仅走官方免费额度（allowPaid: false）</text>
+  <text x="660" y="320" class="font" font-size="11.5" fill="#78350f">• 低额度或不确定时每次请求前核验</text>
+  <text x="660" y="342" class="font" font-size="11.5" fill="#78350f">• 相同检索短时复用缓存，不重复扣额</text>
+  <text x="660" y="364" class="font" font-size="11.5" fill="#78350f">• 单次执行不自动重试，凭据仅归本人</text>
+</svg>

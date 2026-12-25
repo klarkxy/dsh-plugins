@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import {
   MIRROR_TOOLVIEW_SLOT, NATIVE_TOOLVIEW_SLOT, PLUGIN_NAME,
   copyLocale, toolVerb, trajectoryCopy, type CopyLocale, type TrajectoryCopy,
@@ -9,7 +9,7 @@ import { boxesFor, colorLane, laneX, railPaths, railWidth, ROW_HEIGHT, rowAnchor
 import { childrenIndex, layoutTree, type GraphBatch, type GraphRow } from './model.ts'
 import {
   installToolGraphSlot, NativeRowBoundary, NativeToolRow,
-  type BridgeSlotRegistry, type SlotRenderFn,
+  type BridgeLogger, type BridgeSlotRegistry, type SlotRenderFn,
 } from './native-bridge.tsx'
 import { locationOf, toolRunEqual, toolRunFor, type RootSnap, type RootSnapNode, type RunMember } from './run.ts'
 import {
@@ -40,7 +40,33 @@ export interface ToolGraphProps {
   nativeTree?: ComponentType<Record<string, unknown>>
   renderSlot?: SlotRenderFn
   onNativeError?: (callId: string, error: unknown) => void
+  logger?: BridgeLogger
   readonly [key: string]: unknown
+}
+
+const BURST_WINDOW_MS = 1000
+const BURST_WARN_COOLDOWN_MS = 10_000
+const RENDER_BURST_THRESHOLD = 60
+const MEASURE_BURST_THRESHOLD = 30
+
+interface BurstTracker {
+  windowStart: number
+  count: number
+  lastWarnAt: number
+}
+
+function recordBurst(tracker: BurstTracker, threshold: number, now = Date.now()): number | null {
+  if (now - tracker.windowStart >= BURST_WINDOW_MS) {
+    tracker.windowStart = now
+    tracker.count = 1
+    return null
+  }
+  tracker.count += 1
+  if (tracker.count >= threshold && now - tracker.lastWarnAt >= BURST_WARN_COOLDOWN_MS) {
+    tracker.lastWarnAt = now
+    return tracker.count
+  }
+  return null
 }
 
 type Client = {
@@ -67,9 +93,21 @@ function soloMember(node: ToolGraphProps['node']): RunMember[] {
   return root ? [{ key: node.key, root, location: locationOf(node) }] : []
 }
 
+let nextNativeTreeId = 1
+const nativeTreeIds = new WeakMap<object, number>()
+function nativeTreeId(tree: ToolGraphProps['nativeTree']): number {
+  if (!tree) return 0
+  let id = nativeTreeIds.get(tree)
+  if (id === undefined) {
+    id = nextNativeTreeId++
+    nativeTreeIds.set(tree, id)
+  }
+  return id
+}
+
 /** The keyed tool-call renderer. Display only: it never starts or joins a tool. */
 export function ToolGraphNode(props: ToolGraphProps) {
-  const { nativeTree, renderSlot, onNativeError } = props
+  const { nativeTree, renderSlot, onNativeError, logger } = props
   const locale = useLocale(props.locale)
   const copy = trajectoryCopy(locale)
   const sessionCwd = props.useSessions?.(state => (props.sessionId ? state?.byId?.[props.sessionId]?.cwd : undefined))
@@ -93,7 +131,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
     return map
   }, [graph, projected, cwd])
   const hostProps = useMemo(() => {
-    const { nativeTree: _nativeTree, locale: _locale, onNativeError: _onNativeError, ...rest } = props
+    const { nativeTree: _nativeTree, locale: _locale, onNativeError: _onNativeError, logger: _logger, ...rest } = props
     return rest
   }, [props])
   const renderToolview = useCallback<SlotRenderFn>(
@@ -106,13 +144,45 @@ export function ToolGraphNode(props: ToolGraphProps) {
     [renderSlot],
   )
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
+  const [failedRows, setFailedRows] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const treeId = nativeTreeId(nativeTree)
   const listRef = useRef<HTMLOListElement>(null)
   const [measured, setMeasured] = useState<RowBox[] | undefined>(undefined)
+  const renderBurstRef = useRef<BurstTracker>({ windowStart: 0, count: 0, lastWarnAt: -BURST_WARN_COOLDOWN_MS })
+  const measureBurstRef = useRef<BurstTracker>({ windowStart: 0, count: 0, lastWarnAt: -BURST_WARN_COOLDOWN_MS })
+  useEffect(() => {
+    if (!logger || !selectedRun.leader || graph.rows.length === 0) return
+    const burst = recordBurst(renderBurstRef.current, RENDER_BURST_THRESHOLD)
+    if (burst === null) return
+    let liveCount = 0
+    let preparingCount = 0
+    for (const row of graph.rows) {
+      if (row.call.preparing === true) preparingCount += 1
+      else if (row.call.end === null) liveCount += 1
+    }
+    logger.warn('render.burst', 'ToolGraphNode committed unusually frequently within 1s.', undefined, {
+      count: burst,
+      rowCount: graph.rows.length,
+      liveCount,
+      preparingCount,
+      useNative: nativeTree !== undefined,
+    })
+  })
   const openKey = [...open].join('|')
   useLayoutEffect(() => {
     const list = listRef.current
     if (!list) return
     const measure = () => {
+      if (logger) {
+        const burst = recordBurst(measureBurstRef.current, MEASURE_BURST_THRESHOLD)
+        if (burst !== null) {
+          logger.warn('layout.measure_burst', 'ToolGraphNode ResizeObserver measured unusually frequently within 1s.', undefined, {
+            count: burst,
+            rowCount: graph.rows.length,
+            useNative: nativeTree !== undefined,
+          })
+        }
+      }
       const next = Array.from(list.children).map(child => {
         const row = child as HTMLElement
         const header = row.querySelector('[data-disclosure-header], [data-disclosure-row], .tgr-row-button')
@@ -140,7 +210,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
     observer.observe(list)
     for (const child of Array.from(list.children)) observer.observe(child as Element)
     return () => observer.disconnect()
-  }, [graph, openKey])
+  }, [graph, openKey, logger, nativeTree])
   const boxes = useMemo(() => boxesFor(graph.rows.length, measured), [graph.rows.length, measured])
   const height = boxes.length === 0 ? 0 : boxes[boxes.length - 1]!.top + boxes[boxes.length - 1]!.height
   const width = railWidth(graph.laneCount)
@@ -179,8 +249,10 @@ export function ToolGraphNode(props: ToolGraphProps) {
           const expanded = open.has(row.id)
           const preparing = row.call.preparing === true
           const live = !preparing && row.call.end === null
+          const phase = preparing ? 'preparing' : live ? 'running' : 'settled'
+          const resetKey = `${treeId}:${phase}`
           const rawName = row.call.name || row.id
-          const useNative = nativeTree !== undefined && block !== undefined
+          const useNative = nativeTree !== undefined && block !== undefined && failedRows.get(row.id) !== resetKey
           const fallbackRow = (
             <>
               <button
@@ -235,12 +307,27 @@ export function ToolGraphNode(props: ToolGraphProps) {
               data-chat-call-id={!useNative ? row.id : undefined}
             >
               {useNative ? (
-                <div className="tgr-native-host">
-                  <NativeRowBoundary
-                    resetKey={block}
-                    fallback={fallbackRow}
-                    onError={error => onNativeError?.(row.id, error)}
-                  >
+                <NativeRowBoundary
+                  key={resetKey}
+                  resetKey={resetKey}
+                  fallback={fallbackRow}
+                  onError={(error, info) => {
+                    setFailedRows(current => {
+                      if (current.get(row.id) === resetKey) return current
+                      const next = new Map(current)
+                      next.set(row.id, resetKey)
+                      return next
+                    })
+                    onNativeError?.(row.id, error)
+                    logger?.warn('row.native.crashed', 'Native tool row crashed; degraded that row to fallback renderer.', error, {
+                      toolName: row.call.name || 'unknown',
+                      phase,
+                      lane: row.lane,
+                      hasComponentStack: Boolean(info.componentStack),
+                    })
+                  }}
+                >
+                  <div className="tgr-native-host">
                     <NativeToolRow
                       NativeTree={nativeTree}
                       hostProps={hostProps}
@@ -250,8 +337,8 @@ export function ToolGraphNode(props: ToolGraphProps) {
                       renderToolview={renderToolview}
                     />
                     {parallel ? <span className="tgr-parallel">{copy.parallel(parallel)}</span> : null}
-                  </NativeRowBoundary>
-                </div>
+                  </div>
+                </NativeRowBoundary>
               ) : fallbackRow}
             </li>
           )
@@ -516,14 +603,10 @@ export function apply(ctx: Context): void {
         {...(props as ToolGraphProps)}
         locale={(props.locale as LocaleSource | undefined) ?? client.locale}
         nativeTree={nativeTree}
-        onNativeError={(callId, error) => {
-          logger.warn('native.row.fallback', `Native tool row failed for ${callId}; fell back to trajectory row.`, {
-            callId,
-            error: error instanceof Error ? error.message : String(error),
-          })
-        }}
+        logger={logger}
       />
     ),
+    logger,
   ), 'tool-graph.node')
   logger.debug('slot.ready', 'Registered the tool-call trajectory renderer.')
 }

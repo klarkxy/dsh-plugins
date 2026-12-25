@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520" role="img" aria-label="@klarkxy/dsh-plugin-kit 共享架构图">
+  <defs>
+    <style>
+      .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }
+      .t-title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .t-sub { font-size: 13px; fill: #475569; }
+      .t-sec { font-size: 12px; font-weight: 700; fill: #1d4ed8; letter-spacing: 0.4px; }
+      .t-sec-muted { font-size: 12px; font-weight: 700; fill: #475569; letter-spacing: 0.4px; }
+      .t-card { font-size: 14px; font-weight: 600; fill: #0f172a; }
+      .t-desc { font-size: 12px; fill: #475569; }
+      .t-pill { font-size: 12.5px; font-weight: 600; fill: #1e293b; }
+      .t-badge { font-size: 12px; font-weight: 600; fill: #0f766e; }
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <!-- Opaque card background for light & dark GitHub themes -->
+  <rect x="2" y="2" width="956" height="516" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="36" y="42" class="f t-title">@klarkxy/dsh-plugin-kit 共享能力架构</text>
+  <text x="36" y="64" class="f t-sub">为本仓库多个 DSH 插件提供统一的运行时与界面支撑</text>
+  <rect x="706" y="26" width="218" height="30" rx="15" fill="#ccfbf1" stroke="#5eead4" stroke-width="1"/>
+  <text x="815" y="45" text-anchor="middle" class="f t-badge">随依赖插件自动安装 · 无需手装</text>
+
+  <!-- Layer 1: Consuming Plugins -->
+  <rect x="36" y="84" width="888" height="84" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="54" y="108" class="f t-sec-muted">上层功能插件（按需独立安装）</text>
+
+  <g class="f t-pill" text-anchor="middle">
+    <rect x="54" y="120" width="98" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="103" y="141">自动标题</text>
+
+    <rect x="162" y="120" width="98" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="211" y="141">会话管理</text>
+
+    <rect x="270" y="120" width="94" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="317" y="141">Git 提交</text>
+
+    <rect x="374" y="120" width="104" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="426" y="141">Deep View</text>
+
+    <rect x="488" y="120" width="106" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="541" y="141">密钥管理器</text>
+
+    <rect x="604" y="120" width="96" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="652" y="141">New API</text>
+
+    <rect x="710" y="120" width="96" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="758" y="141">DSH 文档</text>
+
+    <rect x="816" y="120" width="90" height="32" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="861" y="141">知乎 · 等</text>
+  </g>
+
+  <!-- Connectors 1 -> 2 -->
+  <line x1="260" y1="168" x2="260" y2="196" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="480" y1="168" x2="480" y2="196" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="700" y1="168" x2="700" y2="196" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Layer 2: dsh-plugin-kit Core -->
+  <rect x="36" y="200" width="888" height="190" rx="14" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <rect x="36" y="200" width="888" height="34" rx="14" fill="#eff6ff"/>
+  <rect x="36" y="220" width="888" height="14" fill="#eff6ff"/>
+  <line x1="36" y1="234" x2="924" y2="234" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="54" y="222" class="f t-sec">@klarkxy/dsh-plugin-kit 核心支撑模块</text>
+
+  <!-- 3x2 capability cards -->
+  <g>
+    <!-- Row 1 -->
+    <rect x="54" y="248" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="54" y="248" width="5" height="58" rx="2.5" fill="#2563eb"/>
+    <text x="72" y="271" class="f t-card">默认辅助模型与共享设置</text>
+    <text x="72" y="292" class="f t-desc">统一管理辅助模型与「会话管理」设置页</text>
+
+    <rect x="343" y="248" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="343" y="248" width="5" height="58" rx="2.5" fill="#0d9488"/>
+    <text x="361" y="271" class="f t-card">官方 UI 样式与主题适配</text>
+    <text x="361" y="292" class="f t-desc">遵循宿主主题变量，自动适配深浅色模式</text>
+
+    <rect x="632" y="248" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="632" y="248" width="5" height="58" rx="2.5" fill="#4f46e5"/>
+    <text x="650" y="271" class="f t-card">可选共享模型选择器接入</text>
+    <text x="650" y="292" class="f t-desc">存在模型选择器插件时自动升级选模体验</text>
+
+    <!-- Row 2 -->
+    <rect x="54" y="318" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="54" y="318" width="5" height="58" rx="2.5" fill="#d97706"/>
+    <text x="72" y="341" class="f t-card">诊断日志与操作追踪</text>
+    <text x="72" y="362" class="f t-desc">统一轮转日志与前后文追踪，便于排查问题</text>
+
+    <rect x="343" y="318" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="343" y="318" width="5" height="58" rx="2.5" fill="#0284c7"/>
+    <text x="361" y="341" class="f t-card">存储、RPC 与外部进程辅助</text>
+    <text x="361" y="362" class="f t-desc">封装兼容存储、宿主通信与外部 CLI 调用</text>
+
+    <rect x="632" y="318" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="632" y="318" width="5" height="58" rx="2.5" fill="#7c3aed"/>
+    <text x="650" y="341" class="f t-card">子代理会话识别</text>
+    <text x="650" y="362" class="f t-desc">避免全局监听误触发到后台子代理会话</text>
+  </g>
+
+  <!-- Connectors 2 -> 3 -->
+  <line x1="270" y1="390" x2="270" y2="418" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="690" y1="390" x2="690" y2="418" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Layer 3: Foundation -->
+  <rect x="36" y="422" width="434" height="68" rx="12" fill="#0f172a"/>
+  <text x="56" y="449" class="f" font-size="14" font-weight="700" fill="#f8fafc">DeepSeek Harness 宿主能力</text>
+  <text x="56" y="471" class="f" font-size="12" fill="#cbd5e1">插件运行时 · 存储域 · 模型调用 · Web 界面插槽</text>
+
+  <rect x="490" y="422" width="434" height="68" rx="12" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+  <text x="510" y="449" class="f t-card">@klarkxy/dsh-model-route</text>
+  <text x="510" y="471" class="f t-desc">统一模型路由字段契约与模型选择菜单（协同依赖）</text>
+</svg>

@@ -1,34 +1,16 @@
 import { Context } from '@deepseek-ai/cordis'
+import { change as changeValue } from '@dsh-test/react-events'
 import { SESSION_SETTINGS_ITEM_SLOT, SESSION_SETTINGS_SECTION_ID } from '@klarkxy/dsh-plugin-kit/contracts'
 import { useNativeSeat } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { act, type ReactElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { JSDOM } from 'jsdom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { DEFAULT_TITLE_PROMPTS } from './contracts.ts'
 import { TitleSettings, TitleSettingsItem, apply } from './client.tsx'
 import { titleCopy } from './client-work.ts'
 import { createTitleClientMarker } from './marker.ts'
-
-/*
- * `@deepseek-ai/dsh-client-ui-primitives` is host-provided, and its published
- * bundle pulls in packages this workspace deliberately does not install. The
- * editor-plugin vitest config points that specifier at a shared double
- * (`scripts/editor-plugins/ui-primitives-stub.tsx`) that renders the same
- * elements, so this spec renders the seat for real — same tags, same props.
- */
-
-/**
- * The settings seat used to receive the plugin's Cordis context as a prop. A
- * Cordis context throws on any undeclared property read, so `useNativeSeat`
- * reading `props.owner` off it crashed the very first render. The host's entry
- * boundary turned that into a one-shot abdication of the keyed cell: the
- * registration stayed on the ledger but dropped out of `entriesOfSlot`, and the
- * settings page gates its section on exactly that set — so the settings UI
- * never rendered again, on this load or any later one.
- *
- * These tests render for real, because a source-text assertion cannot see it.
- */
 
 function store<T>(initial: T) {
   let value = initial
@@ -39,8 +21,8 @@ function store<T>(initial: T) {
   }
 }
 
-function fakeClient(locale = 'zh') {
-  const session = store('session-under-test')
+function fakeClient(locale = 'zh', sessionId = 'session-under-test') {
+  const session = store(sessionId ? { sessionId } : undefined)
   return {
     uiWorkspace: { current: session },
     uiSession: { adapter: { current: store({ key: 'fallback' }) } },
@@ -75,8 +57,6 @@ describe('current title settings seat', () => {
   it('tolerates a Cordis context handed to the shared seat resolver', async () => {
     const client = fakeClient()
     const ctx = await pluginScopedContext(client)
-    // The failure this pins: the proxy throws rather than yielding undefined,
-    // which used to abort the entry and abdicate its keyed cell.
     expect(() => (ctx as unknown as Record<string, unknown>).owner).toThrow(/without inject/)
 
     function SeatProbe({ owner }: { owner: unknown }) {
@@ -84,19 +64,14 @@ describe('current title settings seat', () => {
       return <p data-seat={seat.sessionId}>{seat.locale}</p>
     }
 
-    // Server rendering uses useSyncExternalStore's server snapshot, so the seat
-    // resolves to its inert values; reaching this line at all is the assertion.
     const html = renderToString(<SeatProbe owner={ctx} />)
     expect(html).toContain('<p data-seat="">en</p>')
   })
 
-  it('puts the open session in a labeled card and the defaults beside it', async () => {
+  it('renders update timing, full editable default prompt with reset, and compact active-session footer in order', async () => {
     const copy = titleCopy.zh
-    const status = {
-      settings: { revision: 1, prompt: '', model: { provider: '', model: '' }, cadence: 'all-prompts' },
-      support: { weOwn: true, nativeOwner: '@klarkxy/dsh-current-title' },
-      session: { sessionId: 'session-under-test', title: '登录回调失败', generating: false, pinned: true },
-    }
+    let savedSettings = { revision: 1, locale: 'auto' as const, prompt: '', model: { provider: '', model: '' }, cadence: 'all-prompts' as const }
+    const writes: Array<Record<string, unknown>> = []
     const dom = new JSDOM('<div id="root"></div>')
     const previous = new Map<string, unknown>()
     for (const [key, value] of Object.entries({
@@ -108,27 +83,69 @@ describe('current title settings seat', () => {
     }
     const root = createRoot(dom.window.document.getElementById('root')!)
     try {
-      const client = fakeClient()
-      client.connection.rpc.call = async () => ({ ok: true, value: status })
+      const client = fakeClient('zh', 'session-under-test')
+      client.connection.rpc.call = vi.fn(async (_channel: string, endpoint: string, payload: unknown) => {
+        if (endpoint === 'settings') {
+          const patch = payload as Record<string, unknown>
+          writes.push(patch)
+          savedSettings = {
+            ...savedSettings,
+            revision: savedSettings.revision + 1,
+            ...(patch.prompt !== undefined ? { prompt: String(patch.prompt) } : {}),
+            ...(patch.cadence !== undefined ? { cadence: patch.cadence as 'all-prompts' | 'first-prompt' } : {}),
+          }
+          return { ok: true, value: savedSettings }
+        }
+        return {
+          ok: true,
+          value: {
+            settings: savedSettings,
+            support: { weOwn: true, nativeOwner: '@klarkxy/dsh-current-title' },
+            session: { sessionId: 'session-under-test', title: '1225 | 修复 | 登录回调失败', generating: false, pinned: true },
+          },
+        }
+      })
       await act(async () => { root.render(<TitleSettings client={client as never} marker={createTitleClientMarker()} />) })
       await act(async () => { await Promise.resolve() })
-      const session = dom.window.document.querySelector('[data-testid="current-title-session"]')!
-      const defaults = dom.window.document.querySelector('[data-testid="current-title-defaults"]')!
-      expect(session.className).toContain('dsh-ui-card')
-      expect(session.querySelector('h3')!.textContent).toBe(copy.session)
-      expect(session.querySelector('.dsh-ui-title')!.textContent).toBe('登录回调失败')
-      expect(session.textContent).toContain(copy.pinned)
-      expect(session.querySelector('button')).not.toBeNull()
-      expect(session.textContent).toContain(copy.reload)
-      expect(defaults.querySelector('h3')!.textContent).toBe(copy.defaults)
-      expect(defaults.contains(session)).toBe(false)
-      expect(defaults.querySelector('textarea')!.className).toBe('dsh-ui-textarea ct-prompt')
-      expect(defaults.textContent).toContain(copy.promptHint)
-      expect(copy.promptHint).toContain('离开输入框')
-      expect(titleCopy.en.promptHint).toContain('Saves on blur')
-      expect(defaults.querySelector('textarea')).not.toBeNull()
-      expect(defaults.querySelector('.dsh-model-menu-trigger, select')).not.toBeNull()
-      expect(defaults.querySelector('select')).not.toBeNull()
+
+      const container = dom.window.document.querySelector('[data-testid="current-title-settings"]')!
+      const cadence = container.querySelector('[data-testid="current-title-cadence"]')!
+      const promptBlock = container.querySelector('[data-testid="current-title-prompt"]')!
+      const footer = container.querySelector('[data-testid="current-title-session"]')!
+      // Strict top-to-bottom order: cadence -> prompt -> compact session footer.
+      expect(cadence.compareDocumentPosition(promptBlock) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(promptBlock.compareDocumentPosition(footer) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      // No big session card, no model picker, no permanent reload button.
+      expect(container.querySelector('.dsh-ui-card')).toBeNull()
+      expect(container.querySelector('.dsh-model-menu-trigger')).toBeNull()
+      expect(container.textContent).not.toContain('标题模型')
+      expect(container.textContent).not.toContain('重新加载')
+      expect(container.textContent).not.toContain('宿主默认对话模型')
+
+      // SegmentedTabs for cadence.
+      const tabs = [...cadence.querySelectorAll('[role="tab"]')]
+      expect(tabs.map(tab => tab.textContent)).toEqual([copy.cadenceAll, copy.cadenceFirst])
+      expect(tabs[0]?.getAttribute('aria-selected')).toBe('true')
+      expect(cadence.textContent).toContain(copy.cadenceHint)
+
+      // Full native default prompt pre-filled; Reset button hidden until customized.
+      const textarea = promptBlock.querySelector('textarea')!
+      expect(textarea.value).toBe(DEFAULT_TITLE_PROMPTS.zh)
+      expect(promptBlock.textContent).not.toContain(copy.resetPrompt)
+
+      // Editing reveals Reset to default; clicking it restores the built-in default.
+      await act(async () => changeValue(textarea, { target: { value: '自定义提示词 {{date}}' } } as never))
+      expect(textarea.value).toBe('自定义提示词 {{date}}')
+      const resetButton = [...promptBlock.querySelectorAll('button')].find(button => button.textContent === copy.resetPrompt)!
+      expect(resetButton).toBeTruthy()
+      await act(async () => { resetButton.click() })
+      expect(textarea.value).toBe(DEFAULT_TITLE_PROMPTS.zh)
+      expect(writes).toEqual([])
+
+      // Compact footer shows current title, pinned tag, and Regenerate button.
+      expect(footer.textContent).toContain('1225 | 修复 | 登录回调失败')
+      expect(footer.textContent).toContain(copy.pinned)
+      expect(footer.querySelector('button')?.textContent).toBe(copy.regenerate)
     } finally {
       await act(async () => root.unmount())
       dom.window.close()
@@ -136,7 +153,7 @@ describe('current title settings seat', () => {
     }
   })
 
-  it('explains a missing session instead of rendering a blank title', async () => {
+  it('hides the active-session footer completely when no session is open', async () => {
     const dom = new JSDOM('<div id="root"></div>')
     const previous = new Map<string, unknown>()
     for (const [key, value] of Object.entries({
@@ -148,13 +165,19 @@ describe('current title settings seat', () => {
     }
     const root = createRoot(dom.window.document.getElementById('root')!)
     try {
-      await act(async () => { root.render(<TitleSettings client={fakeClient() as never} marker={createTitleClientMarker()} />) })
+      const client = fakeClient('zh', '')
+      client.connection.rpc.call = async () => ({
+        ok: true,
+        value: {
+          settings: { revision: 1, locale: 'auto', prompt: '', model: { provider: '', model: '' }, cadence: 'all-prompts' },
+          support: { weOwn: true, nativeOwner: '@klarkxy/dsh-current-title' },
+        },
+      })
+      await act(async () => { root.render(<TitleSettings client={client as never} marker={createTitleClientMarker()} />) })
       await act(async () => { await Promise.resolve() })
-      const html = dom.window.document.body.innerHTML
-      expect(html).toContain(titleCopy.zh.session)
-      expect(html).toContain(titleCopy.zh.noSession)
-      expect(html).not.toContain('class="dsh-ui-title')
-      expect(html).toContain(titleCopy.zh.defaults)
+      expect(dom.window.document.querySelector('[data-testid="current-title-session"]')).toBeNull()
+      expect(dom.window.document.querySelector('[data-testid="current-title-cadence"]')).not.toBeNull()
+      expect(dom.window.document.querySelector('[data-testid="current-title-prompt"]')).not.toBeNull()
     } finally {
       await act(async () => root.unmount())
       dom.window.close()
@@ -162,17 +185,9 @@ describe('current title settings seat', () => {
     }
   })
 
-  it('never hands the plugin context to the component', () => {
-    // A slot component never receives `ctx`: the host composes its own props,
-    // and a Cordis context throws on any undeclared property read — feeding one
-    // back through `useNativeSeat` used to crash the entry and abdicate the
-    // keyed cell (see the file header). The seat's render callback must close
-    // over the client and marker instead.
+  it('never hands the plugin context to the component and does not mount the auxiliary model card', () => {
     let view: (() => ReactElement) | undefined
     const registered: unknown[] = []
-    // The shared page and the shared auxiliary card rendezvous through root
-    // services: the fake needs a real provide/get store and a self-referential
-    // `.root`, exactly like Cordis's own root context.
     const services = new Map<string, unknown>()
     const root = {
       slots: {
@@ -184,7 +199,6 @@ describe('current title settings seat', () => {
         services.set(name, value)
         return () => { if (services.get(name) === value) services.delete(name) }
       },
-      // mountModelSettingsChanges on the shared card resolves 'remote' lazily.
       inject: () => ({ dispose() {} }),
       root: undefined as unknown,
     }
@@ -195,14 +209,8 @@ describe('current title settings seat', () => {
       inject: (_deps: string[], callback: (scope: unknown) => void) => callback({ remote: { $mount: async () => async () => {} }, effect() {} }),
       slots: {
         inject: (_key: string, callback: () => unknown) => { callback(); return () => {} },
-        // The nav-icon registration follows the row's; `view` keeps the row's
-        // render so the no-ctx assertion below still targets the contributed
-        // component, not the shared icon.
         register: (spec: unknown, render: () => ReactElement) => {
           registered.push(spec)
-          // Only this plugin's row: the shared auxiliary card contributes a
-          // second item-slot row through the root slots, and its render must
-          // not replace the contributed component under test.
           const row = spec as { name?: string; id?: string }
           if (row.name === SESSION_SETTINGS_ITEM_SLOT && row.id === 'current-title') view = render
           return () => {}
@@ -216,12 +224,8 @@ describe('current title settings seat', () => {
       expect.objectContaining({ name: 'settings.section', id: SESSION_SETTINGS_SECTION_ID, order: 30 }),
       { name: SESSION_SETTINGS_ITEM_SLOT, id: 'current-title', order: 70 },
       { name: 'settings.section.icon', id: SESSION_SETTINGS_SECTION_ID, order: 70, priority: 70 },
-      // The shared default-auxiliary-model card joined the same column: one
-      // root-owned item row plus its own nav-icon share.
-      { name: SESSION_SETTINGS_ITEM_SLOT, id: 'auxiliary-model', order: 55 },
-      { name: 'settings.section.icon', id: SESSION_SETTINGS_SECTION_ID, order: 55, priority: 55 },
     ])
-    expect(registered.some(spec => (spec as { name?: string }).name === 'settings.models.footer')).toBe(false)
+    expect(registered.some(spec => (spec as { id?: string }).id === 'auxiliary-model')).toBe(false)
     const element = view!()
     expect(element.type).toBe(TitleSettingsItem)
     expect(element.props).toHaveProperty('client')
@@ -245,7 +249,6 @@ describe('current title settings seat', () => {
       client.connection.rpc.call = async () => ({ ok: true, value: { settings: { revision: 1, prompt: '', model: { provider: '', model: '' }, cadence: 'all-prompts' } } })
       await act(async () => { root.render(<TitleSettingsItem client={client as never} marker={createTitleClientMarker()} />) })
       const details = dom.window.document.querySelector('details')!
-      // Collapsed by default: the body is not mounted and no status read ran.
       expect(details.open).toBe(false)
       expect(dom.window.document.querySelector('[data-testid="current-title-settings"]')).toBeNull()
       expect(details.querySelector('summary')!.textContent).toContain(titleCopy.zh.label)
@@ -253,7 +256,6 @@ describe('current title settings seat', () => {
       await act(async () => { details.open = true; details.dispatchEvent(new dom.window.Event('toggle')) })
       await act(async () => { await Promise.resolve() })
       expect(dom.window.document.querySelector('[data-testid="current-title-settings"]')).not.toBeNull()
-      // Collapsing keeps the mounted subtree so a prompt draft survives.
       await act(async () => { details.open = false; details.dispatchEvent(new dom.window.Event('toggle')) })
       expect(dom.window.document.querySelector('[data-testid="current-title-settings"]')).not.toBeNull()
     } finally {
@@ -277,7 +279,6 @@ describe('current title settings seat', () => {
     try {
       for (const locale of ['zh', 'en'] as const) {
         const client = fakeClient(locale)
-        // The status read never settles, so the seat stays on the loading hint.
         client.connection.rpc.call = () => new Promise<never>(() => {})
         await act(async () => root.render(<TitleSettings client={client as never} marker={createTitleClientMarker()} />))
         expect(dom.window.document.querySelector('[data-testid="current-title-settings"]')!.textContent)
