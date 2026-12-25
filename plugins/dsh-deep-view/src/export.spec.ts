@@ -55,4 +55,38 @@ describe('cardMarkdown', () => {
     expect(cardMarkdown(scatter)).toContain('| day | cost | team |')
     expect(cardMarkdown(scatter)).toContain('| 1 | 12 | A |')
   })
+  it('skips tables, charts, containers, and inline badge cells hidden by when', () => {
+    const view: ViewNode = {
+      type: 'stack',
+      state: { showTable: false, showBadge: false },
+      children: [
+        {
+          type: 'table',
+          when: { '=': 'showTable' },
+          columns: [{ key: 'k', label: 'HiddenTable' }],
+          rows: [['secret']],
+        },
+        {
+          type: 'stack',
+          when: false,
+          children: [{ type: 'chart', categories: ['X'], series: [{ name: 'HiddenChart', values: [99] }] }],
+        },
+        {
+          type: 'table',
+          columns: [{ key: 'svc', label: 'Service' }, { key: 'st', label: 'Status' }],
+          rows: [['API', { type: 'badge', text: 'Secret', tone: 'warn', when: { '=': 'showBadge' } } as unknown as string]],
+        },
+      ],
+    }
+    const hiddenMd = cardMarkdown(view)
+    expect(hiddenMd).not.toContain('HiddenTable')
+    expect(hiddenMd).not.toContain('HiddenChart')
+    expect(hiddenMd).not.toContain('Secret')
+    expect(hiddenMd).toContain('| API |  |')
+
+    const revealedMd = cardMarkdown(view, undefined, viewScope(view, { showTable: true, showBadge: true }))
+    expect(revealedMd).toContain('HiddenTable')
+    expect(revealedMd).toContain('| API | Secret |')
+    expect(revealedMd).not.toContain('HiddenChart')
+  })
 })

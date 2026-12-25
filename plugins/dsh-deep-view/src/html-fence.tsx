@@ -8,7 +8,10 @@ import { parseFenceHeightHint } from './canvas/stream-bootstrap.ts'
 import type { DeepViewFenceProps } from './fence.tsx'
 
 export type DeepViewHtmlFenceProps = DeepViewFenceProps & {
-  /** Optional raw Markdown fence metadata string after the language token. */
+  /**
+   * Optional raw Markdown fence info string after the language word, forwarded
+   * by the host `conversation.chat.markdown.fence` slot (`MarkdownDelegateFenceInfo.meta`).
+   */
   meta?: string
 }
 

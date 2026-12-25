@@ -1,8 +1,8 @@
 export {
   CHART_KINDS, VIEW_BYTE_LIMIT, answersSummary, asText, checkShownView, choiceValue, hasActions,
-  hasInputs, inputDefault, inputsSummary, isFormula, mathDefaults, normalizeView, resolve,
-  validateView, validateViewAnswer, viewBindings, viewBytes, viewInputs, viewScope, viewState,
-  viewSummary,
+  hasInputs, inputDefault, inputsSummary, isFormula, isNodeVisible, mathDefaults, normalizeView,
+  resolve, validateView, validateViewAnswer, viewBindings, viewBytes, viewInputs, viewScope,
+  viewState, viewSummary,
 } from './views.js'
 export {
   ACTION_TYPES, ANSWER_TYPES, CANONICAL_TYPE, COMPONENT_REGISTRY, COMPONENTS, CONTAINER_TYPES,

@@ -213,6 +213,17 @@ describe('sandbox SDK host bridge', () => {
     await act(async () => { post(request(second.nonce, 'g1', 'getState', {}), second.target) })
     expect(responseOf(second.sent, 'g1')).toMatchObject({ ok: true, value: { tab: 'metrics', count: 4, filter: 'active' } })
     await act(async () => second.root.unmount())
+
+    // Cards without an explicit stateKey delete their ephemeral fallback key on unmount so they do not pollute the LRU.
+    const ephemeralStore = createCardStateStore()
+    ephemeralStore.merge('persistent-canvas', { kept: true })
+    const ephemeral = await mountCard({ stateStore: ephemeralStore })
+    await act(async () => { post(request(ephemeral.nonce, 'e1', 'setState', { patch: { temp: 1 } }), ephemeral.target) })
+    expect(responseOf(ephemeral.sent, 'e1')).toMatchObject({ ok: true, value: { temp: 1 } })
+    expect(ephemeralStore.size()).toBe(2)
+    await act(async () => ephemeral.root.unmount())
+    expect(ephemeralStore.size()).toBe(1)
+    expect(ephemeralStore.get('persistent-canvas')).toEqual({ kept: true })
   })
 
   it('appends compact human-readable state context for dv.ask(text, state?) and enforces conflict/validation rules', async () => {

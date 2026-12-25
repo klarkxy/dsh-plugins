@@ -353,19 +353,38 @@ describe('inline HTML card sandbox shell', () => {
     await pause(page)
     expect(posted.map(data => canvasResizeReportOf(data, NONCE)).filter(Boolean)).toEqual([])
 
-    // Closed <style> with only metadata (no visible DOM nodes yet): still must NOT clobber height hint.
-    feed(page, '<meta name="dv-height" content="380"><style>.x{color:red}</style>', false)
-    await waitFor(page, () => !rootOf(page).hasAttribute('data-dvui-fouc-hold') && rootOf(page).querySelector('style') !== null)
+    // Closed <style> with only metadata or an empty script mount container (<div id="app"></div>): still must NOT clobber height hint.
+    feed(page, '<meta name="dv-height" content="380"><style>.x{color:red}</style><div id="app"></div><script>document.getElementById("app").innerHTML="<p>mounted</p>";</script>', false)
+    await waitFor(page, () => !rootOf(page).hasAttribute('data-dvui-fouc-hold') && rootOf(page).querySelector('#app') !== null)
     ;(page.window as unknown as { __dvuiSyncSize?: () => void }).__dvuiSyncSize?.()
     await pause(page)
+    expect(rootOf(page).hasAttribute('data-dvui-rendered')).toBe(false)
     expect(posted.map(data => canvasResizeReportOf(data, NONCE)).filter(Boolean)).toEqual([])
 
-    // Once visible content arrives, data-dvui-rendered is stamped and real height is emitted.
-    mockHeight = 420
-    feed(page, '<meta name="dv-height" content="380"><style>.x{color:red}</style><div class="x">ready</div>', false)
-    await waitFor(page, () => posted.some(data => canvasResizeReportOf(data, NONCE)?.height === 420))
+    // On final === true, scripts run BEFORE stamping data-dvui-rendered and syncing size, so the first resize reflects script-mounted content.
+    let syncedHeightDuringScript: number | undefined
+    const scriptBody = '<meta name="dv-height" content="380"><style>.x{color:red}</style><div id="app"></div>'
+      + '<script>document.getElementById("app").innerHTML="<p>mounted</p>";window.__mountedAtSync=true;</script>'
+    Object.defineProperty(page.window.document.body, 'scrollHeight', {
+      configurable: true,
+      get: () => ((page.window as unknown as { __mountedAtSync?: boolean }).__mountedAtSync ? 420 : 24),
+    })
+    feed(page, scriptBody, true)
+    await waitFor(page, () => posted.some(data => canvasResizeReportOf(data, NONCE) !== undefined))
+    const resizeEvents = posted.map(data => canvasResizeReportOf(data, NONCE)).filter((r): r is NonNullable<typeof r> => r !== undefined)
+    syncedHeightDuringScript = resizeEvents[0]?.height
+    expect(syncedHeightDuringScript).toBe(420)
+    expect(resizeEvents.some(r => r.height === 80)).toBe(false)
     expect(rootOf(page).getAttribute('data-dvui-rendered')).toBe('1')
     page.window.close()
+
+    // Non-empty visual elements (e.g., <svg>) DO stream-render and emit real height before final.
+    const svgSandbox = openSandbox()
+    Object.defineProperty(svgSandbox.page.window.document.body, 'scrollHeight', { configurable: true, get: () => 310 })
+    feed(svgSandbox.page, '<div class="dvui-root"><svg width="100" height="100"><rect width="100" height="100"/></svg></div>', false)
+    await waitFor(svgSandbox.page, () => svgSandbox.posted.some(data => canvasResizeReportOf(data, NONCE)?.height === 310))
+    expect(rootOf(svgSandbox.page).getAttribute('data-dvui-rendered')).toBe('1')
+    svgSandbox.page.window.close()
   })
 
   it('parses and clamps dv-height meta and fence height hints', () => {
@@ -699,18 +718,27 @@ describe('inline HTML card in the reply stream', () => {
     }
     expect(clicks).toHaveLength(1)
     expect(clicks[0]!.download).toBe('Budget-Model.html')
-    // lastShell captured the downloaded Blob text (most recent Blob created).
+    // lastShell captured the downloaded Blob text (most recent Blob created): outer shell wraps scrubbed inner HTML in sandbox="allow-scripts" iframe srcdoc.
     expect(lastShell).toContain('<!doctype html>')
-    expect(lastShell).toContain('--dsw-alias-bg-base:#121418')
-    expect(lastShell).toContain('.dvui-root .dv-card')
-    expect(lastShell).toContain('.dv-c-blue')
-    expect(lastShell).toContain('hello')
-    expect(lastShell).not.toContain('<iframe')
-    expect(lastShell).not.toContain('javascript:')
     expect(lastShell).not.toContain(nonce)
     expect(lastShell).not.toContain('dvui-dv-request')
     expect(lastShell).not.toContain('dvui-canvas-html')
     expect(lastShell).not.toContain('morphdom')
+    const outerDoc = new dom.window.DOMParser().parseFromString(lastShell, 'text/html')
+    expect(outerDoc.querySelectorAll('script')).toHaveLength(0)
+    const exportedFrame = outerDoc.querySelector('iframe')
+    expect(exportedFrame).not.toBeNull()
+    expect(exportedFrame?.getAttribute('sandbox')).toBe('allow-scripts')
+    const innerSrcdoc = exportedFrame?.getAttribute('srcdoc') ?? ''
+    expect(innerSrcdoc).toContain('Content-Security-Policy')
+    expect(innerSrcdoc).toContain('--dsw-alias-bg-base:#121418')
+    expect(innerSrcdoc).toContain('.dvui-root .dv-card')
+    expect(innerSrcdoc).toContain('.dv-c-blue')
+    expect(innerSrcdoc).toContain('hello')
+    expect(innerSrcdoc).not.toContain('<iframe')
+    expect(innerSrcdoc).not.toContain('javascript:')
+    expect(innerSrcdoc).not.toContain(nonce)
+    expect(innerSrcdoc).not.toContain('dvui-dv-request')
 
     // Hidden when oversized.
     const huge = '<p>' + 'x'.repeat(INLINE_HTML_MAX_CHARS) + '</p>'
@@ -719,18 +747,24 @@ describe('inline HTML card in the reply stream', () => {
 
     // Direct helper check without host scripts (both DOMParser and fallback paths).
     const direct = createStandaloneHtmlSnapshot('<div class="dvui-root"><meta http-equiv="refresh" content="0;url=https://evil.test"><p>clean</p></div>', 'color-scheme:dark')
-    expect(direct).toContain('color-scheme:dark')
-    expect(direct).not.toContain('http-equiv="refresh"')
-    expect(direct).toContain('<p>clean</p>')
+    const directFrame = new dom.window.DOMParser().parseFromString(direct, 'text/html').querySelector('iframe')
+    expect(directFrame?.getAttribute('sandbox')).toBe('allow-scripts')
+    const directInner = directFrame?.getAttribute('srcdoc') ?? ''
+    expect(directInner).toContain('color-scheme:dark')
+    expect(directInner).not.toContain('http-equiv="refresh"')
+    expect(directInner).toContain('<p>clean</p>')
 
     const origParser = dom.window.DOMParser
     ;(dom.window as unknown as { DOMParser?: unknown }).DOMParser = undefined
     try {
       const fallback = createStandaloneHtmlSnapshot('<p>safe</p><iframe src="https://evil.test">secret-inner</iframe>', 'color-scheme:light')
-      expect(fallback).not.toContain('<iframe')
-      expect(fallback).not.toContain('secret-inner')
-      expect(fallback).not.toContain('</iframe>')
-      expect(fallback).toContain('<p>safe</p>')
+      const fallbackFrame = new origParser().parseFromString(fallback, 'text/html').querySelector('iframe')
+      expect(fallbackFrame?.getAttribute('sandbox')).toBe('allow-scripts')
+      const fallbackInner = fallbackFrame?.getAttribute('srcdoc') ?? ''
+      expect(fallbackInner).not.toContain('<iframe')
+      expect(fallbackInner).not.toContain('secret-inner')
+      expect(fallbackInner).not.toContain('</iframe>')
+      expect(fallbackInner).toContain('<p>safe</p>')
     } finally {
       ;(dom.window as unknown as { DOMParser?: unknown }).DOMParser = origParser
     }

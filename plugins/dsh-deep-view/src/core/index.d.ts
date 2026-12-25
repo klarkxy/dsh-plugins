@@ -55,6 +55,7 @@ export declare function answersSummary(view: ViewNode, inputs: unknown): unknown
 export declare function choiceValue(option: { label?: string; value?: Scalar } | undefined): Scalar | undefined
 export declare function viewScope(view: ViewNode, values?: Record<string, unknown>): (name: string) => unknown
 export declare function resolve(value: unknown, lookup: (name: string) => unknown, fallback?: unknown): unknown
+export declare function isNodeVisible(node: unknown, lookup: (name: string) => unknown): boolean
 export declare function validateViewAnswer(view: ViewNode, action: unknown, values: unknown): Record<string, unknown> & { error?: string }
 export declare function viewSummary(view: ViewNode): string
 export declare function inputsSummary(view: ViewNode, values: unknown): string

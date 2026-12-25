@@ -3,8 +3,9 @@ import { JSDOM } from 'jsdom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   ACTION_TYPES, ANSWER_TYPES, checkShownView, compileFormula, createScope, evaluate, hasActions,
-  resolve, validateViewAnswer, viewScope, viewState,
+  inputsSummary, resolve, validateViewAnswer, viewScope, viewState, viewSummary,
 } from './core/index.js'
+import { answerText, legacyAnswer } from './answer-text.ts'
 import type { ViewNode } from './contracts.ts'
 import { compileDeepUiLang, mergePatch, mergeStatements } from './lang/index.ts'
 import { viewStyles } from './styles.ts'
@@ -278,6 +279,23 @@ describe('deepui-lang lowering: State, Action, when, merge, and diagnostics', ()
     expect(typoFn.state).toBe('invalid')
     expect(typoFn.state === 'invalid' && typoFn.error).toContain('did you mean currency?')
   })
+
+  it('rejects top-level formula statements that collide with a State key', () => {
+    const colliding = compileDeepUiLang(lines(
+      'state = State({ count: 0 })',
+      'count = 1 + 1',
+      'root = Stack([Metric("Count", count)])',
+    ), true)
+    expect(colliding.state).toBe('invalid')
+    expect(colliding.state === 'invalid' && colliding.error).toContain('"count" is already a state name')
+
+    const propColliding = compileDeepUiLang(lines(
+      'count = 2 * 3',
+      'root = Stack([Metric("Count", count)], { state: { count: 0 } })',
+    ), true)
+    expect(propColliding.state).toBe('invalid')
+    expect(propColliding.state === 'invalid' && propColliding.error).toContain('"count" is already a state name')
+  })
 })
 
 describe('WidgetCard runtime: State, Action, when, clamping, swaps, and streaming', () => {
@@ -449,6 +467,184 @@ describe('WidgetCard runtime: State, Action, when, clamping, swaps, and streamin
     expect(inputs[0]!.value).toHaveLength(2000)
     expect(inputs[1]!.value).toHaveLength(10)
     expect(document.querySelector('.dvui-metric-value')?.textContent).toBe('2,000')
+
+    await act(async () => root.unmount())
+  })
+
+  it('skips hidden nodes in viewSummary, inputsSummary, and answerText/legacyAnswer round-trips', () => {
+    const view: ViewNode = {
+      type: 'stack',
+      state: { showSecret: false },
+      children: [
+        { type: 'text', text: 'Visible note' },
+        { type: 'text', text: 'Hidden note', when: { '=': 'showSecret' } },
+        { type: 'toggle', id: 'advanced', label: 'Advanced', value: false },
+        { type: 'slider', id: 'bonus', label: 'Bonus', min: 0, max: 100, value: 25, when: { '=': 'advanced' } },
+        { type: 'submit', id: 'hiddenSend', label: 'Hidden', when: false },
+        { type: 'submit', id: 'send', label: 'Apply' },
+      ],
+    }
+    const summary = viewSummary(view)
+    expect(summary).toContain('Visible note')
+    expect(summary).not.toContain('Hidden note')
+    expect(summary).not.toContain('Bonus')
+    expect(summary).not.toContain('Hidden')
+
+    expect(inputsSummary(view, { advanced: false, bonus: 25 })).toBe('Advanced=off')
+    expect(inputsSummary(view, { advanced: true, bonus: 40 })).toBe('Advanced=on; Bonus=40')
+
+    const card = { id: 'c1', title: 'Config', view }
+    const basicText = answerText(card, 'send', { inputs: { advanced: false, bonus: 25 } })
+    expect(basicText).toBe('Config\nAdvanced=off\nApply')
+    expect(legacyAnswer(card, basicText)).toEqual({
+      id: 'c1', action: 'send', values: { inputs: { advanced: false, bonus: 25 } },
+    })
+
+    const advText = answerText(card, 'send', { inputs: { advanced: true, bonus: 40 } })
+    expect(advText).toBe('Config\nAdvanced=on; Bonus=40\nApply')
+    expect(legacyAnswer(card, advText)).toEqual({
+      id: 'c1', action: 'send', values: { inputs: { advanced: true, bonus: 40 } },
+    })
+  })
+
+  it('keeps the active Tabs panel stable when an earlier panel toggles visibility', async () => {
+    const view = compileOk(lines(
+      'state = State({ showFirst: false })',
+      'root = Stack([toggleFirst, tabs])',
+      'toggleFirst = Action("Toggle First", { set: { showFirst: !showFirst } })',
+      'tabs = Tabs("Sections", [first, overview, details])',
+      'first = Stack([Text("First panel body")], { label: "First", when: showFirst })',
+      'overview = Stack([Text("Overview panel body")], { label: "Overview" })',
+      'details = Stack([Text("Details panel body")], { label: "Details" })',
+    ))
+
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} noMotion />))
+
+    const selectedTab = () => document.querySelector<HTMLButtonElement>('[role=tab][aria-selected="true"]')?.textContent
+    expect(selectedTab()).toBe('Overview')
+
+    // Pick Details, then reveal First ahead of it: active tab must stay on Details
+    const detailsTab = [...document.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(el => el.textContent === 'Details')!
+    await act(async () => detailsTab.click())
+    expect(selectedTab()).toBe('Details')
+
+    const toggleBtn = document.querySelector<HTMLButtonElement>('button.dvui-action')!
+    await act(async () => toggleBtn.click())
+    expect([...document.querySelectorAll('[role=tab]')].map(el => el.textContent)).toEqual(['First', 'Overview', 'Details'])
+    expect(selectedTab()).toBe('Details')
+
+    // Pick First, then hide First: clamps cleanly to first remaining visible tab (Overview)
+    const firstTab = [...document.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(el => el.textContent === 'First')!
+    await act(async () => firstTab.click())
+    expect(selectedTab()).toBe('First')
+    await act(async () => toggleBtn.click())
+    expect(selectedTab()).toBe('Overview')
+
+    await act(async () => root.unmount())
+  })
+
+  it('does not let untouched controlled defaults shadow updated defaults in a later view revision', async () => {
+    const rev1 = compileOk(lines(
+      'state = State({ count: 0, note: "rev1" })',
+      'root = Stack([Metric("Count", count), Badge(note, "accent"), Action("+1", { set: { count: count + 1 } })])',
+    ))
+    const rev2 = compileOk(lines(
+      'state = State({ count: 0, note: "rev2" })',
+      'root = Stack([Metric("Count", count), Badge(note, "accent"), Action("+1", { set: { count: count + 1 } })])',
+    ))
+
+    let stored: Record<string, unknown> | undefined
+    const root = createRoot(document.getElementById('root')!)
+    const renderRev = (view: ViewNode) => root.render(
+      <WidgetCard
+        view={view}
+        t={t}
+        labels={labels}
+        noMotion
+        values={stored}
+        onValuesChange={next => { stored = next; renderRev(view) }}
+      />,
+    )
+
+    await act(async () => renderRev(rev1))
+    await act(async () => document.querySelector<HTMLButtonElement>('button.dvui-action')!.click())
+    expect(document.querySelector('.dvui-metric-value')?.textContent).toBe('1')
+    expect(document.querySelector('.dvui-badge')?.textContent).toBe('rev1')
+    // Only the touched key (`count`) is stored, not untouched `note`
+    expect(stored).toEqual({ count: 1 })
+
+    // Simulate a legacy full-snapshot controlled store that ALSO captured untouched `note: "rev1"`
+    stored = { count: 1, note: 'rev1' }
+    await act(async () => renderRev(rev1))
+    await act(async () => renderRev(rev2))
+    expect(document.querySelector('.dvui-metric-value')?.textContent).toBe('1')
+    expect(document.querySelector('.dvui-badge')?.textContent).toBe('rev2')
+
+    await act(async () => root.unmount())
+  })
+
+  it('syncs Choice(allowCustom: true) customDraft when Action sets a custom string', async () => {
+    const view: ViewNode = {
+      type: 'stack',
+      children: [
+        {
+          type: 'choice',
+          id: 'env',
+          label: 'Env',
+          allowCustom: true,
+          options: [{ label: 'Staging', value: 'stg' }, { label: 'Prod', value: 'prod' }],
+          value: 'stg',
+        },
+        { type: 'action', label: 'Use EU', set: { env: 'eu-west-1' } },
+      ],
+    }
+
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} noMotion />))
+
+    const customInput = () => document.querySelector<HTMLInputElement>('.dvui-custom-input')!
+    expect(customInput().value).toBe('')
+
+    await act(async () => document.querySelector<HTMLButtonElement>('button.dvui-action')!.click())
+    expect(customInput().value).toBe('eu-west-1')
+    const customRadio = document.querySelector<HTMLButtonElement>('.dvui-custom-row [role=radio]')!
+    expect(customRadio.getAttribute('aria-checked')).toBe('true')
+
+    await act(async () => root.unmount())
+  })
+
+  it('never submits a hidden Submit via TextInput Enter when hidden by when on itself or an ancestor', async () => {
+    const view: ViewNode = {
+      type: 'stack',
+      state: { ready: false },
+      children: [
+        { type: 'input', id: 'note', label: 'Note', value: 'hello' },
+        { type: 'action', label: 'Unlock', set: { ready: true } },
+        {
+          type: 'stack',
+          when: { '=': 'ready' },
+          children: [{ type: 'submit', id: 'send', label: 'Send' }],
+        },
+      ],
+    }
+
+    const onSubmit = vi.fn()
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} noMotion onSubmit={onSubmit} />))
+
+    const input = document.querySelector<HTMLInputElement>('input[type=text]')!
+    await act(async () => {
+      input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    // Unlock makes ancestor Stack (and Submit) visible; Enter now submits cleanly
+    await act(async () => document.querySelector<HTMLButtonElement>('button.dvui-action')!.click())
+    await act(async () => {
+      input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(onSubmit).toHaveBeenCalledWith('send', { inputs: { note: 'hello' } })
 
     await act(async () => root.unmount())
   })

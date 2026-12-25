@@ -1040,6 +1040,16 @@ function lowerStateObject(ctx: Ctx, expr: ASTNode, line: number, into: Map<strin
       problem(ctx, line, `duplicate state name "${name}"`)
       continue
     }
+    const existing = ctx.parse.statements.get(name)
+    if (existing !== undefined) {
+      const terminal = existing.expr.k === 'Ref'
+        ? resolveTerminal(ctx, existing.expr.n, existing.line)
+        : { id: existing.id, expr: existing.expr, line: existing.line }
+      if (terminal !== undefined && classify(terminal.expr) === 'formula') {
+        problem(ctx, existing.line, `"${name}" is already a state name`)
+        continue
+      }
+    }
     into.set(name, literal.v)
   }
 }

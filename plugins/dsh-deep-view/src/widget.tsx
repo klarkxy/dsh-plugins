@@ -3,7 +3,7 @@
 // remain live; only a supplied onSubmit callback may deliver an answer.
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ComponentType, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
-import { ANSWER_TYPES, FRAMED_TYPES, asText, choiceValue, hasActions, hasInputs, inputDefault, inputsSummary, mathDefaults, resolve, viewInputs, viewScope, viewState } from './core/index.js'
+import { ANSWER_TYPES, FRAMED_TYPES, asText, choiceValue, hasActions, hasInputs, inputDefault, inputsSummary, isNodeVisible, mathDefaults, resolve, viewInputs, viewScope, viewState } from './core/index.js'
 import { isSourceItem, isStepItem, type Value, type ViewNode } from './contracts.ts'
 import { subscribeWorkspaceImageReader } from './workspace-image.ts'
 import { PALETTE, WidgetChart, formatNumber, sparkline, type ChartHandle } from './chart.tsx'
@@ -93,9 +93,7 @@ const CALLOUT_TONES = ['info', 'good', 'warn', 'bad']
 const BADGE_TONES = new Set(['neutral', 'good', 'warn', 'bad', 'accent'])
 const ACTION_TONES = new Set(['neutral', 'primary', 'accent', 'warn', 'bad'])
 const MAX_ACTION_TEXT = 2000
-const isTruthy = (value: unknown): boolean => typeof value === 'string' ? value !== '' : Boolean(value)
-const isVisible = (node: ViewNode, lookup: (name: string) => unknown): boolean =>
-  node.when === undefined || isTruthy(resolve(node.when, lookup, false))
+const isVisible = (node: ViewNode, lookup: (name: string) => unknown): boolean => isNodeVisible(node, lookup)
 const optionsOf = (node: ViewNode) => (Array.isArray(node.options) ? node.options : []) as { label: string; value?: string | number | boolean; description?: string }[]
 const sourcesOf = (node: ViewNode) => (Array.isArray(node.items) ? node.items : []).filter(isSourceItem)
 const stepsOf = (node: ViewNode) => (Array.isArray(node.items) ? node.items : []).filter(isStepItem)
@@ -579,10 +577,15 @@ function ChoiceInput({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
   const multi = node.multi === true
   const allowCustom = node.allowCustom === true
   const customPlaceholder = node.customPlaceholder ?? t('Other…')
-  const initialCustom = multi
-    ? (Array.isArray(current) ? current.find(item => !declaredValues.has(item as never)) : undefined)
-    : (current !== undefined && !declaredValues.has(current as never) ? current : undefined)
-  const [customDraft, setCustomDraft] = useState<string>(() => typeof initialCustom === 'string' ? initialCustom : '')
+  const activeCustom = multi
+    ? (Array.isArray(current) ? current.find(item => typeof item === 'string' && !declaredValues.has(item)) : undefined)
+    : (typeof current === 'string' && !declaredValues.has(current) ? current : undefined)
+  const [customDraft, setCustomDraft] = useState<string>(() => typeof activeCustom === 'string' ? activeCustom : '')
+  useEffect(() => {
+    if (typeof activeCustom === 'string') {
+      setCustomDraft(prev => prev.trim() === activeCustom ? prev : activeCustom)
+    }
+  }, [activeCustom])
 
   if (multi) {
     const list = Array.isArray(current) ? current : []
@@ -813,13 +816,12 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
   const children = node.children ?? []
   const slots = skeletons(path)
   const total = children.length + slots.length
-  const [picked, setPicked] = useState(0)
   const base = useId()
   const list = useRef<HTMLDivElement>(null)
-  const panels: { title: string; body: ReactNode }[] = []
+  const panels: { slot: number; title: string; body: ReactNode }[] = []
   for (let position = 0, cursor = 0; position < total; position += 1) {
     if (cursor < slots.length && slots[cursor]!.index === position) {
-      panels.push({ title: '', body: <ViewSkeleton shape={slots[cursor]!.shape} /> })
+      panels.push({ slot: position, title: '', body: <ViewSkeleton shape={slots[cursor]!.shape} /> })
       cursor += 1
       continue
     }
@@ -830,13 +832,16 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
     // skeleton ahead of it that a later line fills would otherwise move the
     // index and remount a panel whose inputs are still half written.
     panels.push({
+      slot: position,
       title: child.label ?? String(position + 1),
       body: <WidgetNode key={child.id ?? `${child.type}-${position}`} node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, index]} skeletons={skeletons} />,
     })
   }
+  const [pickedSlot, setPickedSlot] = useState<number | null>(() => panels[0]?.slot ?? null)
   const visibleTotal = panels.length
   if (visibleTotal === 0) return null
-  const current = Math.min(picked, Math.max(0, visibleTotal - 1))
+  const pickedIndex = pickedSlot === null ? -1 : panels.findIndex(panel => panel.slot === pickedSlot)
+  const current = pickedIndex >= 0 ? pickedIndex : 0
   const move = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const step: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 }
     const at = event.key === 'Home' ? 0
@@ -845,17 +850,17 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
           : (current + step[event.key]! + visibleTotal) % visibleTotal
     if (at === undefined) return
     event.preventDefault()
-    setPicked(at)
+    setPickedSlot(panels[at]!.slot)
     list.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[at]?.focus()
   }
   return <div className="dvui-tabs">
     <div className="dvui-tablist" role="tablist" aria-label={node.label ?? t('Tabs')} ref={list} onKeyDown={move}>
-      {panels.map((panel, index) => <button key={index} type="button" role="tab" className="dvui-tab" id={`${base}-tab-${index}`}
-        aria-selected={index === current} aria-controls={`${base}-panel-${index}`} tabIndex={index === current ? 0 : -1}
-        onClick={() => setPicked(index)}>{panel.title}</button>)}
+      {panels.map((panel, index) => <button key={panel.slot} type="button" role="tab" className="dvui-tab" id={`${base}-tab-${panel.slot}`}
+        aria-selected={index === current} aria-controls={`${base}-panel-${panel.slot}`} tabIndex={index === current ? 0 : -1}
+        onClick={() => setPickedSlot(panel.slot)}>{panel.title}</button>)}
     </div>
-    {panels.map((panel, index) => <div key={index} className="dvui-tabpanel" role="tabpanel" id={`${base}-panel-${index}`}
-      aria-labelledby={`${base}-tab-${index}`} tabIndex={0} hidden={index !== current}>{panel.body}</div>)}
+    {panels.map((panel, index) => <div key={panel.slot} className="dvui-tabpanel" role="tabpanel" id={`${base}-panel-${panel.slot}`}
+      aria-labelledby={`${base}-tab-${panel.slot}`} tabIndex={0} hidden={index !== current}>{panel.body}</div>)}
   </div>
 }
 
@@ -905,32 +910,100 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
   const [localValues, setLocalValues] = useState<Record<string, unknown>>(() => ({ ...defaultValues }))
   const touched = useRef(new Set<string>())
   const declared = useRef(new Map<string, unknown>(Object.entries(defaultValues)))
-  const supplied = controlled ?? localValues
-  const values = useMemo(() => Object.fromEntries(Object.keys(defaultValues).map(id => [id,
-    supplied && Object.hasOwn(supplied, id) ? supplied[id] : defaultValues[id]])), [defaultValues, supplied])
+  // Keys whose controlled value still equals a prior revision's untouched default
+  // are ignored until controlled changes or the user edits that key.
+  const staleControlled = useRef(new Map<string, unknown>())
+  const controlledRef = useRef(controlled)
+  controlledRef.current = controlled
+  const values = useMemo(() => {
+    const out: Record<string, unknown> = {}
+    for (const [id, fresh] of Object.entries(defaultValues)) {
+      const known = declared.current.has(id)
+      const seen = declared.current.get(id)
+      const defaultChanged = known && !touched.current.has(id) && !sameDefault(seen, fresh)
+      if (controlled !== undefined) {
+        if (!Object.hasOwn(controlled, id)) {
+          out[id] = fresh
+          continue
+        }
+        const suppliedValue = controlled[id]
+        if (touched.current.has(id)) {
+          out[id] = suppliedValue
+        } else if (defaultChanged && sameDefault(suppliedValue, seen)) {
+          out[id] = fresh
+        } else if (staleControlled.current.has(id) && sameDefault(suppliedValue, staleControlled.current.get(id))) {
+          out[id] = fresh
+        } else {
+          out[id] = suppliedValue
+        }
+      } else {
+        if (defaultChanged) out[id] = fresh
+        else out[id] = Object.hasOwn(localValues, id) ? localValues[id] : fresh
+      }
+    }
+    return out
+  }, [defaultValues, controlled, localValues])
   const valueRef = useRef(values)
   valueRef.current = values
+  const changeRef = useRef(onValuesChange)
+  changeRef.current = onValuesChange
   useEffect(() => {
-    const next: Record<string, unknown> = { ...valueRef.current }
-    let changed = false
+    const nextLocal: Record<string, unknown> = { ...valueRef.current }
+    let localChanged = false
+    let pruneControlled = false
     for (const [id, fresh] of Object.entries(defaultValues)) {
       const known = declared.current.has(id)
       const seen = declared.current.get(id)
       declared.current.set(id, fresh)
+      if (controlled !== undefined && Object.hasOwn(controlled, id)) {
+        if (staleControlled.current.has(id) && !sameDefault(controlled[id], staleControlled.current.get(id))) {
+          staleControlled.current.delete(id)
+        }
+        if (known && !touched.current.has(id) && !sameDefault(seen, fresh) && sameDefault(controlled[id], seen)) {
+          staleControlled.current.set(id, seen)
+          pruneControlled = true
+        }
+      }
       if (known && (touched.current.has(id) || sameDefault(seen, fresh))) continue
-      next[id] = fresh
-      changed = true
+      nextLocal[id] = fresh
+      localChanged = true
     }
-    if (!changed) return
-    valueRef.current = next
-    setLocalValues(next)
-  }, [defaultValues])
-  const changeRef = useRef(onValuesChange)
-  changeRef.current = onValuesChange
+    if (localChanged) {
+      valueRef.current = nextLocal
+      setLocalValues(nextLocal)
+    }
+    if (pruneControlled && controlled !== undefined && changeRef.current !== undefined) {
+      const cleaned: Record<string, unknown> = {}
+      for (const [id, val] of Object.entries(controlled)) {
+        if (staleControlled.current.has(id) && sameDefault(val, staleControlled.current.get(id))) continue
+        cleaned[id] = val
+      }
+      changeRef.current(cleaned)
+    }
+  }, [defaultValues, controlled])
+  const publishControlled = useCallback((next: Record<string, unknown>, changedKeys: readonly string[]) => {
+    if (changeRef.current === undefined) return
+    const prevControlled = controlledRef.current
+    const payload: Record<string, unknown> = {}
+    if (prevControlled !== undefined) {
+      for (const [id, val] of Object.entries(prevControlled)) {
+        if (staleControlled.current.has(id) && sameDefault(val, staleControlled.current.get(id))) continue
+        payload[id] = val
+      }
+    }
+    for (const id of touched.current) {
+      if (Object.hasOwn(next, id)) payload[id] = next[id]
+    }
+    for (const id of changedKeys) {
+      if (Object.hasOwn(next, id)) payload[id] = next[id]
+    }
+    changeRef.current(payload)
+  }, [])
   const setInput = useCallback((id: string, value: unknown) => {
     const next = { ...valueRef.current }
     const math = inputs.find(node => node.type === 'math' && node.mathPoints?.some(point => `${point.id}X` === id || `${point.id}Y` === id))
     const point = math?.mathPoints?.find(item => `${item.id}X` === id || `${item.id}Y` === id)
+    let modifiedKey: string
     if (math?.id && point) {
       const previous = next[math.id] !== null && typeof next[math.id] === 'object' && !Array.isArray(next[math.id])
         ? next[math.id] as Record<string, unknown> : mathDefaults(math)
@@ -940,15 +1013,17 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
       const pair = [...prevPair]
       pair[axis] = value
       next[math.id] = { ...previous, [point.id]: pair }
-      touched.current.add(math.id)
+      modifiedKey = math.id
     } else {
       next[id] = value
-      touched.current.add(id)
+      modifiedKey = id
     }
+    touched.current.add(modifiedKey)
+    staleControlled.current.delete(modifiedKey)
     valueRef.current = next
     setLocalValues(next)
-    changeRef.current?.(next)
-  }, [inputs])
+    publishControlled(next, [modifiedKey])
+  }, [inputs, publishControlled])
   const sent = answer?.values?.inputs
   const current = (settled || closed) && sent !== null && typeof sent === 'object' ? { ...values, ...sent } : values
   const answerInputs = Object.fromEntries(inputs.map(node => [node.id!, current[node.id!]]))
@@ -973,7 +1048,12 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
     }
     if (evaluated.length === 0) return
     const next: Record<string, unknown> = { ...snapshotValues }
-    let changed = false
+    const modifiedKeys: string[] = []
+    const markChanged = (key: string) => {
+      touched.current.add(key)
+      staleControlled.current.delete(key)
+      modifiedKeys.push(key)
+    }
     for (const [target, resolved] of evaluated) {
       const inputNode = inputs.find(node => node.id === target)
       if (inputNode !== undefined) {
@@ -985,43 +1065,36 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
           if (min !== undefined) clamped = Math.max(min, clamped)
           if (max !== undefined) clamped = Math.min(max, clamped)
           next[target] = clamped
-          touched.current.add(target)
-          changed = true
+          markChanged(target)
         } else if (inputNode.type === 'toggle') {
           if (typeof resolved !== 'boolean') continue
           next[target] = resolved
-          touched.current.add(target)
-          changed = true
+          markChanged(target)
         } else if (inputNode.type === 'input') {
           if (inputNode.readOnly === true || typeof resolved !== 'string') continue
           const limit = typeof inputNode.maxLength === 'number' ? Math.min(inputNode.maxLength, MAX_ACTION_TEXT) : MAX_ACTION_TEXT
           next[target] = resolved.slice(0, limit)
-          touched.current.add(target)
-          changed = true
+          markChanged(target)
         } else if (inputNode.type === 'choice' && inputNode.multi !== true) {
           const validScalar = typeof resolved === 'string' || typeof resolved === 'boolean' || (typeof resolved === 'number' && Number.isFinite(resolved))
           if (!validScalar) continue
           const declaredOpts = new Set(optionsOf(inputNode).map(choiceValue))
           if (declaredOpts.has(resolved)) {
             next[target] = resolved
-            touched.current.add(target)
-            changed = true
+            markChanged(target)
           } else if (inputNode.allowCustom === true && typeof resolved === 'string' && resolved.trim() !== '') {
             next[target] = resolved.trim().slice(0, MAX_ACTION_TEXT)
-            touched.current.add(target)
-            changed = true
+            markChanged(target)
           }
         } else if (inputNode.type === 'flow') {
           if (resolved === '' || (inputNode.nodes ?? []).some(item => item.id === resolved)) {
             next[target] = resolved
-            touched.current.add(target)
-            changed = true
+            markChanged(target)
           }
         } else if (inputNode.type === 'map') {
           if (resolved === '' || (inputNode.locations ?? []).some(item => item.id === resolved)) {
             next[target] = resolved
-            touched.current.add(target)
-            changed = true
+            markChanged(target)
           }
         }
         continue
@@ -1037,38 +1110,39 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
         const pair = [...prevPair]
         pair[axis] = resolved
         next[math.id] = { ...previous, [point.id]: pair }
-        touched.current.add(math.id)
-        changed = true
+        markChanged(math.id)
         continue
       }
       if (Object.hasOwn(stateDefaults, target)) {
         const validScalar = typeof resolved === 'string' || typeof resolved === 'boolean' || (typeof resolved === 'number' && Number.isFinite(resolved))
         if (!validScalar) continue
         next[target] = typeof resolved === 'string' ? resolved.slice(0, MAX_ACTION_TEXT) : resolved
-        touched.current.add(target)
-        changed = true
+        markChanged(target)
       }
     }
-    if (!changed) return
+    if (modifiedKeys.length === 0) return
     valueRef.current = next
     setLocalValues(next)
-    changeRef.current?.(next)
-  }, [view, inputs, stateDefaults])
-  const primaryId = useMemo(() => {
-    const found: string[] = []
-    const visit = (node: ViewNode) => {
-      if (found.length > 0) return
-      if (node.type === 'submit' && node.id) { found.push(node.id); return }
-      for (const child of node.children ?? []) visit(child)
+    publishControlled(next, modifiedKeys)
+  }, [view, inputs, stateDefaults, publishControlled])
+  const lookup = viewScope(view, current)
+  const primaryId = (() => {
+    const visit = (node: ViewNode): string | undefined => {
+      if (!isVisible(node, lookup)) return undefined
+      if (node.type === 'submit' && node.id) return node.id
+      for (const child of node.children ?? []) {
+        const found = visit(child)
+        if (found !== undefined) return found
+      }
+      return undefined
     }
-    visit(view)
-    return found[0]
-  }, [view])
+    return visit(view)
+  })()
   const submitPrimary = primaryId === undefined || (submit === undefined && fill === undefined)
     ? undefined
     : () => { (submit ?? fill)!(primaryId, {}) }
   const ctx: Ctx = {
-    onSubmit: submit, onFillDraft: fill, submitPrimary, settled, closed, answer, busy, editable, lookup: viewScope(view, current), values: current, ButtonComponent,
+    onSubmit: submit, onFillDraft: fill, submitPrimary, settled, closed, answer, busy, editable, lookup, values: current, ButtonComponent,
     locked: settled || closed || busy, answerLocked: settled || busy || submit === undefined, fillLocked: settled || busy || fill === undefined,
     setInput, runAction, registerChart, refreshCharts, resolveImage, ask, noMotion,
   }

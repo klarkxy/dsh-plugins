@@ -1585,6 +1585,9 @@ export function resolve(value, lookup, fallback = undefined) {
   return result.error === undefined ? result.value : fallback
 }
 
+const isTruthy = value => (typeof value === 'string' ? value !== '' : Boolean(value))
+export const isNodeVisible = (node, lookup) => isRecord(node) && (node.when === undefined || isTruthy(resolve(node.when, lookup, false)))
+
 export const asText = value => (value === undefined || value === null ? '' : show(value))
 
 function clip(text) {
@@ -1638,7 +1641,7 @@ function componentSummary(node, lookup) {
     case 'sources': return `sources: ${(Array.isArray(node.items) ? node.items : []).map(item => item?.label).filter(Boolean).join('/')}`
     case 'steps': return `steps: ${(Array.isArray(node.items) ? node.items : []).map(item => item?.label).filter(Boolean).join('/')}`
     case 'image': return `image: ${node.alt ?? ''}`
-    case 'tabs': return `tabs: ${(Array.isArray(node.children) ? node.children : []).map(child => child?.label).filter(Boolean).join('/')}`
+    case 'tabs': return `tabs: ${(Array.isArray(node.children) ? node.children : []).filter(child => isNodeVisible(child, lookup)).map(child => child?.label).filter(Boolean).join('/')}`
     case 'slider': case 'number': case 'choice': case 'toggle': case 'math': case 'flow': case 'map': case 'input':
       return `${node.type}: ${node.label || node.id}=${inputText(node, inputDefault(node))}`
     case 'action': return `action: ${node.label ?? ''}`
@@ -1652,7 +1655,7 @@ export function viewSummary(view) {
   const parts = []
   const lookup = viewScope(view)
   const visit = (node) => {
-    if (parts.length >= SUMMARY_COUNT || !isRecord(node)) return
+    if (parts.length >= SUMMARY_COUNT || !isRecord(node) || !isNodeVisible(node, lookup)) return
     const line = componentSummary(node, lookup)
     if (line !== undefined) parts.push(clip(line))
     if (parts.length >= SUMMARY_COUNT || !isContainerNode(node) || !Array.isArray(node.children)) return
@@ -1662,9 +1665,21 @@ export function viewSummary(view) {
   return parts.join('; ')
 }
 
+function visibleViewInputs(view, lookup) {
+  const found = []
+  const visit = (node) => {
+    if (!isRecord(node) || !isNodeVisible(node, lookup)) return
+    if (isInputNode(node)) found.push(node)
+    if (isContainerNode(node) && Array.isArray(node.children)) for (const child of node.children) visit(child)
+  }
+  visit(view)
+  return found
+}
+
 export function inputsSummary(view, inputs) {
   if (!isRecord(inputs)) return ''
-  return viewInputs(view)
+  const lookup = viewScope(view, inputs)
+  return visibleViewInputs(view, lookup)
     .filter(node => Object.hasOwn(inputs, node.id))
     .map(node => `${node.label || node.id}=${inputText(node, inputs[node.id])}`)
     .join('; ')

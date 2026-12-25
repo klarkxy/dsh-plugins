@@ -90,10 +90,29 @@ function sanitizeThemeDeclarations(raw: string | undefined): string {
   return raw.replace(/[<>{}\\]/gu, '').trim()
 }
 
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/gu, '&amp;')
+    .replace(/"/gu, '&quot;')
+    .replace(/</gu, '&lt;')
+    .replace(/>/gu, '&gt;')
+}
+
+function escapeHtmlText(value: string): string {
+  return value
+    .replace(/&/gu, '&amp;')
+    .replace(/</gu, '&lt;')
+    .replace(/>/gu, '&gt;')
+}
+
+function extractHtmlTitle(html: string): string {
+  const match = /<title\b[^>]*>([\s\S]*?)<\/title>/iu.exec(html)
+  return (match?.[1] ?? '').trim()
+}
+
 /** Suggest a safe `.html` filename from an optional `<title>` in the author HTML. */
 export function standaloneHtmlFilename(html: string): string {
-  const match = /<title\b[^>]*>([\s\S]*?)<\/title>/iu.exec(html)
-  const raw = (match?.[1] ?? '').trim()
+  const raw = extractHtmlTitle(html)
   const slug = raw
     .replace(/[^\p{L}\p{N}\s_-]+/gu, '')
     .trim()
@@ -102,14 +121,7 @@ export function standaloneHtmlFilename(html: string): string {
   return slug !== '' ? `${slug}.html` : 'deep-view-card.html'
 }
 
-/**
- * Build a standalone offline `.html` snapshot for download containing the
- * bridged `--dsw-*` theme declarations, the `.dvui-root` preset design system,
- * offline CSP, and scrubbed author HTML — with zero host nonces or `dv` runtime
- * scripts leaked.
- */
-export function createStandaloneHtmlSnapshot(html: string, themeDeclarations?: string): string {
-  const safeTheme = sanitizeThemeDeclarations(themeDeclarations)
+function buildScrubbedStandaloneInnerDocument(html: string, safeTheme: string): string {
   // Keep `html` first so `ui-scope.spec.mjs` recognizes this string as an in-document sheet rather than host DOM CSS.
   const baseCss = 'html{font-family:' + SANDBOX_SANS_FONT_STACK + ';font-size:14px;line-height:1.5;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);-webkit-text-size-adjust:100%}'
     + 'html :where(*,*::before,*::after){box-sizing:border-box}'
@@ -190,6 +202,35 @@ export function createStandaloneHtmlSnapshot(html: string, themeDeclarations?: s
   const firstChild = head.firstChild
   for (const node of injected) head.insertBefore(node, firstChild)
   return `<!doctype html>\n${doc.documentElement.outerHTML}`
+}
+
+/**
+ * Build a standalone offline `.html` snapshot for download wrapped in a
+ * full-viewport `<iframe sandbox="allow-scripts" srcdoc="...">` shell so
+ * locally opened files stay interactive offline while remaining isolated from
+ * `file://` origin, popups, and top-level navigation. Contains the bridged
+ * `--dsw-*` theme declarations, the `.dvui-root` preset design system, offline
+ * CSP, and scrubbed author HTML — with zero host nonces or `dv` runtime scripts.
+ */
+export function createStandaloneHtmlSnapshot(html: string, themeDeclarations?: string): string {
+  const safeTheme = sanitizeThemeDeclarations(themeDeclarations)
+  const innerDocument = buildScrubbedStandaloneInnerDocument(html, safeTheme)
+  const title = extractHtmlTitle(html) || 'Deep View Card'
+  const themeStyle = safeTheme !== '' ? '<style id="dvui-theme-bridge">html{' + safeTheme + '}</style>' : ''
+  // Keep `html` first so `ui-scope.spec.mjs` recognizes this string as an exported standalone sheet.
+  const shellCss = 'html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:var(--dsw-alias-bg-base)}'
+    + 'iframe{display:block;width:100%;height:100%;border:0}'
+  return [
+    '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<title>', escapeHtmlText(title), '</title>',
+    themeStyle,
+    '<style>', shellCss, '</style>',
+    '</head><body><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="',
+    escapeHtmlAttr(title),
+    '" srcdoc="',
+    escapeHtmlAttr(innerDocument),
+    '"></iframe></body></html>',
+  ].join('')
 }
 
 export type StreamDocumentOptions = {
@@ -364,13 +405,17 @@ function streamRuntime(nonce: string, hostNonce: string): string {
     '}',
     'return inStyle;',
     '}',
+    'var META_TAGS=["STYLE","META","LINK","TITLE","SCRIPT","TEMPLATE","NOSCRIPT"];',
+    'var VISUAL_TAGS=["SVG","CANVAS","IMG","INPUT","TEXTAREA","SELECT","BUTTON","HR","TABLE","VIDEO","AUDIO","PROGRESS","METER"];',
     'function hasVisibleContent(node){',
     'for(var i=0;i<node.childNodes.length;i++){',
     'var c=node.childNodes[i];',
     'if(c.nodeType===3&&/\\S/.test(c.nodeValue||""))return true;',
     'if(c.nodeType===1){',
     'var tag=String(c.nodeName||"").toUpperCase();',
-    'if(tag!=="STYLE"&&tag!=="META"&&tag!=="LINK"&&tag!=="TITLE"&&tag!=="SCRIPT")return true;',
+    'if(META_TAGS.indexOf(tag)!==-1)continue;',
+    'if(VISUAL_TAGS.indexOf(tag)!==-1)return true;',
+    'if(hasVisibleContent(c))return true;',
     '}',
     '}',
     'return false;',
@@ -410,15 +455,22 @@ function streamRuntime(nonce: string, hostNonce: string): string {
     '}',
     'return true;',
     '}});',
-    'if(!holdHidden){',
+    'if(final){',
+    'finalized=true;',
     'syncRootShell(shell);',
     'root.removeAttribute("data-dvui-fouc-hold");',
-    'if(final||hasVisibleContent(root)){',
+    'runScripts();',
+    'restoreHandlers();',
+    'root.setAttribute("data-dvui-rendered","1");',
+    'if(typeof window.__dvuiSyncSize==="function")window.__dvuiSyncSize();',
+    '}else if(!holdHidden){',
+    'syncRootShell(shell);',
+    'root.removeAttribute("data-dvui-fouc-hold");',
+    'if(hasVisibleContent(root)){',
     'root.setAttribute("data-dvui-rendered","1");',
     'if(typeof window.__dvuiSyncSize==="function")window.__dvuiSyncSize();',
     '}',
     '}',
-    'if(final){finalized=true;runScripts();restoreHandlers();if(typeof window.__dvuiSyncSize==="function")window.__dvuiSyncSize();}',
     '}',
     'function schedule(html,final){',
     'if(finalized)return;',

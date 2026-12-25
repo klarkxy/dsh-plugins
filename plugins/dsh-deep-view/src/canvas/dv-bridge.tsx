@@ -75,6 +75,15 @@ export function useDvBridge(options: DvBridgeOptions): DvBridge {
   if (fallbackStateKeyRef.current === undefined) {
     fallbackStateKeyRef.current = nextFallbackStateKey()
   }
+  const explicitStateKey = options.stateKey
+  const activeStateStore = options.stateStore ?? defaultCardStateStore
+  useEffect(() => {
+    if (explicitStateKey !== undefined) return
+    const ephemeralKey = fallbackStateKeyRef.current!
+    return () => {
+      activeStateStore.delete(ephemeralKey)
+    }
+  }, [explicitStateKey, activeStateStore])
   const optionsRef = useRef(options)
   const draftRef = useRef(draft)
   optionsRef.current = options
