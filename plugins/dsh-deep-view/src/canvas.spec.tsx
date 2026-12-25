@@ -583,9 +583,98 @@ describe('canvas HTML packing and bootstrap', () => {
     const big = 'a'.repeat(5 * 1024 * 1024)
     await expect(packCanvasHtml(bytes('<script src="big.js"></script>'), read({ 'big.js': big }), signal())).rejects.toThrow(/byte limit/)
     const many = Array.from({ length: 65 }, (_, index) => `<script src="f${index}.js"></script>`).join('')
-    await expect(packCanvasHtml(bytes(many), async r => ({ data: bytes('x'), absolutePath: `/${r}` }), signal())).rejects.toThrow(/count limit/)
+    let readsOnOverflow = 0
+    await expect(packCanvasHtml(bytes(many), async r => { readsOnOverflow += 1; return { data: bytes('x'), absolutePath: `/${r}` } }, signal())).rejects.toThrow('HTML package exceeds its asset count limit')
+    expect(readsOnOverflow).toBe(0)
     const huge = 'a'.repeat(33 * 1024 * 1024)
     await expect(packCanvasHtml(bytes(huge), read({}), signal())).rejects.toThrow(/total byte limit/)
+  })
+  it('fetches assets with bounded concurrency (cap 8) and preserves exact document order under varied latencies', async () => {
+    const count = 16
+    const html = Array.from({ length: count }, (_, i) =>
+      i % 2 === 0 ? `<link rel="stylesheet" href="s${i}.css">` : `<script src="a${i}.js"></script>`,
+    ).join('')
+    let inFlight = 0
+    let maxInFlight = 0
+    const bundle = await packCanvasHtml(bytes(html), async (ref) => {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      const idx = Number(ref.replace(/\D+/g, ''))
+      await new Promise<void>(resolve => setTimeout(resolve, (count - idx) * 2))
+      inFlight -= 1
+      return { data: bytes(`/* ${ref} */`), absolutePath: `/work/${ref}` }
+    }, signal())
+    expect(maxInFlight).toBe(8)
+    expect(bundle.assets.map(a => a.reference)).toEqual(
+      Array.from({ length: count }, (_, i) => i % 2 === 0 ? `s${i}.css` : `a${i}.js`),
+    )
+  })
+  it('aborts sibling in-flight reads immediately on read error, byte limits, or UTF-8 decode error', async () => {
+    const cases: {
+      name: string
+      html: string
+      expectedError: RegExp | string | TypeErrorConstructor
+      respond: (ref: string, s: AbortSignal) => Promise<{ data: Uint8Array<ArrayBuffer> }>
+    }[] = [
+      {
+        name: 'read failure',
+        html: '<script src="fail.js"></script><script src="slow.js"></script>',
+        expectedError: 'disk read failed',
+        respond: async (ref, s) => {
+          if (ref === 'fail.js') throw new Error('disk read failed')
+          await new Promise<void>(resolve => { s.addEventListener('abort', () => resolve(), { once: true }) })
+          return { data: bytes('ok') }
+        },
+      },
+      {
+        name: 'per-asset byte limit',
+        html: '<script src="big.js"></script><script src="slow.js"></script>',
+        expectedError: 'HTML asset exceeds its byte limit',
+        respond: async (ref, s) => {
+          if (ref === 'big.js') return { data: new Uint8Array(4 * 1024 * 1024 + 1) }
+          await new Promise<void>(resolve => { s.addEventListener('abort', () => resolve(), { once: true }) })
+          return { data: bytes('ok') }
+        },
+      },
+      {
+        name: 'total byte limit',
+        html: Array.from({ length: 10 }, (_, i) => `<script src="chunk${i}.js"></script>`).join(''),
+        expectedError: 'HTML package exceeds its total byte limit',
+        respond: async (ref, s) => {
+          if (ref === 'chunk7.js') {
+            await new Promise<void>(resolve => { s.addEventListener('abort', () => resolve(), { once: true }) })
+            return { data: bytes('ok') }
+          }
+          // 9 * 4 MiB > 32 MiB total limit
+          return { data: new Uint8Array(4 * 1024 * 1024) }
+        },
+      },
+      {
+        name: 'invalid UTF-8',
+        html: '<script src="bad-utf8.js"></script><script src="slow.js"></script>',
+        expectedError: TypeError,
+        respond: async (ref, s) => {
+          if (ref === 'bad-utf8.js') return { data: new Uint8Array([0xff, 0xfe, 0xfd]) }
+          await new Promise<void>(resolve => { s.addEventListener('abort', () => resolve(), { once: true }) })
+          return { data: bytes('ok') }
+        },
+      },
+    ]
+
+    for (const tc of cases) {
+      const siblingSignals: AbortSignal[] = []
+      const promise = packCanvasHtml(bytes(tc.html), async (ref, s) => {
+        if (ref === 'slow.js' || ref === 'chunk7.js') siblingSignals.push(s)
+        return tc.respond(ref, s)
+      }, signal())
+      if (typeof tc.expectedError === 'string' || tc.expectedError instanceof RegExp) {
+        await expect(promise, tc.name).rejects.toThrow(tc.expectedError)
+      } else {
+        await expect(promise, tc.name).rejects.toThrow(tc.expectedError)
+      }
+      expect(siblingSignals.length, tc.name).toBeGreaterThan(0)
+      expect(siblingSignals.every(s => s.aborted), tc.name).toBe(true)
+    }
   })
   it('rejects non-relative and backslash dependency paths', async () => {
     const related = createReadCanvasRelative(async () => ({ ok: true as const, value: { data: bytes('x'), absolutePath: '/work/x' } }), 'dsh-resource://file/session/s1/a.html', new AbortController().signal, () => {})

@@ -4,6 +4,7 @@
 // no module, CSS url()/import, or runtime fetch traversal.
 import type { HtmlAsset, HtmlBundle } from './bootstrap.ts'
 import { decodeText } from './bytes.ts'
+import { DEFAULT_ASSET_CONCURRENCY, mapWithConcurrency } from './concurrency.ts'
 import { scanCanvasSource } from './html-source.ts'
 
 /** Complete bytes for one document dependency read under the source file's authority. */
@@ -43,20 +44,50 @@ export async function packCanvasHtml(
   let total = data.byteLength
   if (total > MAX_TOTAL_BYTES) throw new Error('HTML package exceeds its total byte limit')
   const source = scanCanvasSource(decodeText(data))
-  const assets: HtmlAsset[] = []
-  if (source.hasBaseHref) return { data, assets }
+  if (source.hasBaseHref || source.assets.length === 0) return { data, assets: [] }
+  if (source.assets.length > MAX_ASSETS) throw new Error('HTML package exceeds its asset count limit')
 
-  for (const candidate of source.assets) {
-    if (assets.length >= MAX_ASSETS) throw new Error('HTML package exceeds its asset count limit')
+  const childController = new AbortController()
+  const onParentAbort = () => { childController.abort(signal.reason) }
+  signal.addEventListener('abort', onParentAbort, { once: true })
+
+  let firstError: unknown
+  let hasFirstError = false
+
+  try {
+    const assets = await mapWithConcurrency(
+      source.assets,
+      async (candidate): Promise<HtmlAsset> => {
+        childController.signal.throwIfAborted()
+        try {
+          const asset = await readRelative(candidate.reference, childController.signal)
+          childController.signal.throwIfAborted()
+          const size = asset.data.byteLength
+          if (size > MAX_ASSET_BYTES) throw new Error('HTML asset exceeds its byte limit')
+          total += size
+          if (total > MAX_TOTAL_BYTES) throw new Error('HTML package exceeds its total byte limit')
+          if (candidate.kind !== 'image') decodeText(asset.data)
+          return { kind: candidate.kind, reference: candidate.reference, ranges: candidate.ranges, data: asset.data }
+        } catch (error) {
+          if (!hasFirstError && !signal.aborted) {
+            hasFirstError = true
+            firstError = error
+          }
+          if (!childController.signal.aborted) {
+            childController.abort(error)
+          }
+          throw error
+        }
+      },
+      { concurrency: DEFAULT_ASSET_CONCURRENCY, signal: childController.signal },
+    )
     signal.throwIfAborted()
-    const asset = await readRelative(candidate.reference, signal)
-    signal.throwIfAborted()
-    const size = asset.data.byteLength
-    if (size > MAX_ASSET_BYTES) throw new Error('HTML asset exceeds its byte limit')
-    total += size
-    if (total > MAX_TOTAL_BYTES) throw new Error('HTML package exceeds its total byte limit')
-    if (candidate.kind !== 'image') decodeText(asset.data)
-    assets.push({ kind: candidate.kind, reference: candidate.reference, ranges: candidate.ranges, data: asset.data })
+    return { data, assets }
+  } catch (error) {
+    if (signal.aborted) signal.throwIfAborted()
+    if (hasFirstError) throw firstError
+    throw error
+  } finally {
+    signal.removeEventListener('abort', onParentAbort)
   }
-  return { data, assets }
 }

@@ -4,6 +4,7 @@
 // (Agent Showcard 1.0 Specification §7.3, https://github.com/liliMozi/showcard).
 import { Script } from 'node:vm'
 import { parse, type DefaultTreeAdapterMap } from 'parse5'
+import { DEFAULT_ASSET_CONCURRENCY, mapWithConcurrency } from './concurrency.ts'
 import { imageMimeOf, type CanvasAssetKind } from './html-source.ts'
 
 type Document = DefaultTreeAdapterMap['document']
@@ -341,15 +342,24 @@ export async function precheckCanvasHtml(
     ? findings.filter(item => item.code !== 'local-module-script')
     : findings
 
-  if (!hasBaseHref && readAsset !== undefined) {
-    for (const item of queuedAssets) {
-      let decodedRef = item.cleanPath
+  if (!hasBaseHref && readAsset !== undefined && queuedAssets.length > 0) {
+    const decodedRefs = queuedAssets.map(item => {
       try {
-        decodedRef = decodeURIComponent(item.cleanPath)
+        return decodeURIComponent(item.cleanPath)
       } catch {
         // Keep raw cleanPath when malformed percent-encoding appears.
+        return item.cleanPath
       }
-      const dep = await readAsset(decodedRef)
+    })
+    const deps = await mapWithConcurrency(
+      decodedRefs,
+      decodedRef => readAsset(decodedRef),
+      { concurrency: DEFAULT_ASSET_CONCURRENCY },
+    )
+    for (let i = 0; i < queuedAssets.length; i += 1) {
+      const item = queuedAssets[i]!
+      const decodedRef = decodedRefs[i]!
+      const dep = deps[i]!
       if (!dep.exists) {
         normalizedFindings.push({
           code: 'missing-asset',
