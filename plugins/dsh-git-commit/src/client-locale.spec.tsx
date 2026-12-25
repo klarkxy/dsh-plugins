@@ -60,24 +60,23 @@ describe('Git Commit live locale', () => {
     })
   })
 
+  it('uses plain follow-conversation copy in en and zh without auxiliary-model wording', async () => {
+    await mount(async (dom, root) => {
+      const locale = localeService()
+      const call = vi.fn(async () => ok({ revision: 1, model: { provider: '', model: '' }, allowFallback: false }))
+      const client = { connection: { rpc: { call } }, locale }
+      await act(async () => root.render(<GitCommitSettingsPanel client={client as never} />))
+      expect(dom.window.document.querySelector('.dsh-model-menu-triggerLabel')?.textContent).toBe('Follow current conversation model')
+      expect(dom.window.document.body.textContent).not.toMatch(/auxiliary|host default/i)
+      await act(async () => locale.set('zh'))
+      expect(dom.window.document.querySelector('.dsh-model-menu-triggerLabel')?.textContent).toBe('跟随当前会话模型')
+      expect(dom.window.document.body.textContent).not.toMatch(/默认辅助模型|宿主默认对话模型/)
+    })
+  })
+
   it('localizes owned rejection codes and an empty fallback while preserving external diagnostics', async () => {
     let dictionaries: Record<string, Record<string, string>> = {}
     const cleanup: Array<unknown> = []
-    // The shared auxiliary-model card rendezvouses on the cordis root: its
-    // shared-column contribution resolves slots through `ctx.root`, and Cordis's
-    // root returns itself from `.root` — the fake mirrors that.
-    const services = new Map<string, unknown>()
-    const fakeRoot = {
-      get: (name: string) => services.get(name),
-      provide: (name: string, value: unknown) => {
-        services.set(name, value)
-        return () => { if (services.get(name) === value) services.delete(name) }
-      },
-      inject: () => ({ dispose() {} }),
-      slots: { inject() { return () => {} }, register() { return () => {} } },
-      root: undefined as unknown,
-    }
-    fakeRoot.root = fakeRoot
     apply({
       provide() {},
       inject(deps: string[], callback?: (scope: unknown) => void) {
@@ -87,7 +86,6 @@ describe('Git Commit live locale', () => {
       effect(fn: () => unknown) { const dispose = fn(); if (typeof dispose === 'function') cleanup.push(dispose) },
       locale: { register(_ns: string, value: typeof dictionaries) { dictionaries = value; return () => {} } },
       slots: { inject() { return () => {} } },
-      root: fakeRoot,
     } as never)
     try { await mount(async (dom, root) => {
       for (const failure of [{ code: 'workspace-changed', message: 'local diagnostic' }, { code: 'unknown', message: '' }, { code: 'external', message: 'provider detail 用户数据' }]) {

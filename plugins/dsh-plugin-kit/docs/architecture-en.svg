@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520" role="img" aria-label="@klarkxy/dsh-plugin-kit shared architecture diagram">
+  <defs>
+    <style>
+      .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }
+      .t-title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .t-sub { font-size: 13px; fill: #475569; }
+      .t-sec { font-size: 12px; font-weight: 700; fill: #1d4ed8; letter-spacing: 0.4px; }
+      .t-sec-muted { font-size: 12px; font-weight: 700; fill: #475569; letter-spacing: 0.4px; }
+      .t-card { font-size: 13.5px; font-weight: 600; fill: #0f172a; }
+      .t-desc { font-size: 11.5px; fill: #475569; }
+      .t-pill { font-size: 12px; font-weight: 600; fill: #1e293b; }
+      .t-badge { font-size: 11.5px; font-weight: 600; fill: #0f766e; }
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <rect x="2" y="2" width="956" height="516" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="36" y="42" class="f t-title">@klarkxy/dsh-plugin-kit Architecture</text>
+  <text x="36" y="64" class="f t-sub">Shared runtime and UI foundation powering klarkxy's DeepSeek Harness plugins</text>
+  <rect x="688" y="26" width="236" height="30" rx="15" fill="#ccfbf1" stroke="#5eead4" stroke-width="1"/>
+  <text x="806" y="45" text-anchor="middle" class="f t-badge">Auto-installed by dependent plugins</text>
+
+  <!-- Layer 1: Consuming Plugins -->
+  <rect x="36" y="84" width="888" height="84" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="54" y="108" class="f t-sec-muted">FEATURE PLUGINS (EACH INSTALLABLE STANDALONE)</text>
+
+  <g class="f t-pill" text-anchor="middle">
+    <rect x="54" y="120" width="92" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="100" y="140">Auto Title</text>
+
+    <rect x="155" y="120" width="122" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="216" y="140">Session Manager</text>
+
+    <rect x="286" y="120" width="94" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="333" y="140">Git Commit</text>
+
+    <rect x="389" y="120" width="92" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="435" y="140">Deep View</text>
+
+    <rect x="490" y="120" width="116" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="548" y="140">Secret Manager</text>
+
+    <rect x="615" y="120" width="82" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="656" y="140">New API</text>
+
+    <rect x="706" y="120" width="88" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="750" y="140">DSH Docs</text>
+
+    <rect x="803" y="120" width="103" height="32" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="854" y="140">Zhihu &amp; more</text>
+  </g>
+
+  <!-- Connectors 1 -> 2 -->
+  <line x1="260" y1="168" x2="260" y2="196" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="480" y1="168" x2="480" y2="196" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="700" y1="168" x2="700" y2="196" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Layer 2: dsh-plugin-kit Core -->
+  <rect x="36" y="200" width="888" height="190" rx="14" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <rect x="36" y="200" width="888" height="34" rx="14" fill="#eff6ff"/>
+  <rect x="36" y="220" width="888" height="14" fill="#eff6ff"/>
+  <line x1="36" y1="234" x2="924" y2="234" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="54" y="222" class="f t-sec">@klarkxy/dsh-plugin-kit CORE CAPABILITIES</text>
+
+  <!-- 3x2 capability cards -->
+  <g>
+    <!-- Row 1 -->
+    <rect x="54" y="248" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="54" y="248" width="5" height="58" rx="2.5" fill="#2563eb"/>
+    <text x="72" y="271" class="f t-card">Auxiliary Model &amp; Settings</text>
+    <text x="72" y="292" class="f t-desc">Shared default helper model &amp; Session section</text>
+
+    <rect x="343" y="248" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="343" y="248" width="5" height="58" rx="2.5" fill="#0d9488"/>
+    <text x="361" y="271" class="f t-card">Official UI &amp; Theme Tokens</text>
+    <text x="361" y="292" class="f t-desc">Host-native styling for both light &amp; dark themes</text>
+
+    <rect x="632" y="248" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="632" y="248" width="5" height="58" rx="2.5" fill="#4f46e5"/>
+    <text x="650" y="271" class="f t-card">Optional Model Picker Hook</text>
+    <text x="650" y="292" class="f t-desc">Upgrades selectors when Model Picker is installed</text>
+
+    <!-- Row 2 -->
+    <rect x="54" y="318" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="54" y="318" width="5" height="58" rx="2.5" fill="#d97706"/>
+    <text x="72" y="341" class="f t-card">Diagnostic Logging</text>
+    <text x="72" y="362" class="f t-desc">Structured rotating logs with operation context</text>
+
+    <rect x="343" y="318" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="343" y="318" width="5" height="58" rx="2.5" fill="#0284c7"/>
+    <text x="361" y="341" class="f t-card">Storage, RPC &amp; CLI Helpers</text>
+    <text x="361" y="362" class="f t-desc">Compatible storage, host RPC, &amp; child CLI tools</text>
+
+    <rect x="632" y="318" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="632" y="318" width="5" height="58" rx="2.5" fill="#7c3aed"/>
+    <text x="650" y="341" class="f t-card">Subagent Session Detection</text>
+    <text x="650" y="362" class="f t-desc">Keeps global hooks scoped to human sessions</text>
+  </g>
+
+  <!-- Connectors 2 -> 3 -->
+  <line x1="270" y1="390" x2="270" y2="418" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="690" y1="390" x2="690" y2="418" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Layer 3: Foundation -->
+  <rect x="36" y="422" width="434" height="68" rx="12" fill="#0f172a"/>
+  <text x="56" y="449" class="f" font-size="14" font-weight="700" fill="#f8fafc">DeepSeek Harness Host</text>
+  <text x="56" y="471" class="f" font-size="12" fill="#cbd5e1">Plugin Runtime · Storage · LLM Gateway · Web UI Slots</text>
+
+  <rect x="490" y="422" width="434" height="68" rx="12" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+  <text x="510" y="449" class="f t-card">@klarkxy/dsh-model-route</text>
+  <text x="510" y="471" class="f t-desc">Shared model-route field contract &amp; picker menu</text>
+</svg>

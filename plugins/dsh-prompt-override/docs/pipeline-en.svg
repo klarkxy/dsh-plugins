@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 280" width="980" height="280" role="img" aria-label="Prompt Override precedence and customization diagram">
+  <defs>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="976" height="276" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <text x="32" y="40" class="sans" font-size="18" font-weight="700" fill="#0f172a">Precedence &amp; Per-Section Overrides</text>
+  <text x="32" y="61" class="sans" font-size="12.5" fill="#475569">Matches prompt sections by name (falls back safely if the host renames one) with optional local override controls</text>
+
+  <!-- 3 Priority Boxes -->
+  <rect x="28" y="84" width="286" height="114" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="1.6"/>
+  <text x="44" y="108" class="sans" font-size="13" font-weight="700" fill="#065f46">1. Host &amp; Safety Policies</text>
+  <text x="44" y="132" class="sans" font-size="11.5" fill="#047857">• Plan mode, approvals &amp; sandbox</text>
+  <text x="44" y="152" class="sans" font-size="11.5" fill="#047857">• minimal preset (host-locked prompt)</text>
+  <text x="44" y="172" class="sans" font-size="11.5" fill="#047857">• Always outranks plugin &amp; overrides</text>
+
+  <line x1="314" y1="141" x2="342" y2="141" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+
+  <rect x="350" y="84" width="286" height="114" rx="12" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.6"/>
+  <text x="366" y="108" class="sans" font-size="13" font-weight="700" fill="#5b21b6">2. Local Overrides</text>
+  <text x="366" y="132" class="mono" font-size="11.5" fill="#6d28d9">core / tools / devContext</text>
+  <text x="366" y="152" class="mono" font-size="11.5" fill="#6d28d9">coreText · sections[name]</text>
+  <text x="366" y="172" class="sans" font-size="11.5" fill="#4c1d95">Replace or null-drop sections; fails safe</text>
+
+  <line x1="636" y1="141" x2="664" y2="141" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+
+  <rect x="672" y="84" width="280" height="114" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
+  <text x="688" y="108" class="sans" font-size="13" font-weight="700" fill="#1e3a8a">3. Plugin Defaults</text>
+  <text x="688" y="132" class="sans" font-size="11.5" fill="#1e40af">• English contract, user's language replies</text>
+  <text x="688" y="152" class="sans" font-size="11.5" fill="#1e40af">• Rewritten file tools + shell discipline</text>
+  <text x="688" y="172" class="sans" font-size="11.5" fill="#1e40af">• Smart devContext: auto pruning</text>
+
+  <!-- Footer -->
+  <rect x="28" y="214" width="924" height="42" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="46" y="240" class="sans" font-size="12" fill="#475569">Scope: active for every session (including subagents) after installing and restarting the profile; existing sessions switch on next prompt assembly.</text>
+</svg>

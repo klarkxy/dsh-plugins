@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="390" viewBox="0 0 960 390" role="img" aria-label="DSH 文档 Creator 模式只读工具工作流">
+  <defs>
+    <style>
+      .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }
+      .t-title { font-size: 19px; font-weight: 700; fill: #0f172a; }
+      .t-sub { font-size: 12.5px; fill: #475569; }
+      .t-sec { font-size: 12px; font-weight: 700; fill: #1d4ed8; }
+      .t-card { font-size: 14px; font-weight: 700; fill: #0f172a; }
+      .t-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 700; fill: #1d4ed8; }
+      .t-desc { font-size: 12px; fill: #475569; }
+      .t-badge { font-size: 11.5px; font-weight: 600; fill: #0f766e; }
+      .t-safe { font-size: 12.5px; font-weight: 600; fill: #065f46; }
+    </style>
+    <marker id="di-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+  </defs>
+
+  <rect x="2" y="2" width="956" height="386" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="36" y="40" class="f t-title">Creator 模式只读工具链</text>
+  <text x="36" y="61" class="f t-sub">仅在 Creator 模式向智能体开放，帮助实时核对官方 API 与安装前查验插件信息</text>
+  <rect x="742" y="24" width="182" height="28" rx="14" fill="#ccfbf1" stroke="#5eead4"/>
+  <text x="833" y="42" text-anchor="middle" class="f t-badge">严格只读 · 仅 Creator 模式</text>
+
+  <!-- Left: Creator Agent -->
+  <rect x="36" y="92" width="196" height="258" rx="14" fill="#0f172a"/>
+  <text x="56" y="130" class="f" font-size="15" font-weight="700" fill="#f8fafc">Creator 模式</text>
+  <text x="56" y="152" class="f" font-size="15" font-weight="700" fill="#60a5fa">智能体</text>
+  <line x1="56" y1="172" x2="212" y2="172" stroke="#334155"/>
+  <text x="56" y="198" class="f" font-size="12" fill="#cbd5e1">自动注入开发指引：</text>
+  <text x="56" y="222" class="f" font-size="12" fill="#94a3b8">• 优先查官方文档</text>
+  <text x="56" y="244" class="f" font-size="12" fill="#94a3b8">• 配合运行时检查</text>
+  <text x="56" y="266" class="f" font-size="12" fill="#94a3b8">• 安装前核对插件</text>
+  <rect x="54" y="294" width="160" height="36" rx="8" fill="#1e293b" stroke="#334155"/>
+  <text x="134" y="317" text-anchor="middle" class="f" font-size="11.5" fill="#cbd5e1">其他模式不注册工具</text>
+
+  <!-- Arrows Left -> Center -->
+  <path d="M 232 162 C 260 162, 260 156, 286 156" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#di-arr)"/>
+  <path d="M 232 280 C 260 280, 260 284, 286 284" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#di-arr)"/>
+
+  <!-- Center Top: dsh_docs -->
+  <rect x="294" y="92" width="382" height="122" rx="14" fill="#ffffff" stroke="#2563eb" stroke-width="1.8"/>
+  <rect x="312" y="108" width="90" height="24" rx="6" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="357" y="124" text-anchor="middle" class="t-code">dsh_docs</text>
+  <text x="414" y="125" class="f t-card">检索与阅读官方开发文档</text>
+  <text x="312" y="154" class="f t-desc">• search：按标题、分类或路径搜索官方文档索引</text>
+  <text x="312" y="176" class="f t-desc">• fetch：按文档 ID 分段读取正文，核对最新接口</text>
+  <text x="312" y="198" class="f t-desc">• 来源：DeepSeek Harness 官方文档站（中 / 英）</text>
+
+  <!-- Center Bottom: dsh_plugins -->
+  <rect x="294" y="228" width="382" height="122" rx="14" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+  <rect x="312" y="244" width="112" height="24" rx="6" fill="#f0fdfa" stroke="#99f6e4"/>
+  <text x="368" y="260" text-anchor="middle" class="t-code" fill="#0f766e">dsh_plugins</text>
+  <text x="436" y="261" class="f t-card">安装前搜索与核对插件</text>
+  <text x="312" y="290" class="f t-desc">• search：检索 klarkxy 目录、npm 或 GitHub 候选</text>
+  <text x="312" y="312" class="f t-desc">• fetch_npm：读取精确的 npm 版本与包元数据</text>
+  <text x="312" y="334" class="f t-desc">• fetch_github：查看仓库并锁定精确 commit 引用</text>
+
+  <!-- Arrows Center -> Right -->
+  <line x1="676" y1="156" x2="710" y2="156" stroke="#2563eb" stroke-width="2" marker-end="url(#di-arr)"/>
+  <line x1="676" y1="284" x2="710" y2="284" stroke="#2563eb" stroke-width="2" marker-end="url(#di-arr)"/>
+
+  <!-- Right: Read-only & Safety Boundary -->
+  <rect x="718" y="92" width="206" height="258" rx="14" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.8"/>
+  <text x="736" y="122" class="f t-safe">安全边界与权限控制</text>
+
+  <rect x="736" y="140" width="170" height="58" rx="10" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="750" y="164" class="f t-card" font-size="13">不自动安装插件</text>
+  <text x="750" y="184" class="f t-desc">安装/卸载归插件管理器</text>
+
+  <rect x="736" y="208" width="170" height="58" rx="10" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="750" y="232" class="f t-card" font-size="13">零凭据存储</text>
+  <text x="750" y="252" class="f t-desc">复用本机 gh 或匿名 API</text>
+
+  <rect x="736" y="276" width="170" height="58" rx="10" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="750" y="300" class="f t-card" font-size="13">可随时取消退出</text>
+  <text x="750" y="320" class="f t-desc">卸载前等待请求安全退出</text>
+</svg>
