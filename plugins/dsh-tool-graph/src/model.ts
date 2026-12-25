@@ -133,7 +133,7 @@ export function siblingSegments(children: readonly TimedCall[]): SiblingSegment[
       continue
     }
     consumed.add(call.id)
-    segments.push(rowKind(call.name) === 'subagent'
+    segments.push(!call.preparing && rowKind(call.name) === 'subagent'
       ? { kind: 'subagent', members: [call] }
       : { kind: 'serial', members: [call] })
   }

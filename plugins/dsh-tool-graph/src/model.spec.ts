@@ -60,4 +60,12 @@ describe('root-run layout', () => {
     ])
     expect(graph.laneCount).toBe(3)
   })
+
+  it('keeps preparing nested subagents on the parent lane instead of branching them as live side lanes', () => {
+    const parent = call({ id: 'parent', name: 'subagent', start: 0, end: null, order: 0 })
+    const queued = call({ id: 'queued', name: 'subagent', parentId: 'parent', start: null, end: null, preparing: true, order: 0 })
+    const graph = layoutTree([parent], childrenIndex([parent, queued]), 0, 0)
+    expect(graph.rows.map(row => [row.id, row.lane])).toEqual([['parent', 0], ['queued', 0]])
+    expect(graph.batches).toEqual([])
+  })
 })

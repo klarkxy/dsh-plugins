@@ -24,7 +24,6 @@ export interface RailPath {
   readonly d: string
   readonly lane: number
   readonly role: 'stem' | 'fork' | 'join'
-  readonly live: boolean
 }
 
 export function laneX(lane: number): number {
@@ -75,7 +74,11 @@ function bottom(boxes: readonly RowBox[], index: number): number {
 }
 
 function liveLane(graph: TrajectoryGraph, batch: GraphBatch, lane: number): boolean {
-  return batch.memberIds.some((id, index) => batch.lanes[index] === lane && graph.rows.find(row => row.id === id)?.call.end === null)
+  return batch.memberIds.some((id, index) => {
+    if (batch.lanes[index] !== lane) return false
+    const row = graph.rows.find(item => item.id === id)
+    return row !== undefined && row.call.end === null && row.call.preparing !== true
+  })
 }
 
 /** An enclosing braid already draws this parent lane, so a join can target the outer trunk. */
@@ -224,7 +227,6 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
       d: `M ${round(laneX(0))} ${round(trunkStart)} V ${round(trunkEnd)}`,
       lane: 0,
       role: 'stem',
-      live: false,
     })
   }
 
@@ -246,7 +248,6 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
           d: forkPath(laneX(batch.parentLane), laneX(lane), forkStart, forkEnd),
           lane,
           role: 'fork',
-          live,
         })
       }
       if (stemEnd > forkEnd) {
@@ -254,7 +255,6 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
           d: `M ${round(laneX(lane))} ${round(forkEnd)} V ${round(stemEnd)}`,
           lane,
           role: 'stem',
-          live,
         })
       }
       if (!live && joinEnd > joinStart) {
@@ -262,7 +262,6 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
           d: forkPath(laneX(lane), laneX(target), joinStart, joinEnd),
           lane,
           role: 'join',
-          live: false,
         })
       }
     }
