@@ -256,6 +256,15 @@ export function apply(ctx: Context, config: PluginConfig = {}): void {
     }, 'session-manager.post-turn.runner')
   })
 
+  const newerEntry = <T extends { readonly seq: number }>(
+    durable: T | undefined,
+    memory: T | undefined,
+  ): T | undefined => {
+    if (durable === undefined) return memory
+    if (memory === undefined) return durable
+    return memory.seq > durable.seq ? memory : durable
+  }
+
   const captureModels = (): PresenceModelHost | undefined => {
     const owned = settings
     const runner = postTurnRunner
@@ -268,8 +277,8 @@ export function apply(ctx: Context, config: PluginConfig = {}): void {
     const signal = signals.length === 1 ? signals[0]! : AbortSignal.any(signals)
     return {
       signal,
-      recap: sessionId => owned?.recap(sessionId) ?? runner?.cachedRecap(sessionId),
-      suggestion: sessionId => owned?.suggestion(sessionId) ?? runner?.cachedSuggestion(sessionId),
+      recap: sessionId => newerEntry(owned?.recap(sessionId), runner?.cachedRecap(sessionId)),
+      suggestion: sessionId => newerEntry(owned?.suggestion(sessionId), runner?.cachedSuggestion(sessionId)),
       awaitPending: runner === undefined
         ? undefined
         : (sessionId, seq, reqSignal) => runner.awaitPending(sessionId, seq, reqSignal),

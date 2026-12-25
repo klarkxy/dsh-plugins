@@ -79,15 +79,21 @@ export class PresenceSettingsStore {
     signal?: AbortSignal,
   ): Promise<void> {
     if (payload.suggestion === undefined && payload.recap === undefined) return
-    await this.commit(row => ({
-      ...row,
-      ...(payload.suggestion === undefined ? {} : {
-        suggestions: putBounded(row.suggestions, sessionId, { seq, text: payload.suggestion }),
-      }),
-      ...(payload.recap === undefined ? {} : {
-        recaps: putBounded(row.recaps, sessionId, { seq, recap: payload.recap }),
-      }),
-    }), { signal })
+    await this.commit(row => {
+      const prevSuggestion = row.suggestions[sessionId]
+      const prevRecap = row.recaps[sessionId]
+      const writeSuggestion = payload.suggestion !== undefined && (prevSuggestion === undefined || seq >= prevSuggestion.seq)
+      const writeRecap = payload.recap !== undefined && (prevRecap === undefined || seq >= prevRecap.seq)
+      return {
+        ...row,
+        ...(writeSuggestion ? {
+          suggestions: putBounded(row.suggestions, sessionId, { seq, text: payload.suggestion! }),
+        } : {}),
+        ...(writeRecap ? {
+          recaps: putBounded(row.recaps, sessionId, { seq, recap: payload.recap! }),
+        } : {}),
+      }
+    }, { signal })
   }
 
   private commit(transform: (row: PresenceSettings) => PresenceSettings, options?: PresenceWriteOptions): Promise<number> {

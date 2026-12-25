@@ -385,7 +385,7 @@ describe('PostTurnRunner unified warm-KV-cache fan-out', () => {
     expect(coldLlm.stream).not.toHaveBeenCalled()
   })
 
-  it('skips warm side-call cleanly when the last derived message has an unanswered tool-call', async () => {
+  it('skips warm side-call cleanly when any tool-call (trailing or partial parallel batch) lacks a tool result', async () => {
     const llm = makeLlm('{}')
     const danglingMessages: Message[] = [
       ...DEFAULT_MESSAGES.slice(0, 2),
@@ -393,8 +393,18 @@ describe('PostTurnRunner unified warm-KV-cache fan-out', () => {
         role: 'assistant',
         id: 'a3' as never,
         source: { kind: 'model', provider: 'anthropic', model: 'claude-sonnet' } as never,
-        content: [{ type: 'tool-call', id: 'tc1' as never, name: 'read_file', arguments: '{}' }],
+        content: [
+          { type: 'tool-call', id: 'tc1' as never, name: 'read_file', arguments: '{}' },
+          { type: 'tool-call', id: 'tc2' as never, name: 'read_file', arguments: '{}' },
+        ],
       },
+      {
+        role: 'tool',
+        id: 't1' as never,
+        toolCallId: 'tc1' as never,
+        source: { kind: 'tool' } as never,
+        content: [{ type: 'text', text: 'ok' }],
+      } as unknown as Message,
     ]
     const h = harness({
       config: { continueMode: 'auto', recapMinutes: 15 },
@@ -405,6 +415,41 @@ describe('PostTurnRunner unified warm-KV-cache fan-out', () => {
     h.runner.onSessionEvent({ id: 's1' }, ENDED.at(-1)!)
     await tick()
     expect(llm.stream).not.toHaveBeenCalled()
+  })
+
+  it('accepts complete JSON emitted when the side-call finishes with max-tokens', async () => {
+    const llm = makeLlm(() => (async function* (): AsyncIterable<StreamChunk> {
+      yield { type: 'text-delta', index: 0, text: JSON.stringify({ suggestion: 'Check logs', recap: { summary: 'Done', progress: 'All set', nextStep: '' } }) }
+      yield { type: 'finish', reason: { kind: 'max-tokens' } }
+    })())
+    const h = harness({
+      config: { continueMode: 'auto', recapMinutes: 15 },
+      record: { mode: 'off', max: 3, revision: 1 },
+      llm,
+    })
+    h.runner.onSessionEvent({ id: 's1' }, ENDED.at(-1)!)
+    await vi.waitFor(() => expect(h.storage!.rememberPostTurn).toHaveBeenCalledTimes(1))
+    expect(h.storage!.suggestion('s1')).toEqual({ seq: 4, text: 'Check logs' })
+    expect(h.storage!.recap('s1')).toEqual({ seq: 4, recap: { summary: 'Done', progress: 'All set', nextStep: '' } })
+  })
+
+  it('never lets a stale ensureSuggestion abort a newer turn job or overwrite newer results', async () => {
+    let release!: (value: string) => void
+    const llm = makeLlm(() => new Promise<string>(resolve => { release = resolve }))
+    const laterEvents = [...ENDED, turnStart(5, 2), user(6, 'next'), assistant(7, 2, 'done'), turnEnd(8, 2)]
+    const h = harness({
+      config: { continueMode: 'auto', recapMinutes: 15 },
+      record: { mode: 'off', max: 3, revision: 1 },
+      events: laterEvents,
+      llm,
+    })
+    h.runner.onSessionEvent({ id: 's1' }, laterEvents.at(-1)!)
+    await vi.waitFor(() => expect(llm.stream).toHaveBeenCalledTimes(1))
+    // Stale request for old seq 4 must NOT abort the live seq 8 job.
+    expect(await h.runner.ensureSuggestion('s1', 4, new AbortController().signal)).toBeNull()
+    expect(llm.calls[0]!.signal!.aborted).toBe(false)
+    release(JSON.stringify({ suggestion: 'Seq 8 suggestion', recap: { summary: 'Turn 2', progress: '', nextStep: '' } }))
+    await vi.waitFor(() => expect(h.storage!.suggestion('s1')).toEqual({ seq: 8, text: 'Seq 8 suggestion' }))
   })
 
   it('degrades gracefully when the model throws or returns tool-calls instead of JSON', async () => {

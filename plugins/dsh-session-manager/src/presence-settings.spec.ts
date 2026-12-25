@@ -106,6 +106,22 @@ describe('presence settings storage', () => {
     expect(f.store.suggestion('a')).toEqual({ seq: 1, text: 'committed' })
   })
 
+  it('never overwrites a stored suggestion or recap with an older seq', async () => {
+    const f = fixture()
+    const newer = f.store.rememberPostTurn('a', 10, {
+      suggestion: 'new line',
+      recap: { summary: 'New recap', progress: '', nextStep: '' },
+    })
+    const stale = f.store.rememberPostTurn('a', 4, {
+      suggestion: 'old line',
+      recap: { summary: 'Old recap', progress: '', nextStep: '' },
+    })
+    f.gate.resolve()
+    await Promise.all([newer, stale])
+    expect(f.store.suggestion('a')).toEqual({ seq: 10, text: 'new line' })
+    expect(f.store.recap('a')).toEqual({ seq: 10, recap: { summary: 'New recap', progress: '', nextStep: '' } })
+  })
+
   it('bounds both suggestions and recaps maps to 200 entries with LRU eviction', async () => {
     const suggestions = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`s${i}`, { seq: i, text: null }]))
     const recaps = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`s${i}`, { seq: i, recap: null }]))

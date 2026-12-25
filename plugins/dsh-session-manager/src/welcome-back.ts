@@ -308,8 +308,15 @@ export async function suggestContinuation(
     }
     const stored = models?.suggestion?.(sessionId)
     if (stored?.seq === seq) return { text: stored.text, seq }
-    if (knownSeq === seq && stored?.seq === seq) return { text: null, seq }
-    const joined = await models?.awaitPending?.(sessionId, seq, signal)
+    let joined: PostTurnJoinResult | undefined
+    try {
+      joined = await models?.awaitPending?.(sessionId, seq, signal)
+    } catch (error) {
+      // Request or owner cancellation propagates; a background job replaced by
+      // newer session activity degrades cleanly instead of failing the RPC.
+      if (signal.aborted) throw error
+      return { text: null, pending: true }
+    }
     signal.throwIfAborted()
     if (joined !== undefined) {
       if (joined.continued) return { text: null, pending: true }

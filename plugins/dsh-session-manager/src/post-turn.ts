@@ -252,10 +252,19 @@ export function parsePostTurnResponse(text: string, request: PostTurnPromptReque
   }
 }
 
-function hasUnansweredTrailingToolCall(messages: readonly Message[]): boolean {
-  const last = messages[messages.length - 1]
-  if (!last || last.role !== 'assistant' || !Array.isArray(last.content)) return false
-  return last.content.some(block => block?.type === 'tool-call')
+/** Guard against sending a user turn while any prior tool-call lacks a matching tool result. */
+function hasUnansweredToolCall(messages: readonly Message[]): boolean {
+  const pending = new Set<string>()
+  for (const message of messages) {
+    if (message.role === 'assistant' && Array.isArray(message.content)) {
+      for (const block of message.content) {
+        if (block?.type === 'tool-call' && typeof block.id === 'string') pending.add(block.id)
+      }
+    } else if (message.role === 'tool' && typeof (message as { toolCallId?: unknown }).toolCallId === 'string') {
+      pending.delete((message as { toolCallId: string }).toolCallId)
+    }
+  }
+  return pending.size > 0
 }
 
 function readWarmPrefix(session: PostTurnSessionLike): {
@@ -279,7 +288,7 @@ function readWarmPrefix(session: PostTurnSessionLike): {
   }
   const messages = session.deriveMessages?.()
   if (!Array.isArray(messages) || messages.length === 0) return undefined
-  if (hasUnansweredTrailingToolCall(messages)) return undefined
+  if (hasUnansweredToolCall(messages)) return undefined
   const toolHistory = session.toolHistory?.()
   return {
     config: {
@@ -320,7 +329,7 @@ async function readStreamText(
   if (assembler.finish.kind === 'tool-calls' || assembler.blocks().some(block => block.type === 'tool-call')) {
     return { text: undefined, ...(assembler.usage === undefined ? {} : { usage: assembler.usage }) }
   }
-  if (assembler.finish.kind !== 'stop') {
+  if (assembler.finish.kind !== 'stop' && assembler.finish.kind !== 'max-tokens') {
     return { text: undefined, ...(assembler.usage === undefined ? {} : { usage: assembler.usage }) }
   }
   const text = assembler.blocks()
@@ -408,15 +417,33 @@ export class PostTurnRunner {
     signal.throwIfAborted()
     if (this.disposed) throw abortError('Post-turn runner disposed')
     const existing = this.inflight.get(sessionId)
-    if (existing !== undefined && existing.seq === seq) {
-      const joined = await this.joinEntry(sessionId, existing, signal)
-      return joined.continued ? null : (joined.suggestion ?? null)
+    if (existing !== undefined) {
+      if (existing.seq === seq) {
+        const joined = await this.joinEntry(sessionId, existing, signal)
+        return joined.continued ? null : (joined.suggestion ?? null)
+      }
+      // Never abort a newer turn's in-flight job on behalf of an older snapshot.
+      if (existing.seq > seq) return null
     }
     const subagent = this.deps.isSubagent ?? isSubagentSession
     const live = this.deps.agents.get(sessionId)
     if (live?.session === undefined || subagent(live.session)) return null
     const llmRef = this.deps.llm()
     if (llmRef === undefined) return null
+    // Re-confirm the active branch is still idle at this exact cut before starting on-demand work.
+    const observed = await this.observe(sessionId, signal)
+    if (observed === undefined || subagent({ header: observed.header })) return null
+    const latestTurn = [...observed.events].reverse().find(event => event.type === 'turn/start' || event.type === 'turn/end')
+    if (latestTurn?.type !== 'turn/end' || latestTurn.seq !== seq) return null
+    // Re-check in-flight after the async observation yield.
+    const afterObserve = this.inflight.get(sessionId)
+    if (afterObserve !== undefined) {
+      if (afterObserve.seq === seq) {
+        const joined = await this.joinEntry(sessionId, afterObserve, signal)
+        return joined.continued ? null : (joined.suggestion ?? null)
+      }
+      if (afterObserve.seq > seq) return null
+    }
     const prefix = readWarmPrefix(live.session)
     if (prefix === undefined) return null
     const config = this.deps.config()
@@ -724,14 +751,29 @@ export class PostTurnRunner {
     if (payload.suggestion === undefined && payload.recap === undefined) return
     signal.throwIfAborted()
     if (storage !== undefined) {
-      await storage.rememberPostTurn(sessionId, seq, payload, signal)
+      try {
+        await storage.rememberPostTurn(sessionId, seq, payload, signal)
+      } catch (error) {
+        // Cancellation (owner/storage unload or newer turn) must still abort cleanly;
+        // ordinary disk write failures degrade to the in-memory cache without losing the result.
+        if (signal.aborted || storage.signal.aborted || isAbortError(error)) throw error
+        this.deps.logger?.warn('post-turn.persist-failed', 'Could not persist post-turn outputs; retaining in memory.', error, {
+          sessionId, seq,
+        })
+      }
       signal.throwIfAborted()
     }
     if (payload.suggestion !== undefined) {
-      setBounded(this.memorySuggestions, sessionId, { seq, text: payload.suggestion })
+      const current = this.memorySuggestions.get(sessionId)
+      if (current === undefined || seq >= current.seq) {
+        setBounded(this.memorySuggestions, sessionId, { seq, text: payload.suggestion })
+      }
     }
     if (payload.recap !== undefined) {
-      setBounded(this.memoryRecaps, sessionId, { seq, recap: payload.recap })
+      const current = this.memoryRecaps.get(sessionId)
+      if (current === undefined || seq >= current.seq) {
+        setBounded(this.memoryRecaps, sessionId, { seq, recap: payload.recap })
+      }
     }
   }
 
