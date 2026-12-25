@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act } from 'react'
+import { act, memo } from 'react'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -280,61 +280,108 @@ describe('run trajectory rendering', () => {
     expect(view.element.querySelector('.tgr-parallel')?.textContent).toBe('并行 ×2')
   })
 
-  it('degrades a throwing native parallel row without duplicating the parallel badge and recovers when the block updates', () => {
+  it('degrades a throwing native row cleanly to fallback (with anchor, open state, single parallel badge) and recovers on phase settlement', () => {
     const a = node('a', {
-      phase: 'start', callId: 'boom-1', name: 'bash', turn: 1, step: 1, time: 0,
+      phase: 'start', callId: 'boom-1', name: 'bash', turn: 1, step: 1, time: 10,
       argsRaw: JSON.stringify({ command: 'echo hi' }),
     })
-    const b = node('b', settled('ok-1', 'read', 5, 20, 1, { path: 'src/ok.ts' }))
+    const b = node('b', {
+      phase: 'start', callId: 'ok-1', name: 'read', turn: 1, step: 1, time: 12,
+      argsRaw: JSON.stringify({ path: 'src/ok.ts' }),
+    })
+    const snap = snapFor([a, b])
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const onNativeError = vi.fn()
+    const events: Array<{ level: string; event: string; context?: Record<string, unknown> }> = []
+    let sawPrivateProp = false
+    const logger = {
+      debug: (event: string, _msg: string, context?: Record<string, unknown>) => { events.push({ level: 'debug', event, context }); return true },
+      info: (event: string, _msg: string, context?: Record<string, unknown>) => { events.push({ level: 'info', event, context }); return true },
+      warn: (event: string, _msg: string, _err?: unknown, context?: Record<string, unknown>) => { events.push({ level: 'warn', event, context }); return true },
+      error: (event: string, _msg: string, _err?: unknown, context?: Record<string, unknown>) => { events.push({ level: 'error', event, context }); return true },
+    }
 
     function FlakyNativeTree(treeProps: Record<string, unknown>) {
+      if ('logger' in treeProps || 'onNativeError' in treeProps) sawPrivateProp = true
       const n = treeProps.node as { data: { root: ToolBlock } }
-      if (n.data.root.callId === 'boom-1' && n.data.root.kind !== 'tool-result') {
-        throw new Error('transient streaming crash')
-      }
+      if (n.data.root.callId === 'boom-1' && n.data.root.kind !== 'tool-result') throw new Error('streaming crash')
       return <div className="native-ok">{n.data.root.callId}</div>
     }
 
-    const view = render({
-      node: a,
-      useChat: chat(snapFor([a, b])),
-      locale: zhLocale,
-      nativeTree: FlakyNativeTree,
-      onNativeError,
-    })
+    const view = render({ node: a, useChat: chat(snap), locale: zhLocale, nativeTree: FlakyNativeTree, onNativeError, logger })
     mounted = view.root
-    expect(onNativeError).toHaveBeenCalledTimes(1)
-    expect(view.element.querySelector('.tgr-row-button[data-call-id="boom-1"]')).not.toBeNull()
-    expect(view.element.querySelectorAll('.tgr-parallel')).toHaveLength(1)
-    expect(view.element.querySelector('.native-ok')?.textContent).toBe('ok-1')
-
-    // Once the call settles with a new block object, the boundary resets and renders natively again.
-    const aSettled = node('a', settled('boom-1', 'bash', 0, 18, 1, { command: 'echo hi' }, 'hi'))
-    act(() => {
-      view.root.render(
-        <ToolGraphNode
-          node={aSettled}
-          useChat={chat(snapFor([aSettled, b]))}
-          locale={zhLocale}
-          nativeTree={FlakyNativeTree}
-          onNativeError={onNativeError}
-        />,
-      )
-    })
     consoleError.mockRestore()
+    expect(sawPrivateProp).toBe(false)
+    expect(onNativeError).toHaveBeenCalledTimes(1)
+    expect(view.element.querySelector('.native-ok')?.textContent).toBe('ok-1')
+    const degradedRow = view.element.querySelector('li[data-chat-call-id="boom-1"]')
+    expect(degradedRow).not.toBeNull()
+    expect(degradedRow?.getAttribute('data-chat-anchor-key')).toBe('call:boom-1')
+    expect(degradedRow?.hasAttribute('data-native')).toBe(false)
+    // Only one parallel badge even when the fork leader row crashes.
+    expect(degradedRow?.querySelectorAll('.tgr-parallel')).toHaveLength(1)
+    // Clicking the degraded fallback row sets data-open on the li.
+    act(() => { (view.element.querySelector('.tgr-row-button[data-call-id="boom-1"]') as HTMLButtonElement).click() })
+    expect(degradedRow?.hasAttribute('data-open')).toBe(true)
+    expect(events).toContainEqual(expect.objectContaining({
+      level: 'warn',
+      event: 'row.native.crashed',
+      context: expect.objectContaining({ toolName: 'bash', phase: 'running', lane: 0 }),
+    }))
+
+    // Once the call settles, the row recovers back to the native card.
+    const aSettled = node('a', settled('boom-1', 'bash', 10, 20, 1, { command: 'echo hi' }, 'hi'))
+    const bSettled = node('b', settled('ok-1', 'read', 12, 22, 1, { path: 'src/ok.ts' }))
+    act(() => {
+      view.root.render(<ToolGraphNode node={aSettled} useChat={chat(snapFor([aSettled, bSettled]))} locale={zhLocale} nativeTree={FlakyNativeTree} logger={logger} />)
+    })
+    expect(view.element.querySelectorAll('.native-ok')).toHaveLength(2)
     expect(view.element.querySelector('.tgr-row-button[data-call-id="boom-1"]')).toBeNull()
-    expect(Array.from(view.element.querySelectorAll('.native-ok')).map(el => el.textContent)).toEqual(['boom-1', 'ok-1'])
-    expect(view.element.querySelectorAll('.tgr-parallel')).toHaveLength(1)
+  })
+
+  it('warns at most once per cooldown window when ResizeObserver measures burst repeatedly', () => {
+    const callbacks: Array<() => void> = []
+    class FakeResizeObserver {
+      constructor(cb: () => void) { callbacks.push(cb) }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const warns: Array<{ event: string; context?: Record<string, unknown> }> = []
+    const logger = {
+      debug: () => true,
+      info: () => true,
+      warn: (event: string, _msg: string, _err?: unknown, context?: Record<string, unknown>) => {
+        warns.push({ event, context })
+        return true
+      },
+      error: () => true,
+    }
+    const read = node('read-node', settled('rd', 'read', 0, 10, 1, { file_path: 'src/a.ts' }))
+    const view = render({ node: read, useChat: chat(snapFor([read])), locale: zhLocale, logger })
+    mounted = view.root
+    act(() => {
+      for (let i = 0; i < 40; i++) callbacks[0]?.()
+    })
+    vi.unstubAllGlobals()
+    const burstWarns = warns.filter(w => w.event === 'layout.measure_burst')
+    expect(burstWarns).toHaveLength(1)
+    expect(burstWarns[0]?.context).toMatchObject({ rowCount: 1, useNative: false })
   })
 })
 
 describe('native slot bridge', () => {
-  it('forwards native ToolCallTree metadata and mirrors tool.call.toolview and tool.call.images dynamically', () => {
+  it('forwards native ToolCallTree metadata, mirrors toolviews/images, and logs lifecycle transitions', () => {
     const entriesBySlot = new Map<string, StoredSlotEntry[]>()
     const listeners = new Map<string, Set<() => void>>()
     const errorListeners = new Set<(key: string, entry: StoredSlotEntry, error: unknown) => void>()
+    const events: Array<{ level: string; event: string; context?: Record<string, unknown> }> = []
+    const logger = {
+      debug: (event: string, _msg: string, context?: Record<string, unknown>) => { events.push({ level: 'debug', event, context }); return true },
+      info: (event: string, _msg: string, context?: Record<string, unknown>) => { events.push({ level: 'info', event, context }); return true },
+      warn: (event: string, _msg: string, _err?: unknown, context?: Record<string, unknown>) => { events.push({ level: 'warn', event, context }); return true },
+      error: (event: string, _msg: string, _err?: unknown, context?: Record<string, unknown>) => { events.push({ level: 'error', event, context }); return true },
+    }
 
     const notify = (slot: string) => {
       for (const listener of [...(listeners.get(slot) ?? [])]) listener()
@@ -385,8 +432,8 @@ describe('native slot bridge', () => {
     }
 
     const nativeInject = () => ({ resolveFilePath: (p: string) => p })
-    const NativeTree = () => null
-    const BashView = () => null
+    const NativeTree = memo(function NativeTree() { return null })
+    const BashView = memo(function BashView() { return null })
     const ImageView = (props: Record<string, unknown>) =>
       (props.renderSlot as (k: string, o: object) => unknown)(NATIVE_IMAGES_SLOT, { images: [] })
     const Gallery = () => 'gallery'
@@ -399,13 +446,18 @@ describe('native slot bridge', () => {
       locale: 'conversation',
       children: { [NATIVE_IMAGES_SLOT]: { kind: 'single', scope: 'session' } },
     }, ImageView)
+    slots.register({
+      name: NATIVE_TOOLVIEW_SLOT,
+      key: 'custom_nested',
+      children: { 'unknown.child': { kind: 'single', scope: 'session' } },
+    }, () => null)
     slots.register({ name: NATIVE_IMAGES_SLOT, priority: 100 }, Gallery)
 
     let capturedNative: unknown
     const dispose = installToolGraphSlot(slots, (_props, nativeTree) => {
       capturedNative = nativeTree
       return null
-    })
+    }, logger)
 
     const mainEntry = (entriesBySlot.get(TOOL_CALL_SLOT) ?? []).find(e => e.options?.priority === TOOL_CALL_PRIORITY)
     expect(mainEntry?.locale).toBe('conversation')
@@ -419,21 +471,97 @@ describe('native slot bridge', () => {
     const mirroredImageView = mirroredViews.find(e => e.options?.key === 'read_image')
     expect(mirroredImageView?.children).toEqual({ [MIRROR_IMAGES_SLOT]: { kind: 'single', scope: 'session' } })
     expect((entriesBySlot.get(MIRROR_IMAGES_SLOT) ?? []).map(e => e.component)).toEqual([Gallery])
+    expect(events.map(e => e.event)).toEqual(expect.arrayContaining([
+      'bridge.toolview.skipped',
+      'bridge.toolview.synced',
+      'bridge.images.synced',
+      'bridge.native.mounted',
+    ]))
 
     // Late-registered third-party plugin toolview is mirrored automatically.
     const CustomView = () => null
     slots.register({ name: NATIVE_TOOLVIEW_SLOT, key: 'show_view', locale: 'deep-view' }, CustomView)
     expect((entriesBySlot.get(MIRROR_TOOLVIEW_SLOT) ?? []).some(e => e.options?.key === 'show_view' && e.component === CustomView)).toBe(true)
 
-    // Entry error on main slot degrades cleanly to fallback mode without throwing.
+    // Entry error on main slot degrades cleanly to fallback mode without throwing and logs both error + fallback mount.
     for (const listener of errorListeners) listener(TOOL_CALL_SLOT, mainEntry!, new Error('boom'))
     const degraded = (entriesBySlot.get(TOOL_CALL_SLOT) ?? []).find(e => e.options?.priority === TOOL_CALL_PRIORITY)
     expect(degraded?.inject).toBeUndefined()
     ;(degraded?.component as (p: Record<string, unknown>) => unknown)({})
     expect(capturedNative).toBeUndefined()
+    expect(events).toContainEqual(expect.objectContaining({ level: 'error', event: 'bridge.entry.error' }))
+    expect(events).toContainEqual(expect.objectContaining({
+      level: 'info',
+      event: 'bridge.fallback.mounted',
+      context: expect.objectContaining({ reason: 'entry-error' }),
+    }))
 
     dispose()
     expect((entriesBySlot.get(MIRROR_TOOLVIEW_SLOT) ?? [])).toHaveLength(0)
     expect((entriesBySlot.get(MIRROR_IMAGES_SLOT) ?? [])).toHaveLength(0)
+  })
+
+  it('latches fallback without looping when native slot registration throws', () => {
+    const entriesBySlot = new Map<string, StoredSlotEntry[]>()
+    const listeners = new Map<string, Set<() => void>>()
+    const events: Array<{ level: string; event: string; context?: Record<string, unknown> }> = []
+    let nativeRegisterAttempts = 0
+    const logger = {
+      debug: (event: string, _msg: string, context?: Record<string, unknown>) => { events.push({ level: 'debug', event, context }); return true },
+      info: (event: string, _msg: string, context?: Record<string, unknown>) => { events.push({ level: 'info', event, context }); return true },
+      warn: (event: string, _msg: string, _err?: unknown, context?: Record<string, unknown>) => { events.push({ level: 'warn', event, context }); return true },
+      error: (event: string, _msg: string, _err?: unknown, context?: Record<string, unknown>) => { events.push({ level: 'error', event, context }); return true },
+    }
+    const notify = (slot: string) => {
+      for (const listener of [...(listeners.get(slot) ?? [])]) listener()
+    }
+    const slots: BridgeSlotRegistry = {
+      inject(_name, callback) {
+        const res = callback()
+        return typeof res === 'function' ? (res as () => void) : () => {}
+      },
+      register(spec, component) {
+        if (spec.priority === TOOL_CALL_PRIORITY && spec.children) {
+          nativeRegisterAttempts += 1
+          throw new Error('rejected child slot')
+        }
+        const name = String(spec.name)
+        const entry: StoredSlotEntry = {
+          component,
+          options: { key: spec.key as string | undefined, priority: spec.priority as number | undefined },
+        }
+        const list = entriesBySlot.get(name) ?? []
+        list.push(entry)
+        entriesBySlot.set(name, list)
+        notify(name)
+        return () => {
+          const current = entriesBySlot.get(name)
+          if (!current) return
+          const idx = current.indexOf(entry)
+          if (idx >= 0) current.splice(idx, 1)
+          notify(name)
+        }
+      },
+      entries: name => entriesBySlot.get(name) ?? [],
+      entriesOfSlot: name => entriesBySlot.get(name) ?? [],
+      subscribe(name, listener) {
+        let set = listeners.get(name)
+        if (!set) {
+          set = new Set()
+          listeners.set(name, set)
+        }
+        set.add(listener)
+        return () => { set.delete(listener) }
+      },
+    }
+
+    slots.register({ name: TOOL_CALL_SLOT, key: TOOL_CALL_KEY, priority: 0 }, () => null)
+    const dispose = installToolGraphSlot(slots, () => null, logger)
+    expect(nativeRegisterAttempts).toBe(1)
+    expect(events.filter(e => e.event === 'bridge.native.register_failed')).toHaveLength(1)
+    expect(events.filter(e => e.event === 'bridge.fallback.mounted')).toEqual([
+      expect.objectContaining({ context: expect.objectContaining({ reason: 'register-failed' }) }),
+    ])
+    dispose()
   })
 })
