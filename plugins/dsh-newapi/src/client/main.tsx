@@ -629,17 +629,17 @@ function CapabilityEditor({ zh, busy, client, run, siteId, model, override }: {
     <div className="dsh-ui-fields-grid">
       <FormField
         label={text(zh, '上下文窗口', 'Context window')}
-        error={!context.ok ? text(zh, '请输入大于 0 的整数', 'Enter a whole number greater than 0') : undefined}
+        error={!context.ok ? text(zh, '请输入非负整数（留空或填 0 表示清除）', 'Enter a non-negative whole number (leave blank or 0 to clear)') : undefined}
         errorRole={false}
       >
-        {field => <GrowInput type="number" min={1} value={ctx} onChange={event => setCtx(event.target.value)} {...field.controlProps} />}
+        {field => <GrowInput type="number" min={0} value={ctx} onChange={event => setCtx(event.target.value)} {...field.controlProps} />}
       </FormField>
       <FormField
         label={text(zh, '最大输出', 'Max output')}
-        error={!output.ok ? text(zh, '请输入大于 0 的整数', 'Enter a whole number greater than 0') : undefined}
+        error={!output.ok ? text(zh, '请输入非负整数（留空或填 0 表示清除）', 'Enter a non-negative whole number (leave blank or 0 to clear)') : undefined}
         errorRole={false}
       >
-        {field => <GrowInput type="number" min={1} value={out} onChange={event => setOut(event.target.value)} {...field.controlProps} />}
+        {field => <GrowInput type="number" min={0} value={out} onChange={event => setOut(event.target.value)} {...field.controlProps} />}
       </FormField>
     </div>
     <div className="newapi-cap-options">

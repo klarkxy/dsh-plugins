@@ -463,7 +463,7 @@ describe('New API settings page', () => {
       const errorId = inputs[0].getAttribute('aria-describedby')
       expect(errorId).toBeTruthy()
       const errorEl = dom.window.document.getElementById(errorId!)
-      expect(errorEl?.textContent).toContain('Enter a whole number greater than 0')
+      expect(errorEl?.textContent).toContain('Enter a non-negative whole number')
       expect(errorEl?.getAttribute('role')).toBeNull()
       expect(inputs[1].getAttribute('aria-invalid')).toBeNull()
     } finally { await cleanup() }

@@ -71,7 +71,7 @@ export interface FieldIds {
  */
 export function useFieldIds(options: UseFieldIdsOptions = {}): FieldIds {
   const generatedId = useId()
-  const inputId = options.id ?? generatedId
+  const inputId = options.id?.trim() || generatedId
   const labelId = `${inputId}-label`
   const hintId = `${inputId}-hint`
   const errorId = `${inputId}-error`

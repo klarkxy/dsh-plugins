@@ -113,6 +113,25 @@ describe('useFieldIds and FormField', () => {
     })
   })
 
+  it('falls back to generatedId when id is empty or whitespace-only', async () => {
+    await mounted(async (dom, render) => {
+      await render(
+        <FormField label="Blank id" id="   " hint="Help text">
+          {field => <input type="text" {...field.controlProps} />}
+        </FormField>,
+      )
+      const label = dom.window.document.querySelector('label')!
+      const input = dom.window.document.querySelector('input')!
+      const hint = dom.window.document.querySelector('.dsh-ui-hint')!
+
+      expect(input.id.trim().length).toBeGreaterThan(0)
+      expect(label.htmlFor).toBe(input.id)
+      expect(hint.id).toBe(`${input.id}-hint`)
+      expect(hint.id.startsWith('-')).toBe(false)
+      expect(input.getAttribute('aria-describedby')).toBe(hint.id)
+    })
+  })
+
   it('ignores empty arrays, whitespace-only strings, and empty fragments for hint, error, and labelTrailing', async () => {
     await mounted(async (dom, render) => {
       await render(
