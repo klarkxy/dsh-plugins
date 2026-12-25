@@ -78,7 +78,7 @@ export function useModelMenuAnchor(ariaLabel: string, title?: string, onClose?: 
           type="button"
           className={`dsh-model-menu-trigger${extraClass}`}
           disabled={props.disabled}
-          aria-haspopup="menu"
+          aria-haspopup={props['aria-haspopup'] ?? 'menu'}
           aria-expanded={props.open}
           {...injected}
           aria-label={labelRef.current}

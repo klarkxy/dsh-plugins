@@ -122,8 +122,8 @@ export interface ModelPickerAnchorProps {
   readonly effortLabel?: string
   /** Extra class on the trigger element. */
   readonly className?: string
-  /** Anchored-popup marker the picker stamps on the trigger (always 'menu'). */
-  readonly 'aria-haspopup'?: 'menu'
+  /** Anchored-popup marker the picker stamps on the trigger ('menu' or 'dialog'). */
+  readonly 'aria-haspopup'?: 'menu' | 'dialog'
   /** Mirror of `open`, for ARIA-compliant custom anchors. */
   readonly 'aria-expanded'?: boolean
   /** Menu element id while the menu is mounted. */

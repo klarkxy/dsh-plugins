@@ -324,7 +324,7 @@ export function TitleSettings(props: {
           open={menuOpen && Boolean(status) && !busy && !loadingSettings}
           onOpenChange={next => setMenuOpen(next && Boolean(status) && !busy && !loadingSettings)}
           listClassName="ct-root"
-          anchor={<button type="button" className="dsh-model-menu-trigger" disabled={busy || loadingSettings || !status} aria-label={`${text.model}: ${currentLabel}`}>
+          anchor={<button type="button" className="dsh-model-menu-trigger" disabled={busy || loadingSettings || !status} aria-label={`${text.model}: ${currentLabel}`} aria-haspopup="menu" aria-expanded={menuOpen && Boolean(status) && !busy && !loadingSettings}>
             <span className="dsh-model-menu-triggerLabel">{currentLabel}</span>
             {!follow && efforts.length ? <span className="dsh-model-menu-triggerEffort">{effortName ?? text.modelDefault}</span> : null}
             <IconChevronDownOutlineRegular className={`dsh-model-menu-chevron${menuOpen ? ' dsh-model-menu-chevronOpen' : ''}`} />

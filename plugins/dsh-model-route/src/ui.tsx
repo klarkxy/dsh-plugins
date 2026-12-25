@@ -176,8 +176,31 @@ export function ModelMenu(props: ModelMenuProps) {
     })), showSearch ? query.trim() : ''),
   })).filter(group => group.items.length > 0), [choices, query, showSearch])
   const visibleModels = useMemo(() => filteredGroups.flatMap(group => group.items.map(item => item.choice)), [filteredGroups])
-  const currentVisibleIndex = visibleModels.findIndex(choice => choice.provider === selected?.provider && choice.model === selected.model)
-  const activeModelIndex = Math.min(highlightedIndex ?? Math.max(0, currentVisibleIndex), visibleModels.length - 1)
+  const searchableOptions = useMemo(() => {
+    if (filteredGroups.length === 0) return []
+    return [
+      ...leading.map((item, idx) => ({
+        kind: 'leading' as const,
+        id: item.id,
+        elementId: `${id}-leading-${idx}`,
+        selected: item.selected === true,
+      })),
+      ...visibleModels.map((choice, idx) => ({
+        kind: 'model' as const,
+        choice,
+        elementId: `${id}-model-${idx}`,
+        selected: selected?.provider === choice.provider && selected.model === choice.model,
+      })),
+    ]
+  }, [filteredGroups.length, leading, visibleModels, id, selected?.provider, selected?.model])
+  const currentOptionIndex = searchableOptions.findIndex(option => option.selected)
+  const activeOptionIndex = searchableOptions.length === 0
+    ? -1
+    : Math.min(highlightedIndex ?? Math.max(0, currentOptionIndex), searchableOptions.length - 1)
+  const activeOptionId = activeOptionIndex >= 0 ? searchableOptions[activeOptionIndex]?.elementId : undefined
+  const hasModelComposite = showSearch || (reasoningSlider && efforts.length > 0) || Boolean(menuHeader)
+  const surfaceRole = pane === 'model' && hasModelComposite ? 'dialog' : 'menu'
+  const popupRole = open ? surfaceRole : (initialPane === 'model' && hasModelComposite ? 'dialog' : 'menu')
   const changeOpen = (next: boolean): void => {
     if (openRef.current === next) return
     openRef.current = next
@@ -329,14 +352,14 @@ export function ModelMenu(props: ModelMenuProps) {
   const scrollSignal = !modelPaneOpen ? 'closed' : keyNav === 0 ? 'open' : `key:${keyNav}`
   const scrollSignalRef = useRef<string | null>(null)
   useLayoutEffect(() => {
-    if (!modelPaneOpen || activeModelIndex < 0) {
+    if (!modelPaneOpen || activeOptionIndex < 0) {
       if (!modelPaneOpen) scrollSignalRef.current = null
       return
     }
     if (scrollSignalRef.current === scrollSignal) return
     scrollSignalRef.current = scrollSignal
-    itemRefs.current[leading.length + activeModelIndex]?.scrollIntoView({ block: 'nearest' })
-  }, [modelPaneOpen, scrollSignal, activeModelIndex, leading.length])
+    itemRefs.current[activeOptionIndex]?.scrollIntoView({ block: 'nearest' })
+  }, [modelPaneOpen, scrollSignal, activeOptionIndex])
   /* The card hangs above the trigger, right-aligned, inside 12px viewport
    * margins — the official placement formula, re-run on scroll and resize. */
   useLayoutEffect(() => {
@@ -381,23 +404,31 @@ export function ModelMenu(props: ModelMenuProps) {
       return
     }
     if (!open) return
-    if (pane === 'model' && showSearch && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-      event.preventDefault()
-      if (visibleModels.length > 0) {
-        setHighlightedIndex((activeModelIndex + (event.key === 'ArrowDown' ? 1 : -1) + visibleModels.length) % visibleModels.length)
+    if (pane === 'model' && showSearch) {
+      if (event.target !== searchRef.current) return
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+        if (searchableOptions.length === 0) return
+        event.preventDefault()
+        const next = event.key === 'Home' ? 0
+          : event.key === 'End' ? searchableOptions.length - 1
+          : (activeOptionIndex + (event.key === 'ArrowDown' ? 1 : -1) + searchableOptions.length) % searchableOptions.length
+        setHighlightedIndex(next)
         setKeyNav(n => n + 1)
-        searchRef.current?.focus()
+        return
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        const highlighted = searchableOptions[activeOptionIndex]
+        // A submission in progress must not be repeated by Enter.
+        if (highlighted && !busy) {
+          if (highlighted.kind === 'leading') onPickLeading?.(highlighted.id)
+          else onPick({ provider: highlighted.choice.provider, model: highlighted.choice.model })
+          if (closeOnPick) close(true)
+        }
       }
       return
     }
-    if (pane === 'model' && showSearch && event.target instanceof HTMLInputElement && (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey))) {
-      if (event.key === 'Tab' && visibleModels.length === 0) return
-      event.preventDefault()
-      const highlighted = visibleModels[activeModelIndex]
-      // A submission in progress must not be repeated by Enter/Tab.
-      if (highlighted && !busy) { onPick({ provider: highlighted.provider, model: highlighted.model }); if (closeOnPick) close(true) }
-      return
-    }
+    if (event.target instanceof HTMLInputElement && event.target.type === 'range') return
     if (event.key === 'Tab') {
       if (event.shiftKey) {
         event.preventDefault()
@@ -411,11 +442,6 @@ export function ModelMenu(props: ModelMenuProps) {
         event.preventDefault()
         focused.click()
         return
-      }
-      if (pane === 'model' && showSearch) {
-        event.preventDefault()
-        setHighlightedIndex(null)
-        searchRef.current?.focus()
       }
       return
     }
@@ -458,7 +484,7 @@ export function ModelMenu(props: ModelMenuProps) {
         id={`${id}-menu`}
         className={`dsh-model-menu-menu${listClassName ? ` ${listClassName}` : ''}`}
         style={menuPos ?? MEASURE_STYLE}
-        role={pane === 'model' ? 'group' : 'menu'}
+        role={surfaceRole}
         aria-label={modelLabel}
         lang={language}
       >
@@ -482,35 +508,51 @@ export function ModelMenu(props: ModelMenuProps) {
               disabled={disabled}
               className={`dsh-model-menu-search${query !== '' ? ' dsh-model-menu-searchWithQuery' : ''}`}
               type="text"
-              role="searchbox"
+              role="combobox"
+              aria-expanded={true}
+              aria-autocomplete="list"
               aria-label={searchPlaceholder}
               aria-controls={`${id}-models`}
-              aria-activedescendant={activeModelIndex < 0 ? undefined : `${id}-model-${activeModelIndex}`}
+              aria-activedescendant={activeOptionId}
               placeholder={searchPlaceholder}
               value={query}
-              onChange={event => { setQuery(event.target.value); setHighlightedIndex(0) }}
+              onChange={event => { setQuery(event.target.value); setHighlightedIndex(event.target.value.trim() ? leading.length : null) }}
             />
             {query !== '' ? <button type="button" className="dsh-model-menu-searchClear" aria-label={clearSearchLabel} disabled={disabled}
               onClick={() => { setQuery(''); setHighlightedIndex(null); searchRef.current?.focus() }}>
               <IconCloseFillRegular />
             </button> : null}
           </div> : null}
-          <div ref={groupsRef} id={`${id}-models`} className="dsh-model-menu-groups scrollable" role="menu" aria-label={modelLabel}
+          <div ref={groupsRef} id={`${id}-models`} className="dsh-model-menu-groups scrollable"
+            role={showSearch ? 'listbox' : (surfaceRole === 'menu' ? 'none' : 'menu')}
+            aria-label={showSearch || surfaceRole !== 'menu' ? modelLabel : undefined}
             hidden={filteredGroups.length === 0}>
-            {leading.length > 0 ? <div className="dsh-model-menu-leading">
-              {leading.map(item => (
-                <button key={item.id} ref={itemRef()} type="button" role="menuitemradio" aria-checked={item.selected === true} disabled={disabled || busy}
-                  className={`dsh-model-menu-option${item.selected === true ? ' dsh-model-menu-selected' : ''}`}
+            {leading.length > 0 ? <div className="dsh-model-menu-leading" role={showSearch ? 'presentation' : undefined}>
+              {leading.map((item, leadingIdx) => {
+                const selectedLeading = item.selected === true
+                const highlighted = showSearch && leadingIdx === activeOptionIndex
+                return <button key={item.id} ref={itemRef()} type="button"
+                  id={`${id}-leading-${leadingIdx}`}
+                  role={showSearch ? 'option' : 'menuitemradio'}
+                  aria-selected={showSearch ? selectedLeading : undefined}
+                  aria-checked={showSearch ? undefined : selectedLeading}
+                  tabIndex={showSearch ? -1 : 0}
+                  disabled={disabled || busy}
+                  onFocus={() => setHighlightedIndex(leadingIdx)}
+                  data-highlighted={highlighted ? '' : undefined}
+                  className={`dsh-model-menu-option${selectedLeading ? ' dsh-model-menu-selected' : ''}${highlighted ? ' dsh-model-menu-optionActive' : ''}`}
+                  onMouseMove={showSearch ? (leadingIdx === activeOptionIndex ? undefined : () => setHighlightedIndex(leadingIdx)) : undefined}
                   onClick={() => { if (disabled || busy) return; onPickLeading?.(item.id); if (closeOnPick) close(true) }}>
                   <span className="dsh-model-menu-optionCopy"><span className="dsh-model-menu-modelName">{item.label}</span></span>
-                  <span className="dsh-model-menu-check">{item.selected === true ? <IconCheckOutlineRegular /> : null}</span>
+                  <span className="dsh-model-menu-check">{selectedLeading ? <IconCheckOutlineRegular /> : null}</span>
                 </button>
-              ))}
+              })}
             </div> : null}
             {filteredGroups.map(group => (
               <MenuGroup key={group.provider} label={group.name}>
                 {group.items.map(item => {
                   const index = modelIndex++
+                  const optionIndex = leading.length + index
                   const choice = item.choice
                   const peers = choices.filter(row => row.provider === choice.provider)
                   const checked = selected?.provider === choice.provider && selected.model === choice.model
@@ -518,17 +560,18 @@ export function ModelMenu(props: ModelMenuProps) {
                     key={`${choice.provider}/${choice.model}`}
                     ref={itemRef()}
                     type="button"
-                    role="menuitemradio"
-                    aria-checked={checked}
+                    role={showSearch ? 'option' : 'menuitemradio'}
+                    aria-selected={showSearch ? checked : undefined}
+                    aria-checked={showSearch ? undefined : checked}
                     id={`${id}-model-${index}`}
                     tabIndex={showSearch ? -1 : 0}
                     disabled={disabled || busy}
-                    onFocus={() => setHighlightedIndex(index)}
-                    data-highlighted={index === activeModelIndex ? '' : undefined}
-                    className={`dsh-model-menu-option dsh-model-menu-modelOption${checked ? ' dsh-model-menu-selected' : ''}${index === activeModelIndex ? ' dsh-model-menu-optionActive' : ''}`}
-                    onMouseMove={index === activeModelIndex ? undefined : () => {
-                      if (showSearch) setHighlightedIndex(index)
-                      else itemRefs.current[leading.length + index]?.focus()
+                    onFocus={() => setHighlightedIndex(optionIndex)}
+                    data-highlighted={optionIndex === activeOptionIndex ? '' : undefined}
+                    className={`dsh-model-menu-option dsh-model-menu-modelOption${checked ? ' dsh-model-menu-selected' : ''}${optionIndex === activeOptionIndex ? ' dsh-model-menu-optionActive' : ''}`}
+                    onMouseMove={optionIndex === activeOptionIndex ? undefined : () => {
+                      if (showSearch) setHighlightedIndex(optionIndex)
+                      else itemRefs.current[optionIndex]?.focus()
                     }}
                     title={modelMenuRowTitle(choice, peers)}
                     onClick={() => { if (disabled || busy) return; onPick({ provider: choice.provider, model: choice.model }); if (closeOnPick) close(true) }}
@@ -565,7 +608,7 @@ export function ModelMenu(props: ModelMenuProps) {
     )
     : null
   const trigger = isValidElement<Record<string, unknown>>(anchor)
-    ? cloneElement(anchor, { 'aria-haspopup': 'menu', 'aria-expanded': open, 'aria-controls': open ? `${id}-menu` : undefined, 'aria-disabled': disabled || undefined })
+    ? cloneElement(anchor, { 'aria-haspopup': popupRole, 'aria-expanded': open, 'aria-controls': open ? `${id}-menu` : undefined, 'aria-disabled': disabled || undefined })
     : anchor
   return <span ref={rootRef} className={`dsh-model-menu-root${className ? ` ${className}` : ''}`} onKeyDown={onKeyDown} onBlur={onBlur}
     onClick={event => {

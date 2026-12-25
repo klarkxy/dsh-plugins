@@ -127,7 +127,10 @@ describe('current title settings seat', () => {
       expect(copy.promptHint).toContain('离开输入框')
       expect(titleCopy.en.promptHint).toContain('Saves on blur')
       expect(defaults.querySelector('textarea')).not.toBeNull()
-      expect(defaults.querySelector('.dsh-model-menu-trigger, select')).not.toBeNull()
+      const trigger = defaults.querySelector<HTMLButtonElement>('.dsh-model-menu-trigger')!
+      expect(trigger).not.toBeNull()
+      expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
       expect(defaults.querySelector('select')).not.toBeNull()
     } finally {
       await act(async () => root.unmount())
