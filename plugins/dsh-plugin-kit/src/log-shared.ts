@@ -48,6 +48,7 @@ export interface PluginLogger {
   fault(event: string, message: string, error?: unknown, context?: PluginLogContext): boolean
   write(input: PluginLogInput): boolean
   child(context: PluginLogContext): PluginLogger
+  flush?(): Promise<void>
 }
 
 const SOURCE_RE = /^[a-z][a-z0-9-]{0,63}$/
@@ -238,6 +239,7 @@ export function createChildPluginLogger(parent: PluginLogger, bound: PluginLogCo
     fault: (event, message, error, context) => parent.fault(event, message, error, mergePluginLogContext(bound, context)),
     write: input => parent.write({ ...input, context: mergePluginLogContext(bound, input.context) }),
     child: next => createChildPluginLogger(parent, mergePluginLogContext(bound, next) ?? {}),
+    flush: () => parent.flush?.() ?? Promise.resolve(),
   }
 }
 

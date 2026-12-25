@@ -2,6 +2,48 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const fsSpies = vi.hoisted(() => ({
+  readdirSync: vi.fn(),
+  lstatSync: vi.fn(),
+  appendFileSync: vi.fn(),
+  readdir: vi.fn(),
+  lstat: vi.fn(),
+}))
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  return {
+    ...actual,
+    readdirSync: (...args: Parameters<typeof actual.readdirSync>) => {
+      fsSpies.readdirSync(...args)
+      return actual.readdirSync(...args)
+    },
+    lstatSync: (...args: Parameters<typeof actual.lstatSync>) => {
+      fsSpies.lstatSync(...args)
+      return actual.lstatSync(...args)
+    },
+    appendFileSync: (...args: Parameters<typeof actual.appendFileSync>) => {
+      fsSpies.appendFileSync(...args)
+      return actual.appendFileSync(...args)
+    },
+  }
+})
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    readdir: (...args: Parameters<typeof actual.readdir>) => {
+      fsSpies.readdir(...args)
+      return actual.readdir(...args)
+    },
+    lstat: (...args: Parameters<typeof actual.lstat>) => {
+      fsSpies.lstat(...args)
+      return actual.lstat(...args)
+    },
+  }
+})
 import {
   clearClientPluginLogs, clientLogStep, createClientPluginLogger,
   installClientPluginLogger, readClientPluginLogs,
@@ -46,7 +88,7 @@ describe('parsePluginLogLevel', () => {
 })
 
 describe('RotatingPluginLogger', () => {
-  it('records all 5 levels when minimumLevel is debug and filters below minimum', () => {
+  it('records all 5 levels when minimumLevel is debug and filters below minimum', async () => {
     const dir = makeTempDir()
     const logger = new RotatingPluginLogger('@klarkxy/dsh-demo', {
       directory: dir,
@@ -59,6 +101,7 @@ describe('RotatingPluginLogger', () => {
     expect(logger.warn('demo.warn', 'Warn event', new Error('minor issue'))).toBe(true)
     expect(logger.error('demo.error', 'Error event', Object.assign(new Error('failed'), { code: 'E_FAIL' }))).toBe(true)
     expect(logger.fault('demo.fault', 'Fault event', new Error('corrupt journal'))).toBe(true)
+    await logger.flush()
 
     const entries = readEntries(logger.file!)
     expect(entries.map(item => item.level)).toEqual(['debug', 'info', 'warn', 'error', 'fault'])
@@ -76,10 +119,11 @@ describe('RotatingPluginLogger', () => {
     expect(warnOnly.debug('skip.debug', 'ignored')).toBe(false)
     expect(warnOnly.info('skip.info', 'ignored')).toBe(false)
     expect(warnOnly.warn('keep.warn', 'recorded')).toBe(true)
+    await warnOnly.flush()
     expect(readEntries(warnOnly.file!)).toHaveLength(1)
   })
 
-  it('redacts secrets, tokens, headers, chat payloads, private keys, and local paths', () => {
+  it('redacts secrets, tokens, headers, chat payloads, private keys, and local paths', async () => {
     const dir = makeTempDir()
     const logger = new RotatingPluginLogger('dsh-redact', { directory: dir, minimumLevel: 'debug' })
 
@@ -96,6 +140,7 @@ describe('RotatingPluginLogger', () => {
     )
     logger.info('chat.leak', '{"role":"user","content":"private user prompt"}')
     logger.info('key.leak', '-----BEGIN PRIVATE KEY-----MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC')
+    await logger.flush()
 
     const entries = readEntries(logger.file!)
     const serialized = JSON.stringify(entries)
@@ -122,7 +167,7 @@ describe('RotatingPluginLogger', () => {
     expect(entries[2]?.message).toBe('[omitted credential material]')
   })
 
-  it('rotates by file size, rotates stale active logs by age, and prunes old or excess archives', () => {
+  it('rotates by file size, rotates stale active logs by age, and prunes old or excess archives', async () => {
     const dir = makeTempDir()
     let clock = new Date('2026-11-01T00:00:00.000Z')
     const logger = new RotatingPluginLogger('dsh-rotate', {
@@ -138,6 +183,7 @@ describe('RotatingPluginLogger', () => {
       clock = new Date(clock.getTime() + 1_000)
       logger.info('batch.write', `entry-${index}-${'x'.repeat(80)}`, { index })
     }
+    await logger.flush()
 
     const filesAfterSize = readdirSync(dir).filter(name => name.startsWith('dsh-rotate.'))
     const archivesAfterSize = filesAfterSize.filter(name => name !== 'dsh-rotate.jsonl')
@@ -162,13 +208,14 @@ describe('RotatingPluginLogger', () => {
     })
     freshLogger.info('after.age', 'fresh entry')
     freshLogger.info('after.age.second', 'second fresh entry')
+    await freshLogger.flush()
     const remaining = readdirSync(dir)
     expect(remaining).toContain('dsh-rotate.jsonl')
     const tail = readPluginLogTail(freshLogger.file!, 260)
     expect(tail).toContain('after.age.second')
   })
 
-  it('never throws when disk writes fail and records lastWriteError', () => {
+  it('never throws when disk writes fail and records lastWriteError', async () => {
     const dir = makeTempDir()
     const blockedPath = join(dir, 'not-a-directory')
     writeFileSync(blockedPath, 'file blocking mkdir')
@@ -178,12 +225,13 @@ describe('RotatingPluginLogger', () => {
       directory: join(blockedPath, 'nested'),
     })
     expect(() => logger.error('disk.test', 'Still safe')).not.toThrow()
+    await expect(logger.flush()).resolves.toBeUndefined()
     expect(logger.lastWriteError).toBeTruthy()
     expect(logger.recentEntries()).toHaveLength(1)
     expect(stderrSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('rejects symbolic link log files without throwing to callers', () => {
+  it('rejects symbolic link log files without throwing to callers', async () => {
     const dir = makeTempDir()
     const outside = join(dir, 'outside.txt')
     writeFileSync(outside, '')
@@ -199,24 +247,97 @@ describe('RotatingPluginLogger', () => {
 
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     const logger = new RotatingPluginLogger('dsh-symlink', { directory: logDir })
-    expect(logger.info('symlink.blocked', 'Must not write to outside target')).toBe(false)
+    expect(logger.info('symlink.blocked', 'Must not write to outside target')).toBe(true)
+    await logger.flush()
     expect(readFileSync(outside, 'utf8')).toBe('')
     expect(logger.lastWriteError).toBeTruthy()
   })
 
-  it('rechecks a log target replaced after the first successful write', () => {
+  it('rechecks a log target replaced after the first successful write', async () => {
     const dir = makeTempDir()
     const outside = join(dir, 'outside.txt')
     writeFileSync(outside, '')
     const logger = new RotatingPluginLogger('dsh-replaced', { directory: dir })
     expect(logger.info('first.write', 'Original log')).toBe(true)
+    await logger.flush()
     const original = `${logger.file}.saved`
     renameSync(logger.file!, original)
     try { symlinkSync(outside, logger.file!) }
     catch { renameSync(original, logger.file!); return }
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-    expect(logger.info('second.write', 'Must not follow a replacement link')).toBe(false)
+    expect(logger.info('second.write', 'Must not follow a replacement link')).toBe(true)
+    await logger.flush()
     expect(readFileSync(outside, 'utf8')).toBe('')
+    expect(logger.lastWriteError).toBeTruthy()
+  })
+
+  it('does not call synchronous fs APIs or scan archives on normal writes', async () => {
+    const dir = makeTempDir()
+    let clock = new Date('2026-11-05T12:00:00.000Z')
+    for (let i = 0; i < 10; i++) {
+      const ts = new Date(clock.getTime() - (i + 1) * 60_000).toISOString().replace(/:/g, '-')
+      writeFileSync(join(dir, `dsh-async.${ts}.1234.${i}.jsonl`), '{"version":1}\n')
+    }
+    const logger = new RotatingPluginLogger('dsh-async', {
+      directory: dir,
+      now: () => clock,
+      pruneIntervalMs: 60_000,
+    })
+
+    // First write initializes the directory and prunes once.
+    expect(logger.info('init.write', 'Initial entry')).toBe(true)
+    await logger.flush()
+
+    fsSpies.readdirSync.mockClear()
+    fsSpies.lstatSync.mockClear()
+    fsSpies.appendFileSync.mockClear()
+    fsSpies.readdir.mockClear()
+    fsSpies.lstat.mockClear()
+
+    for (let i = 0; i < 20; i++) {
+      clock = new Date(clock.getTime() + 100)
+      expect(logger.info('normal.write', `Normal entry ${i}`, { i })).toBe(true)
+    }
+    await logger.flush()
+
+    expect(fsSpies.readdirSync).not.toHaveBeenCalled()
+    expect(fsSpies.lstatSync).not.toHaveBeenCalled()
+    expect(fsSpies.appendFileSync).not.toHaveBeenCalled()
+    expect(fsSpies.readdir).not.toHaveBeenCalled()
+    // Async lstat should only inspect the active log file, not archive files.
+    const lstatPaths = fsSpies.lstat.mock.calls.map(call => String(call[0]))
+    expect(lstatPaths.every(path => path === logger.file)).toBe(true)
+    expect(readEntries(logger.file!)).toHaveLength(21)
+
+    // Advancing past pruneIntervalMs triggers an async prune on the next write.
+    clock = new Date(clock.getTime() + 65_000)
+    expect(logger.info('interval.write', 'After prune interval')).toBe(true)
+    await logger.flush()
+    expect(fsSpies.readdir).toHaveBeenCalledTimes(1)
+  })
+
+  it('enforces bounded in-memory queue limits on entries and bytes', async () => {
+    const dir = makeTempDir()
+    const byEntries = new RotatingPluginLogger('dsh-bound-entries', {
+      directory: dir,
+      maxQueueEntries: 3,
+    })
+    expect(byEntries.info('q.1', 'one')).toBe(true)
+    expect(byEntries.info('q.2', 'two')).toBe(true)
+    expect(byEntries.info('q.3', 'three')).toBe(true)
+    expect(byEntries.info('q.4', 'four-dropped')).toBe(false)
+    await byEntries.flush()
+    expect(readEntries(byEntries.file!)).toHaveLength(3)
+    expect(byEntries.recentEntries()).toHaveLength(4)
+
+    const byBytes = new RotatingPluginLogger('dsh-bound-bytes', {
+      directory: dir,
+      maxQueueBytes: 300,
+    })
+    expect(byBytes.info('b.1', 'a'.repeat(80))).toBe(true)
+    expect(byBytes.info('b.2', 'b'.repeat(80))).toBe(false)
+    await byBytes.flush()
+    expect(readEntries(byBytes.file!)).toHaveLength(1)
   })
 
   it('sanitizes error names and codes as well as their messages', () => {
@@ -244,10 +365,10 @@ describe('host resolution, correlation, and steps', () => {
     mkdirSync(profileDir, { recursive: true })
     const warnSpy = vi.fn()
     const infoSpy = vi.fn()
-    const disposers: Array<() => void> = []
+    const disposers: Array<() => void | Promise<void>> = []
     const hostCtx = {
       get: (name: string) => name === 'profileContext' ? { home, dir: profileDir, name: 'web' } : undefined,
-      effect: (fn: () => () => void) => { disposers.push(fn()) },
+      effect: (fn: () => () => void | Promise<void>) => { disposers.push(fn()) },
       logger: { warn: warnSpy, info: infoSpy },
     }
 
@@ -259,7 +380,7 @@ describe('host resolution, correlation, and steps', () => {
       await pluginLogStep(logger, 'sync.items', { count: 3 }, async () => 'done', 'info')
       logger.warn('rate.limited', 'Retrying with fallback')
     })
-    for (const dispose of disposers) dispose()
+    for (const dispose of disposers) await dispose()
 
     expect(warnSpy).toHaveBeenCalledTimes(1)
     const entries = readEntries(logger.file!)
@@ -275,6 +396,7 @@ describe('host resolution, correlation, and steps', () => {
 
     const child = createPluginLogger(hostCtx, 'dsh-sample').child({ feature: 'sub' })
     child.info('sub.ready', 'Child context merged')
+    await child.flush?.()
     const updated = readEntries(logger.file!)
     expect(updated.at(-1)?.context).toMatchObject({ feature: 'sub' })
   })
