@@ -180,12 +180,23 @@ Output raw JSON only: {"verdict": "...", "reason": "...", "prompt": "..."}.
 "reason": one concise clause (<=60 chars, in the request's language) naming the specific evidence.
 "prompt": for "continue" or "choose", 1–2 direct sentences (in the request's language) instructing the next step; for "done" or "needs_user", "".`
 
-const CAUTIOUS_STANCE = `Stance: cautious. Choose "continue" only when clear, concrete evidence from the criteria above is present; when uncertain, choose "done" or "needs_user". Restrict verdicts to "done", "needs_user", or "continue".`
+export const CAUTIOUS_STANCE = `Stance: cautious. Choose "continue" only when clear, concrete evidence from the criteria above is present; when uncertain, choose "done" or "needs_user". Restrict verdicts to "done", "needs_user", or "continue".`
 
-const BOLD_STANCE = `Stance: bold. Prefer "continue" whenever actionable work remains. When the sole open question is a reversible, low-risk implementation detail (naming, formatting, minor local design), choose "choose" and instruct the agent in "prompt" to proceed with its recommended option and state that choice. Always choose "needs_user" for credentials or destructive, irreversible, paid, or external actions.`
+export const BOLD_STANCE = `Stance: bold. Prefer "continue" whenever actionable work remains. When the sole open question is a reversible, low-risk implementation detail (naming, formatting, minor local design), choose "choose" and instruct the agent in "prompt" to proceed with its recommended option and state that choice. Always choose "needs_user" for credentials or destructive, irreversible, paid, or external actions.`
 
 export function judgeSystem(mode: AutoContinueMode): string {
   return BASE_JUDGE_SYSTEM.replace('{STANCE}', mode === 'bold' ? BOLD_STANCE : CAUTIOUS_STANCE)
+}
+
+/** Extract the latest human user message text from active-branch events. */
+export function lastHumanRequestText(events: readonly SessionEvent[]): string {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!
+    if (event.type === 'user/message' && sourceKindOf(event) === 'user') {
+      return capPoints(visibleEventText(event), 1500)
+    }
+  }
+  return ''
 }
 
 export interface JudgeVerdict {
@@ -194,16 +205,21 @@ export interface JudgeVerdict {
   readonly prompt: string
 }
 
-/** One fenced-or-bare JSON verdict; unknown shapes never produce a continuation. */
-export function parseVerdict(text: string, mode: AutoContinueMode): JudgeVerdict | undefined {
-  const record = parseJsonObject(text)
-  if (record === undefined) return undefined
+/** Validate a parsed verdict object; unknown shapes never produce a continuation. */
+export function parseVerdictRecord(record: Record<string, unknown>, mode: AutoContinueMode): JudgeVerdict | undefined {
   const raw = record.verdict
   if (raw !== 'done' && raw !== 'needs_user' && raw !== 'continue' && raw !== 'choose') return undefined
   const verdict = raw === 'choose' && mode !== 'bold' ? 'needs_user' : raw
   const reason = capPoints(typeof record.reason === 'string' ? record.reason.trim() : '', 80)
   const prompt = capPoints(typeof record.prompt === 'string' ? record.prompt.trim() : '', 500)
   return { verdict, reason, prompt }
+}
+
+/** One fenced-or-bare JSON verdict; unknown shapes never produce a continuation. */
+export function parseVerdict(text: string, mode: AutoContinueMode): JudgeVerdict | undefined {
+  const record = parseJsonObject(text)
+  if (record === undefined) return undefined
+  return parseVerdictRecord(record, mode)
 }
 
 /** The exact message text and one-line notice the host appends as a continuation. */

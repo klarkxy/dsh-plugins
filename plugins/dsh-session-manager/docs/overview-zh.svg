@@ -43,7 +43,7 @@
     <text x="72" y="32" text-anchor="middle" class="t" font-size="11.5" font-weight="700" fill="#6d28d9">续写建议与自动续跑</text>
     <text x="16" y="62" class="t" font-size="13" font-weight="700" fill="#0f172a">Tab 续写 · 关闭 / 谨慎 / 奔放</text>
     <text x="16" y="84" class="t" font-size="12" fill="#475569">• 空输入框浮现建议，按 Tab 一键填入</text>
-    <text x="16" y="106" class="t" font-size="12" fill="#475569">• 回复提前停止时由判定模型自动续跑</text>
+    <text x="16" y="106" class="t" font-size="12" fill="#475569">• 回复提前停止时由当前模型自动续跑</text>
     <text x="16" y="128" class="t" font-size="12" fill="#475569">• 上限 1–10 次，遇报错/审批自动停下</text>
     <text x="16" y="152" class="t" font-size="11" fill="#64748b">支持固定文本或模型动态生成</text>
   </g>
