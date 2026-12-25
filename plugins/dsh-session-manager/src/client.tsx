@@ -21,13 +21,8 @@ import { bindTemporaryWorkspaceHost, createTemporaryWorkspaceModel } from './tem
 import { bindHost, createFreeChatModel, createRetryModel, type FreeChatModel, type RetryModel } from './session-actions.ts'
 import { bindPresenceHost, createContinueModel, createPresenceConfigModel, createWelcomeBackModel } from './presence-model.ts'
 import { AutoContinueOption } from './auto-continue-option.tsx'
-import { modelSettingsChangesIdentity } from '@klarkxy/dsh-plugin-kit/contracts'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { registerSessionSettingsItem } from '@klarkxy/dsh-plugin-kit/client-utils'
-import { registerAuxiliaryModelSettings } from '@klarkxy/dsh-plugin-kit/auxiliary-model-client'
-import { createModelSettingsSubscriber, mountModelSettingsChanges } from '@klarkxy/dsh-plugin-kit/model-settings-client'
-import { modelCatalogInject, type ModelCatalogClient, readModelCatalog } from '@klarkxy/dsh-model-route'
-import type { RenderFactorySlot } from '@klarkxy/dsh-plugin-kit/model-picker'
 import {
   ContinueGhost,
   createContinuePlaceholderBridge,
@@ -39,7 +34,6 @@ import {
   AgentActionsSettings,
   AutoContinueSettings,
   ComposerSettings,
-  HandoffSettings,
   ReturnSettings,
   SessionSettingsDetails,
 } from './settings-panel.tsx'
@@ -51,7 +45,7 @@ import { bindRetryHost, retryCommitAndOpen } from './retry-host.ts'
 import { uiText } from './ui-copy.ts'
 
 export const name = 'dsh-session-manager-client'
-export const inject = modelCatalogInject('slots', 'locale', 'sessions', 'uiWorkspace', 'connection', 'workspaces', 'layout', 'conversation')
+export const inject = ['slots', 'locale', 'sessions', 'uiWorkspace', 'connection', 'workspaces', 'layout', 'conversation', 'remote'] as const
 
 interface LocaleService {
   getSnapshot(): { active: string }
@@ -74,7 +68,6 @@ type Client = Context & {
   locale?: LocaleService
   sessions?: Parameters<typeof bindHost>[0]['sessions']
   uiWorkspace?: Parameters<typeof bindHost>[0]['uiWorkspace']
-  remote?: ModelCatalogClient['remote']
   connection?: {
     generation?: { subscribe(listener: () => void): () => void }
     rpc?: { call(channel: string, endpoint: string, payload: unknown, signal?: AbortSignal): Promise<unknown> }
@@ -85,7 +78,6 @@ type Client = Context & {
 export function apply(ctx: Context): void {
   const client = ctx as Client
   const logger = installClientPluginLogger(ctx, PLUGIN_NAME)
-  mountModelSettingsChanges(client, PLUGIN_NAME)
   const host = bindHost(client)
   const chats = createFreeChatModel(host)
   const retryHost = bindRetryHost(client.connection?.rpc)
@@ -103,12 +95,6 @@ export function apply(ctx: Context): void {
   const continues = createContinueModel(presenceHost)
   const welcomeBack = createWelcomeBackModel(presenceHost)
   const presenceConfig = createPresenceConfigModel(presenceHost)
-  // Model catalog access uses the same dependency contract as every model menu.
-  const settingsSubscriber = createModelSettingsSubscriber(client as unknown as Parameters<typeof createModelSettingsSubscriber>[0], PLUGIN_NAME, modelSettingsChangesIdentity(PLUGIN_NAME))
-  const subscribeSettings = (onChange: () => void, onError?: (message: string) => void) =>
-    settingsSubscriber.subscribe(onChange, onError)
-  const modelCatalog = () => readModelCatalog(client)
-  const subscribeCatalog = (onChange: () => void) => client.connection?.generation?.subscribe(onChange)
   client.effect(() => {
     const stops: Array<() => void> = []
     // The relay needs no host slot and no service; a non-browser host simply skips it.
@@ -212,67 +198,54 @@ export function apply(ctx: Context): void {
       ))
     )))
     // Session preferences contribute four rows to the shared Session
-    // Management settings section. The kit-owned base service owns the page,
-    // so this plugin neither registers a section itself nor falls back to the
-    // General page. Every row's body mounts on first expand only, so model-
-    // catalog and config reads do not run until the user opens it, and stays
-    // mounted while collapsed so a fold never drops an in-progress draft.
-    // The rows share presenceConfig (loads dedupe); the live settings change
-    // stream reloads it at the plugin level, so the rows do not subscribe.
-    const registerSettingsRow = (
+    // Management settings section: three collapsible rows and one direct
+    // toggle row for self-fork. The kit-owned base service owns the page, so
+    // this plugin neither registers a section itself nor falls back to the
+    // General page.
+    const registerCollapsibleRow = (
       item: (typeof SESSION_SETTINGS_ITEMS)[number],
       testId: string,
       titleKey: UiTextKey,
       descKey: UiTextKey,
-      body: (locale: CopyLocale, renderFactorySlot?: RenderFactorySlot) => React.ReactNode,
+      body: (locale: CopyLocale) => React.ReactNode,
     ) => stops.push(registerSessionSettingsItem(
       ctx,
       item,
-      slotProps => {
+      () => {
         const locale = useLiveLocale(client.locale)
         return (
           <SessionSettingsDetails testId={testId} titleKey={titleKey} descKey={descKey} locale={locale}>
-            {body(locale, (slotProps as { renderFactorySlot?: RenderFactorySlot } | undefined)?.renderFactorySlot)}
+            {body(locale)}
           </SessionSettingsDetails>
         )
       },
     ))
-    const catalogProps = { modelCatalog, subscribeCatalog }
-    registerSettingsRow(
+    registerCollapsibleRow(
       SESSION_SETTINGS_ITEMS[0],
       'session-manager-composer-settings-item',
       'composerGroupTitle',
       'composerGroupHint',
-      (locale, renderFactorySlot) => <ComposerSettings model={presenceConfig} locale={locale} renderFactorySlot={renderFactorySlot} {...catalogProps} />,
+      locale => <ComposerSettings model={presenceConfig} locale={locale} />,
     )
-    registerSettingsRow(
+    registerCollapsibleRow(
       SESSION_SETTINGS_ITEMS[1],
       'session-manager-auto-continue-settings-item',
       'autoContinueGroup',
       'autoContinueGroupHint',
-      (locale, renderFactorySlot) => <AutoContinueSettings model={presenceConfig} locale={locale} renderFactorySlot={renderFactorySlot} {...catalogProps} />,
+      locale => <AutoContinueSettings model={presenceConfig} locale={locale} />,
     )
-    registerSettingsRow(
+    registerCollapsibleRow(
       SESSION_SETTINGS_ITEMS[2],
       'session-manager-return-settings-item',
       'returnGroupTitle',
       'returnGroupHint',
-      (locale, renderFactorySlot) => <ReturnSettings model={presenceConfig} locale={locale} renderFactorySlot={renderFactorySlot} {...catalogProps} />,
+      locale => <ReturnSettings model={presenceConfig} locale={locale} />,
     )
-    registerSettingsRow(
+    stops.push(registerSessionSettingsItem(
+      ctx,
       SESSION_SETTINGS_ITEMS[3],
-      'session-manager-handoff-settings-item',
-      'handoffGroupTitle',
-      'handoffGroupHint',
-      (locale, renderFactorySlot) => <HandoffSettings model={presenceConfig} locale={locale} renderFactorySlot={renderFactorySlot} {...catalogProps} />,
-    )
-    registerSettingsRow(
-      SESSION_SETTINGS_ITEMS[4],
-      'session-manager-agent-actions-settings-item',
-      'agentActionsGroup',
-      'agentActionsGroupHint',
-      locale => <AgentActionsSettings model={presenceConfig} locale={locale} />,
-    )
+      () => <AgentActionsSettings model={presenceConfig} locale={useLiveLocale(client.locale)} />,
+    ))
     stops.push(client.slots.inject('shell.overlay', () => (
       client.slots.register({
         name: 'shell.overlay',
@@ -290,9 +263,6 @@ export function apply(ctx: Context): void {
         )
       })
     )))
-    // Shared "default auxiliary model" card on the Models settings page: one
-    // root-owned card for every participant plugin, released with this effect.
-    stops.push(registerAuxiliaryModelSettings(ctx))
     // Return triggers: window refocus, tab visibility, current-session switch, first mount.
     const findCurrent = () => Object.values(client.sessions?.list.getSnapshot().byId ?? {})
       .find(row => (row?.retainedBy?.mainView ?? 0) > 0)?.id ?? ''
@@ -306,7 +276,7 @@ export function apply(ctx: Context): void {
     stops.push(presenceConfig.subscribe(() => {
       const config = presenceConfig.getSnapshot()
       if (config.phase !== 'ready' || config.saving || config.values === undefined) return
-      const continuation = JSON.stringify([config.values.continueMode, config.values.continueText, config.values.ghostModel])
+      const continuation = JSON.stringify([config.values.continueMode, config.values.continueText])
       if (continuation !== lastContinuation) {
         lastContinuation = continuation
         continues.invalidateAll()
@@ -318,8 +288,6 @@ export function apply(ctx: Context): void {
         onReturn()
       }
     }))
-    // Keep synchronization alive even when the settings page is never opened.
-    stops.push(subscribeSettings(() => { void presenceConfig.load() }))
     const refreshConfig = () => { void presenceConfig.load().then(onReturn) }
     const watchGeneration = client.connection?.generation?.subscribe(refreshConfig)
     if (watchGeneration) stops.push(watchGeneration)
