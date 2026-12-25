@@ -16,6 +16,8 @@ const FUNCTIONS = {
   fixed: { args: [1, 2], run: (value, digits = 0) => roundTo(num(value), digitsOf(digits)).toFixed(digitsOf(digits)) },
   format: { args: [1, 2], run: (value, digits = 0) => grouped(num(value), digitsOf(digits)) },
   percent: { args: [1, 2], run: (value, digits = 0) => `${grouped(num(value) * 100, digitsOf(digits))}%` },
+  currency: { args: [1, 2], run: (value, code = 'USD') => formatCurrency(value, code) },
+  compact: { args: [1, 2], run: (value, digits = 1) => formatCompact(value, digits) },
   count: { args: [1, 1], run: value => Array.isArray(value) ? value.length : value !== null && typeof value === 'object' ? Object.keys(value).length : value == null || value === '' ? 0 : 1 },
   sum: { args: [1, 1], run: value => numbers(value).reduce((sum, current) => sum + current, 0) },
   mean: { args: [1, 1], run: value => { const values = numbers(value); if (!values.length) return 0; return values.reduce((sum, current) => sum + current, 0) / values.length } },
@@ -69,6 +71,59 @@ function grouped(value, digits) {
   const [whole, part] = Math.abs(roundTo(value, digits)).toFixed(digits).split('.')
   const sign = value < 0 && Number(whole + (part ?? '')) !== 0 ? '-' : ''
   return `${sign}${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${part ? `.${part}` : ''}`
+}
+const CURRENCY_FORMATTERS = new Map()
+function formatCurrency(value, code = 'USD') {
+  const n = num(value)
+  if (typeof code !== 'string') fail('currency code must be a three-letter ISO code like "USD"')
+  const iso = code.trim().toUpperCase()
+  if (!/^[A-Z]{3}$/.test(iso)) fail('currency code must be a three-letter ISO code like "USD"')
+  if (!Number.isFinite(n)) return String(n)
+  const normalized = Object.is(n, -0) ? 0 : n
+  try {
+    let formatter = CURRENCY_FORMATTERS.get(iso)
+    if (formatter === undefined) {
+      formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: iso })
+      CURRENCY_FORMATTERS.set(iso, formatter)
+    }
+    const formatted = formatter.format(normalized)
+    if (normalized < 0 && !/[1-9]/.test(formatted)) return formatter.format(0)
+    return formatted
+  } catch {
+    return `${iso} ${grouped(normalized, 2)}`
+  }
+}
+const COMPACT_UNITS = [
+  { threshold: 1e12, suffix: 'T' },
+  { threshold: 1e9, suffix: 'B' },
+  { threshold: 1e6, suffix: 'M' },
+  { threshold: 1e3, suffix: 'K' },
+]
+function trimZeros(text) {
+  return text.includes('.') ? text.replace(/\.?0+$/, '') : text
+}
+function formatCompact(value, digits = 1) {
+  const n = num(value)
+  const d = digitsOf(digits)
+  if (!Number.isFinite(n)) return String(n)
+  const abs = Math.abs(n)
+  const sign = n < 0 ? '-' : ''
+  if (abs < 1000) {
+    const rounded = roundTo(abs, d)
+    if (rounded >= 1000) return `${sign}1K`
+    if (rounded === 0) return '0'
+    return `${sign}${trimZeros(rounded.toFixed(d))}`
+  }
+  let idx = COMPACT_UNITS.findIndex(unit => abs >= unit.threshold)
+  let scaled = roundTo(abs / COMPACT_UNITS[idx].threshold, d)
+  if (scaled >= 1000 && idx > 0) {
+    idx -= 1
+    scaled = roundTo(abs / COMPACT_UNITS[idx].threshold, d)
+  }
+  const formatted = idx === 0 && scaled >= 1000
+    ? trimZeros(grouped(scaled, d))
+    : trimZeros(scaled.toFixed(d))
+  return `${sign}${formatted}${COMPACT_UNITS[idx].suffix}`
 }
 
 // -------------------------------------------------------------------------

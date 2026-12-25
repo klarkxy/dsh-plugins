@@ -1,6 +1,6 @@
 import type { Formula, Scalar, ShownView, ViewBinding, ViewFailure, ViewNode } from '../contracts.ts'
 
-export type ComponentCategory = 'layout' | 'container' | 'display' | 'input' | 'answer'
+export type ComponentCategory = 'layout' | 'container' | 'display' | 'input' | 'action' | 'answer'
 export type ComponentDescriptor = {
   readonly category: ComponentCategory
   readonly dslName: string
@@ -20,6 +20,7 @@ export declare const LAYOUT_TYPES: readonly string[]
 export declare const CONTAINER_TYPES: ReadonlySet<string>
 export declare const INPUT_TYPES: readonly string[]
 export declare const INPUT_SET: ReadonlySet<string>
+export declare const ACTION_TYPES: ReadonlySet<string>
 export declare const ANSWER_TYPES: ReadonlySet<string>
 export declare const TABULAR_TYPES: ReadonlySet<string>
 export declare const FRAMED_TYPES: ReadonlySet<string>
@@ -47,6 +48,7 @@ export declare function validateView(view: unknown): { ok: true; interactive: bo
 export declare function viewBytes(title: unknown, view: unknown): number
 export declare function viewBindings(view: ViewNode): ViewBinding[]
 export declare function viewInputs(view: ViewNode): ViewNode[]
+export declare function viewState(view: ViewNode): Record<string, Scalar>
 export declare function inputDefault(node: ViewNode): unknown
 export declare function mathDefaults(node: ViewNode): Record<string, [number, number]>
 export declare function answersSummary(view: ViewNode, inputs: unknown): unknown
@@ -57,6 +59,7 @@ export declare function validateViewAnswer(view: ViewNode, action: unknown, valu
 export declare function viewSummary(view: ViewNode): string
 export declare function inputsSummary(view: ViewNode, values: unknown): string
 export declare function hasInputs(view: ViewNode): boolean
+export declare function hasActions(view: ViewNode): boolean
 export declare function isFormula(value: unknown): value is Formula
 export type FormulaTree = { type: string; [key: string]: unknown }
 export declare function compileFormula(source: unknown): { tree: FormulaTree; names: string[]; error?: undefined } | { error: string; tree?: undefined; names?: undefined }

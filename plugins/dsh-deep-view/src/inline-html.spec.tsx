@@ -17,7 +17,13 @@ import {
   canvasResizeReportOf,
 } from './canvas/capture.ts'
 import { INLINE_HTML_RESTORE_GRACE_MS } from './canvas/InlineHtmlCard.tsx'
-import { createStreamingHtmlDocument, INLINE_HTML_ROOT_ID } from './canvas/stream-bootstrap.ts'
+import {
+  createStandaloneHtmlSnapshot,
+  createStreamingHtmlDocument,
+  INLINE_HTML_ROOT_ID,
+  parseFenceHeightHint,
+  parseMetaHeightHint,
+} from './canvas/stream-bootstrap.ts'
 import { MORPHDOM_SOURCE } from './canvas/vendor-morphdom.ts'
 
 const NONCE = 'nonce-stream'
@@ -299,6 +305,81 @@ describe('inline HTML card sandbox shell', () => {
     expect(canvasResizeReportOf({ type: CANVAS_RESIZE_EVENT, nonce: NONCE, height: 240 }, NONCE)).toEqual({ height: 240 })
     expect(canvasResizeReportOf({ type: CANVAS_RESIZE_EVENT, nonce: 'other', height: 240 }, NONCE)).toBeUndefined()
   })
+
+  it('holds the visual root hidden while a streaming <style> tag is unclosed, reveals when it closes, and always reveals on final', async () => {
+    const { page } = openSandbox()
+    // Plain HTML with no <style> streams immediately with zero delay.
+    feed(page, '<div id="plain">hello</div>', false)
+    await waitFor(page, () => rootOf(page).querySelector('#plain') !== null)
+    expect(rootOf(page).style.visibility).not.toBe('hidden')
+    expect(rootOf(page).hasAttribute('data-dvui-fouc-hold')).toBe(false)
+
+    // Unclosed <style> while streaming holds the root hidden to prevent FOUC.
+    feed(page, '<style>.box{color:red', false)
+    await waitFor(page, () => rootOf(page).getAttribute('data-dvui-fouc-hold') === '1')
+    expect(rootOf(page).style.visibility).toBe('hidden')
+
+    // Once </style> closes (even while still streaming), root is revealed immediately.
+    feed(page, '<style>.box{color:red}</style><div class="box">styled</div>', false)
+    await waitFor(page, () => rootOf(page).querySelector('.box') !== null && !rootOf(page).hasAttribute('data-dvui-fouc-hold'))
+    expect(rootOf(page).style.visibility).not.toBe('hidden')
+
+    // A <style> string inside a <script>, <textarea>, or quoted attribute must not falsely trigger FOUC hold.
+    feed(page, '<style>.box{color:red}</style><div class="box" data-x="<style>">styled</div><textarea><style>.z{</textarea><script>var s="<style>.x{', false)
+    await waitFor(page, () => rootOf(page).querySelector('script[data-dvui-held]') !== null)
+    expect(rootOf(page).style.visibility).not.toBe('hidden')
+    expect(rootOf(page).hasAttribute('data-dvui-fouc-hold')).toBe(false)
+
+    // Malformed/unclosed <style> is ALWAYS revealed when final === true.
+    feed(page, '<div class="box">styled</div><style>.broken{color:blue', true)
+    await waitFor(page, () => rootOf(page).querySelectorAll('style').length === 1 && !rootOf(page).hasAttribute('data-dvui-fouc-hold'))
+    expect(rootOf(page).style.visibility).not.toBe('hidden')
+    page.window.close()
+  })
+
+  it('suppresses premature resize events on a blank or fouc-held streaming shell (body.scrollHeight = 24) until visible content renders', async () => {
+    const { page, posted } = openSandbox()
+    let mockHeight = 24
+    Object.defineProperty(page.window.document.body, 'scrollHeight', { configurable: true, get: () => mockHeight })
+    // Simulate load / initial measurement on the blank shell (padded body = 24px): must NOT post 80px resize.
+    ;(page.window as unknown as { __dvuiSyncSize?: () => void }).__dvuiSyncSize?.()
+    await pause(page)
+    expect(posted.map(data => canvasResizeReportOf(data, NONCE)).filter(Boolean)).toEqual([])
+
+    // Unclosed <style> with dv-height meta: still fouc-held and not rendered, must NOT post 80px resize.
+    feed(page, '<meta name="dv-height" content="380"><style>.x{color:red', false)
+    await waitFor(page, () => rootOf(page).getAttribute('data-dvui-fouc-hold') === '1')
+    ;(page.window as unknown as { __dvuiSyncSize?: () => void }).__dvuiSyncSize?.()
+    await pause(page)
+    expect(posted.map(data => canvasResizeReportOf(data, NONCE)).filter(Boolean)).toEqual([])
+
+    // Closed <style> with only metadata (no visible DOM nodes yet): still must NOT clobber height hint.
+    feed(page, '<meta name="dv-height" content="380"><style>.x{color:red}</style>', false)
+    await waitFor(page, () => !rootOf(page).hasAttribute('data-dvui-fouc-hold') && rootOf(page).querySelector('style') !== null)
+    ;(page.window as unknown as { __dvuiSyncSize?: () => void }).__dvuiSyncSize?.()
+    await pause(page)
+    expect(posted.map(data => canvasResizeReportOf(data, NONCE)).filter(Boolean)).toEqual([])
+
+    // Once visible content arrives, data-dvui-rendered is stamped and real height is emitted.
+    mockHeight = 420
+    feed(page, '<meta name="dv-height" content="380"><style>.x{color:red}</style><div class="x">ready</div>', false)
+    await waitFor(page, () => posted.some(data => canvasResizeReportOf(data, NONCE)?.height === 420))
+    expect(rootOf(page).getAttribute('data-dvui-rendered')).toBe('1')
+    page.window.close()
+  })
+
+  it('parses and clamps dv-height meta and fence height hints', () => {
+    expect(parseMetaHeightHint('<meta name="dv-height" content="360"><div>x</div>')).toBe(360)
+    expect(parseMetaHeightHint('<meta content="480px" name="dv-height" />')).toBe(480)
+    expect(parseMetaHeightHint('<meta name="dv-height" content="20">')).toBe(80)
+    expect(parseMetaHeightHint('<meta name="dv-height" content="5000">')).toBe(1200)
+    expect(parseMetaHeightHint('<!-- <meta name="dv-height" content="999"> --><p>hi</p>')).toBeUndefined()
+    expect(parseMetaHeightHint('<script>var x="<meta name=\\"dv-height\\" content=\\"700\\">"</script>')).toBeUndefined()
+    expect(parseFenceHeightHint('deepui-html height=420')).toBe(420)
+    expect(parseFenceHeightHint('height=50')).toBe(80)
+    expect(parseFenceHeightHint('height=2400px')).toBe(1200)
+    expect(parseFenceHeightHint('deepui-html')).toBeUndefined()
+  })
 })
 
 // --- host side: the fence slot and the show_widget card -------------------
@@ -569,6 +650,90 @@ describe('inline HTML card in the reply stream', () => {
       block={{ callId: 'c2', args: argsView({ html: '<p>x</p>' }) }} />))
     expect(frameOf()).toBeNull()
     expect(document.querySelector('[role=status]')?.textContent).toBe('Composing interface…')
+    await act(async () => root.unmount())
+  })
+
+  it('uses dv-height meta or fence height= hint as initial iframe height before first resize', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(
+      <DeepViewHtmlFenceSlot code='<meta name="dv-height" content="410"><p>chart</p>' streaming={false} t={t} />,
+    ))
+    expect(frameOf().style.height).toBe('410px')
+    const { nonce } = await handshake()
+    await act(async () => { post({ type: CANVAS_RESIZE_EVENT, nonce, height: 290 }, frameOf().contentWindow!) })
+    expect(frameOf().style.height).toBe('290px')
+    await act(async () => root.unmount())
+
+    const second = createRoot(document.getElementById('root')!)
+    await act(async () => second.render(
+      <DeepViewHtmlFenceSlot language="deepui-html height=520" code="<p>diagram</p>" streaming t={t} />,
+    ))
+    expect(frameOf().style.height).toBe('520px')
+    await act(async () => second.unmount())
+  })
+
+  it('offers a standalone offline HTML download when settled and never leaks nonces or host scripts', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const authorHtml = '<title>Budget Model</title><div class="dvui-root"><div class="dv-card dv-c-blue">hello</div><iframe srcdoc="x"></iframe><a href="javascript:alert(1)">bad</a></div>'
+    // Hidden while streaming.
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code={authorHtml} streaming t={t} />))
+    expect(document.querySelector('[data-deep-view-download-html]')).toBeNull()
+
+    // Shown once settled.
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code={authorHtml} streaming={false} t={t} />))
+    const { nonce } = await handshake()
+    const button = document.querySelector('[data-deep-view-download-html]') as HTMLButtonElement | null
+    expect(button).not.toBeNull()
+    expect(button?.textContent).toBe('Download HTML')
+
+    document.documentElement.style.setProperty('--dsw-alias-bg-base', '#121418')
+    const clicks: { download: string; href: string }[] = []
+    const origClick = dom.window.HTMLAnchorElement.prototype.click
+    dom.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
+      clicks.push({ download: this.download, href: this.href })
+    }
+    try {
+      await act(async () => { button!.click() })
+    } finally {
+      dom.window.HTMLAnchorElement.prototype.click = origClick
+    }
+    expect(clicks).toHaveLength(1)
+    expect(clicks[0]!.download).toBe('Budget-Model.html')
+    // lastShell captured the downloaded Blob text (most recent Blob created).
+    expect(lastShell).toContain('<!doctype html>')
+    expect(lastShell).toContain('--dsw-alias-bg-base:#121418')
+    expect(lastShell).toContain('.dvui-root .dv-card')
+    expect(lastShell).toContain('.dv-c-blue')
+    expect(lastShell).toContain('hello')
+    expect(lastShell).not.toContain('<iframe')
+    expect(lastShell).not.toContain('javascript:')
+    expect(lastShell).not.toContain(nonce)
+    expect(lastShell).not.toContain('dvui-dv-request')
+    expect(lastShell).not.toContain('dvui-canvas-html')
+    expect(lastShell).not.toContain('morphdom')
+
+    // Hidden when oversized.
+    const huge = '<p>' + 'x'.repeat(INLINE_HTML_MAX_CHARS) + '</p>'
+    await act(async () => root.render(<DeepViewHtmlFenceSlot code={huge} streaming={false} t={t} />))
+    expect(document.querySelector('[data-deep-view-download-html]')).toBeNull()
+
+    // Direct helper check without host scripts (both DOMParser and fallback paths).
+    const direct = createStandaloneHtmlSnapshot('<div class="dvui-root"><meta http-equiv="refresh" content="0;url=https://evil.test"><p>clean</p></div>', 'color-scheme:dark')
+    expect(direct).toContain('color-scheme:dark')
+    expect(direct).not.toContain('http-equiv="refresh"')
+    expect(direct).toContain('<p>clean</p>')
+
+    const origParser = dom.window.DOMParser
+    ;(dom.window as unknown as { DOMParser?: unknown }).DOMParser = undefined
+    try {
+      const fallback = createStandaloneHtmlSnapshot('<p>safe</p><iframe src="https://evil.test">secret-inner</iframe>', 'color-scheme:light')
+      expect(fallback).not.toContain('<iframe')
+      expect(fallback).not.toContain('secret-inner')
+      expect(fallback).not.toContain('</iframe>')
+      expect(fallback).toContain('<p>safe</p>')
+    } finally {
+      ;(dom.window as unknown as { DOMParser?: unknown }).DOMParser = origParser
+    }
     await act(async () => root.unmount())
   })
 })

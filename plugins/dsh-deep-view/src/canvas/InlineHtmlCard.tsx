@@ -6,7 +6,9 @@
 // gets `allow-same-origin`, so it does not depend on the host's
 // "Show coding view" switch. The card also carries the `window.dv` runtime
 // SDK: its nonce-checked messages are routed by the host bridge below.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { CardStateStore } from '../client-state.ts'
 import { INLINE_HTML_MAX_CHARS } from '../contracts.ts'
 import type { ComposerActions, InputSnapshot } from '../draft.ts'
 import { ComposerDraftChoice } from '../draft-fill.tsx'
@@ -22,7 +24,13 @@ import {
   type CanvasError,
 } from './capture.ts'
 import { useDvBridge } from './dv-bridge.tsx'
-import { createStreamingHtmlDocument } from './stream-bootstrap.ts'
+import {
+  clampInitialHeightHint,
+  createStandaloneHtmlSnapshot,
+  createStreamingHtmlDocument,
+  parseMetaHeightHint,
+  standaloneHtmlFilename,
+} from './stream-bootstrap.ts'
 import { serializeHostThemeDeclarations } from './theme-bridge.ts'
 
 const DEFAULT_INLINE_HEIGHT = 220
@@ -48,16 +56,27 @@ export type InlineHtmlCardProps = {
   readonly inputActions?: ComposerActions
   readonly useInput?: <T>(selector: (snapshot: InputSnapshot) => T, equal?: (left: T, right: T) => boolean) => T
   readonly preferredWidth?: number
+  /** Optional initial iframe height hint in px (clamped to 80..1200) before first resize. */
+  readonly initialHeight?: number
   /** Opens this card in the right sidebar; absent refuses `dv.openSidebar()`. */
   readonly openSidebar?: () => void
+  /** Stable card identity key for `dv.getState` / `dv.setState` persistence. */
+  readonly stateKey?: string
+  /** Optional card state store override (defaults to `defaultCardStateStore`). */
+  readonly stateStore?: CardStateStore
 }
 
 /** Chat-stream inline HTML card (`data-card-sizing="content"`) fed by messages, not by a file. */
 export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
   const { html, streaming, t } = props
+  const hintedHeight = useMemo(
+    () => parseMetaHeightHint(html) ?? clampInitialHeightHint(props.initialHeight),
+    [html, props.initialHeight],
+  )
   const [frame, setFrame] = useState<{ url: string; nonce: string; hostNonce: string }>()
   const [ready, setReady] = useState(false)
-  const [inlineHeight, setInlineHeight] = useState<number>(DEFAULT_INLINE_HEIGHT)
+  const [inlineHeight, setInlineHeight] = useState<number>(() => hintedHeight ?? DEFAULT_INLINE_HEIGHT)
+  const hasResizedRef = useRef(false)
   const [inlineOverflow, setInlineOverflow] = useState(false)
   const [errors, setErrors] = useState<readonly CanvasError[]>([])
   const errorsRef = useRef<readonly CanvasError[]>([])
@@ -116,6 +135,7 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
       }
       const resized = canvasResizeReportOf(event.data, nonce)
       if (resized !== undefined) {
+        hasResizedRef.current = true
         setInlineHeight(resized.height)
         setInlineOverflow(resized.overflow === true)
       }
@@ -168,6 +188,11 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
     setErrors(next)
   }, [streaming])
 
+  useEffect(() => {
+    if (hasResizedRef.current || hintedHeight === undefined) return
+    setInlineHeight(hintedHeight)
+  }, [hintedHeight])
+
   const dv = useDvBridge({
     iframeRef,
     nonce: frame?.nonce,
@@ -176,12 +201,34 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
     input,
     ...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {}),
     ...(props.openSidebar !== undefined ? { openSidebar: props.openSidebar } : {}),
+    ...(props.stateKey !== undefined ? { stateKey: props.stateKey } : {}),
+    ...(props.stateStore !== undefined ? { stateStore: props.stateStore } : {}),
     reportError: (report) => {
       const next = recordCanvasError(errorsRef.current, report)
       errorsRef.current = next
       setErrors(next)
     },
   })
+
+  const downloadHtml = useCallback(() => {
+    if (typeof document === 'undefined' || streaming || oversized) return
+    const themeDeclarations = serializeHostThemeDeclarations(document, rootRef.current)
+    const snapshot = createStandaloneHtmlSnapshot(html, themeDeclarations)
+    const blob = new Blob([snapshot], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = standaloneHtmlFilename(html)
+    link.rel = 'noopener'
+    link.style.display = 'none'
+    document.body.appendChild(link)
+    try {
+      link.click()
+    } finally {
+      link.remove()
+      setTimeout(() => { URL.revokeObjectURL(url) }, 1000)
+    }
+  }, [html, streaming, oversized])
 
   // Feed the prefix that has arrived; the sandbox coalesces patches per frame
   // and runs scripts only for the final body.
@@ -235,6 +282,12 @@ export function InlineHtmlCard(props: InlineHtmlCardProps): ReactNode {
             data-deep-view-inline-html-frame
             data-card-sizing="content"
           />}
+      {!streaming && !oversized ? <div
+        className="dvui-actions"
+        style={{ padding: '4px 8px', borderTop: '0.5px solid var(--dsw-alias-border-l2)' }}
+      >
+        <Button size="sm" variant="ghost" onClick={downloadHtml} data-deep-view-download-html>{t('canvasDownloadHtml')}</Button>
+      </div> : null}
       <CanvasErrorBar errors={errors} path="" reportKey="canvasInlineReport" t={t} input={input}
         {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})} />
       {dv.status ? <p className={dv.status.tone === 'alert' ? 'dvui-tool-error' : 'dvui-status'} role={dv.status.tone === 'alert' ? 'alert' : 'status'}>{t(dv.status.copyKey)}</p> : null}

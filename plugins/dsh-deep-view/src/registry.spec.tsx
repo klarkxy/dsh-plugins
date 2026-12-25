@@ -2,6 +2,7 @@ import { act } from 'react'
 import { JSDOM } from 'jsdom'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import {
+  ACTION_TYPES,
   ANSWER_TYPES,
   CHART_KINDS,
   COMPONENT_REGISTRY,
@@ -39,8 +40,8 @@ beforeAll(async () => {
 const t = (key: string) => key
 
 describe('single-source component registry', () => {
-  it('maintains 23 active components, 9 chart kinds, 29 retired components, and 6 retired charts without overlap', () => {
-    expect(COMPONENTS).toHaveLength(23)
+  it('maintains 24 active components, 9 chart kinds, 29 retired components, and 6 retired charts without overlap', () => {
+    expect(COMPONENTS).toHaveLength(24)
     expect(CHART_KINDS).toHaveLength(9)
     expect(REMOVED_COMPONENT_TYPES).toHaveLength(29)
     expect(REMOVED_CHART_KINDS).toHaveLength(6)
@@ -62,15 +63,17 @@ describe('single-source component registry', () => {
       if (desc.skeleton !== undefined) expect(SKELETON_SHAPES[type]).toBe(desc.skeleton)
       else expect(SKELETON_SHAPES[type]).toBeUndefined()
       expect(INPUT_SET.has(type)).toBe(desc.category === 'input')
+      expect(ACTION_TYPES.has(type)).toBe(desc.category === 'action')
       expect(ANSWER_TYPES.has(type)).toBe(desc.category === 'answer')
       expect(TABULAR_TYPES.has(type)).toBe(desc.tabular === true)
     }
   })
 
-  it('compiles and validates all 23 active components and all 9 SVG chart kinds', () => {
+  it('compiles and validates all 24 active components and all 9 SVG chart kinds', () => {
     const langSource = [
       'title = "All Active Components"',
-      'root = Stack([top, tabsPanel, stepsNode, refsNode, controls, submitBtn])',
+      'state = State({ preset: 1 })',
+      'root = Stack([top, tabsPanel, stepsNode, refsNode, controls, actBtn, submitBtn])',
       'top = Row([intro, calloutNode, badgeNode, kpi, prog, tbl, shot])',
       'intro = Text("Overview")',
       'calloutNode = Callout("Healthy", "good")',
@@ -105,6 +108,7 @@ describe('single-source component registry', () => {
       'tg = Toggle("Verbose", true)',
       'inp = Input("Note", "Optional", "ok")',
       'opts = Options([Option("Approve", "approve")])',
+      'actBtn = Action("Preset", { set: { s: 5, preset: 2 }, tone: "accent" })',
       'submitBtn = Submit("Apply")',
     ].join('\n')
 

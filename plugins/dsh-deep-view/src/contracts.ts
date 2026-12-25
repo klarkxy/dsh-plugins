@@ -64,10 +64,14 @@ export type ViewNode = {
     | 'text' | 'callout' | 'badge' | 'metric' | 'progress' | 'table' | 'chart' | 'steps' | 'sources' | 'image'
     | 'flow' | 'math' | 'map'
     | 'slider' | 'number' | 'choice' | 'toggle' | 'input'
+    | 'action'
     | 'options' | 'submit'
   id?: string
+  when?: Value
   children?: ViewNode[]
   let?: Record<string, string>
+  state?: Record<string, Scalar>
+  set?: Record<string, Value>
   text?: Value
   label?: string
   value?: Value | Scalar[]

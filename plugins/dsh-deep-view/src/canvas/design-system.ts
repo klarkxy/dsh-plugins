@@ -115,6 +115,64 @@ export const SANDBOX_DESIGN_SYSTEM_CSS = `
 .dvui-root .dv-callout-error { border-left-color: var(--dsw-alias-state-error-primary); }
 .dvui-root .dv-progress { height: 6px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-3); overflow: hidden; }
 .dvui-root .dv-progress-bar { height: 100%; background: var(--dsw-alias-brand-primary); }
+.dvui-root .dv-c-blue { --dvui-c-accent: var(--dsw-alias-state-business-primary); }
+.dvui-root .dv-c-green { --dvui-c-accent: var(--dsw-alias-state-success-primary); }
+.dvui-root .dv-c-amber { --dvui-c-accent: var(--dsw-alias-state-warn-primary); }
+.dvui-root .dv-c-red { --dvui-c-accent: var(--dsw-alias-state-error-primary); }
+.dvui-root .dv-c-purple { --dvui-c-accent: color-mix(in oklch, var(--dsw-alias-state-business-primary) 55%, var(--dsw-alias-state-error-primary)); }
+.dvui-root .dv-c-teal { --dvui-c-accent: color-mix(in oklch, var(--dsw-alias-state-success-primary) 55%, var(--dsw-alias-state-business-primary)); }
+.dvui-root .dv-c-gray {
+  --dvui-c-accent: var(--dsw-alias-state-idle-primary);
+  --dvui-c-fill: var(--dsw-alias-bg-layer-2);
+  --dvui-c-stroke: var(--dsw-alias-border-l3);
+  --dvui-c-text: var(--dsw-alias-label-primary);
+  --dvui-c-muted: var(--dsw-alias-label-secondary);
+}
+.dvui-root :where(.dv-c-blue, .dv-c-green, .dv-c-amber, .dv-c-red, .dv-c-purple, .dv-c-teal) {
+  --dvui-c-fill: color-mix(in srgb, var(--dvui-c-accent) 14%, var(--dsw-alias-bg-layer-1));
+  --dvui-c-stroke: color-mix(in srgb, var(--dvui-c-accent) 48%, var(--dsw-alias-border-l3));
+  --dvui-c-text: color-mix(in srgb, var(--dvui-c-accent) 72%, var(--dsw-alias-label-primary));
+  --dvui-c-muted: color-mix(in srgb, var(--dvui-c-accent) 45%, var(--dsw-alias-label-secondary));
+}
+.dvui-root :where(.dv-c-blue, .dv-c-green, .dv-c-amber, .dv-c-red, .dv-c-purple, .dv-c-teal, .dv-c-gray) {
+  background-color: var(--dvui-c-fill);
+  border-color: var(--dvui-c-stroke);
+  color: var(--dvui-c-text);
+}
+.dvui-root svg :where(.dv-c-blue, .dv-c-green, .dv-c-amber, .dv-c-red, .dv-c-purple, .dv-c-teal, .dv-c-gray):where(rect, circle, ellipse, polygon, path),
+.dvui-root svg :where(.dv-c-blue, .dv-c-green, .dv-c-amber, .dv-c-red, .dv-c-purple, .dv-c-teal, .dv-c-gray) :where(rect, circle, ellipse, polygon, path) {
+  fill: var(--dvui-c-fill);
+  stroke: var(--dvui-c-stroke);
+  stroke-width: 1;
+}
+.dvui-root svg :where(.dv-c-blue, .dv-c-green, .dv-c-amber, .dv-c-red, .dv-c-purple, .dv-c-teal, .dv-c-gray):where(text, tspan),
+.dvui-root svg :where(.dv-c-blue, .dv-c-green, .dv-c-amber, .dv-c-red, .dv-c-purple, .dv-c-teal, .dv-c-gray) :where(text, tspan) {
+  fill: var(--dvui-c-text);
+  stroke: none;
+}
+.dvui-root svg :where(.dv-c-blue, .dv-c-green, .dv-c-amber, .dv-c-red, .dv-c-purple, .dv-c-teal, .dv-c-gray):where(line, polyline),
+.dvui-root svg :where(.dv-c-blue, .dv-c-green, .dv-c-amber, .dv-c-red, .dv-c-purple, .dv-c-teal, .dv-c-gray) :where(line, polyline) {
+  fill: none;
+  stroke: var(--dvui-c-stroke);
+}
+.dvui-root .dv-svg-label {
+  fill: var(--dvui-c-text, var(--dsw-alias-label-primary));
+  stroke: none;
+  font-size: 12px;
+  font-weight: 500;
+}
+.dvui-root .dv-svg-sub {
+  fill: var(--dvui-c-muted, var(--dsw-alias-label-secondary));
+  stroke: none;
+  font-size: 11px;
+}
+.dvui-root .dv-svg-edge {
+  fill: none;
+  stroke: var(--dvui-c-stroke, var(--dsw-alias-border-l4));
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 @media (prefers-reduced-motion: reduce) {
   .dvui-root .dv-btn { transition-duration: 0.01ms; }
 }

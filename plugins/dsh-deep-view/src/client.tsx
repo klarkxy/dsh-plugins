@@ -26,7 +26,7 @@ import { fillComposerDraft, type ComposerActions, type FillDraft, type InputSnap
 import { ComposerDraftChoice, useComposerDraftFill } from './draft-fill.tsx'
 import { SELECTION_INTERACTION_ID, SelectionPopover, admitsSelection, type SelectionGesture } from './selection-popover.tsx'
 import { DeepViewFence, type DeepViewFenceProps } from './fence.tsx'
-import { DeepViewHtmlFence } from './html-fence.tsx'
+import { DeepViewHtmlFence, type DeepViewHtmlFenceProps } from './html-fence.tsx'
 import { DEEP_VIEW_FENCE_LANGUAGES, DEEP_VIEW_HTML_FENCE_LANGUAGES } from './parser.ts'
 import { compileDeepUiLang } from './lang/index.ts'
 
@@ -529,7 +529,7 @@ export function DeepViewFenceSlot(props: DeepViewFenceProps) {
   return <DvuiRoot data-deep-view-inline><DeepViewFence {...props} /></DvuiRoot>
 }
 
-export function DeepViewHtmlFenceSlot(props: DeepViewFenceProps) {
+export function DeepViewHtmlFenceSlot(props: DeepViewHtmlFenceProps) {
   return <DvuiRoot data-deep-view-inline-html-fence><DeepViewHtmlFence {...props} /></DvuiRoot>
 }
 

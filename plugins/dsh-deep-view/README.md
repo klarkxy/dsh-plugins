@@ -41,9 +41,9 @@ dsh plugin --profile web add @klarkxy/dsh-deep-view
 - **正文界面（`deepui` 声明）**：模型在段落之间输出 `deepui` 声明块，写成逐行的 `deepui-lang`（每行一条 `name = 表达式`）：流式生成期间会边写边长出已通过校验的节点，尚未写到的引用先以对应形状的骨架占位并在定义到达后原位替换；骨架只在生成期间出现。卡片内的回答通过 **填入输入框** 写入草稿，填入后卡片自动折叠为单行摘要条，由你确认后发送。
 - **同步阻塞提问（`ask_view` 工具）**：当模型需要你的明确决定或多题参数才能继续当前回合时调用。卡片停靠在输入框上方等待提交，提交后直接唤醒当前工具调用继续执行；点击 **先让模型继续** 可降级为异步待答状态。开启插件配置 `replaceNativeAskUser: true` 可限制内置的 `ask_user_question` 并统一走 Deep View。
 - **任务与异步界面（`show_view` 工具）**：用于在回复正文出现前展示实时进度，或在回合末尾留下不阻塞的待答卡片；更新同一卡片时仅需传入变化的 `deepui-lang` 语句。
-- **正文内联 HTML 卡片（`deepui-html` 围栏）**：用于不需要写工作区文件的定制可视化片段。模型直接在回复里写 HTML 片段，卡片随流式输出使用 DOM diff 原地生长不闪白，围栏结束后统一执行 `<script>` 并激活事件处理器；运行在不透明沙箱（`sandbox="allow-scripts"`，从不启用 `allow-same-origin`）中，自动适配明暗主题，无网络访问且不受「显示代码工作视图」开关限制。
+- **正文内联 HTML 卡片（`deepui-html` 围栏）**：用于不需要写工作区文件的定制可视化片段。模型直接在回复里写 HTML 片段，流式输出期间自动等待 `<style>` 闭合后再首次显示以避免无样式闪烁，支持预设初始高度与 DOM diff 原地生长，围栏结束后统一执行 `<script>` 并激活事件处理器；内置随明暗主题自适应的 SVG 与组件语义色板，生成完成后支持一键 **下载 HTML** 离线保存为独立文件。始终运行在不透明沙箱（`sandbox="allow-scripts"`，从不启用 `allow-same-origin`）中，无网络访问且不受「显示代码工作视图」开关限制。
 - **沙箱画布与侧栏预览（`show_canvas` 工具）**：在右侧 Sidebar 打开全高可运行的 HTML/SVG 预览，适合独立原型、仪表盘或完整页面；先用 `write` 写入 `.html` 文件再调用一次，之后用 `edit` 修改（含相对引用的 `.js`、`.css` 与静态图片）会自动刷新预览。画布成为 `.html` / `.htm` 文件的默认渲染器。
-- **沙箱运行时 SDK 与预置样式**：`deepui-html` 与 `show_canvas` 页面均可调用内置的 `window.dv`：`dv.ask` 只将追问填入输入框草稿（不静默发送）、`dv.theme` / `dv.onThemeChange` 读取并订阅宿主主题令牌与明暗、`dv.openSidebar` 请求在右侧栏展开画布、`dv.reportError` 上报运行错误。页面包在 `<div class="dvui-root">` 中即可启用基于 `--dsw-*` 令牌的预置样式，离线可用。
+- **沙箱运行时 SDK 与预置样式**：`deepui-html` 与 `show_canvas` 页面均可调用内置的 `window.dv`：`dv.ask` 将追问（可附带当前交互上下文）只填入输入框草稿而不静默发送、`dv.getState` / `dv.setState` 在卡片内保存与恢复交互状态（`show_canvas` 编辑刷新后保留状态）、`dv.theme` / `dv.onThemeChange` 读取并订阅宿主主题令牌与明暗、`dv.openSidebar` 请求在右侧栏展开画布、`dv.reportError` 上报运行错误。页面包在 `<div class="dvui-root">` 中即可启用基于 `--dsw-*` 令牌的预置样式与自适应 SVG 语义色类，离线可用。
 
 ### 画布预览
 
@@ -52,11 +52,11 @@ dsh plugin --profile web add @klarkxy/dsh-deep-view
 
 ### 组件、互动视图与公式
 
-- **23 个核心原生组件与 9 种 SVG 图表**：
-  - 布局：`stack`、`row`、`tabs`（多标签切换，外层 `stack`/`row` 支持 `let` 变量）
+- **24 个核心原生组件与 9 种 SVG 图表**：
+  - 布局：`stack`、`row`、`tabs`（多标签切换；外层 `stack`/`row` 支持 `let` 公式变量与 `State` 本地状态，所有组件均支持 `when` 条件显隐）
   - 展示：`text`、`callout`、`badge`（行内状态标签，可放进表格单元格）、`metric`（支持环比 `delta`、迷你趋势 `trend`、目标 `target`）、`progress`（支持 `segments` 分段条与 `variant: "ring"` 环形）、`steps`（最多 12 步，支持时间戳与可折叠详情）、`sources`（支持序号与正文脚注锚点）、`table`（行内 Markdown、列格式 `number`/`currency`/`percent`/`badge`/`bar`/`sparkline`、排序/高亮/首列冻结）、`image`（支持工作区内相对路径图片经 Host 读取嵌入输出流，或 `https` 图片，加载失败回退 `alt`）
   - 图表：`chart` 原生 SVG 支持 `bar`、`hbar`、`line`、`area`、`donut`、`sparkline`、`histogram`、`waterfall`，以及点击按类别筛选的原生 SVG `scatter` 散点图；支持表格视图切换与数据复制
-  - 交互与探索：`flow`（React Flow + dagre 自动分层排版、子图分组、流光连线与节点选中）、`math`（Mafs 交互坐标系、可拖动点与表达式/参数方程曲线）、`map`（MapLibre 地图与无障碍地点列表）、`slider`、`number`、`choice`（单选、`multi` 多选与自定义输入）、`toggle`、`input`、`options`、`submit`
+  - 交互与探索：`flow`（React Flow + dagre 自动分层排版、子图分组、流光连线与节点选中）、`math`（Mafs 交互坐标系、可拖动点与表达式/参数方程曲线）、`map`（MapLibre 地图与无障碍地点列表）、`slider`、`number`、`choice`（单选、`multi` 多选与自定义输入）、`toggle`、`input`、`action`（本地状态与参数快捷按钮，仅在卡片内即时切换不触发提交）、`options`、`submit`；公式内置 `currency` 货币格式化与 `compact` 紧凑数值缩放等常用函数
 - **复制为 Markdown 表格**：卡片包含表格或图表时，标题栏提供 **复制为 Markdown 表格**，按当前控件状态复制对应数据。
 - **元素追问与划词浮层**：「问这个」按钮将节点、数据点、表格行或地点的上下文追问只填入输入框草稿；助手回复正文划词浮层提供 **解释 / 画图 / 举例**。
 - **历史旧版卡片兼容**：包含已精简历史组件的旧对话卡片会以只读摘要折叠卡温和展示并保留原始内容查看入口，不会出现报错。
