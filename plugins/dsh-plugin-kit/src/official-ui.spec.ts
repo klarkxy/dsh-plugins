@@ -276,6 +276,41 @@ describe('official UI contract', () => {
         &:hover { color: red; }
       }
     `, 'selector-precision.css')).toHaveLength(3)
+
+    // Unclosed /* comment inside one template literal must not swallow later template literals.
+    expect(findFocusOutlineOffenders(
+      'const a = `.broken { /* unclosed`\nconst b = `.leaked { outline: none; }`\n',
+      'unclosed-comment.ts',
+    )).toEqual([
+      'unclosed-comment.ts: .leaked sets outline: none/0 without a paired :focus-visible ring',
+    ])
+
+    // Quoted strings containing `}` and nested `${...}` object literals must not close rules early.
+    expect(findFocusOutlineOffenders(
+      '.quoted { content: "}"; outline: none; }\n'
+      + '.interp { color: ${compute({ value: 1 })}; outline: none; }\n',
+      'strings-and-interp.css',
+    )).toHaveLength(2)
+
+    // Outer declarations placed *after* a nested block must still be checked.
+    expect(findFocusOutlineOffenders(`
+      .after-nested {
+        &:hover { color: red; }
+        outline: none;
+      }
+    `, 'after-nested.css')).toHaveLength(1)
+
+    // Multi-branch :is()/:where(), nested :not(), and narrowed restoring rules.
+    expect(findFocusOutlineOffenders(`
+      :is(.branch-a, .branch-b) { outline: none; }
+      .branch-b:focus-visible { outline: 2px solid currentColor; }
+      .nested-not:not(:is(.x, .y)) { outline: none; }
+      .y:focus-visible { outline: 2px solid currentColor; }
+      .narrow-not { outline: none; }
+      .narrow-not:not(.disabled):focus-visible { outline: 2px solid currentColor; }
+      .narrow-extra { outline: none; }
+      .narrow-extra.active:focus-visible { outline: 2px solid currentColor; }
+    `, 'advanced-selectors.css')).toHaveLength(4)
   })
 })
 
@@ -290,77 +325,167 @@ interface CssRule {
   body: string
 }
 
-function extractCssRules(text: string): CssRule[] {
-  const rules: CssRule[] = []
-  let preludeStart = 0
-  let i = 0
+function skipBlockComment(text: string, start: number): { next: number; hitBacktick: boolean } {
+  let i = start + 2
   while (i < text.length) {
+    if (text[i] === '*' && text[i + 1] === '/') return { next: i + 2, hitBacktick: false }
+    if (text[i] === '`') return { next: i, hitBacktick: true }
+    i++
+  }
+  return { next: text.length, hitBacktick: false }
+}
+
+function skipQuotedString(text: string, start: number): number {
+  const quote = text[start]
+  let i = start + 1
+  while (i < text.length) {
+    const ch = text[i]
+    if (ch === '\\') { i += 2; continue }
+    if (ch === quote) return i + 1
+    if (ch === '\n' || ch === '\r' || ch === '`') return i
+    i++
+  }
+  return text.length
+}
+
+function skipTemplateInterpolation(text: string, start: number): number {
+  let depth = 1
+  let i = start + 2
+  while (i < text.length && depth > 0) {
     const ch = text[i]
     if (ch === '/' && text[i + 1] === '*') {
       const end = text.indexOf('*/', i + 2)
       i = end === -1 ? text.length : end + 2
       continue
     }
-    if (ch === '$' && text[i + 1] === '{') {
-      const end = text.indexOf('}', i + 2)
+    if (ch === '/' && text[i + 1] === '/') {
+      const end = text.indexOf('\n', i + 2)
       i = end === -1 ? text.length : end + 1
       continue
     }
-    if (ch === ';' || ch === '}' || ch === '`') {
-      preludeStart = i + 1
-      i++
+    if (ch === '"' || ch === "'") {
+      i = skipQuotedString(text, i)
       continue
     }
-    if (ch === '{') {
-      const prelude = text.slice(preludeStart, i)
-      const selector = prelude.replace(/\/\*[\s\S]*?\*\//g, '').trim()
-      let j = i + 1
-      let lastSemi = -1
-      let closed = false
-      while (j < text.length) {
-        const c = text[j]
-        if (c === '/' && text[j + 1] === '*') {
-          const end = text.indexOf('*/', j + 2)
-          j = end === -1 ? text.length : end + 2
+    if (ch === '`') {
+      i++
+      while (i < text.length) {
+        if (text[i] === '\\') { i += 2; continue }
+        if (text[i] === '$' && text[i + 1] === '{') {
+          i = skipTemplateInterpolation(text, i)
           continue
         }
-        if (c === '$' && text[j + 1] === '{') {
-          const end = text.indexOf('}', j + 2)
-          j = end === -1 ? text.length : end + 1
-          continue
-        }
-        if (c === ';') {
-          lastSemi = j
-          j++
-          continue
-        }
-        if (c === '{') {
-          // Non-leaf block (e.g. @media or native CSS nesting): capture any
-          // outer declarations before the nested rule, then descend inside.
-          if (selector && lastSemi > i) {
-            rules.push({ prelude, selector, body: text.slice(i + 1, lastSemi + 1) })
-          }
-          break
-        }
-        if (c === '}') {
-          if (selector) {
-            rules.push({ prelude, selector, body: text.slice(i + 1, j) })
-          }
-          i = j + 1
-          preludeStart = i
-          closed = true
-          break
-        }
-        j++
-      }
-      if (!closed) {
-        preludeStart = i + 1
+        if (text[i] === '`') { i++; break }
         i++
       }
       continue
     }
+    if (ch === '{') depth++
+    else if (ch === '}') depth--
     i++
   }
+  return i
+}
+
+function extractCssRules(text: string): CssRule[] {
+  interface BlockFrame {
+    prelude: string
+    selector: string
+    ownBody: string
+    declStart: number
+    lastSemi: number
+  }
+
+  const rules: CssRule[] = []
+  const stack: BlockFrame[] = []
+  let preludeStart = 0
+  let i = 0
+
+  while (i < text.length) {
+    const ch = text[i]
+    if (ch === '/' && text[i + 1] === '*') {
+      const { next, hitBacktick } = skipBlockComment(text, i)
+      if (hitBacktick) {
+        stack.length = 0
+        preludeStart = next + 1
+        i = next + 1
+      } else {
+        i = next
+      }
+      continue
+    }
+    if (stack.length === 0 && ch === '/' && text[i + 1] === '/') {
+      let j = i + 2
+      while (j < text.length && text[j] !== '\n' && text[j] !== '`') j++
+      if (text[j] === '`') {
+        preludeStart = j + 1
+        i = j + 1
+      } else {
+        i = j < text.length ? j + 1 : j
+      }
+      continue
+    }
+    if (ch === '$' && text[i + 1] === '{') {
+      i = skipTemplateInterpolation(text, i)
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      i = skipQuotedString(text, i)
+      continue
+    }
+    if (ch === '`') {
+      stack.length = 0
+      preludeStart = i + 1
+      i++
+      continue
+    }
+    if (ch === ';') {
+      if (stack.length > 0) stack[stack.length - 1]!.lastSemi = i
+      else preludeStart = i + 1
+      i++
+      continue
+    }
+    if (ch === '{') {
+      let prelude: string
+      if (stack.length > 0) {
+        const parent = stack[stack.length - 1]!
+        if (parent.lastSemi >= parent.declStart) {
+          parent.ownBody += text.slice(parent.declStart, parent.lastSemi + 1)
+          prelude = text.slice(parent.lastSemi + 1, i)
+        } else {
+          prelude = text.slice(parent.declStart, i)
+        }
+      } else {
+        prelude = text.slice(preludeStart, i)
+      }
+      const selector = prelude.replace(/\/\*[\s\S]*?\*\//g, '').trim()
+      stack.push({ prelude, selector, ownBody: '', declStart: i + 1, lastSemi: -1 })
+      i++
+      continue
+    }
+    if (ch === '}') {
+      if (stack.length > 0) {
+        const frame = stack.pop()!
+        frame.ownBody += text.slice(frame.declStart, i)
+        if (frame.selector && frame.ownBody.trim()) {
+          rules.push({ prelude: frame.prelude, selector: frame.selector, body: frame.ownBody })
+        }
+        if (stack.length > 0) {
+          const parent = stack[stack.length - 1]!
+          parent.declStart = i + 1
+          parent.lastSemi = -1
+        } else {
+          preludeStart = i + 1
+        }
+      } else {
+        preludeStart = i + 1
+      }
+      i++
+      continue
+    }
+    i++
+  }
+
   return rules
 }
 
@@ -383,20 +508,71 @@ function splitTopLevelSelectors(selectorList: string): string[] {
   return parts
 }
 
-function extractTarget(selector: string): { className?: string; tagName?: string } {
-  const unwrapped = selector
-    .replace(/:not\([^()]*\)/gi, '')
-    .replace(/:(?:where|is)\(([^()]+)\)/g, ' $1 ')
-  const lastCompound = unwrapped.trim().split(/[\s>+~]+/).at(-1) ?? ''
-  const classes = [...lastCompound.matchAll(/\.[A-Za-z0-9_-]+/g)].map(m => m[0])
-  if (classes.length > 0) return { className: classes.at(-1) }
-  const stripped = lastCompound
-    .replace(/\[[^\]]*\]/g, '')
-    .replace(/::?[A-Za-z-]+(?:\([^)]*\))?/g, '')
-    .replace(/#[A-Za-z0-9_-]+/g, '')
-    .trim()
-  const tagName = stripped.match(/^([A-Za-z][A-Za-z0-9-]*)$/)?.[1]?.toLowerCase()
-  return tagName ? { tagName } : {}
+function findBalancedParenEnd(text: string, openIndex: number): number {
+  let depth = 0
+  for (let i = openIndex; i < text.length; i++) {
+    if (text[i] === '(') depth++
+    else if (text[i] === ')') {
+      depth--
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+function stripFunctionalPseudo(selector: string, name: string): string {
+  const re = new RegExp(`:${name}\\(`, 'gi')
+  let result = ''
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = re.exec(selector)) !== null) {
+    const openIdx = match.index + match[0].length - 1
+    const closeIdx = findBalancedParenEnd(selector, openIdx)
+    if (closeIdx === -1) break
+    result += selector.slice(lastIndex, match.index)
+    lastIndex = closeIdx + 1
+    re.lastIndex = lastIndex
+  }
+  return result + selector.slice(lastIndex)
+}
+
+function expandWhereIs(selector: string): string[] {
+  const match = /:(?:where|is)\(/i.exec(selector)
+  if (!match) return [selector]
+  const openIdx = match.index + match[0].length - 1
+  const closeIdx = findBalancedParenEnd(selector, openIdx)
+  if (closeIdx === -1) return [selector]
+  const prefix = selector.slice(0, match.index)
+  const inner = selector.slice(openIdx + 1, closeIdx)
+  const suffix = selector.slice(closeIdx + 1)
+  return splitTopLevelSelectors(inner).flatMap(branch => expandWhereIs(`${prefix}${branch}${suffix}`))
+}
+
+interface SelectorTarget {
+  classes: string[]
+  tagName?: string
+}
+
+function extractTargets(selector: string): SelectorTarget[] {
+  const withoutNot = stripFunctionalPseudo(selector, 'not')
+  const targets: SelectorTarget[] = []
+  for (const branch of expandWhereIs(withoutNot)) {
+    const lastCompound = branch.trim().split(/[\s>+~]+/).at(-1) ?? ''
+    const classes = [...lastCompound.matchAll(/\.[A-Za-z0-9_-]+/g)].map(m => m[0])
+    if (classes.length > 0) {
+      targets.push({ classes })
+      continue
+    }
+    const stripped = lastCompound
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/::?[A-Za-z-]+(?:\([^)]*\))?/g, '')
+      .replace(/#[A-Za-z0-9_-]+/g, '')
+      .trim()
+    const tagName = stripped.match(/^([A-Za-z][A-Za-z0-9-]*)$/)?.[1]?.toLowerCase()
+    if (tagName) targets.push({ classes: [], tagName })
+    else targets.push({ classes: [] })
+  }
+  return targets
 }
 
 // Removing native focus outlines (`outline: none` / `outline: 0` / `outline: 0px` /
@@ -413,19 +589,30 @@ function findFocusOutlineOffenders(text: string, label: string): string[] {
     || /\bbox-shadow\s*:[^;]*--dsw-focus-ring-width\b/i.test(body)
     || /\bstroke-opacity\s*:\s*1\b/.test(body)
 
-  const matchesClass = (selector: string, className: string) => {
-    const unwrapped = selector
-      .replace(/:not\([^()]*\)/gi, '')
-      .replace(/:(?:where|is)\(([^()]+)\)/g, ' $1 ')
-    const classRe = new RegExp(`${escapeRegExp(className)}(?![A-Za-z0-9_-])`)
-    return unwrapped
-      .trim()
-      .split(/[\s>+~]+/)
-      .some(compound => /:focus-visible\b/i.test(compound) && classRe.test(compound))
-  }
+  const matchesClass = (restoringSelector: string, targetClasses: string[]) =>
+    expandWhereIs(restoringSelector).some(branch =>
+      branch
+        .trim()
+        .split(/[\s>+~]+/)
+        .some(compound => {
+          if (!/:focus-visible\b/i.test(compound)) return false
+          // Allow the host's post-selection focus-return exclusion, but reject
+          // other `:not(...)` clauses so narrowed restoring rules do not
+          // falsely pair with broader suppressing selectors.
+          const normalized = compound.replace(/:not\(\s*\[data-selection-focus\]\s*\)/gi, '')
+          if (/:not\(/i.test(normalized)) return false
+          const restoringClasses = [...normalized.matchAll(/\.[A-Za-z0-9_-]+/g)].map(m => m[0])
+          return restoringClasses.length > 0 && restoringClasses.every(cls => targetClasses.includes(cls))
+        }),
+    )
 
-  const matchesTagFocusVisible = (selector: string, tagName: string) =>
-    new RegExp(`(?:^|[\\s>+~(])${escapeRegExp(tagName)}(?![A-Za-z0-9_-])[^\\s>+~]*:focus-visible\\b`, 'i').test(selector)
+  const matchesTagFocusVisible = (restoringSelector: string, tagName: string) =>
+    expandWhereIs(restoringSelector).some(branch => {
+      const normalized = branch.replace(/:not\(\s*\[data-selection-focus\]\s*\)/gi, '')
+      const focusCompound = normalized.trim().split(/[\s>+~]+/).find(c => /:focus-visible\b/i.test(c)) ?? ''
+      return new RegExp(`(?:^|[\\s>+~(])${escapeRegExp(tagName)}(?![A-Za-z0-9_-])[^\\s>+~]*:focus-visible\\b`, 'i').test(normalized)
+        && !/:not\(/i.test(focusCompound)
+    })
 
   const rules = extractCssRules(text)
   const restoringSelectors = rules
@@ -446,18 +633,21 @@ function findFocusOutlineOffenders(text: string, label: string): string[] {
         continue
       }
 
-      const { className, tagName } = extractTarget(sel)
-      const paired = restoringSelectors.some(restoring => {
-        if (className) {
-          if (matchesClass(restoring, className)) return true
-          // Allow element-level `:focus-visible` rules (e.g. `input:focus-visible`)
-          // to pair with a base input class such as `.dvui-input`.
-          const suffix = className.match(/-(input|textarea|select|button|summary)$/)?.[1]
-          return suffix ? matchesTagFocusVisible(restoring, suffix) : false
-        }
-        if (tagName) return matchesTagFocusVisible(restoring, tagName)
-        return false
-      })
+      const targets = extractTargets(sel)
+      const paired = targets.length > 0 && targets.every(target =>
+        restoringSelectors.some(restoring => {
+          if (target.classes.length > 0) {
+            if (matchesClass(restoring, target.classes)) return true
+            // Allow element-level `:focus-visible` rules (e.g. `input:focus-visible`)
+            // to pair with a base input class such as `.dvui-input`.
+            const lastClass = target.classes.at(-1)!
+            const suffix = lastClass.match(/-(input|textarea|select|button|summary)$/)?.[1]
+            return suffix ? matchesTagFocusVisible(restoring, suffix) : false
+          }
+          if (target.tagName) return matchesTagFocusVisible(restoring, target.tagName)
+          return false
+        }),
+      )
 
       if (!paired) {
         offenders.push(`${label}: ${sel} sets outline: none/0 without a paired :focus-visible ring`)
