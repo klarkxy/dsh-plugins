@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-tool-graph",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Draw contiguous conversation tool calls as a git-style trajectory with parallel branches and readable details.",
   "icon": "./icon.svg",
   "license": "SEE LICENSE IN LICENSE",
@@ -102,6 +102,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "8233feb0327c60d09f8252fd49ca9eea10c94b37def7fb62c95e13cba2b7992e"
+    "contentHash": "d0f35da4b3e4d4509f50478b2ea56f9b25f0d0e2eb9342d9cd517b25c1c607ed"
   }
 }
