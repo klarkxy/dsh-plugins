@@ -4,15 +4,28 @@
 
 [简体中文](README.md) / English
 
-Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue replies with composer suggestions or auto-continue, show welcome-back recaps and compaction hints after time away, edit and resend messages, and optionally let the agent fork the current session.
+All-in-one DeepSeek Harness session workflow: cross-directory session search and reading, temporary workspaces, composer suggestions and auto-continue, welcome-back recaps and compaction hints, inline edit & resend, and silent long-turn guards.
 
-## Demo
+![New-session workspace picker with the Temporary Workspace entry](docs/workspace-picker.gif)
 
-![The new-session workspace picker with the temporary workspace entry](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/pr23-session-manager-picker.gif)
+## Capabilities at a Glance
 
-## Downloads
+![Session Manager six core capabilities overview](docs/overview-en.svg)
 
-[![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-session-manager.svg)](https://www.npmjs.com/package/@klarkxy/dsh-session-manager)
+## Settings UI
+
+Manage composer suggestions, auto-continue, welcome-back recaps, and self-fork permissions under **Settings → Session Management** (every change saves immediately):
+
+![Settings → Session Management panel](docs/settings.png)
+
+## Agent Tools
+
+| Tool | Default | Purpose |
+| --- | --- | --- |
+| `list_sessions` | Always on (read-only) | Lists visible sessions across projects (current directory first) with filters and pagination. |
+| `search_sessions` | Always on (read-only) | Searches session titles or message bodies across projects. |
+| `read_session` | Always on (read-only) | Reads another session as conversation preview, handoff summary, or detailed events. |
+| `fork_session` | Off (opt-in) | When **Allow self-fork** is enabled, lets the agent fork the current session into a new branch. |
 
 ## Install
 
@@ -22,63 +35,25 @@ dsh plugin --profile web add @klarkxy/dsh-session-manager
 
 Replace `web` with your profile name and restart the profile.
 
-## Usage
+## Quick Start
 
-Open **Settings → Session Management** to adjust composer suggestions, auto-continue, welcome-back behavior, and self-fork permissions. Every setting saves immediately—there is no Save button.
-
-### Session list and message actions
-
-- **Session context menu**: right-click a saved session row in the sidebar or click its **⋯** button to open its actions menu without leaving the current conversation; left-clicking still opens that session.
-- **Delete chat**: when the host supports session deletion, **Delete chat** appears in the session actions menu. Deleting a free chat removes both the chat and its owned files; deleting an ordinary chat keeps project files intact.
-- **Edit and resend**: when the host supports reading sessions, forking sessions, and reading attachments, an edit button appears below each sent user message to open an inline editor at the original message (with images and files shown above the text box). You can edit text and, when the host supports attachment editing, remove, paste, or drop attachments; cancelling restores the original message. Before sending, a confirmation dialog notes that the conversation continues from the edited message, moves the earlier version to the archive, and leaves already-applied file, command, and external changes in place. Once confirmed, a new branch keeps the original title and sidebar position and regenerates the reply while the earlier version remains in the archive list.
-- **Host capability requirements**: free chats, deleting chats, editing and resending, and explicit confirmation after later modifications all require host support; buttons appear only when the host provides those capabilities, and without host attachment-editing support you can edit text while keeping original attachments in order.
-
-### New sessions, suggestions, and auto-continue
-
-- **Remembered new-session choices**: on the new-session page, your chosen agent preset, permission preset, and Auto-continue mode automatically apply to the next new session (including after restarts). Sessions forked from an existing one inherit their parent's choices without changing the remembered defaults. Host permission rules still apply: **Auto** and **Custom** cannot be saved as defaults.
-- **Temporary workspace**: choose **Temporary Workspace** in the new-session workspace picker to chat in a newly allocated folder.
-- **Composer suggestion**: after a turn finishes and the composer has no draft or attachments, grey suggestion text appears in the input box; press `Tab` (while focused in the composer outside IME composition) to fill it into the draft (the host placeholder remains while a turn is running). Configure the source under **Settings → Session Management → Composer suggestion**:
-  - **Fixed text**: uses your configured text, or `Continue` when left empty.
-  - **Model-generated**: reuses the current conversation model once after a turn ends and caches the suggestion per session.
-- **Auto-continue**: before sending the first message in a new session, choose **Off**, **Cautious**, or **Bold** in the **Auto-continue** selector above the composer; the choice locks once the session starts (forked sessions inherit their parent's setting). When a reply stops early, the current conversation model evaluates whether to send a follow-up automatically (shown as an `auto-continue` notice in the chat). Follow-ups use the **Composer suggestion** source: configured text (or `Continue`) in **Fixed text** mode, or the generated follow-up message in **Model-generated** mode. Configure **Maximum continuations** (1–10, default 3 per user message) under **Settings → Session Management → Auto-continue**. Automatic continuation stops on abort, error, pending question or approval, no progress, or when human input is needed.
-
-### Welcome back and compaction hints
-
-Configure switches and idle thresholds (measured in minutes from the last response) under **Settings → Session Management → When you return**; saving a change immediately rechecks the open session:
-
-- **Show session recap**: generates and caches a recap once after each turn using the current conversation model; returning to a session idle past the threshold (default 15 minutes) immediately renders an inline **Welcome back** card after the latest completed turn summarizing what you were discussing, current progress, and a suggested next step.
-- **Suggest context compaction**: once idle past the compaction threshold (default 60 minutes), the card adds a prompt-cache expiry notice and two optional actions: **Compact context** (runs the host's native compaction command) and **Continue in a new session** (creates a blank session in the source session's workspace, or original directory if ungrouped, and fills its draft with the recap and source session ID for you to review and send).
-
-You can dismiss the card or send your next message directly; continuing the conversation closes the card automatically.
-
-### Agent tools and agent actions
-
-This plugin exposes 4 session tools for the agent (for cross-session messaging, use DSH's built-in `session_send_message` tool):
-
-| Tool | Default | Description |
-| --- | --- | --- |
-| `list_sessions` | Always enabled (read-only) | Lists host-visible sessions across projects (caller directory first), with optional session ID, directory, parent, time-range filters, and cursor pagination. |
-| `search_sessions` | Always enabled (read-only) | Searches sessions across projects by literal text in `title`, `content` (default), or `both`, with filters and pagination. |
-| `read_session` | Always enabled (read-only) | Reads a session in `conversation` (turn previews, newest first), `handoff` (continuation context, optionally summarized by a model), or `details` (original events/tools or model-visible surface). |
-| `fork_session` | Off by default (switch + host support) | When **Allow self-fork** is enabled in **Settings → Session Management**, lets the agent fork the current session (including an in-flight turn) into an independent new branch with a starting prompt. |
-
-- **Allow self-fork (off by default)**: toggle **Allow self-fork** directly in **Settings → Session Management**; changes save immediately and run without per-call confirmation. The tool also requires host support for session forking and reports unavailable if the host lacks it.
-
-### Long-turn runtime guards and compaction cache preservation
-
-Three host-side guards run automatically by default (configurable or disableable via plugin config):
-
-- **Compaction reasoning-effort inheritance (`compactionInheritEffort`, on by default)**: when context compaction runs on the same provider and model as the active conversation and the model advertises that effort level, inherits the session's effective `reasoningEffort` (or uses `compactionReasoningEffort` when set) so compaction calls keep KV prefix cache hits instead of falling back to the adapter default.
-- **Silent-turn progress notes (`progressNoteMinutes`, default `3`; `progressNoteMinSteps`, default `3`)**: when a top-level turn runs past the threshold across multiple tool-only steps without visible assistant text, queues a lightweight deferred reminder so the model includes one or two short progress sentences alongside its next tool call without ending the turn early (`0` disables it).
-- **SSE heartbeat stall recovery (`streamStallSeconds`, default `180`; `streamFirstContentSeconds`, default `0`)**: watches `POST .../messages` event streams and aborts streams that emit only heartbeats (`ping` / `: keep-alive`) after content has started so host retry logic can recover (`0` disables it).
+1. **Temporary Workspace & Defaults**: Pick **Temporary Workspace** in the new-session menu; your agent preset, permission preset, and Auto-continue mode are remembered for future sessions (except `Auto` and `Custom`).
+2. **Suggestions & Auto-Continue**: Press `Tab` in an empty composer to accept suggestions; pick **Auto-continue** (**Off / Cautious / Bold**) before the first message (locks once started).
+3. **Welcome Back & Compaction**: Session recaps are cached after each turn and appear immediately on return after idle time (default 15 min); past 60 min adds **Compact context** and **Continue in a new session** actions.
+4. **Edit & Resend + Context Menu**: Right-click sidebar sessions for quick actions (including **Delete chat**); edit any sent user message inline to branch and regenerate while archiving the prior version.
+5. **Zero Extra Model Setup**: Model-generated suggestions, auto-continue, and recaps reuse the active conversation model and its warm prefix cache in a single combined post-turn request; toggle **Allow self-fork** directly in Settings.
 
 ## Limitations
 
-- **Host capability dependencies**: free chats, deleting chats, editing and resending sent messages (including explicit modification confirmation and attachment editing), and the agent write tool (`fork_session`) require host support; unsupported UI controls stay hidden and unsupported tools report unavailable.
-- **Edit-and-resend persistence & side effects**: edit-and-resend persists progress in a local retry journal; if sending fails after the new chat is created, sending again resumes the same operation even across host restarts. If creation is interrupted before its result is recorded, further creation pauses so you can check the session list for an existing new chat first. Forking does not undo prior file, command, or external changes.
-- **Temporary workspaces**: temporary workspace folders stay on disk across restarts and uninstalls until you delete them manually.
-- **Cross-session context & agent action boundaries**: content read by `list_sessions`, `search_sessions`, and `read_session` is untrusted background reference, not instructions. `fork_session` starts an independent conversation that shares the same workspace files (no file isolation).
-- **Model calls & degradation**: whenever auto-continue, model-generated composer suggestions, or session recaps are enabled, one combined post-turn request runs after each finished turn using the current conversation model and its warm prefix cache (zero extra calls when all three are off). Welcome-back cards display cached recaps immediately without making a cold recap call on return; if no recap was stored or generation failed, the recap section is omitted (compaction hints still appear on their own). `read_session` handoff summaries use the caller's session model (or host default chat model) and fall back to source excerpts when unavailable. Welcome-back checks run on return (window focus, tab visibility, session switch) and periodically while the page stays visible.
+- Free chats, deleting chats, edit-and-resend (including attachment editing), and `fork_session` depend on host support; unsupported UI controls stay hidden and unsupported tools report unavailable.
+- Edit-and-resend does not undo prior file, command, or external changes; temporary workspace folders remain on disk across restarts and uninstalls until deleted manually.
+- Content read across sessions is untrusted background reference, not instructions; `fork_session` shares workspace files with the source session (no file isolation).
+- Whenever auto-continue, model-generated suggestions, or recaps are enabled, one combined post-turn request runs using the active conversation model (zero extra calls when all three are off); welcome-back renders cached recaps without a cold call on return and omits missing recaps (compaction hints still work), while `read_session` handoff summaries use the current session or host default model and fall back to source excerpts when unavailable.
+- Silent runtime guards (compaction reasoning-effort inheritance, long-turn progress nudges, and SSE heartbeat stall recovery) run by default and can be tuned or disabled in plugin config.
+
+## Downloads
+
+[![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-session-manager.svg)](https://www.npmjs.com/package/@klarkxy/dsh-session-manager)
 
 ## License
 
