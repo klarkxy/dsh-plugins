@@ -740,11 +740,12 @@ export function createShowCanvasTool(
         const readKey = toWorkspaceRelativePath(workspaceRoot, absolutePath ?? path) ?? path
         const htmlText = await readWorkspaceUtf8(workspaceFiles, scope, readKey, absolutePath, signal)
         if (htmlText !== undefined) {
-          staticFindings = await precheckCanvasHtml(htmlText, path, async relativeDep => {
+          staticFindings = await precheckCanvasHtml(htmlText, path, async (relativeDep, meta) => {
             const depWorkspacePath = resolveRelativeWorkspacePath(absolutePath ?? path, relativeDep, workspaceRoot)
             if (depWorkspacePath === undefined) return { exists: false }
             try {
               const depStat = await workspaceFiles.stat(scope, depWorkspacePath, signal)
+              if (meta?.kind === 'image') return { exists: true }
               const depAbs = typeof depStat?.absolutePath === 'string' ? depStat.absolutePath : undefined
               const depText = await readWorkspaceUtf8(workspaceFiles, scope, depWorkspacePath, depAbs, signal)
               return { exists: true, ...(depText !== undefined ? { text: depText } : {}) }

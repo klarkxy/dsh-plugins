@@ -667,14 +667,52 @@ describe('canvas HTML packing and bootstrap', () => {
         if (ref === 'slow.js' || ref === 'chunk7.js') siblingSignals.push(s)
         return tc.respond(ref, s)
       }, signal())
-      if (typeof tc.expectedError === 'string' || tc.expectedError instanceof RegExp) {
-        await expect(promise, tc.name).rejects.toThrow(tc.expectedError)
-      } else {
-        await expect(promise, tc.name).rejects.toThrow(tc.expectedError)
-      }
+      await expect(promise, tc.name).rejects.toThrow(tc.expectedError)
       expect(siblingSignals.length, tc.name).toBeGreaterThan(0)
       expect(siblingSignals.every(s => s.aborted), tc.name).toBe(true)
     }
+  })
+  it('reports the earliest document-order asset failure deterministically when multiple assets fail out of order', async () => {
+    // Index 0 resolves slower with a per-asset byte limit violation while index 1 fails immediately:
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./huge.js"></script><script src="./gone.js"></script>'),
+        async (ref) => {
+          if (ref === './gone.js') throw new Error('ENOENT: gone.js')
+          await new Promise<void>(resolve => setTimeout(resolve, 10))
+          return { data: new Uint8Array(4 * 1024 * 1024 + 1) }
+        },
+        signal(),
+      ),
+    ).rejects.toThrow('HTML asset exceeds its byte limit')
+
+    // Index 1 read fails before index 0 read fails: document-order index 0 error wins.
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./first-missing.js"></script><script src="./second-missing.js"></script>'),
+        async (ref) => {
+          if (ref === './second-missing.js') throw new Error('missing second-missing.js')
+          await new Promise<void>(resolve => setTimeout(resolve, 10))
+          throw new Error('missing first-missing.js')
+        },
+        signal(),
+      ),
+    ).rejects.toThrow('missing first-missing.js')
+
+    // When index 0 aborts solely due to index 1's sibling abort, index 1's genuine error is still reported.
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./slow.js"></script><script src="./fail.js"></script>'),
+        async (ref, s) => {
+          if (ref === './fail.js') throw new Error('fail.js broken')
+          await new Promise<void>((_, reject) => {
+            s.addEventListener('abort', () => reject(s.reason), { once: true })
+          })
+          return { data: bytes('ok') }
+        },
+        signal(),
+      ),
+    ).rejects.toThrow('fail.js broken')
   })
   it('rejects non-relative and backslash dependency paths', async () => {
     const related = createReadCanvasRelative(async () => ({ ok: true as const, value: { data: bytes('x'), absolutePath: '/work/x' } }), 'dsh-resource://file/session/s1/a.html', new AbortController().signal, () => {})

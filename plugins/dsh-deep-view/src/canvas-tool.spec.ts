@@ -503,4 +503,37 @@ describe('show_canvas inline surface, preferred_width clamping, and 100vh preche
       'js-syntax:a7.js:1',
     ])
   })
+
+  it('skips reading image bytes during show_canvas precheck while still reporting missing images via stat', async () => {
+    const html = [
+      '<!doctype html><html><head><script src="./app.js"></script></head>',
+      '<body><img src="./hero.png" alt="hero"><img src="./missing.png" alt="missing"></body></html>',
+    ].join('\n')
+    const htmlBytes = new TextEncoder().encode(html)
+    const jsBytes = new TextEncoder().encode('const ok = true;')
+    const statCalls: string[] = []
+    const readCalls: string[] = []
+    const { host, exec } = hostFixture({ cwd: '/work' })
+    const ws: CanvasServices['workspaceFiles'] = {
+      stat: async (_scope, rel) => {
+        statCalls.push(rel)
+        if (rel === 'missing.png') throw new Error('ENOENT')
+        return { absolutePath: `/work/${rel}`, size: 16 }
+      },
+      readBytes: async (_scope, rel) => {
+        readCalls.push(rel)
+        if (rel === 'demo.html') return { data: htmlBytes }
+        if (rel === 'app.js') return { data: jsBytes }
+        throw new Error(`unexpected readBytes for ${rel}`)
+      },
+    }
+    const tool = createShowCanvasTool(host, services({ workspaceFiles: ws })) as unknown as Tool
+    const res = await tool.execute({ path: 'demo.html' }, exec)
+    expect(res).toMatchObject({ owner: CANVAS_OWNER, status: 'shown', path: 'demo.html' })
+    expect(statCalls).toContain('hero.png')
+    expect(statCalls).toContain('missing.png')
+    expect(readCalls).toEqual(['demo.html', 'app.js'])
+    expect(String(res.summary)).toContain('missing.png')
+    expect(String(res.summary)).not.toContain('hero.png')
+  })
 })

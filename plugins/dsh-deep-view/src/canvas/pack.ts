@@ -48,33 +48,41 @@ export async function packCanvasHtml(
   if (source.assets.length > MAX_ASSETS) throw new Error('HTML package exceeds its asset count limit')
 
   const childController = new AbortController()
+  const siblingAbortReason = new Error('Canvas asset packing aborted by sibling failure')
   const onParentAbort = () => { childController.abort(signal.reason) }
   signal.addEventListener('abort', onParentAbort, { once: true })
 
   let firstError: unknown
-  let hasFirstError = false
+  let firstErrorIndex = Number.POSITIVE_INFINITY
+
+  const isSiblingAbortError = (error: unknown): boolean =>
+    error === siblingAbortReason
+    || (childController.signal.aborted && !signal.aborted && error instanceof Error && error.name === 'AbortError')
 
   try {
     const assets = await mapWithConcurrency(
       source.assets,
-      async (candidate): Promise<HtmlAsset> => {
+      async (candidate, index): Promise<HtmlAsset> => {
         childController.signal.throwIfAborted()
         try {
           const asset = await readRelative(candidate.reference, childController.signal)
-          childController.signal.throwIfAborted()
+          signal.throwIfAborted()
           const size = asset.data.byteLength
           if (size > MAX_ASSET_BYTES) throw new Error('HTML asset exceeds its byte limit')
-          total += size
-          if (total > MAX_TOTAL_BYTES) throw new Error('HTML package exceeds its total byte limit')
+          if (!childController.signal.aborted) {
+            total += size
+            if (total > MAX_TOTAL_BYTES) throw new Error('HTML package exceeds its total byte limit')
+          }
           if (candidate.kind !== 'image') decodeText(asset.data)
+          childController.signal.throwIfAborted()
           return { kind: candidate.kind, reference: candidate.reference, ranges: candidate.ranges, data: asset.data }
         } catch (error) {
-          if (!hasFirstError && !signal.aborted) {
-            hasFirstError = true
+          if (!signal.aborted && !isSiblingAbortError(error) && index < firstErrorIndex) {
+            firstErrorIndex = index
             firstError = error
           }
           if (!childController.signal.aborted) {
-            childController.abort(error)
+            childController.abort(siblingAbortReason)
           }
           throw error
         }
@@ -85,7 +93,7 @@ export async function packCanvasHtml(
     return { data, assets }
   } catch (error) {
     if (signal.aborted) signal.throwIfAborted()
-    if (hasFirstError) throw firstError
+    if (firstErrorIndex !== Number.POSITIVE_INFINITY) throw firstError
     throw error
   } finally {
     signal.removeEventListener('abort', onParentAbort)

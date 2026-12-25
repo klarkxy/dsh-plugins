@@ -29,7 +29,10 @@ export type CanvasPrecheckFinding = {
   readonly message: string
 }
 
-export type ReadPrecheckAsset = (relativePath: string) => Promise<{
+export type ReadPrecheckAsset = (
+  relativePath: string,
+  meta?: { readonly kind: CanvasAssetKind },
+) => Promise<{
   readonly exists: boolean
   readonly text?: string
 }>
@@ -343,47 +346,60 @@ export async function precheckCanvasHtml(
     : findings
 
   if (!hasBaseHref && readAsset !== undefined && queuedAssets.length > 0) {
-    const decodedRefs = queuedAssets.map(item => {
-      try {
-        return decodeURIComponent(item.cleanPath)
-      } catch {
-        // Keep raw cleanPath when malformed percent-encoding appears.
-        return item.cleanPath
-      }
-    })
-    const deps = await mapWithConcurrency(
-      decodedRefs,
-      decodedRef => readAsset(decodedRef),
-      { concurrency: DEFAULT_ASSET_CONCURRENCY },
-    )
-    for (let i = 0; i < queuedAssets.length; i += 1) {
-      const item = queuedAssets[i]!
-      const decodedRef = decodedRefs[i]!
-      const dep = deps[i]!
-      if (!dep.exists) {
-        normalizedFindings.push({
-          code: 'missing-asset',
-          severity: 'error',
-          file: filePath,
-          ...(item.line !== undefined ? { line: item.line } : {}),
-          message: `Relative ${item.kind} "${item.rawRef}" referenced at ${filePath}${item.line !== undefined ? `:${item.line}` : ''} is missing or unreadable.`,
-        })
-        continue
-      }
-      if (dep.text !== undefined && item.kind !== 'image') {
-        normalizedFindings.push(...scanCanvasSecrets(dep.text, decodedRef))
+    const htmlInlineVhWarned = inlineVhWarned
+    const checkedAssets = await mapWithConcurrency(
+      queuedAssets,
+      async (item): Promise<{
+        readonly findings: CanvasPrecheckFinding[]
+        readonly inlineVhFinding?: CanvasPrecheckFinding
+      }> => {
+        let decodedRef = item.cleanPath
+        try {
+          decodedRef = decodeURIComponent(item.cleanPath)
+        } catch {
+          // Keep raw cleanPath when malformed percent-encoding appears.
+        }
+        const dep = await readAsset(decodedRef, { kind: item.kind })
+        if (!dep.exists) {
+          return {
+            findings: [{
+              code: 'missing-asset',
+              severity: 'error',
+              file: filePath,
+              ...(item.line !== undefined ? { line: item.line } : {}),
+              message: `Relative ${item.kind} "${item.rawRef}" referenced at ${filePath}${item.line !== undefined ? `:${item.line}` : ''} is missing or unreadable.`,
+            }],
+          }
+        }
+        if (dep.text === undefined || item.kind === 'image') {
+          return { findings: [] }
+        }
+        const itemFindings: CanvasPrecheckFinding[] = scanCanvasSecrets(dep.text, decodedRef)
         if (item.kind === 'script') {
           const syntaxError = checkClassicScriptSyntax(dep.text, decodedRef, 0)
-          if (syntaxError !== undefined) normalizedFindings.push(syntaxError)
-        } else if (isInline && !inlineVhWarned && hasUngatedViewportHeightCss(dep.text)) {
-          inlineVhWarned = true
-          normalizedFindings.push({
-            code: 'inline-viewport-unit',
-            severity: 'warn',
-            file: decodedRef,
-            message: `Inline card stylesheet "${decodedRef}" uses 100vh/100dvh; prefer intrinsic content height or gate full-viewport rules under html[data-card-sizing="viewport"].`,
-          })
+          if (syntaxError !== undefined) itemFindings.push(syntaxError)
+          return { findings: itemFindings }
         }
+        if (isInline && !htmlInlineVhWarned && hasUngatedViewportHeightCss(dep.text)) {
+          return {
+            findings: itemFindings,
+            inlineVhFinding: {
+              code: 'inline-viewport-unit',
+              severity: 'warn',
+              file: decodedRef,
+              message: `Inline card stylesheet "${decodedRef}" uses 100vh/100dvh; prefer intrinsic content height or gate full-viewport rules under html[data-card-sizing="viewport"].`,
+            },
+          }
+        }
+        return { findings: itemFindings }
+      },
+      { concurrency: DEFAULT_ASSET_CONCURRENCY },
+    )
+    for (const result of checkedAssets) {
+      normalizedFindings.push(...result.findings)
+      if (!inlineVhWarned && result.inlineVhFinding !== undefined) {
+        inlineVhWarned = true
+        normalizedFindings.push(result.inlineVhFinding)
       }
     }
   }
