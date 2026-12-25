@@ -388,7 +388,7 @@ describe('drawer overlay accessibility', () => {
     </div>
   `
 
-  it('sets inert on centre, traps Tab focus inside drawer, closes on Escape, and restores focus', () => {
+  it('sets inert on centre content (not centre itself), wraps Tab inside drawer without hijacking sidebar Tab, closes on Escape, and restores focus', () => {
     let expanded = true
     const toggle = vi.fn(() => {
       expanded = !expanded
@@ -402,6 +402,7 @@ describe('drawer overlay accessibility', () => {
     const { document, KeyboardEvent } = mounted.dom.window
     const centre = document.querySelector<HTMLElement>('.centre')!
     const centreBtn = document.getElementById('centre-btn') as HTMLButtonElement
+    const sidebarBtn = document.getElementById('sidebar-btn') as HTMLButtonElement
     const first = document.getElementById('drawer-first') as HTMLButtonElement
     const last = document.getElementById('drawer-last') as HTMLButtonElement
 
@@ -409,8 +410,12 @@ describe('drawer overlay accessibility', () => {
     expect(document.activeElement).toBe(centreBtn)
 
     mounted.selectMode('drawer')
-    expect((centre as HTMLElement & { inert?: boolean }).inert).toBe(true)
-    expect(centre.hasAttribute('inert')).toBe(true)
+    // `centre` itself stays non-inert so `centre::after` backdrop clicks still fire in browsers,
+    // while `centre`'s content children are marked inert.
+    expect((centre as HTMLElement & { inert?: boolean }).inert).not.toBe(true)
+    expect(centre.hasAttribute('inert')).toBe(false)
+    expect((centreBtn as HTMLElement & { inert?: boolean }).inert).toBe(true)
+    expect(centreBtn.hasAttribute('inert')).toBe(true)
     expect(document.activeElement).toBe(first)
 
     last.focus()
@@ -424,6 +429,15 @@ describe('drawer overlay accessibility', () => {
     expect(tabBackward.defaultPrevented).toBe(true)
     expect(document.activeElement).toBe(last)
 
+    // Focus in the non-inert left sidebar is not hijacked back into the drawer on Tab.
+    sidebarBtn.focus()
+    const sidebarTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    sidebarBtn.dispatchEvent(sidebarTab)
+    expect(sidebarTab.defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(sidebarBtn)
+
+    // Return focus to drawer and close via Escape -> restores focus to centreBtn.
+    first.focus()
     const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
     document.dispatchEvent(esc)
     expect(toggle).toHaveBeenCalledTimes(1)
@@ -431,8 +445,8 @@ describe('drawer overlay accessibility', () => {
 
     // MutationObserver updates the drawer overlay state asynchronously.
     mounted.disposeAll()
-    expect((centre as HTMLElement & { inert?: boolean }).inert).toBe(false)
-    expect(centre.hasAttribute('inert')).toBe(false)
+    expect((centreBtn as HTMLElement & { inert?: boolean }).inert).toBe(false)
+    expect(centreBtn.hasAttribute('inert')).toBe(false)
     expect(document.activeElement).toBe(centreBtn)
   })
 
@@ -447,18 +461,17 @@ describe('drawer overlay accessibility', () => {
       sidebarRight: { isExpanded: () => expanded, toggleExpanded: toggle },
     })
     const { document, KeyboardEvent } = mounted.dom.window
-    const centre = document.querySelector<HTMLElement>('.centre')!
     const centreBtn = document.getElementById('centre-btn') as HTMLButtonElement
 
     centreBtn.focus()
     mounted.selectMode('drawer')
-    expect(centre.hasAttribute('inert')).toBe(true)
+    expect(centreBtn.hasAttribute('inert')).toBe(true)
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(toggle).toHaveBeenCalledTimes(1)
-    expect((centre as HTMLElement & { inert?: boolean }).inert).toBe(false)
-    expect(centre.hasAttribute('inert')).toBe(false)
+    expect((centreBtn as HTMLElement & { inert?: boolean }).inert).toBe(false)
+    expect(centreBtn.hasAttribute('inert')).toBe(false)
     expect(document.activeElement).toBe(centreBtn)
     mounted.disposeAll()
   })
@@ -470,16 +483,16 @@ describe('drawer overlay accessibility', () => {
       sidebarRight: { isExpanded: () => true, toggleExpanded: toggle },
     })
     const { document, KeyboardEvent } = mounted.dom.window
-    const centre = document.querySelector<HTMLElement>('.centre')!
+    const centreBtn = document.getElementById('centre-btn') as HTMLButtonElement
 
     mounted.selectMode('drawer')
-    expect(centre.hasAttribute('inert')).toBe(false)
+    expect(centreBtn.hasAttribute('inert')).toBe(false)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     expect(toggle).not.toHaveBeenCalled()
 
     document.getElementById('frame')!.removeAttribute('data-rightbar-fullscreen')
     mounted.selectMode('swap')
-    expect(centre.hasAttribute('inert')).toBe(false)
+    expect(centreBtn.hasAttribute('inert')).toBe(false)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     expect(toggle).not.toHaveBeenCalled()
     mounted.disposeAll()

@@ -14,14 +14,15 @@ const FOCUSABLE_SELECTOR = [
 
 const OVERLAY_STACK_KEY = Symbol.for('@klarkxy/dsh-plugin-kit/overlay-stack')
 
+export type TrapFocusMode = boolean | 'contain'
+
 interface OverlayStackEntry {
   readonly id: symbol
   readonly doc: Document
   readonly container: HTMLElement
-  readonly trapFocus: boolean
+  readonly trapFocus: TrapFocusMode
   readonly getAdditionalContainers: () => readonly (HTMLElement | null | undefined)[]
   readonly onEscape?: (event: KeyboardEvent) => boolean | void
-  readonly markEscaped: () => void
 }
 
 interface OverlayStackStore {
@@ -75,7 +76,7 @@ export function focusElement(el: HTMLElement | null | undefined): boolean {
   if (el.hasAttribute('disabled') || isElementHidden(el)) return false
   if (typeof el.focus === 'function') {
     el.focus({ preventScroll: true })
-    return true
+    return el.ownerDocument?.activeElement === el
   }
   return false
 }
@@ -137,7 +138,6 @@ function handleDocumentKeyDown(doc: Document, event: KeyboardEvent): void {
     if (!top || !top.onEscape) return
     const handled = top.onEscape(event)
     if (handled !== false) {
-      top.markEscaped()
       event.preventDefault()
     }
     return
@@ -147,12 +147,35 @@ function handleDocumentKeyDown(doc: Document, event: KeyboardEvent): void {
     const top = topmostEntryForDoc(store, doc)
     if (!top || !top.trapFocus) return
     const active = doc.activeElement as HTMLElement | null
-    // If focus is currently inside an exempted portaled child (such as a nested
-    // ModelMenu), do not pull Tab focus back into the parent container.
-    const extras = top.getAdditionalContainers()
-    if (active && extras.some(extra => extra?.contains(active))) return
+    const validExtras: HTMLElement[] = []
+    for (const extra of top.getAdditionalContainers()) {
+      if (extra && extra !== top.container && !validExtras.includes(extra)) {
+        validExtras.push(extra)
+      }
+    }
+    const containers = [top.container, ...validExtras]
+    const activeContainer = active ? containers.find(item => item.contains(active)) : undefined
+    const inOverlay = activeContainer !== undefined
 
-    const focusables = getFocusableElements(top.container)
+    // In `'contain'` mode, only trap Tab while focus is inside the overlay (or
+    // on document.body / null) so non-inert external regions remain reachable.
+    if (top.trapFocus === 'contain' && !inOverlay && active !== null && active !== doc.body) {
+      return
+    }
+
+    const focusables: HTMLElement[] = []
+    const seen = new Set<HTMLElement>()
+    const containerFocusables = new Map<HTMLElement, HTMLElement[]>()
+    for (const item of containers) {
+      const list = getFocusableElements(item)
+      containerFocusables.set(item, list)
+      for (const el of list) {
+        if (seen.has(el)) continue
+        seen.add(el)
+        focusables.push(el)
+      }
+    }
+
     if (focusables.length === 0) {
       event.preventDefault()
       focusElement(top.container)
@@ -163,16 +186,34 @@ function handleDocumentKeyDown(doc: Document, event: KeyboardEvent): void {
       focusElement(focusables[0])
       return
     }
+
     const first = focusables[0]!
     const last = focusables[focusables.length - 1]!
-    if (event.shiftKey) {
-      if (active === first || !top.container.contains(active)) {
-        event.preventDefault()
-        focusElement(last)
-      }
-    } else if (active === last || !top.container.contains(active)) {
+    if (!inOverlay || !active) {
       event.preventDefault()
-      focusElement(first)
+      focusElement(event.shiftKey ? last : first)
+      return
+    }
+
+    const idx = focusables.indexOf(active)
+    if (idx < 0) {
+      event.preventDefault()
+      focusElement(event.shiftKey ? last : first)
+      return
+    }
+
+    const localList = containerFocusables.get(activeContainer) ?? []
+    const atContainerStart = validExtras.length > 0 && localList.length > 0 && active === localList[0]
+    const atContainerEnd = validExtras.length > 0 && localList.length > 0 && active === localList[localList.length - 1]
+
+    if (event.shiftKey) {
+      if (idx === 0 || atContainerStart) {
+        event.preventDefault()
+        focusElement(focusables[(idx - 1 + focusables.length) % focusables.length])
+      }
+    } else if (idx === focusables.length - 1 || atContainerEnd) {
+      event.preventDefault()
+      focusElement(focusables[(idx + 1) % focusables.length])
     }
   }
 }
@@ -206,9 +247,13 @@ export interface ActivateOverlayOptions {
   returnFocusTo?: HTMLElement | (() => HTMLElement | null | undefined) | null
   /** Where to place initial focus when activated (default `'first'`). */
   initialFocus?: InitialFocusTarget
-  /** Wrap `Tab`/`Shift+Tab` inside `container` while topmost (default `true`). */
-  trapFocus?: boolean
-  /** Additional portaled containers that belong to this overlay (exempt from Tab pull-back). */
+  /**
+   * Wrap `Tab`/`Shift+Tab` inside `container` (and `additionalContainers`) while
+   * topmost (default `true`). Pass `'contain'` to wrap only when focus is inside
+   * the overlay without pulling focus away from non-inert external controls.
+   */
+  trapFocus?: TrapFocusMode
+  /** Additional portaled containers that belong to this overlay (included in Tab wrapping). */
   additionalContainers?: () => readonly (HTMLElement | null | undefined)[]
   /** Background elements to mark `inert` while active. */
   inertElements?: readonly (HTMLElement | null | undefined)[]
@@ -261,11 +306,13 @@ export function activateOverlay(options: ActivateOverlayOptions): () => void {
   const { container } = options
   const doc = container.ownerDocument
   const store = getOverlayStackStore()
-  const previouslyFocused = doc.activeElement instanceof doc.defaultView!.HTMLElement
+  const view = doc.defaultView
+  const previouslyFocused = view && doc.activeElement instanceof view.HTMLElement
     ? doc.activeElement
-    : (doc.activeElement as HTMLElement | null)
+    : (doc.activeElement && typeof (doc.activeElement as HTMLElement).focus === 'function'
+      ? (doc.activeElement as HTMLElement)
+      : null)
   const id = Symbol('overlay')
-  let escaped = false
   let cleanedUp = false
 
   const cleanupInert = options.inertElements?.length ? applyInert(options.inertElements) : () => {}
@@ -274,10 +321,9 @@ export function activateOverlay(options: ActivateOverlayOptions): () => void {
     id,
     doc,
     container,
-    trapFocus: options.trapFocus !== false,
+    trapFocus: options.trapFocus ?? true,
     getAdditionalContainers: options.additionalContainers ?? (() => []),
     onEscape: options.onEscape,
-    markEscaped: () => { escaped = true },
   }
 
   store.entries.push(entry)
@@ -295,10 +341,12 @@ export function activateOverlay(options: ActivateOverlayOptions): () => void {
 
     if (options.restoreFocus !== false) {
       const active = doc.activeElement as HTMLElement | null
-      const focusInsideOrLost = escaped
-        || active === null
+      const extras = entry.getAdditionalContainers()
+      const focusInsideOrLost = active === null
         || active === doc.body
+        || !active.isConnected
         || container.contains(active)
+        || extras.some(extra => extra?.contains(active))
       if (focusInsideOrLost) {
         const target = resolveReturnTarget(options.returnFocusTo, previouslyFocused)
         focusElement(target)
@@ -320,7 +368,7 @@ export interface UseOverlayA11yOptions {
   /** Initial focus placement (default `'first'`). */
   initialFocus?: InitialFocusTarget
   /** Wrap `Tab`/`Shift+Tab` inside `containerRef` while topmost (default `true`). */
-  trapFocus?: boolean
+  trapFocus?: TrapFocusMode
   /** Additional portaled containers that belong to this overlay. */
   additionalContainers?: () => readonly (HTMLElement | null | undefined)[]
   /** Background elements to mark `inert` while active. */
@@ -370,7 +418,7 @@ export function useOverlayA11y(options: UseOverlayA11yOptions): void {
       restoreFocus,
       additionalContainers: () => additionalContainersRef.current?.() ?? [],
       inertElements: inertElementsRef.current?.(),
-      onEscape: onEscapeRef.current ? event => onEscapeRef.current?.(event) : undefined,
+      onEscape: event => (onEscapeRef.current ? onEscapeRef.current(event) : false),
     })
   }, [open, ready, containerRef, returnFocusRef, trapFocus, restoreFocus])
 }

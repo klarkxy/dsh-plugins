@@ -8,7 +8,7 @@ import { ANSWER_TYPES, FRAMED_TYPES, asText, choiceValue, hasActions, hasInputs,
 import { isSourceItem, isStepItem, type Value, type ViewNode } from './contracts.ts'
 import { subscribeWorkspaceImageReader } from './workspace-image.ts'
 import { PALETTE, WidgetChart, formatNumber, sparkline, type ChartHandle } from './chart.tsx'
-import { CheckIcon, CopyIcon, DotsIcon, InfoIcon, LinkIcon, Segmented, TableIcon, english, keyLetter, type ViewT } from './ui.tsx'
+import { CheckIcon, CopyIcon, DotsIcon, InfoIcon, LinkIcon, Segmented, TableIcon, english, keyLetter, useDvuiColorScheme, type ViewT } from './ui.tsx'
 import { cardMarkdown, hasTabular } from './export.ts'
 import { RichNode } from './rich-lazy.tsx'
 import { AskButton } from './ask.tsx'
@@ -1174,6 +1174,7 @@ function useChartHandles() {
 
 function ViewMenu({ charts, t }: { charts: ChartHandle[]; t: ViewT }) {
   const [open, setOpen] = useState(false)
+  const scheme = useDvuiColorScheme()
   const actions = new Map<string, () => void>()
   const items: MenuEntry[] = []
   charts.forEach((chart, index) => {
@@ -1197,7 +1198,7 @@ function ViewMenu({ charts, t }: { charts: ChartHandle[]; t: ViewT }) {
         align="end"
         portal
         autoFocus
-        listClassName="dvui-root"
+        listClassName={scheme === 'dark' ? 'dvui-root dark' : 'dvui-root'}
         items={items}
         onSelect={id => {
           setOpen(false)

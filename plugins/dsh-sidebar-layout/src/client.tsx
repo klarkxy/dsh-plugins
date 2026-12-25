@@ -358,11 +358,16 @@ export function apply(ctx: Context): void {
       }
       if (drawerCleanup !== undefined) return
       const container = rightbar.querySelector<HTMLElement>('[data-sidebar-right-panel]') ?? (rightbar as HTMLElement)
+      // Mark centre's content children inert rather than `centre` itself so the
+      // `centre::after` backdrop mask still receives clicks to dismiss the drawer.
+      const inertTargets = Array.from(centre.children).filter(
+        (child): child is HTMLElement => typeof (child as HTMLElement).setAttribute === 'function',
+      )
       drawerCleanup = activateOverlay({
         container,
-        inertElements: [centre as HTMLElement],
+        inertElements: inertTargets,
         initialFocus: 'first',
-        trapFocus: true,
+        trapFocus: 'contain',
         restoreFocus: true,
         onEscape: () => {
           try {

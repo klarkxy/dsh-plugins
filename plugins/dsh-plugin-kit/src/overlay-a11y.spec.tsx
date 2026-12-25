@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   activateOverlay,
   applyInert,
+  focusElement,
   getFocusableElements,
   handleRovingFocusKeyDown,
   useOverlayA11y,
@@ -237,5 +238,135 @@ describe('overlay-a11y', () => {
     const home = new dom.window.KeyboardEvent('keydown', { key: 'Home', cancelable: true })
     expect(handleRovingFocusKeyDown(home, items).element?.id).toBe('o1')
     expect(doc.activeElement?.id).toBe('o1')
+  })
+
+  it('verifies actual focus in focusElement and wraps Tab across additionalContainers', () => {
+    const dom = setupDom(`
+      <button id="outside">Outside</button>
+      <div id="non-focusable">Plain</div>
+      <div id="dialog" role="dialog" tabindex="-1">
+        <button id="d1">D1</button>
+        <button id="d2">D2</button>
+      </div>
+      <div id="between"><button id="b-outside">Between</button></div>
+      <div id="portal">
+        <button id="p1">P1</button>
+        <button id="p2">P2</button>
+      </div>
+    `)
+    const doc = dom.window.document
+    const dialog = doc.getElementById('dialog') as HTMLElement
+    const portal = doc.getElementById('portal') as HTMLElement
+    const d1 = doc.getElementById('d1') as HTMLButtonElement
+    const d2 = doc.getElementById('d2') as HTMLButtonElement
+    const p1 = doc.getElementById('p1') as HTMLButtonElement
+    const p2 = doc.getElementById('p2') as HTMLButtonElement
+
+    expect(focusElement(doc.getElementById('non-focusable'))).toBe(false)
+    expect(focusElement(d1)).toBe(true)
+
+    const cleanup = activateOverlay({
+      container: dialog,
+      additionalContainers: () => [portal],
+    })
+
+    // Forward Tab from last dialog button steps into portal without escaping to #b-outside.
+    d2.focus()
+    const tabToPortal = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    d2.dispatchEvent(tabToPortal)
+    expect(tabToPortal.defaultPrevented).toBe(true)
+    expect(doc.activeElement).toBe(p1)
+
+    // Forward Tab from last portal button wraps back to first dialog button.
+    p2.focus()
+    const tabWrap = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    p2.dispatchEvent(tabWrap)
+    expect(tabWrap.defaultPrevented).toBe(true)
+    expect(doc.activeElement).toBe(d1)
+
+    // Shift+Tab from first portal button steps back to last dialog button.
+    p1.focus()
+    const shiftToDialog = new dom.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+    p1.dispatchEvent(shiftToDialog)
+    expect(shiftToDialog.defaultPrevented).toBe(true)
+    expect(doc.activeElement).toBe(d2)
+
+    cleanup()
+  })
+
+  it('allows Tab outside overlay in contain mode and does not steal focus after a rejected Escape', async () => {
+    const dom = setupDom(`
+      <button id="trigger">Trigger</button>
+      <button id="sidebar">Sidebar</button>
+      <button id="send">Send</button>
+      <div id="drawer">
+        <button id="first">First</button>
+        <button id="last">Last</button>
+      </div>
+    `)
+    const doc = dom.window.document
+    const trigger = doc.getElementById('trigger') as HTMLButtonElement
+    const sidebar = doc.getElementById('sidebar') as HTMLButtonElement
+    const send = doc.getElementById('send') as HTMLButtonElement
+    const drawer = doc.getElementById('drawer') as HTMLElement
+    const first = doc.getElementById('first') as HTMLButtonElement
+
+    trigger.focus()
+    const cleanup = activateOverlay({
+      container: drawer,
+      returnFocusTo: trigger,
+      trapFocus: 'contain',
+      // Simulates an Escape that was consumed (e.g. pendingWrites > 0) without closing the overlay.
+      onEscape: () => {},
+    })
+    expect(doc.activeElement).toBe(first)
+
+    // Press Escape while overlay refuses to close.
+    first.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+
+    // Focus moves to an external sidebar control: Tab in contain mode is NOT intercepted.
+    sidebar.focus()
+    const externalTab = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    sidebar.dispatchEvent(externalTab)
+    expect(externalTab.defaultPrevented).toBe(false)
+    expect(doc.activeElement).toBe(sidebar)
+
+    // User clicks external Send button and overlay closes: focus must remain on Send, not jump to trigger.
+    send.focus()
+    cleanup()
+    expect(doc.activeElement).toBe(send)
+  })
+
+  it('hot-updates onEscape in useOverlayA11y when transitioning from undefined to a handler', async () => {
+    const dom = setupDom('<div id="app"></div>')
+    const doc = dom.window.document
+    const root = createRoot(doc.getElementById('app')!)
+    const onEsc = vi.fn()
+
+    function Demo({ withEsc }: { withEsc: boolean }) {
+      const dialogRef = useRef<HTMLDivElement>(null)
+      useOverlayA11y({
+        open: true,
+        containerRef: dialogRef,
+        onEscape: withEsc ? onEsc : undefined,
+      })
+      return <div ref={dialogRef} role="dialog" tabIndex={-1}><button id="ok" type="button">OK</button></div>
+    }
+
+    try {
+      await act(async () => { root.render(<Demo withEsc={false} />) })
+      const firstEsc = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      doc.activeElement!.dispatchEvent(firstEsc)
+      expect(onEsc).not.toHaveBeenCalled()
+      expect(firstEsc.defaultPrevented).toBe(false)
+
+      await act(async () => { root.render(<Demo withEsc={true} />) })
+      const secondEsc = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      doc.activeElement!.dispatchEvent(secondEsc)
+      expect(onEsc).toHaveBeenCalledTimes(1)
+      expect(secondEsc.defaultPrevented).toBe(true)
+    } finally {
+      await act(async () => { root.unmount() })
+    }
   })
 })

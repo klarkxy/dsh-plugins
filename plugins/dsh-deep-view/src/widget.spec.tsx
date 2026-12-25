@@ -623,6 +623,7 @@ describe('element follow-ups', () => {
 
     const menu = document.querySelector<HTMLElement>('[role="menu"]')!
     expect(menu).not.toBeNull()
+    expect(menu.className).toContain('dvui-root')
     const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
     expect(items.length).toBeGreaterThanOrEqual(2)
     expect(document.activeElement).toBe(items[0])
@@ -642,6 +643,16 @@ describe('element follow-ups', () => {
     })
     expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(document.activeElement).toBe(trigger)
+
+    // In dark host mode, the portaled menu list carries `.dark` so dark `--dvui-*` tokens apply.
+    document.documentElement.classList.add('dark')
+    try {
+      await act(async () => { trigger.click() })
+      const darkMenu = document.querySelector<HTMLElement>('[role="menu"]')!
+      expect(darkMenu.className.split(/\s+/)).toEqual(expect.arrayContaining(['dvui-root', 'dark']))
+    } finally {
+      document.documentElement.classList.remove('dark')
+    }
     await act(async () => root.unmount())
   })
 

@@ -1649,6 +1649,9 @@ describe('PeriodicCardMenu overlay and provider listbox accessibility', () => {
       const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
       expect(dialog).not.toBeNull()
       expect(dialog.contains(document.activeElement)).toBe(true)
+      const radioItems = [...dialog.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+      expect(radioItems.length).toBeGreaterThan(0)
+      expect(radioItems.every(item => item.closest('[role="menu"]') !== null)).toBe(true)
 
       await act(async () => {
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))

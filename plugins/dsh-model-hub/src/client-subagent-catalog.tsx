@@ -306,7 +306,7 @@ const css = `
 .dsh-model-hub-subagent :where(.mh-error){display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--dsw-alias-state-error-primary)}
 .dsh-model-hub-subagent :where(.mh-refresh){display:inline-flex;flex:none;align-items:center;gap:3px;padding:3px 5px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;cursor:pointer}
 .dsh-model-hub-subagent :where(.mh-route){display:block;min-width:0;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
-.dsh-model-hub-subagent :where(.mh-route-retry){padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;text-decoration:underline}
+.dsh-model-hub-subagent :where(.mh-route-retry){max-width:100%;padding:0 9px 4px 29px;border:0;background:transparent;font:inherit;cursor:pointer;text-decoration:underline}
 .dsh-model-hub-subagent :where(.mh-sidebar-space){flex:none;width:28px}
 `
 /** Exported so the spec can check selectors and theme tokens. */
@@ -591,7 +591,7 @@ function CatalogRows({
             aria-disabled={external || undefined}
             aria-level={level}
             aria-current={isCurrent || undefined}
-            aria-label={[label, secondary, metrics, route.kind === 'failed' ? '' : routeLine].filter((value) => value !== '').join(' ')}
+            aria-label={[label, secondary, metrics, routeLine].filter((value) => value !== '').join(' ')}
             {...canExpand ? { 'aria-expanded': isExpanded } : {}}
             className={cx(NATIVE_CLASS.clickarea, 'mh-clickarea')}
             onClick={open}
@@ -612,9 +612,6 @@ function CatalogRows({
               {durationMetric !== undefined ? <span className={cx(NATIVE_CLASS.metricDuration, 'mh-metric-duration')} title={t('duration.exactTitle', { duration: durationMetric.exact })}>{durationMetric.compact}</span> : null}
             </span> : null}
           </div>
-          {route.kind === 'failed'
-            ? <button type="button" className="mh-route mh-route-retry" onClick={(event) => { event.stopPropagation(); requestProjection(entry.id, true) }}>{routeLine}</button>
-            : null}
           {isCurrent || external ? <span className={cx(NATIVE_CLASS.sidebarSpace, 'mh-sidebar-space')} />
             : <Tooltip label={t('open.sidebar')} side="bottom" align="end">
               <button type="button" className={cx(NATIVE_CLASS.sidebarButton, 'mh-sidebar-button')}
@@ -630,6 +627,9 @@ function CatalogRows({
               </button>
             </Tooltip>}
         </div>
+        {route.kind === 'failed'
+          ? <button type="button" className="mh-route mh-route-retry" onClick={(event) => { event.stopPropagation(); requestProjection(entry.id, true) }}>{routeLine}</button>
+          : null}
         {isExpanded ? <div role="group" className={cx(NATIVE_CLASS.children, 'mh-children')} aria-busy={childLoading || undefined}>
           {childCatalog === undefined ? <div className={cx(NATIVE_CLASS.notice, 'mh-notice')}>{t('loading.label')}</div>
             : <CatalogRows

@@ -303,7 +303,14 @@ describe('subagent catalog model readout', () => {
     expect(document.querySelectorAll('[role="treeitem"] button')).toHaveLength(0)
     expect(document.querySelector('.mh-disclosure')).not.toBeNull()
     expect(document.querySelector('.mh-sidebar-button')).not.toBeNull()
-    expect(document.querySelector('.mh-route-retry')).not.toBeNull()
+    const initialRetry = document.querySelector<HTMLButtonElement>('.mh-route-retry')!
+    expect(initialRetry).not.toBeNull()
+    // Retry button sits below .mh-row inside .mh-node so it never squeezes .mh-clickarea.
+    expect(initialRetry.closest('.mh-row')).toBeNull()
+    expect(initialRetry.closest('.mh-node')).not.toBeNull()
+    // The failed row's treeitem retains the failure text in its accessible name.
+    const failedTreeItem = initialRetry.closest('.mh-node')!.querySelector<HTMLElement>('[role="treeitem"]')!
+    expect(failedTreeItem.getAttribute('aria-label')).toContain(subagentCatalogCopy.en['route.failed'])
 
     // 2. Escape from a treeitem closes the dropdown and restores focus to trigger.
     const firstTreeItem = document.querySelector<HTMLElement>('[role="treeitem"]')!

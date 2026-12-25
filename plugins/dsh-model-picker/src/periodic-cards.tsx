@@ -737,35 +737,40 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
 
           {menuHeader ? <div className="dsh-model-picker-periodicHeader">{menuHeader}</div> : null}
 
-          {leading.length > 0 ? (
-            <div className="dsh-model-picker-leadingRow">
-              {leading.map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={item.selected === true}
-                  disabled={gated}
-                  className={`dsh-model-picker-leadingChip${item.selected ? ' dsh-model-picker-leadingChipActive' : ''}`}
-                  onClick={() => { if (!gated) onPickLeading?.(item.id) }}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          ) : null}
+          <div
+            role={inline ? undefined : 'menu'}
+            aria-label={inline ? undefined : modelLabel}
+            className="dsh-model-picker-menuRegion"
+          >
+            {leading.length > 0 ? (
+              <div className="dsh-model-picker-leadingRow">
+                {leading.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={item.selected === true}
+                    disabled={gated}
+                    className={`dsh-model-picker-leadingChip${item.selected ? ' dsh-model-picker-leadingChipActive' : ''}`}
+                    onClick={() => { if (!gated) onPickLeading?.(item.id) }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
 
-          {cards.length === 0 ? (
-            <div className="dsh-model-picker-empty" role="status">{emptyLabel}</div>
-          ) : visibleCards.length === 0 ? (
-            <div className="dsh-model-picker-empty" role="status">{copy.filterEmpty}</div>
-          ) : (
-            <div
-              ref={gridRef}
-              className="dsh-model-picker-grid"
-              data-testid="periodic-card-grid"
-              onScroll={() => { if (contextMenu !== null) setContextMenu(null) }}
-            >
+            {cards.length === 0 ? (
+              <div className="dsh-model-picker-empty" role="status">{emptyLabel}</div>
+            ) : visibleCards.length === 0 ? (
+              <div className="dsh-model-picker-empty" role="status">{copy.filterEmpty}</div>
+            ) : (
+              <div
+                ref={gridRef}
+                className="dsh-model-picker-grid"
+                data-testid="periodic-card-grid"
+                onScroll={() => { if (contextMenu !== null) setContextMenu(null) }}
+              >
               {visibleCards.map((card, index) => {
                 const route = card.activeRoute
                 const isActive = Boolean(
@@ -1059,8 +1064,9 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                   </div>
                 )
               })}
-            </div>
-          )}
+              </div>
+            )}
+          </div>
 
           {contextMenu !== null && contextCard !== null ? (
             <div
