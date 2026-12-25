@@ -121,8 +121,14 @@ export function split(tokens: Token[], skipped: SkippedLine[] = []): RawStmt[] {
     const tok = tokens[pos]
     const start = tok.start
     if (tok.t !== T.Ident && tok.t !== T.Type) {
+      const jsx = tok.t === T.Less && (tokens[pos + 1]?.t === T.Type || tokens[pos + 1]?.t === T.Ident)
       while (pos < tokens.length && tokens[pos].t !== T.Newline && tokens[pos].t !== T.EOF) pos++
-      skipped.push({ start, reason: 'expected a statement that starts with a name' })
+      skipped.push({
+        start,
+        reason: jsx
+          ? 'JSX/HTML tags are not valid in deepui-lang; use call syntax like root = Stack([Text("Hi")])'
+          : 'expected a statement that starts with a name',
+      })
       continue
     }
     const id = tok.v as string

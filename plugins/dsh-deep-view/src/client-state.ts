@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { DV_STATE_MAX_BYTES, dvPlainObjectOf, dvStateByteLength } from './canvas/dv-protocol.ts'
 import type { PendingView, ViewNode, ViewSnapshot } from './contracts.ts'
 import { uiEn, uiZh } from './copy.ts'
 
@@ -6,6 +7,96 @@ export type LocaleSource = { getSnapshot?(): { active?: string }; subscribe?(lis
 
 /** Default maximum settled, unsubscribed view entries kept in client memory. */
 export const DEFAULT_MAX_SETTLED_VIEWS = 200
+/** Default maximum sandboxed card state entries kept in client memory. */
+export const DEFAULT_MAX_CARD_STATES = 200
+
+export type CardStateMergeResult =
+  | { readonly ok: true; readonly state: Record<string, unknown> }
+  | { readonly ok: false; readonly reason: string }
+
+export type CardStateStoreOptions = {
+  readonly maxCards?: number
+  readonly maxBytes?: number
+}
+
+export type CardStateStore = {
+  get(key: string): Record<string, unknown>
+  merge(key: string, patch: unknown): CardStateMergeResult
+  delete(key: string): void
+  clear(): void
+  size(): number
+}
+
+function clonePlainState(state: Record<string, unknown>): Record<string, unknown> {
+  const checked = dvPlainObjectOf(state, Number.POSITIVE_INFINITY)
+  return checked.ok ? checked.value : {}
+}
+
+/**
+ * Bounded LRU store for sandboxed card state (`dv.getState` / `dv.setState`).
+ * Keyed by card identity (e.g. `resourceAddress` for `show_canvas` so hot-reloads
+ * after file edits preserve interactive UI state).
+ */
+export function createCardStateStore(options?: CardStateStoreOptions): CardStateStore {
+  const rawMax = options?.maxCards
+  const maxCards = typeof rawMax === 'number' && Number.isFinite(rawMax)
+    ? Math.max(1, Math.trunc(rawMax))
+    : DEFAULT_MAX_CARD_STATES
+  const rawBytes = options?.maxBytes
+  const maxBytes = typeof rawBytes === 'number' && Number.isFinite(rawBytes)
+    ? Math.max(2, Math.trunc(rawBytes))
+    : DV_STATE_MAX_BYTES
+  const entries = new Map<string, Record<string, unknown>>()
+
+  const touch = (key: string, value: Record<string, unknown>) => {
+    entries.delete(key)
+    entries.set(key, value)
+    while (entries.size > maxCards) {
+      const oldest = entries.keys().next().value
+      if (oldest === undefined) break
+      entries.delete(oldest)
+    }
+  }
+
+  return {
+    get(key: string): Record<string, unknown> {
+      const current = entries.get(key)
+      if (current === undefined) return {}
+      touch(key, current)
+      return clonePlainState(current)
+    },
+    merge(key: string, patch: unknown): CardStateMergeResult {
+      const validated = dvPlainObjectOf(patch, maxBytes)
+      if (!validated.ok) return validated
+      const current = entries.get(key) ?? {}
+      const merged: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(current)) {
+        Object.defineProperty(merged, k, { value: v, enumerable: true, writable: true, configurable: true })
+      }
+      for (const [k, v] of Object.entries(validated.value)) {
+        Object.defineProperty(merged, k, { value: v, enumerable: true, writable: true, configurable: true })
+      }
+      const mergedBytes = dvStateByteLength(merged)
+      if (mergedBytes > maxBytes) {
+        return { ok: false, reason: `merged state exceeds ${maxBytes}-byte limit (${mergedBytes} bytes)` }
+      }
+      touch(key, merged)
+      return { ok: true, state: clonePlainState(merged) }
+    },
+    delete(key: string): void {
+      entries.delete(key)
+    },
+    clear(): void {
+      entries.clear()
+    },
+    size(): number {
+      return entries.size
+    },
+  }
+}
+
+/** Shared client-side card state store so canvas hot-reloads keep interactive UI state. */
+export const defaultCardStateStore: CardStateStore = createCardStateStore()
 
 export type ViewStateStoreOptions = {
   /** Cap on settled view entries without active subscribers or open pending state. */

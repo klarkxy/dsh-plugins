@@ -20,9 +20,10 @@
 //  8. a statement nothing reaches is ignored.
 
 import {
-  ANSWER_TYPES, compileFormula, DSL_COMPONENTS, FORMULA_FUNCTIONS, INPUT_SET, MATH_CONSTANTS,
+  ANSWER_TYPES, compileFormula, DSL_COMPONENTS, FORMULA_FUNCTIONS, INPUT_SET, isName, MATH_CONSTANTS,
   REQUIRED_PROPS, SKELETON_SHAPES,
 } from '../core/index.js'
+import type { Scalar } from '../contracts.ts'
 import { literalValue, walkAST, type ArrNode, type ASTNode, type CompNode, type ObjNode } from './ast.ts'
 import { printFormula } from './formula-print.ts'
 import type { LangDropped, LangParse, LangStatement } from './parser.ts'
@@ -86,6 +87,118 @@ function isIdComponent(parse: LangParse, call: CompNode): boolean {
 
 /** Keys that must never reach an object literal the validator reads. */
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const RESERVED_NAMES = new Set(['true', 'false'])
+const isScalarValue = (value: unknown): value is Scalar =>
+  typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
+
+const COMPONENT_HINTS: Readonly<Record<string, string>> = {
+  button: 'Action (local state) or Submit (reply)',
+  btn: 'Action (local state) or Submit (reply)',
+  card: 'Stack',
+  box: 'Stack',
+  panel: 'Stack',
+  vstack: 'Stack',
+  column: 'Stack',
+  container: 'Stack',
+  section: 'Stack',
+  hstack: 'Row',
+  grid: 'Row',
+  flex: 'Row',
+  columns: 'Row',
+  alert: 'Callout',
+  banner: 'Callout',
+  notice: 'Callout',
+  note: 'Callout',
+  select: 'Choice',
+  dropdown: 'Choice',
+  radio: 'Choice',
+  segmented: 'Choice',
+  switch: 'Toggle',
+  checkbox: 'Toggle',
+  textinput: 'Input',
+  textfield: 'Input',
+  textarea: 'Input',
+  tag: 'Badge',
+  pill: 'Badge',
+  chip: 'Badge',
+  status: 'Badge',
+  heading: 'Text',
+  title: 'Text',
+  paragraph: 'Text',
+  markdown: 'Text',
+  kpi: 'Metric',
+  stat: 'Metric',
+  counter: 'Metric',
+  progressbar: 'Progress',
+  link: 'Sources',
+  links: 'Sources',
+  references: 'Sources',
+  timeline: 'Steps',
+  graph: 'Flow',
+  diagram: 'Flow',
+}
+
+const FUNCTION_HINTS: Readonly<Record<string, string>> = {
+  fmt: 'format',
+  money: 'currency',
+  usd: 'currency',
+  price: 'currency',
+  len: 'length',
+  size: 'length',
+  abbr: 'compact',
+  short: 'compact',
+  average: 'avg',
+  pct: 'percent',
+}
+
+function levenshtein(left: string, right: string): number {
+  const m = left.length
+  const n = right.length
+  if (m === 0) return n
+  if (n === 0) return m
+  let prev = Array.from({ length: n + 1 }, (_, i) => i)
+  let curr = new Array<number>(n + 1)
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i
+    for (let j = 1; j <= n; j += 1) {
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1
+      curr[j] = Math.min(prev[j]! + 1, curr[j - 1]! + 1, prev[j - 1]! + cost)
+    }
+    const swap = prev
+    prev = curr
+    curr = swap
+  }
+  return prev[n]!
+}
+
+function closestMatch(name: string, candidates: readonly string[]): string | undefined {
+  const folded = name.toLowerCase()
+  const exact = candidates.find(candidate => candidate.toLowerCase() === folded)
+  if (exact !== undefined) return exact
+  const maxDist = folded.length <= 3 ? 1 : 2
+  let best: string | undefined
+  let bestDist = maxDist + 1
+  for (const candidate of candidates) {
+    const dist = levenshtein(folded, candidate.toLowerCase())
+    if (dist < bestDist) {
+      bestDist = dist
+      best = candidate
+    }
+  }
+  return bestDist <= maxDist ? best : undefined
+}
+
+function suggestComponent(name: string): string | undefined {
+  const hint = COMPONENT_HINTS[name.toLowerCase()]
+  if (hint !== undefined) return hint
+  return closestMatch(name, Object.keys(COMPONENTS))
+}
+
+function suggestFunction(name: string): string | undefined {
+  const hint = FUNCTION_HINTS[name.toLowerCase()]
+  if (hint !== undefined) return hint
+  return closestMatch(name, FORMULA_FUNCTIONS)
+}
 
 type Failed = { ok: false; placeholder?: SkeletonShape }
 type Maybe = { ok: true; value: unknown } | Failed
@@ -104,8 +217,10 @@ type Ctx = {
   stack: string[]
   /** Names read by an emitted formula, so only reachable `let` names are kept. */
   referenced: Set<string>
-  /** Input ids and math point bindings a formula may read. */
+  /** Input ids, declared state keys, and math point bindings a formula may read. */
   bindings: Set<string>
+  /** Declared state keys from `State(...)` or root `{ state: ... }` props. */
+  stateKeys: Set<string>
   /** Slots a streaming body has not filled yet, in lowering order. */
   skeletons: LangSkeleton[]
   /** False for a final body: an unresolved name stays an error, never a skeleton. */
@@ -242,9 +357,35 @@ function mathPointIds(parse: LangParse, call: CompNode): string[] {
   return ids
 }
 
+/** Collect declared local state keys from top-level `State(...)` statements and layout `{ state: ... }` props. */
+function collectStateKeys(parse: LangParse): Set<string> {
+  const keys = new Set<string>()
+  const addObj = (expr: ASTNode | undefined) => {
+    if (expr === undefined) return
+    const obj = objectOf(parse, expr)
+    if (obj === undefined) return
+    for (const [key] of obj.entries) {
+      if (isName(key) && !FORBIDDEN_KEYS.has(key) && !RESERVED_NAMES.has(key)) keys.add(key)
+    }
+  }
+  for (const stmt of parse.statements.values()) {
+    if (stmt.expr.k === 'Comp' && stmt.expr.name === 'State') {
+      addObj(stmt.expr.args[0])
+      continue
+    }
+    walkAST(stmt.expr, node => {
+      if (node.k !== 'Comp' || (node.name !== 'Stack' && node.name !== 'Row')) return
+      const { named } = splitArgs(parse, node.args)
+      const entry = named.find(([key]) => key === 'state')
+      if (entry !== undefined) addObj(entry[1])
+    })
+  }
+  return keys
+}
+
 /** Names a formula may read without a statement of its own. */
-function collectBindings(parse: LangParse): Set<string> {
-  const names = new Set<string>()
+function collectBindings(parse: LangParse, stateKeys: ReadonlySet<string>): Set<string> {
+  const names = new Set<string>(stateKeys)
   for (const stmt of parse.statements.values()) {
     walkAST(stmt.expr, node => {
       if (node.k !== 'Comp') return
@@ -290,6 +431,7 @@ function mapAst(node: ASTNode, fn: (node: ASTNode) => ASTNode): ASTNode {
 /** Replace a reference with the literal it stands for, or with its canonical name. */
 function substituteRef(ctx: Ctx, node: ASTNode, line: number): ASTNode {
   if (node.k !== 'Ref') return node
+  if (ctx.stateKeys.has(node.n)) return node
   const terminal = resolveTerminal(ctx, node.n, line)
   if (terminal === undefined) return node
   switch (classify(terminal.expr)) {
@@ -314,7 +456,12 @@ function formulaText(ctx: Ctx, expr: ASTNode, line: number): string | undefined 
   let bad: string | undefined
   walkAST(substituted, node => {
     if (node.k === 'Ref') names.add(node.n)
-    else if (node.k === 'Call' && !FORMULA_FUNCTIONS.includes(node.name)) bad ??= `unknown function "${node.name}"`
+    else if (node.k === 'Call' && !FORMULA_FUNCTIONS.includes(node.name)) {
+      const suggestion = suggestFunction(node.name)
+      bad ??= suggestion !== undefined
+        ? `unknown function "${node.name}"; did you mean ${suggestion}?`
+        : `unknown function "${node.name}"`
+    }
   })
   if (bad !== undefined) {
     problem(ctx, line, bad)
@@ -382,6 +529,9 @@ function lowerValue(ctx: Ctx, expr: ASTNode, line: number, scalarOnly = false, i
   if (literal !== undefined) return checkLiteralKeys(ctx, expr, line) ? OK(literal.v) : SKIP
   switch (expr.k) {
     case 'Ref': {
+      if (ctx.stateKeys.has(expr.n)) {
+        return scalarOnly ? notScalar(ctx, line) : OK({ '=': expr.n })
+      }
       const terminal = resolveTerminal(ctx, expr.n, line)
       if (terminal === undefined) {
         // A name with no statement of its own can still be an input id, a math
@@ -511,9 +661,20 @@ function lowerNode(ctx: Ctx, expr: ASTNode, line: number, self: string | undefin
 }
 
 function lowerComponent(ctx: Ctx, call: CompNode, line: number, self: string | undefined, path: readonly number[]): Maybe {
+  if (call.name === 'State') {
+    problem(ctx, line, 'State() declares local state at top level (e.g. state = State({ count: 0 })), not inside a layout')
+    return SKIP
+  }
   const signature = COMPONENTS[call.name]
   if (signature === undefined) {
-    problem(ctx, line, ITEMS[call.name] === undefined ? `unknown component ${call.name}` : `${call.name}() is an item, not a component`)
+    if (ITEMS[call.name] !== undefined) {
+      problem(ctx, line, `${call.name}() is an item, not a component`)
+    } else {
+      const suggestion = suggestComponent(call.name)
+      problem(ctx, line, suggestion !== undefined
+        ? `unknown component ${call.name}; did you mean ${suggestion}?`
+        : `unknown component ${call.name}`)
+    }
     return SKIP
   }
   const { positional, named } = splitArgs(ctx.parse, call.args)
@@ -592,6 +753,8 @@ function lowerProp(ctx: Ctx, type: string, key: string, expr: ASTNode, line: num
       return lowerScalars(ctx, expr, line)
     case 'let':
       return lowerLetProp(ctx, expr, line)
+    case 'state':
+      return lowerStateProp(ctx, expr, line)
     case 'id':
       return lowerId(ctx, expr, line)
     default:
@@ -853,6 +1016,67 @@ function lowerLetProp(ctx: Ctx, expr: ASTNode, line: number): Maybe {
   return OK(out)
 }
 
+function lowerStateObject(ctx: Ctx, expr: ASTNode, line: number, into: Map<string, Scalar>): void {
+  const obj = objectOf(ctx.parse, expr)
+  if (obj === undefined) {
+    problem(ctx, line, 'State() expects an object of names to scalar values')
+    return
+  }
+  for (const [name, value] of obj.entries) {
+    if (FORBIDDEN_KEYS.has(name)) {
+      problem(ctx, line, `"${name}" cannot be a state name`)
+      continue
+    }
+    if (!isName(name) || RESERVED_NAMES.has(name)) {
+      problem(ctx, line, `"${name}" is not a valid state name`)
+      continue
+    }
+    const literal = literalOf(ctx.parse, value)
+    if (literal === undefined || !isScalarValue(literal.v)) {
+      problem(ctx, line, `State() initial value for "${name}" must be a string, number or boolean`)
+      continue
+    }
+    if (into.has(name)) {
+      problem(ctx, line, `duplicate state name "${name}"`)
+      continue
+    }
+    const existing = ctx.parse.statements.get(name)
+    if (existing !== undefined) {
+      const terminal = existing.expr.k === 'Ref'
+        ? resolveTerminal(ctx, existing.expr.n, existing.line)
+        : { id: existing.id, expr: existing.expr, line: existing.line }
+      if (terminal !== undefined && classify(terminal.expr) === 'formula') {
+        problem(ctx, existing.line, `"${name}" is already a state name`)
+        continue
+      }
+    }
+    into.set(name, literal.v)
+  }
+}
+
+/** `state` written as a property on the outermost layout. */
+function lowerStateProp(ctx: Ctx, expr: ASTNode, line: number): Maybe {
+  const states = new Map<string, Scalar>()
+  lowerStateObject(ctx, expr, line, states)
+  const out: Record<string, Scalar> = {}
+  for (const [key, value] of states) Object.defineProperty(out, key, { value, writable: true, enumerable: true, configurable: true })
+  return OK(out)
+}
+
+/** Collect every top-level `name = State({ ... })` declaration. */
+function readStates(ctx: Ctx): Map<string, Scalar> {
+  const states = new Map<string, Scalar>()
+  for (const stmt of ctx.parse.statements.values()) {
+    if (stmt.expr.k !== 'Comp' || stmt.expr.name !== 'State') continue
+    if (stmt.expr.args.length !== 1) {
+      problem(ctx, stmt.line, 'State() expects one object of initial values, e.g. State({ count: 0 })')
+      continue
+    }
+    lowerStateObject(ctx, stmt.expr.args[0]!, stmt.line, states)
+  }
+  return states
+}
+
 function lowerId(ctx: Ctx, expr: ASTNode, line: number): Maybe {
   const literal = literalOf(ctx.parse, expr)
   if (typeof literal?.v === 'string') return OK(literal.v)
@@ -889,23 +1113,53 @@ function collectLets(ctx: Ctx): Map<string, string> {
   return lets
 }
 
-/** `let` belongs to the outermost layout; anything else is wrapped in a stack. */
-function withLets(view: unknown, lets: Map<string, string>, skeletons: LangSkeleton[]): unknown {
-  if (lets.size === 0) return view
-  const entries = Object.fromEntries(lets)
+/** `state` and `let` belong to the outermost layout; anything else is wrapped in a single stack. */
+function withRootBindings(
+  ctx: Ctx,
+  view: unknown,
+  states: Map<string, Scalar>,
+  lets: Map<string, string>,
+  skeletons: LangSkeleton[],
+): unknown {
+  if (states.size === 0 && lets.size === 0) return view
   const node = view as Record<string, unknown>
+  const stateEntries: Record<string, Scalar> = {}
+  for (const [key, value] of states) Object.defineProperty(stateEntries, key, { value, writable: true, enumerable: true, configurable: true })
+  const letEntries = Object.fromEntries(lets)
+
   if (node.type === 'stack' || node.type === 'row') {
-    const existing = typeof node.let === 'object' && node.let !== null && !Array.isArray(node.let)
-      ? node.let as Record<string, unknown>
-      : {}
-    node.let = { ...existing, ...entries }
+    if (states.size > 0) {
+      const existing = typeof node.state === 'object' && node.state !== null && !Array.isArray(node.state)
+        ? node.state as Record<string, Scalar>
+        : {}
+      const merged: Record<string, Scalar> = {}
+      for (const [key, value] of Object.entries(existing)) {
+        Object.defineProperty(merged, key, { value, writable: true, enumerable: true, configurable: true })
+      }
+      for (const [key, value] of Object.entries(stateEntries)) {
+        if (Object.hasOwn(merged, key)) problem(ctx, 1, `duplicate state name "${key}"`)
+        else Object.defineProperty(merged, key, { value, writable: true, enumerable: true, configurable: true })
+      }
+      node.state = merged
+    }
+    if (lets.size > 0) {
+      const existing = typeof node.let === 'object' && node.let !== null && !Array.isArray(node.let)
+        ? node.let as Record<string, unknown>
+        : {}
+      node.let = { ...existing, ...letEntries }
+    }
     return node
   }
   // Wrapping the root moves every previously recorded skeleton one level deeper under children[0].
   for (let i = 0; i < skeletons.length; i += 1) {
     skeletons[i] = { ...skeletons[i]!, path: [0, ...skeletons[i]!.path] }
   }
-  return { type: 'stack', let: entries, children: [view] }
+  return {
+    type: 'stack',
+    ...(states.size > 0 ? { state: stateEntries } : {}),
+    ...(lets.size > 0 ? { let: letEntries } : {}),
+    children: [view],
+  }
 }
 
 /**
@@ -915,6 +1169,7 @@ function withLets(view: unknown, lets: Map<string, string>, skeletons: LangSkele
  * exactly as before.
  */
 export function lowerDeepUiLang(parse: LangParse, placeholders = false): LoweredLang {
+  const stateKeys = collectStateKeys(parse)
   const ctx: Ctx = {
     parse,
     errors: [],
@@ -922,19 +1177,25 @@ export function lowerDeepUiLang(parse: LangParse, placeholders = false): Lowered
     used: new Set<string>(),
     stack: [],
     referenced: new Set<string>(),
-    bindings: collectBindings(parse),
+    bindings: collectBindings(parse, stateKeys),
+    stateKeys,
     skeletons: [],
     placeholders,
   }
   const title = readTitle(ctx)
+  const states = readStates(ctx)
   let view: unknown | undefined
   const root = parse.statements.get('root')
   if (root !== undefined && claim(ctx, 'root', root.line)) {
     const lowered = lowerNode(ctx, root.expr, root.line, 'root', [])
     release(ctx, 'root')
     if (lowered.ok) view = lowered.value
+  } else if (root === undefined && !placeholders && ctx.errors.length === 0 && parse.dropped.length > 0) {
+    const actionable = parse.dropped.find(entry => entry.id === 'root')
+      ?? parse.dropped.find(entry => entry.reason.includes('JSX/HTML'))
+    if (actionable !== undefined) problem(ctx, actionable.line, actionable.reason)
   }
-  if (view !== undefined) view = withLets(view, collectLets(ctx), ctx.skeletons)
+  if (view !== undefined) view = withRootBindings(ctx, view, states, collectLets(ctx), ctx.skeletons)
   return {
     view,
     title,

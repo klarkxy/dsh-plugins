@@ -19,10 +19,12 @@ export type DvRuntimeOptions = {
 /**
  * Build the script that installs `window.dv` in a sandboxed card.
  *
- * `dv.ask` only fills the composer draft, `dv.theme` / `dv.onThemeChange`
- * expose the bridged host theme, `dv.openSidebar` asks the host to expand the
- * card, and `dv.reportError` sends a message to the card's error bar. Every
- * promise rejects with an Error carrying the host's `code`.
+ * `dv.ask` only fills the composer draft (with optional compact context state),
+ * `dv.getState` / `dv.setState` persist prototype-safe per-card UI state across
+ * hot-reloads, `dv.theme` / `dv.onThemeChange` expose the bridged host theme,
+ * `dv.openSidebar` asks the host to expand the card, and `dv.reportError` sends
+ * a message to the card's error bar. Every promise rejects with an Error
+ * carrying the host's `code`.
  * @param nonce - per-load token both sides check before trusting a message.
  * @param options - theme event name and initial theme declarations.
  * @returns the complete `<script>` element text.
@@ -82,7 +84,9 @@ export function createDvRuntimeScript(nonce: string, options: DvRuntimeOptions):
     '});',
     'var dv={};',
     'Object.defineProperty(dv,"theme",{enumerable:true,get:function(){return clone(theme)}});',
-    'dv.ask=function(text){return post("ask",{text:String(text===null||text===undefined?"":text)})};',
+    'dv.ask=function(text,state){var params={text:String(text===null||text===undefined?"":text)};if(arguments.length>=2&&state!==undefined)params.state=state;return post("ask",params)};',
+    'dv.getState=function(){return post("getState",{})};',
+    'dv.setState=function(patch){return post("setState",{patch:patch})};',
     'dv.openSidebar=function(){return post("openSidebar",{})};',
     'dv.onThemeChange=function(cb){',
     'if(typeof cb!=="function")return function(){};',

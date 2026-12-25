@@ -7,7 +7,9 @@ import { DV_RESPONSE_EVENT, dvRequestOf } from './dv-protocol.ts'
 const NONCE = 'nonce-dv'
 
 type DvApi = {
-  ask(text: string): Promise<{ status: string }>
+  ask(text: string, state?: Record<string, unknown>): Promise<{ status: string }>
+  getState(): Promise<Record<string, unknown>>
+  setState(patch: Record<string, unknown>): Promise<Record<string, unknown>>
   readonly theme: { scheme: string; tokens: Record<string, string> }
   onThemeChange(cb: (theme: { scheme: string; tokens: Record<string, string> }) => void): () => void
   openSidebar(): Promise<unknown>
@@ -48,24 +50,29 @@ const requests = (posted: unknown[]) => posted.map(data => dvRequestOf(data, NON
 const lastRequest = (posted: unknown[]) => requests(posted).at(-1)!
 
 describe('sandbox runtime SDK', () => {
-  it('installs the slim window.dv SDK next to the preset design system without network access', () => {
+  it('installs the window.dv SDK next to the preset design system and SVG color ramps without network access or hex literals', () => {
     const { page, dv } = openSandbox()
     expect(typeof dv.ask).toBe('function')
+    expect(typeof dv.getState).toBe('function')
+    expect(typeof dv.setState).toBe('function')
     expect(typeof dv.onThemeChange).toBe('function')
     expect(typeof dv.openSidebar).toBe('function')
     expect(typeof dv.reportError).toBe('function')
     expect('answer' in dv).toBe(false)
     expect('state' in dv).toBe(false)
-    expect('setState' in dv).toBe(false)
     const sheet = page.window.document.getElementById(SANDBOX_DESIGN_SYSTEM_STYLE_ID)?.textContent ?? ''
     expect(sheet).toContain('.dvui-root .dv-card')
     expect(sheet).toContain('var(--dsw-alias-bg-layer-1)')
+    for (const cls of ['.dv-c-blue', '.dv-c-green', '.dv-c-amber', '.dv-c-red', '.dv-c-purple', '.dv-c-teal', '.dv-c-gray', '.dv-svg-label', '.dv-svg-edge']) {
+      expect(sheet).toContain(cls)
+    }
+    expect(sheet).not.toMatch(/#[0-9a-f]{3,8}\b/iu)
     // Nothing in the bootstrap can reach a CDN: the card stays offline.
     expect(createCaptureScript(NONCE, { sizing: 'content' })).not.toMatch(/https?:\/\//u)
     page.window.close()
   })
 
-  it('sends one nonce-tagged request per call and settles it from the host answer', async () => {
+  it('sends one nonce-tagged request per call for ask (with optional state), getState, and setState', async () => {
     const { page, posted, dv } = openSandbox()
     const pending = dv.ask('why?')
     await tick(page)
@@ -74,6 +81,30 @@ describe('sandbox runtime SDK', () => {
     expect(request.params).toEqual({ text: 'why?' })
     hostPost(page, { type: DV_RESPONSE_EVENT, nonce: NONCE, id: request.id, ok: true, value: { status: 'filled' } })
     await expect(pending).resolves.toEqual({ status: 'filled' })
+
+    const askWithState = dv.ask('compare', { rate: 4.5, term: 30 })
+    await tick(page)
+    const askStateReq = lastRequest(posted)
+    expect(askStateReq.method).toBe('ask')
+    expect(askStateReq.params).toEqual({ text: 'compare', state: { rate: 4.5, term: 30 } })
+    hostPost(page, { type: DV_RESPONSE_EVENT, nonce: NONCE, id: askStateReq.id, ok: true, value: { status: 'filled' } })
+    await expect(askWithState).resolves.toEqual({ status: 'filled' })
+
+    const got = dv.getState()
+    await tick(page)
+    const getReq = lastRequest(posted)
+    expect(getReq.method).toBe('getState')
+    expect(getReq.params).toEqual({})
+    hostPost(page, { type: DV_RESPONSE_EVENT, nonce: NONCE, id: getReq.id, ok: true, value: { tab: 'a' } })
+    await expect(got).resolves.toEqual({ tab: 'a' })
+
+    const updated = dv.setState({ tab: 'b', count: 2 })
+    await tick(page)
+    const setReq = lastRequest(posted)
+    expect(setReq.method).toBe('setState')
+    expect(setReq.params).toEqual({ patch: { tab: 'b', count: 2 } })
+    hostPost(page, { type: DV_RESPONSE_EVENT, nonce: NONCE, id: setReq.id, ok: true, value: { tab: 'b', count: 2 } })
+    await expect(updated).resolves.toEqual({ tab: 'b', count: 2 })
     page.window.close()
   })
 

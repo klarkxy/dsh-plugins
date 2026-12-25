@@ -1171,4 +1171,78 @@ describe('canvas resiliency regressions', () => {
       await act(async () => root.unmount())
     }
   })
+
+  it('preserves dv.getState / dv.setState across CanvasBody hot-reloads after file edits', async () => {
+    const { createCardStateStore } = await import('./client-state.ts')
+    const stateStore = createCardStateStore()
+    let lastBootstrap = ''
+    const OrigBlob = globalThis.Blob
+    globalThis.Blob = class extends OrigBlob {
+      constructor(parts?: BlobPart[], opts?: BlobPropertyBag) {
+        super(parts, opts)
+        if (parts && typeof parts[0] === 'string') lastBootstrap = parts[0]
+      }
+    } as typeof Blob
+    const readMountedNonce = () => {
+      const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(/JSON\.parse\(text\("([^"]+)"\)\)/.exec(lastBootstrap)![1]!), c => c.charCodeAt(0))))
+      return /\}\)\("([^"]+)"(?:,|\);<\/script>)/.exec(payload.html)![1]!
+    }
+    const root = createRoot(document.getElementById('root')!)
+    const address = 'dsh-resource://file/session/s1/interactive.html'
+    try {
+      await act(async () => root.render(<CanvasBody
+        resourceAddress={address}
+        content={{ kind: 'bytes', data: bytes('<!doctype html><html><body>v1</body></html>') }}
+        addResource={() => {}}
+        setResources={() => {}}
+        readRelated={async () => ({ ok: true, value: { data: new Uint8Array() } })}
+        sessionId="s1"
+        stateStore={stateStore}
+        t={t}
+      />))
+      await act(async () => { await new Promise<void>(r => setTimeout(r, 25)) })
+      const firstFrame = document.querySelector('iframe') as HTMLIFrameElement
+      const firstSent: Record<string, unknown>[] = []
+      firstFrame.contentWindow!.postMessage = ((msg: unknown) => { firstSent.push(msg as Record<string, unknown>) }) as typeof firstFrame.contentWindow.postMessage
+      const firstNonce = readMountedNonce()
+      await act(async () => {
+        window.dispatchEvent(new window.MessageEvent('message', {
+          data: { type: 'dvui-dv-request', nonce: firstNonce, id: 's1', method: 'setState', params: { patch: { selectedTab: 'costs', zoom: 2 } } },
+          source: firstFrame.contentWindow,
+        }))
+        await new Promise<void>(r => setTimeout(r, 10))
+      })
+      expect(firstSent).toContainEqual(expect.objectContaining({ type: 'dvui-dv-response', id: 's1', ok: true, value: { selectedTab: 'costs', zoom: 2 } }))
+
+      // Simulate an edit hot-reload with fresh HTML bytes (new iframe & new nonce).
+      await act(async () => root.render(<CanvasBody
+        resourceAddress={address}
+        content={{ kind: 'bytes', data: bytes('<!doctype html><html><body>v2 edited</body></html>') }}
+        addResource={() => {}}
+        setResources={() => {}}
+        readRelated={async () => ({ ok: true, value: { data: new Uint8Array() } })}
+        sessionId="s1"
+        stateStore={stateStore}
+        t={t}
+      />))
+      await act(async () => { await new Promise<void>(r => setTimeout(r, 25)) })
+      const secondFrame = document.querySelector('iframe') as HTMLIFrameElement
+      expect(secondFrame).not.toBe(firstFrame)
+      const secondSent: Record<string, unknown>[] = []
+      secondFrame.contentWindow!.postMessage = ((msg: unknown) => { secondSent.push(msg as Record<string, unknown>) }) as typeof secondFrame.contentWindow.postMessage
+      const secondNonce = readMountedNonce()
+      expect(secondNonce).not.toBe(firstNonce)
+      await act(async () => {
+        window.dispatchEvent(new window.MessageEvent('message', {
+          data: { type: 'dvui-dv-request', nonce: secondNonce, id: 'g1', method: 'getState', params: {} },
+          source: secondFrame.contentWindow,
+        }))
+        await new Promise<void>(r => setTimeout(r, 10))
+      })
+      expect(secondSent).toContainEqual(expect.objectContaining({ type: 'dvui-dv-response', id: 'g1', ok: true, value: { selectedTab: 'costs', zoom: 2 } }))
+    } finally {
+      globalThis.Blob = OrigBlob
+      await act(async () => root.unmount())
+    }
+  })
 })
