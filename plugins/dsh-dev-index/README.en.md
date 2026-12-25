@@ -20,7 +20,7 @@ Open **Plugins → DSH Docs** to read the [official DeepSeek Harness documentati
 
 ### 2. Creator Mode Read-Only Tools
 
-Registered **only in Creator mode**, guiding the agent to verify official APIs and runtime contracts before writing or installing plugins:
+Registered **only in Creator mode**, guiding the agent to verify official APIs and runtime contracts (alongside `cordis_inspect_list`) before writing or installing plugins:
 
 ![Creator mode read-only toolchain](docs/creator-tools-en.svg)
 
@@ -36,6 +36,13 @@ dsh plugin --profile web add @klarkxy/dsh-dev-index
 ```
 
 Replace `web` with your profile name and restart the profile to open **DSH Docs** from the Plugins page.
+
+When installing from GitHub (`dsh plugin --profile web add "github:klarkxy/dsh-plugins#path:/plugins/dsh-dev-index"`), allow its build script in `$DSH_HOME/profiles/web/pnpm-workspace.yaml` first:
+
+```yaml
+allowBuilds:
+  '@klarkxy/dsh-dev-index': true
+```
 
 ## Limitations
 

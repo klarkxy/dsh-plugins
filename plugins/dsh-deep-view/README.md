@@ -51,7 +51,7 @@ dsh plugin --profile web add @klarkxy/dsh-deep-view
 - 声明式卡片不执行任意脚本且受节点/行数上限约束；切勿在卡片中收集密码、密钥或 token。
 - `map` 依赖 OpenFreeMap 在线底图与 WebGL；离线或无 WebGL 时仍可使用下方的地点列表。
 - 内存中的待答状态在重启后清空，历史会话中的卡片与消息记录保持可见。
-- `deepui-html` 与 `show_canvas` 始终运行在无外网权限的不透明沙箱中；`show_canvas` 仅打包直接相对引用的经典脚本、样式与图片，不支持本地 ES Module 相对导入。
+- `deepui-html` 与 `show_canvas` 始终运行在无外网权限的不透明沙箱中（`deepui-html` 源码上限为 131072 字符）；`show_canvas` 仅打包直接相对引用的经典脚本、样式与图片，不支持本地 ES Module 相对导入。
 
 ## 署名
 

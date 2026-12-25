@@ -20,7 +20,7 @@
 
 ### 2. Creator 模式只读工具
 
-仅在 **Creator 模式**下向智能体自动注册以下两个只读工具，并引导智能体优先核对官方 API 与运行时接口：
+仅在 **Creator 模式**下向智能体自动注册以下两个只读工具，并引导智能体优先核对官方 API（配合 `cordis_inspect_list` 查验运行时接口）：
 
 ![Creator 模式只读工具链](docs/creator-tools-zh.svg)
 
@@ -36,6 +36,13 @@ dsh plugin --profile web add @klarkxy/dsh-dev-index
 ```
 
 将 `web` 替换为你的 profile 名称，安装后重启该 profile 即可在「插件」页中看到 **DSH 文档**。
+
+从 GitHub 源码安装时需在 `$DSH_HOME/profiles/web/pnpm-workspace.yaml` 允许构建脚本后执行 `dsh plugin --profile web add "github:klarkxy/dsh-plugins#path:/plugins/dsh-dev-index"`：
+
+```yaml
+allowBuilds:
+  '@klarkxy/dsh-dev-index': true
+```
 
 ## 主要限制
 

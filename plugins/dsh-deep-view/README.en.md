@@ -51,7 +51,7 @@ Replace `web` with your profile name, then restart the profile and reload the pa
 - Declarative cards run no arbitrary JavaScript and enforce item/depth bounds; never collect passwords, secrets, or tokens in cards.
 - `map` uses OpenFreeMap basemaps and WebGL; offline or without WebGL, the location list stays usable.
 - In-memory pending views clear on restart, while saved cards and transcripts remain visible in session history.
-- `deepui-html` and `show_canvas` run in opaque `sandbox="allow-scripts"` frames without network access; `show_canvas` packs direct relative classic scripts, stylesheets, and static images only (no local ES module relative imports).
+- `deepui-html` and `show_canvas` run in opaque `sandbox="allow-scripts"` frames without network access (`deepui-html` source is capped at 131072 characters); `show_canvas` packs direct relative classic scripts, stylesheets, and static images only (no local ES module relative imports).
 
 ## Attribution
 
