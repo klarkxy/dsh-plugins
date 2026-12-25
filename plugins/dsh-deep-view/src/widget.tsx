@@ -523,7 +523,7 @@ function WidgetSources({ node, t }: { node: ViewNode; t: ViewT }) {
       className="dvui-source-item"
       role="listitem"
       tooltipClassName="dvui-source-preview"
-      content={<><b>{item.label}</b>{host !== '' ? <span>{host}</span> : null}<span>{item.url}</span></>}
+      content={<><b aria-hidden="true">{item.label}</b>{host !== '' ? <span aria-hidden="true">{host}</span> : null}<span>{item.url}</span></>}
     >
       {triggerProps => (
         <a

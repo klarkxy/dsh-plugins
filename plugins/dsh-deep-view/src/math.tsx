@@ -217,6 +217,29 @@ function niceStep(raw: number): number {
   return Number((snap * mag).toPrecision(6))
 }
 
+function zoomSpan(prevSpan: number, factor: number): number {
+  const scaled = prevSpan * factor
+  if (factor < 1) return Math.min(prevSpan, Math.max(MATH_MIN_SPAN, scaled))
+  if (factor > 1) return Math.max(prevSpan, Math.min(MATH_MAX_SPAN, scaled))
+  return prevSpan
+}
+
+function stepCoordinate(current: number, delta: number): number {
+  const raw = current + delta
+  const rounded = Number(raw.toPrecision(12))
+  if (delta !== 0 && (rounded - current) * delta <= 0) return raw
+  return rounded === 0 ? 0 : rounded
+}
+
+function formatBoundsRange(bounds: { x: [number, number]; y: [number, number] }, t: ViewT): string {
+  return t('x from {xMin} to {xMax}, y from {yMin} to {yMax}', {
+    xMin: formatCoordinate(bounds.x[0]),
+    xMax: formatCoordinate(bounds.x[1]),
+    yMin: formatCoordinate(bounds.y[0]),
+    yMax: formatCoordinate(bounds.y[1]),
+  })
+}
+
 function readMafsSvgBounds(svg: SVGSVGElement): { bounds: { x: [number, number]; y: [number, number] }; size: [number, number] } | null {
   const vb = svg.getAttribute('viewBox')
   const transform = svg.style.getPropertyValue('--mafs-view-transform')
@@ -337,6 +360,7 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
   const boundsKey = `${bounds.x[0]}:${bounds.x[1]}:${bounds.y[0]}:${bounds.y[1]}`
   const [viewBounds, setViewBounds] = useState(bounds)
   const [liveBounds, setLiveBounds] = useState(bounds)
+  const [viewportStatus, setViewportStatus] = useState('')
   const liveBoundsRef = useRef(liveBounds)
   liveBoundsRef.current = liveBounds
   const baselineRef = useRef<{ bounds: { x: [number, number]; y: [number, number] }; size: [number, number] } | null>(null)
@@ -347,6 +371,7 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
     gestureDirtyRef.current = false
     setViewBounds(bounds)
     setLiveBounds(bounds)
+    setViewportStatus('')
   }, [boundsKey])
   useEffect(() => {
     const Observer = typeof MutationObserver !== 'undefined'
@@ -384,11 +409,12 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
     baselineRef.current = null
     setViewBounds(next)
     setLiveBounds(next)
+    setViewportStatus(formatBoundsRange(next, t))
     if (gestureDirtyRef.current) {
       gestureDirtyRef.current = false
       setResetKey(count => count + 1)
     }
-  }, [])
+  }, [t])
   const panMath = useCallback((dx: -1 | 0 | 1, dy: -1 | 0 | 1) => {
     commitToolbarBounds(prev => {
       const xSpan = prev.x[1] - prev.x[0]
@@ -405,8 +431,8 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
     commitToolbarBounds(prev => {
       const xCenter = (prev.x[0] + prev.x[1]) / 2
       const yCenter = (prev.y[0] + prev.y[1]) / 2
-      const nextXHalf = Math.min(MATH_MAX_SPAN / 2, Math.max(MATH_MIN_SPAN / 2, ((prev.x[1] - prev.x[0]) * factor) / 2))
-      const nextYHalf = Math.min(MATH_MAX_SPAN / 2, Math.max(MATH_MIN_SPAN / 2, ((prev.y[1] - prev.y[0]) * factor) / 2))
+      const nextXHalf = zoomSpan(prev.x[1] - prev.x[0], factor) / 2
+      const nextYHalf = zoomSpan(prev.y[1] - prev.y[0], factor) / 2
       return {
         x: [xCenter - nextXHalf, xCenter + nextXHalf],
         y: [yCenter - nextYHalf, yCenter + nextYHalf],
@@ -420,8 +446,9 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
     gestureDirtyRef.current = false
     setViewBounds(bounds)
     setLiveBounds(bounds)
+    setViewportStatus(formatBoundsRange(bounds, t))
     setResetKey(count => count + 1)
-  }, [boundsKey])
+  }, [boundsKey, t])
   const curves = compileCurves(node.curves)
   const declared = (Array.isArray(node.mathPoints) ? node.mathPoints : []).filter(point => isRecord(point) && isName(point.id))
   const points = declared.map(spec => ({ spec,
@@ -451,15 +478,16 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
   const stepPoint = (item: { spec: MathPoint; x: number; y: number }, dx: number, dy: number) => {
     const binding = pointBinding(item.spec.id)
     if (dx !== 0 && item.spec.constrain !== 'vertical') {
-      setInput(binding.x, Number((item.x + dx * stepX).toPrecision(6)))
+      setInput(binding.x, stepCoordinate(item.x, dx * stepX))
     }
     if (dy !== 0 && item.spec.constrain !== 'horizontal') {
-      setInput(binding.y, Number((item.y + dy * stepY).toPrecision(6)))
+      setInput(binding.y, stepCoordinate(item.y, dy * stepY))
     }
   }
   const regionLabel = typeof node.caption === 'string' && node.caption !== '' ? node.caption : t('Math plane')
   return <figure className="dvui-math">
     <div id={summaryId} className="dvui-sr-only">{summary}</div>
+    {node.panZoom === true ? <div className="dvui-sr-only dvui-math-viewport-status" role="status" aria-live="polite">{viewportStatus}</div> : null}
     <div ref={plotRef} className="dvui-math-plot" role="region" aria-label={regionLabel} aria-describedby={summaryId}>
       {node.panZoom === true ? <div className="dvui-math-toolbar">
         <ViewportControls label={t('Viewport controls')} onPan={panMath} onZoomIn={zoomInMath} onZoomOut={zoomOutMath} onReset={resetMath} t={t} />

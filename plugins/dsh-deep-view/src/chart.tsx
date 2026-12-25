@@ -30,7 +30,8 @@ export function formatNumber(value: number) {
   if (!Number.isFinite(value)) return asText(value)
   const abs = Math.abs(value)
   const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2
-  return Number(value.toFixed(digits)).toLocaleString('en-US', { maximumFractionDigits: digits })
+  const rounded = Number(value.toFixed(digits))
+  return (rounded === 0 ? 0 : rounded).toLocaleString('en-US', { maximumFractionDigits: digits })
 }
 const withUnit = (value: number, unit: string) => unit ? (unit === '%' ? `${formatNumber(value)}%` : `${formatNumber(value)} ${unit}`) : formatNumber(value)
 

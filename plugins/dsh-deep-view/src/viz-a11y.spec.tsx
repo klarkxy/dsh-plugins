@@ -541,3 +541,142 @@ describe('useThrottledValue leading window', () => {
     await act(async () => root.unmount())
   })
 })
+
+describe('PR #136 follow-up edge cases', () => {
+  it('accumulates consecutive FlowView nudge clicks within the same render batch', async () => {
+    const node: ViewNode = {
+      type: 'flow',
+      id: 'batch-nudge',
+      nodes: [
+        { id: 'a', label: 'Alpha', x: 0, y: 0 },
+        { id: 'b', label: 'Beta', x: 200, y: 0 },
+      ],
+      edges: [{ from: 'a', to: 'b' }],
+    }
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => {
+      root.render(<FlowView node={node} lookup={() => 'a'} setInput={vi.fn()} />)
+    })
+    const startX = (rfMock.props?.nodes as { id: string; position: { x: number; y: number } }[]).find(n => n.id === 'a')!.position.x
+    const moveRight = document.querySelector<HTMLButtonElement>('[aria-label="Move Alpha right"]')!
+    await act(async () => {
+      moveRight.click()
+      moveRight.click()
+    })
+    const endX = (rfMock.props?.nodes as { id: string; position: { x: number; y: number } }[]).find(n => n.id === 'a')!.position.x
+    expect(endX).toBe(startX + 48)
+    await act(async () => root.unmount())
+  })
+
+  it('keeps MathView zoom monotonic outside clamp bounds, preserves stepPoint precision, and announces viewport updates', async () => {
+    const setInput = vi.fn()
+    const wideNode: ViewNode = {
+      type: 'math',
+      id: 'wide',
+      panZoom: true,
+      domain: [-2000000, 2000000],
+      range: [-0.005, 0.005],
+      mathPoints: [{ id: 'p', label: 'P', x: 0, y: 0 }],
+    }
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => {
+      root.render(<MathView node={wideNode} lookup={() => undefined} setInput={setInput} />)
+    })
+    const liveStatus = document.querySelector('.dvui-math-viewport-status')!
+    expect(liveStatus).not.toBeNull()
+    expect(liveStatus.getAttribute('role')).toBe('status')
+    expect(liveStatus.getAttribute('aria-live')).toBe('polite')
+    expect(liveStatus.textContent).toBe('')
+
+    const toolbar = document.querySelector('[role="toolbar"]')!
+    // Zooming out when x span (4e6) > MATH_MAX_SPAN (1e6) must not jump inward to 1e6
+    await act(async () => { toolbar.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]')!.click() })
+    expect(mafsMock.viewBox?.x).toEqual([-2000000, 2000000])
+    expect(liveStatus.textContent).toContain('x from -2000000 to 2000000')
+    // Zooming in when y span (0.0125) < MATH_MIN_SPAN (0.05) must not jump outward to 0.05
+    await act(async () => { toolbar.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click() })
+    expect(mafsMock.viewBox?.y?.[1]! - mafsMock.viewBox?.y?.[0]!).toBeLessThanOrEqual(0.0125 + 1e-9)
+    await act(async () => root.unmount())
+
+    // stepPoint at large coordinate with small step must advance rather than rounding back
+    const preciseNode: ViewNode = {
+      type: 'math',
+      id: 'precise',
+      domain: [100000, 100001],
+      range: [-1, 1],
+      mathPoints: [{ id: 'p', label: 'P', x: 100000, y: 0 }],
+    }
+    const root2 = createRoot(document.getElementById('root')!)
+    await act(async () => {
+      root2.render(<MathView node={preciseNode} lookup={() => undefined} setInput={setInput} />)
+    })
+    setInput.mockClear()
+    await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Move P right"]')!.click() })
+    expect(setInput).toHaveBeenCalledWith('pX', 100000.05)
+    await act(async () => root2.unmount())
+  })
+
+  it('dismisses only the top-most tooltip on Escape, ignores composing/defaultPrevented, and re-opens on rapid re-hover', async () => {
+    vi.useFakeTimers()
+    const root = createRoot(document.getElementById('root')!)
+    const view: ViewNode = {
+      type: 'sources',
+      id: 'refs',
+      numbered: true,
+      items: [
+        { label: 'First', url: 'https://first.example.com/a' },
+        { label: 'Second', url: 'https://second.example.com/b' },
+      ],
+    }
+    await act(async () => {
+      root.render(<WidgetCard view={view} t={key => key} labels={labels} localOnly />)
+    })
+    const links = [...document.querySelectorAll<HTMLAnchorElement>('.dvui-source')]
+    const tip1 = document.getElementById(links[0]!.getAttribute('aria-describedby')!)!
+    const tip2 = document.getElementById(links[1]!.getAttribute('aria-describedby')!)!
+
+    // Duplicated title and domain inside tooltip are aria-hidden; URL remains exposed
+    expect(tip1.querySelector('b')?.getAttribute('aria-hidden')).toBe('true')
+    const tipSpans = [...tip1.querySelectorAll('span')]
+    expect(tipSpans[0]?.getAttribute('aria-hidden')).toBe('true')
+    expect(tipSpans[1]?.getAttribute('aria-hidden')).toBeNull()
+    expect(tipSpans[1]?.textContent).toBe('https://first.example.com/a')
+
+    // Open both tooltips (e.g. focus first, hover second)
+    await act(async () => { links[0]!.focus() })
+    await act(async () => { links[1]!.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true })) })
+    expect(tip1.hidden).toBe(false)
+    expect(tip2.hidden).toBe(false)
+
+    // Composing or already-prevented Escape must not dismiss tooltips
+    const prevented = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    prevented.preventDefault()
+    await act(async () => { document.dispatchEvent(prevented) })
+    expect(tip2.hidden).toBe(false)
+
+    const composing = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true })
+    await act(async () => { document.dispatchEvent(composing) })
+    expect(tip2.hidden).toBe(false)
+
+    // Single Escape dismisses only the top-most (second) tooltip and calls preventDefault()
+    const esc1 = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await act(async () => { document.dispatchEvent(esc1) })
+    expect(esc1.defaultPrevented).toBe(true)
+    expect(tip2.hidden).toBe(true)
+    expect(tip1.hidden).toBe(false)
+
+    // Rapid pointer leave + re-enter within 120ms after Escape re-opens the unfocused tooltip
+    await act(async () => { links[1]!.dispatchEvent(new dom.window.MouseEvent('pointerout', { bubbles: true })) })
+    vi.advanceTimersByTime(20)
+    await act(async () => { links[1]!.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true })) })
+    expect(tip2.hidden).toBe(false)
+
+    await act(async () => root.unmount())
+  })
+
+  it('normalizes -0 in metricTrendSummary for tiny negative values', () => {
+    const summary = metricTrendSummary([-0.001, 0.001], '')
+    expect(summary).toBe('Trend: flat, from 0 to 0, range 0 to 0')
+    expect(summary).not.toContain('-0')
+  })
+})

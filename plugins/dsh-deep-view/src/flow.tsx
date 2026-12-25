@@ -426,11 +426,16 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
   const zoomInFlow = useCallback(() => { void rfInstanceRef.current?.zoomIn() }, [])
   const zoomOutFlow = useCallback(() => { void rfInstanceRef.current?.zoomOut() }, [])
   const resetFlow = useCallback(() => { void rfInstanceRef.current?.fitView(FIT_VIEW_OPTIONS) }, [])
+  const activeSelectedId = selected?.id
   const nudgeSelected = useCallback((dx: -1 | 0 | 1, dy: -1 | 0 | 1) => {
-    if (!editable || selected === undefined) return
-    const nextPos = { x: selected.position.x + dx * FLOW_NUDGE_STEP, y: selected.position.y + dy * FLOW_NUDGE_STEP }
-    setRfNodes(before => applyFlowNodeChanges(before, [{ id: selected.id, type: 'position', position: nextPos }]))
-  }, [editable, selected])
+    if (!editable || activeSelectedId === undefined) return
+    setRfNodes(before => {
+      const current = before.find(item => item.id === activeSelectedId)
+      if (!current) return before
+      const nextPos = { x: current.position.x + dx * FLOW_NUDGE_STEP, y: current.position.y + dy * FLOW_NUDGE_STEP }
+      return applyFlowNodeChanges(before, [{ id: activeSelectedId, type: 'position', position: nextPos }])
+    })
+  }, [editable, activeSelectedId])
   return <FlowAskContext.Provider value={followup}><div className="dvui-flow" data-focus={focusId === '' ? undefined : focusId}>
     <div id={summaryId} className="dvui-sr-only">{summary}</div>
     <div className="dvui-flow-canvas" style={{ height }}>

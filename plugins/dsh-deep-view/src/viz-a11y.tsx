@@ -6,22 +6,46 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { english, type ViewT } from './ui.tsx'
 
+type EscapeHandler = () => void
+const escapeStack: EscapeHandler[] = []
+let escapeDoc: Document | null = null
+
+function handleGlobalEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  const top = escapeStack[escapeStack.length - 1]
+  if (!top) return
+  event.preventDefault()
+  top()
+}
+
+function detachEscapeListener() {
+  if (escapeDoc && escapeStack.length === 0) {
+    escapeDoc.removeEventListener('keydown', handleGlobalEscape)
+    escapeDoc = null
+  }
+}
+
 /**
- * Dismiss an open hover/focus overlay when Escape is pressed without moving
- * keyboard focus or requiring pointer movement (WCAG 2.2 SC 1.4.13 SCR39).
+ * Dismiss the top-most open hover/focus overlay when Escape is pressed without
+ * moving keyboard focus or requiring pointer movement (WCAG 2.2 SC 1.4.13 SCR39).
  */
 export function useEscapeDismiss(active: boolean, onDismiss: () => void) {
   const dismissRef = useRef(onDismiss)
   dismissRef.current = onDismiss
   useEffect(() => {
     if (!active || typeof document === 'undefined') return undefined
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        dismissRef.current()
-      }
+    const handler: EscapeHandler = () => dismissRef.current()
+    if (escapeDoc !== document) {
+      if (escapeDoc) escapeDoc.removeEventListener('keydown', handleGlobalEscape)
+      escapeDoc = document
+      escapeDoc.addEventListener('keydown', handleGlobalEscape)
     }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
+    escapeStack.push(handler)
+    return () => {
+      const idx = escapeStack.lastIndexOf(handler)
+      if (idx !== -1) escapeStack.splice(idx, 1)
+      detachEscapeListener()
+    }
   }, [active])
 }
 
@@ -66,7 +90,8 @@ export function useHoverFocusTooltip({ closeDelay = 120 }: HoverFocusTooltipOpti
 
   const dismiss = useCallback(() => {
     clearTimer()
-    dismissed.current = true
+    hoveringTooltip.current = false
+    dismissed.current = hoveringTrigger.current || focused.current
     setOpen(false)
   }, [clearTimer])
 
@@ -81,9 +106,14 @@ export function useHoverFocusTooltip({ closeDelay = 120 }: HoverFocusTooltipOpti
   const onTriggerPointerLeave = useCallback(() => {
     hoveringTrigger.current = false
     if (!hoveringTooltip.current && !focused.current) {
-      scheduleClose()
+      if (dismissed.current) {
+        clearTimer()
+        dismissed.current = false
+      } else {
+        scheduleClose()
+      }
     }
-  }, [scheduleClose])
+  }, [clearTimer, scheduleClose])
 
   const onTriggerFocus = useCallback(() => {
     clearTimer()
