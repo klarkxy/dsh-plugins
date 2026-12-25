@@ -4,7 +4,7 @@ import { Button, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, Inp
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { IconFontSettings, registerSettingsSectionIcon } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { createClientPluginLogger, installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { useId, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import {
   CODE_FONT_PRESETS, CONVERSATION_FONT_SELECTOR, FONT_SIZE_SPECS,
   PLUGIN_NAME, UI_FONT_PRESETS,
@@ -272,15 +272,33 @@ export function FontSizeField(props: {
   const labelId = useId()
   const { min, max } = FONT_SIZE_SPECS[props.role]
   const [announcement, setAnnouncement] = useState('')
+  const buttonTargetRef = useRef<{ role: FontRole; value: number; label: string; unit: string } | null>(null)
+
+  useEffect(() => {
+    const target = buttonTargetRef.current
+    buttonTargetRef.current = null
+    if (
+      target
+      && target.role === props.role
+      && target.value === props.value
+      && target.label === props.label
+      && target.unit === props.unit
+    ) {
+      return
+    }
+    setAnnouncement('')
+  }, [props.role, props.value, props.label, props.unit])
 
   function commitButtonStep(delta: 1 | -1) {
     const next = Math.min(max, Math.max(min, props.value + delta))
     if (next === props.value) return
-    props.onCommit(props.role, next)
+    buttonTargetRef.current = { role: props.role, value: next, label: props.label, unit: props.unit }
     setAnnouncement(`${props.label} ${next} ${props.unit}`)
+    props.onCommit(props.role, next)
   }
 
   function handleSpinbuttonKeyDown(event: React.KeyboardEvent<HTMLSpanElement>) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return
     let next: number | undefined
     if (event.key === 'ArrowUp') next = Math.min(max, props.value + 1)
     else if (event.key === 'ArrowDown') next = Math.max(min, props.value - 1)
@@ -288,8 +306,9 @@ export function FontSizeField(props: {
     else if (event.key === 'End') next = max
     else return
     event.preventDefault()
-    if (next === props.value) return
+    buttonTargetRef.current = null
     setAnnouncement('')
+    if (next === props.value) return
     props.onCommit(props.role, next)
   }
 
