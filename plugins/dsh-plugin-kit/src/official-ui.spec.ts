@@ -342,19 +342,25 @@ describe('official UI contract', () => {
       button:not(:disabled):focus-visible { outline: 2px solid currentColor; }
       button:has(> svg) { outline: none; }
       button:has(>svg):focus-visible { outline: 2px solid currentColor; }
+      .with-self-ring { outline: none; }
+      .with-self-ring:focus-visible,
+      .with-self-ring:has(:focus-visible) { outline: 2px solid currentColor; }
+    `, 'symmetric-constraints.css')).toEqual([])
+
+    // Descendant-only `:has(...)` and negated `:focus-visible` rules must never
+    // satisfy a restoring `:focus-visible` ring on the suppressed element itself.
+    expect(findFocusOutlineOffenders(`
+      .negated { outline: none; }
+      .negated:not(:focus-visible) { outline: 2px solid currentColor; }
       .container { outline: none; }
       .container:has(:focus-visible) { outline: 2px solid currentColor; }
       .container-child { outline: none; }
       .container-child:has(> .child:focus-visible) { outline: 2px solid currentColor; }
       div { outline: none; }
       div:has(:focus-visible) { outline: 2px solid currentColor; }
-    `, 'symmetric-constraints.css')).toEqual([])
-
-    // `:not(:focus-visible)` must never satisfy a restoring `:focus-visible` ring.
-    expect(findFocusOutlineOffenders(`
-      .negated { outline: none; }
-      .negated:not(:focus-visible) { outline: 2px solid currentColor; }
-    `, 'negated-focus-visible.css')).toHaveLength(1)
+      .negated-in-has { outline: none; }
+      .negated-in-has:has(:not(:focus-visible)) { outline: 2px solid currentColor; }
+    `, 'non-self-focus-visible.css')).toHaveLength(5)
 
     // TSX files with JSX syntax must still parse via the TSX branch and catch outline suppression.
     expect(findFocusOutlineOffenders(
@@ -610,9 +616,8 @@ function normalizeConstraintInner(inner: string): string {
   return out.trim()
 }
 
-function analyzeConstraints(compound: string): { constraints: string[]; hasFocusVisibleInHas: boolean } {
+function extractConstraints(compound: string): string[] {
   const constraints: string[] = []
-  let hasFocusVisibleInHas = false
   let depth = 0
   for (let i = 0; i < compound.length; i++) {
     const ch = compound[i]
@@ -627,16 +632,14 @@ function analyzeConstraints(compound: string): { constraints: string[]; hasFocus
       if (closeIdx === -1) break
       const name = match[1]!.toLowerCase()
       const inner = normalizeConstraintInner(compound.slice(openIdx + 1, closeIdx))
-      if (name === 'has' && /:focus-visible\b/i.test(inner)) {
-        hasFocusVisibleInHas = true
-      } else if (!(name === 'not' && inner === '[data-selection-focus]')) {
-        // Ignore the host's post-selection focus-return exclusion.
+      // Ignore the host's post-selection focus-return exclusion.
+      if (!(name === 'not' && inner === '[data-selection-focus]')) {
         constraints.push(`:${name}(${inner})`)
       }
       i = closeIdx
     }
   }
-  return { constraints, hasFocusVisibleInHas }
+  return constraints
 }
 
 function stripFunctionalPseudosAndAttrs(compound: string): string {
@@ -674,7 +677,7 @@ function extractTargets(selector: string): SelectorTarget[] {
   const targets: SelectorTarget[] = []
   for (const branch of expandWhereIs(selector)) {
     const lastCompound = splitTopLevelCompounds(branch).at(-1) ?? ''
-    const { constraints } = analyzeConstraints(lastCompound)
+    const constraints = extractConstraints(lastCompound)
     const bare = stripFunctionalPseudosAndAttrs(lastCompound)
     const classes = [...bare.matchAll(/\.[A-Za-z0-9_-]+/g)].map(m => m[0])
     if (classes.length > 0) {
@@ -710,8 +713,8 @@ function findFocusOutlineOffenders(text: string, label: string): string[] {
     expandWhereIs(restoringSelector).some(branch =>
       splitTopLevelCompounds(branch).some(compound => {
         const bare = stripFunctionalPseudosAndAttrs(compound)
-        const { constraints: restoringConstraints, hasFocusVisibleInHas } = analyzeConstraints(compound)
-        if (!/:focus-visible\b/i.test(bare) && !hasFocusVisibleInHas) return false
+        if (!/:focus-visible\b/i.test(bare)) return false
+        const restoringConstraints = extractConstraints(compound)
         if (!restoringConstraints.every(c => target.constraints.includes(c))) return false
         const restoringClasses = [...bare.matchAll(/\.[A-Za-z0-9_-]+/g)].map(m => m[0])
         return restoringClasses.length > 0 && restoringClasses.every(cls => target.classes.includes(cls))
@@ -722,8 +725,8 @@ function findFocusOutlineOffenders(text: string, label: string): string[] {
     expandWhereIs(restoringSelector).some(branch =>
       splitTopLevelCompounds(branch).some(compound => {
         const bare = stripFunctionalPseudosAndAttrs(compound)
-        const { constraints: restoringConstraints, hasFocusVisibleInHas } = analyzeConstraints(compound)
-        if (!/:focus-visible\b/i.test(bare) && !hasFocusVisibleInHas) return false
+        if (!/:focus-visible\b/i.test(bare)) return false
+        const restoringConstraints = extractConstraints(compound)
         if (!restoringConstraints.every(c => targetConstraints.includes(c))) return false
         if (/\.[A-Za-z0-9_-]+/.test(bare)) return false
         const stripped = bare
