@@ -131,9 +131,11 @@ export function normalizePrompt(value: unknown): string {
   return value.replace(/\u0000/gu, '').replace(/\r\n?/gu, '\n').trim().slice(0, MAX_PROMPT_CHARS)
 }
 
-export function isDefaultTitlePrompt(value: string): boolean {
+export function isDefaultTitlePrompt(value: string, locale?: 'zh' | 'en'): boolean {
   const normalized = normalizePrompt(value)
-  return normalized === '' || normalized === DEFAULT_TITLE_PROMPTS.zh || normalized === DEFAULT_TITLE_PROMPTS.en
+  if (normalized === '') return true
+  if (locale !== undefined) return normalized === DEFAULT_TITLE_PROMPTS[locale]
+  return normalized === DEFAULT_TITLE_PROMPTS.zh || normalized === DEFAULT_TITLE_PROMPTS.en
 }
 
 export function defaultGenerateConfig(locale: TitleLocaleMode = 'auto'): GenerateConfig {

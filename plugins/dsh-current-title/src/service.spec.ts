@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { LlmTextCaller } from '@klarkxy/dsh-plugin-kit'
-import { DEFAULT_TITLE_PROMPTS, PLUGIN_NAME, PROVIDER_ID, type TitleSettings } from './contracts.ts'
-import { CurrentTitleService } from './service.ts'
+import { PLUGIN_NAME, PROVIDER_ID, type TitleSettings } from './contracts.ts'
+import { CurrentTitleService, handleRpc, hostLocalePreference } from './service.ts'
 import type { LoaderEntry, LoaderFace, SessionTitleServiceLike } from './native-slot.ts'
 import { parseTitleSettings } from './storage.ts'
 
@@ -308,13 +308,15 @@ describe('CurrentTitleService', () => {
     await service.dispose()
   })
 
-  it('canonicalizes exact built-in default prompts to empty string and reads legacy/nullable model rows', async () => {
+  it('reads legacy/nullable model rows, ignores model writes over RPC, and reads host locale preference via get or describe', async () => {
     expect(parseTitleSettings({ revision: 2, locale: 'auto', prompt: 'Custom', model: null, cadence: 'first-prompt' }))
       .toEqual({ revision: 2, locale: 'auto', prompt: 'Custom', model: { provider: '', model: '' }, cadence: 'first-prompt' })
     expect(parseTitleSettings({ revision: 2, locale: 'auto', prompt: 'Custom', cadence: 'all-prompts' }))
       .toEqual({ revision: 2, locale: 'auto', prompt: 'Custom', model: { provider: '', model: '' }, cadence: 'all-prompts' })
     expect(parseTitleSettings({ revision: 2, locale: 'auto', prompt: 'Custom', model: { provider: 'p', model: 'm' }, cadence: 'all-prompts' }))
       .toEqual({ revision: 2, locale: 'auto', prompt: 'Custom', model: { provider: 'p', model: 'm' }, cadence: 'all-prompts' })
+    expect(hostLocalePreference({ get: () => ({ get: () => ({ preference: 'zh-CN' }) }) })).toBe('zh-CN')
+    expect(hostLocalePreference({ get: () => ({ describe: () => [{ ns: 'locale', value: { preference: 'en-US' } }] }) })).toBe('en-US')
 
     const persisted = store()
     const service = new CurrentTitleService({
@@ -326,9 +328,16 @@ describe('CurrentTitleService', () => {
       store: persisted,
     })
     await service.start()
-    await service.updateSettings({ prompt: 'Custom prompt', expectedRevision: 0 })
+    const rpcResult = await handleRpc(
+      service,
+      'settings',
+      { prompt: 'Custom prompt', model: { provider: 'ignored', model: 'ignored' }, expectedRevision: 0 },
+      new AbortController().signal,
+    )
+    expect(rpcResult.ok).toBe(true)
     expect(service.status().settings.prompt).toBe('Custom prompt')
-    await service.updateSettings({ prompt: DEFAULT_TITLE_PROMPTS.zh, expectedRevision: 1 })
+    expect(service.status().settings.model).toEqual({ provider: '', model: '' })
+    await service.updateSettings({ prompt: '', expectedRevision: 1 })
     expect(service.status().settings.prompt).toBe('')
     expect(persisted.value()?.prompt).toBe('')
     await service.dispose()

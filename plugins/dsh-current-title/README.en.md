@@ -37,6 +37,7 @@ Title generation uses the active conversation model directly—no separate title
 ## Limitations
 
 - Each title generation makes one call on the active conversation model using its lowest supported reasoning effort; if generation fails, the existing title is kept.
+- Output keeps the first non-empty line, strips surrounding code fences and outer quotes, and caps titles at 80 UTF-8 bytes.
 - Every call rebuilds input from the session's recent human messages and never feeds earlier title outputs back in; delegated subagent sessions are skipped and keep the host fallback title.
 - Cancellation and timeouts wait for the underlying model call to stop; a provider that ignores cancellation can delay completion.
 - Turning off or uninstalling the plugin hands titling back to DSH's built-in title provider.

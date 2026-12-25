@@ -64,11 +64,46 @@ describe('Title settings invalidation', () => {
       expect(conflict.textContent).toContain('draft is preserved')
       await act(async () => blurElement(textarea))
       expect(call.mock.calls).toHaveLength(2)
-      const refresh = [...conflict.querySelectorAll('button')].find(button => button.textContent === 'Refresh')!
+      const refresh = [...conflict.querySelectorAll('button')].find(button => button.textContent === 'Discard & refresh')!
       await act(async () => { refresh.click() })
       expect(textarea.value).toBe('Remote prompt')
       expect(selectedCadence(dom)).toBe('Every message')
       expect(dom.window.document.querySelector('[data-testid="current-title-conflict"]')).toBeNull()
+    })
+  })
+
+  it('preserves an edited prompt draft when clicking Refresh on sync error', async () => {
+    const call = vi.fn(async () => ok(status(1, 'all-prompts', 'Saved prompt')))
+    await mount(async (dom, render, _notify, fail) => {
+      await render(call)
+      const textarea = dom.window.document.querySelector('textarea')!
+      await act(async () => changeValue(textarea, { target: { value: 'Unsaved draft' } } as never))
+      await fail()
+      const refresh = [...dom.window.document.querySelectorAll('button')].find(button => button.textContent === 'Refresh')!
+      await act(async () => { refresh.click() })
+      expect(textarea.value).toBe('Unsaved draft')
+      expect(call).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it('saves an edited prompt atomically when switching cadence tab', async () => {
+    const writes: unknown[] = []
+    const call = vi.fn(async (_channel, endpoint, payload) => {
+      if (endpoint === 'settings') {
+        writes.push(payload)
+        return ok({ ...status(2, 'first-prompt', 'Atomic draft').settings })
+      }
+      return ok(status(1, 'all-prompts', 'Saved prompt'))
+    })
+    await mount(async (dom, render) => {
+      await render(call)
+      const textarea = dom.window.document.querySelector('textarea')!
+      await act(async () => changeValue(textarea, { target: { value: 'Atomic draft' } } as never))
+      const firstTab = [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'First message only')!
+      await act(async () => { firstTab.click() })
+      expect(writes).toEqual([{ cadence: 'first-prompt', prompt: 'Atomic draft', expectedRevision: 1 }])
+      expect(selectedCadence(dom)).toBe('First message only')
+      expect(textarea.value).toBe('Atomic draft')
     })
   })
 

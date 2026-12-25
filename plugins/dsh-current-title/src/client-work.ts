@@ -26,6 +26,7 @@ export const titleCopy = {
     externalChange: '设置已在其他地方修改，已保留当前编辑内容。',
     syncUnavailable: '自动刷新不可用，请手动刷新。',
     reload: '刷新',
+    discardAndReload: '放弃编辑并刷新',
   },
   en: {
     label: 'Auto Title',
@@ -49,6 +50,7 @@ export const titleCopy = {
     externalChange: 'Settings changed elsewhere; your draft is preserved.',
     syncUnavailable: 'Automatic refresh unavailable; refresh manually.',
     reload: 'Refresh',
+    discardAndReload: 'Discard & refresh',
   },
 } as const
 
@@ -95,12 +97,13 @@ export function isPromptCustomized(draft: string | undefined, saved: string, loc
 
 /**
  * The prompt to persist on blur, or `undefined` when nothing changed.
- * Editing back to exact equality with a built-in default (or clearing) stores `''`.
+ * Editing back to exact equality with the active UI locale's built-in default
+ * (or clearing) stores `''`.
  */
-export function promptToSave(draft: string | undefined, saved: string): string | undefined {
+export function promptToSave(draft: string | undefined, saved: string, locale: 'zh' | 'en' = 'zh'): string | undefined {
   if (draft === undefined) return undefined
   const normalized = normalizePrompt(draft)
-  const next = isDefaultTitlePrompt(normalized) ? '' : normalized
+  const next = isDefaultTitlePrompt(normalized, locale) ? '' : normalized
   return next === saved ? undefined : next
 }
 

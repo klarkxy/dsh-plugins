@@ -172,47 +172,55 @@ export function formatTitle(parsed: ParsedTitle, locale: TitleLocale, now = new 
 
 const FENCED_BLOCK = /^```[^\n]*\n([\s\S]*?)\n?```$/u
 const INLINE_FENCE = /^```([\s\S]*?)```$/u
+const INLINE_FENCE_LANG = /^(?:text|txt|plain|plaintext|markdown|md)\s+/iu
+const PURE_FENCE_LINE = /^(?:```+|~~~+)\s*[a-z0-9_-]*\s*$/iu
+const LEADING_UNCLOSED_FENCE = /^```(?:(?:text|txt|plain|plaintext|markdown|md)\s+)?/iu
+const ONLY_QUOTE_PUNCTUATION = /^['"`“”‘’]+$/u
 
 function stripOuterQuotes(value: string): string {
-  let result = value.trim()
-  while (result.length >= 2) {
-    const first = result[0]
-    const last = result[result.length - 1]
-    const matchingPair =
-      (first === '"' && last === '"') ||
-      (first === '\'' && last === '\'') ||
-      (first === '`' && last === '`') ||
-      (first === '“' && last === '”') ||
-      (first === '‘' && last === '’')
-    if (!matchingPair) break
-    result = result.slice(1, -1).trim()
+  const result = value.trim()
+  if (result.length < 2) return result
+  const first = result[0]
+  const last = result[result.length - 1]
+  const inner = result.slice(1, -1)
+  const symmetric = (first === '"' && last === '"') || (first === '\'' && last === '\'') || (first === '`' && last === '`')
+  if (symmetric) {
+    // Only unwrap when the quote wraps the whole line rather than multiple
+    // separate quoted/inline-code spans like "`a.ts` and `b.ts`".
+    return inner.includes(first) ? result : inner.trim()
+  }
+  const asymmetric = (first === '“' && last === '”') || (first === '‘' && last === '’')
+  if (asymmetric) {
+    return (inner.includes(first) || inner.includes(last)) ? result : inner.trim()
   }
   return result
 }
 
 /**
  * Sanitize plain-text model output for a session title without forcing any
- * fixed format: strip outer code fences, take the first non-empty line,
- * remove matching outer quotes/backticks, clean control characters, and cap
- * to `maxBytes` UTF-8 bytes.
+ * fixed format: strip outer code fences, take the first line that remains
+ * non-empty after unwrapping full-line quotes/backticks and cleaning control
+ * characters, and cap to `maxBytes` UTF-8 bytes.
  */
 export function sanitizeModelTitle(raw: string, maxBytes: number): string {
   const normalized = raw.replace(/\r\n?/gu, '\n').trim()
-  const unwrapped = (
-    FENCED_BLOCK.exec(normalized)?.[1]
-    ?? INLINE_FENCE.exec(normalized)?.[1]
-    ?? normalized
-  )
-  let firstLine = ''
+  const fencedBlock = FENCED_BLOCK.exec(normalized)?.[1]
+  const inlineFence = fencedBlock === undefined ? INLINE_FENCE.exec(normalized)?.[1] : undefined
+  const unwrapped = fencedBlock
+    ?? (inlineFence !== undefined ? inlineFence.trim().replace(INLINE_FENCE_LANG, '') : normalized)
+
   for (const line of unwrapped.split('\n')) {
-    const cleaned = cleanTitleText(line)
-    if (!cleaned || /^```/u.test(cleaned)) continue
-    firstLine = cleaned
-    break
+    let candidate = cleanTitleText(line)
+    if (!candidate || PURE_FENCE_LINE.test(candidate)) continue
+    if (candidate.startsWith('```')) {
+      candidate = candidate.replace(LEADING_UNCLOSED_FENCE, '').trim()
+    }
+    if (!candidate || ONLY_QUOTE_PUNCTUATION.test(candidate)) continue
+    candidate = stripOuterQuotes(candidate)
+    if (!candidate || ONLY_QUOTE_PUNCTUATION.test(candidate)) continue
+    const title = normalizeSessionTitle(candidate, maxBytes)
+    if (title) return title
   }
-  const title = normalizeSessionTitle(stripOuterQuotes(firstLine), maxBytes)
-  if (!title) {
-    throw new Error('dsh-current-title: title model returned an empty title')
-  }
-  return title
+
+  throw new Error('dsh-current-title: title model returned an empty title')
 }

@@ -21,14 +21,15 @@ describe('title prompt draft', () => {
     expect(isPromptCustomized('custom draft', '', 'zh')).toBe(true)
     expect(isPromptCustomized(undefined, 'custom', 'zh')).toBe(true)
 
-    expect(promptToSave(undefined, 'custom')).toBeUndefined()
-    expect(promptToSave(' custom ', 'custom')).toBeUndefined()
-    expect(promptToSave(DEFAULT_TITLE_PROMPTS.zh, '')).toBeUndefined()
-    expect(promptToSave(DEFAULT_TITLE_PROMPTS.zh, 'custom')).toBe('')
-    expect(promptToSave(DEFAULT_TITLE_PROMPTS.en, 'custom')).toBe('')
-    expect(promptToSave('', 'custom')).toBe('')
-    expect(promptToSave('  ', 'custom')).toBe('')
-    expect(promptToSave('next', 'custom')).toBe('next')
+    expect(promptToSave(undefined, 'custom', 'zh')).toBeUndefined()
+    expect(promptToSave(' custom ', 'custom', 'zh')).toBeUndefined()
+    expect(promptToSave(DEFAULT_TITLE_PROMPTS.zh, '', 'zh')).toBeUndefined()
+    expect(promptToSave(DEFAULT_TITLE_PROMPTS.zh, 'custom', 'zh')).toBe('')
+    expect(promptToSave(DEFAULT_TITLE_PROMPTS.en, 'custom', 'en')).toBe('')
+    expect(promptToSave(DEFAULT_TITLE_PROMPTS.en, '', 'zh')).toBe(DEFAULT_TITLE_PROMPTS.en)
+    expect(promptToSave('', 'custom', 'zh')).toBe('')
+    expect(promptToSave('  ', 'custom', 'zh')).toBe('')
+    expect(promptToSave('next', 'custom', 'zh')).toBe('next')
   })
 
   it('keeps loading copy in the locale table', () => {

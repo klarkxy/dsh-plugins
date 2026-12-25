@@ -1,7 +1,7 @@
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
 import {
-  SETTINGS_KEY, defaultModelRoute, isDefaultTitlePrompt, isTitleLocaleMode, normalizeCadence, normalizeModelRoute, normalizePrompt,
+  SETTINGS_KEY, defaultModelRoute, isTitleLocaleMode, normalizeCadence, normalizeModelRoute, normalizePrompt,
   type TitleSettings,
 } from './contracts.ts'
 
@@ -44,11 +44,10 @@ export const titleDomain = defineDomain({
 export function parseTitleSettings(value: unknown): TitleSettings | undefined {
   const current = titleSettingsSchema.safeParse(value)
   if (current.success) {
-    const prompt = normalizePrompt(current.data.prompt)
     return {
       revision: current.data.revision,
       locale: isTitleLocaleMode(current.data.locale) ? current.data.locale : 'auto',
-      prompt: isDefaultTitlePrompt(prompt) ? '' : prompt,
+      prompt: normalizePrompt(current.data.prompt),
       model: normalizeModelRoute(current.data.model ?? undefined),
       cadence: normalizeCadence(current.data.cadence),
     }
@@ -80,10 +79,9 @@ export function settingsPatch(current: TitleSettings, patch: {
   model?: unknown
   cadence?: unknown
 }): Pick<TitleSettings, 'prompt' | 'model' | 'cadence'> & { locale: 'auto' } {
-  const nextPrompt = patch.prompt === undefined ? current.prompt : normalizePrompt(patch.prompt)
   return {
     locale: 'auto',
-    prompt: isDefaultTitlePrompt(nextPrompt) ? '' : nextPrompt,
+    prompt: patch.prompt === undefined ? current.prompt : normalizePrompt(patch.prompt),
     model: patch.model === undefined ? current.model : normalizeModelRoute(patch.model),
     cadence: patch.cadence === undefined ? current.cadence : normalizeCadence(patch.cadence),
   }

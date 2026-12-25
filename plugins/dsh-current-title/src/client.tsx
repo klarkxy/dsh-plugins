@@ -47,8 +47,12 @@ export function TitleSettings(props: {
   const dirty = useRef(false)
   const external = useRef(false)
   const reading = useRef(false)
+  const saving = useRef(false)
+  const saveSeq = useRef(0)
+  const queuedCadence = useRef<TitleCadence | undefined>(undefined)
   const pending = useRef(false)
   const syncRef = useRef<() => void>(() => {})
+  const flushCadenceRef = useRef<() => void>(() => {})
   const workRef = useRef<TitleClientWork>(undefined)
   if (!workRef.current) workRef.current = createTitleClientWork()
   const work = workRef.current
@@ -59,7 +63,10 @@ export function TitleSettings(props: {
   busyRef.current = busy
   const changeBusy = (value: boolean) => {
     busyRef.current = value; setBusy(value)
-    if (!value && pending.current) syncRef.current()
+    if (!value) {
+      if (queuedCadence.current !== undefined) flushCadenceRef.current()
+      else if (pending.current) syncRef.current()
+    }
   }
 
   const call: TitleClientCall = (endpoint, payload = {}) => (
@@ -71,14 +78,16 @@ export function TitleSettings(props: {
     applyMarkerFromStatus(props.marker, next, true)
   }
 
-  useEffect(() => () => { readGate.reset(); work.dispose() }, [work, readGate])
+  useEffect(() => () => { saveSeq.current += 1; readGate.reset(); work.dispose() }, [work, readGate])
   useEffect(() => props.client.connection.generation?.subscribe(() => {
     readGate.reset()
     work.beginLoad()
     reading.current = false
     setLoadingSettings(false)
-    busyRef.current = false
-    setBusy(false)
+    if (!saving.current) {
+      busyRef.current = false
+      setBusy(false)
+    }
   }), [props.client, work, readGate])
 
   useEffect(() => {
@@ -87,7 +96,13 @@ export function TitleSettings(props: {
     setLoadingSettings(true)
     readGate.reset()
     const isCurrent = () => work.isLoad(generation)
-    setBusy(false)
+    // Clear stale session info immediately so switching sessions never flashes
+    // the previous session's title/pinned badge while loading the new one.
+    setStatus(current => current ? { ...current, session: undefined } : current)
+    if (!saving.current) {
+      busyRef.current = false
+      setBusy(false)
+    }
     setError('')
     setNote('')
     void runTitleStatusLoad({
@@ -95,14 +110,18 @@ export function TitleSettings(props: {
       sessionId: sessionId || undefined,
       isCurrent,
       failedMessage: messages.failed,
-      onStatus: next => { if (!pending.current) setStatus(current => current && external.current ? { ...next, settings: current.settings } : next) },
+      onStatus: next => {
+        if (pending.current) return
+        setStatus(current => current && (external.current || saving.current) ? { ...next, settings: current.settings } : next)
+      },
       onError: message => { if (!pending.current) setError(message) },
       onMarker: commitMarker,
     }).finally(() => {
       if (!work.isLoad(generation)) return
       reading.current = false
       setLoadingSettings(false)
-      if (pending.current) syncRef.current()
+      if (queuedCadence.current !== undefined && !busyRef.current) flushCadenceRef.current()
+      else if (pending.current) syncRef.current()
     })
     return () => { if (work.isLoad(generation)) work.beginLoad() }
   }, [props.client, props.marker, sessionId, work])
@@ -121,7 +140,7 @@ export function TitleSettings(props: {
       failedMessage: messages.failed,
       onStatus: next => {
         if (pending.current || shouldSkipTitleRefresh({ busy: busyRef.current })) return
-        setStatus(current => current && external.current ? { ...next, settings: current.settings } : next)
+        setStatus(current => current && (external.current || saving.current) ? { ...next, settings: current.settings } : next)
         setError('')
       },
       onError: message => { if (!pending.current) setError(message) },
@@ -133,7 +152,8 @@ export function TitleSettings(props: {
       if (!work.isRequest(token)) return
       reading.current = false
       setLoadingSettings(false)
-      if (pending.current) syncRef.current()
+      if (queuedCadence.current !== undefined && !busyRef.current) flushCadenceRef.current()
+      else if (pending.current) syncRef.current()
     })
   }, [props.client, props.marker, sessionId, work])
 
@@ -141,7 +161,7 @@ export function TitleSettings(props: {
     props.client,
     sessionId,
     refreshStatus,
-    status?.session?.generating === true && !busy,
+    status?.session?.sessionId === sessionId && status?.session?.generating === true && !busy,
     Boolean(sessionId),
   )
   syncRef.current = () => {
@@ -167,55 +187,75 @@ export function TitleSettings(props: {
   const cadence: TitleCadence = status?.settings?.cadence === 'first-prompt' ? 'first-prompt' : 'all-prompts'
   const displayedPrompt = status ? promptFieldValue(prompt, savedPrompt, seat.locale) : ''
   const customized = status ? isPromptCustomized(prompt, savedPrompt, seat.locale) : false
-  const title = status?.session?.title
-  const pinned = status?.session?.pinned === true
+  const sessionMatches = Boolean(sessionId) && status?.session?.sessionId === sessionId
+  const title = sessionMatches ? status?.session?.title : undefined
+  const pinned = sessionMatches && status?.session?.pinned === true
+  const generating = sessionMatches && status?.session?.generating === true
   const weOwn = status?.support?.weOwn === true
-  const canRegenerate = Boolean(sessionId) && weOwn && !busy && !loadingSettings
+  const canRegenerate = sessionMatches && weOwn && !busy && !loadingSettings && !externalChange
   const promptId = `${controlId}-prompt`
-  const cadencePanelId = `${controlId}-cadence-hint`
+  const allTabId = `${controlId}-all`
+  const firstTabId = `${controlId}-first`
+  const allPanelId = `${controlId}-all-panel`
+  const firstPanelId = `${controlId}-first-panel`
+  const cadenceHintId = `${controlId}-cadence-hint`
 
-  function saveCadence(next: TitleCadence) {
+  function commitSettingsSave(patch: { prompt?: string; cadence?: TitleCadence }, clearPrompt: boolean) {
     if (!status || busyRef.current || reading.current || external.current) return
-    if (next === cadence) return
     readGate.reset()
-    const token = work.beginRequest()
+    const token = ++saveSeq.current
+    saving.current = true
     setError('')
     setNote('')
     void runTitleSettingsSave({
       call,
-      cadence: next,
+      ...patch,
       expectedRevision: status.settings.revision,
-      isCurrent: () => work.isRequest(token),
+      isCurrent: () => !work.disposed && saveSeq.current === token,
       savedMessage: messages.saved,
       failedMessage: messages.failed,
-      onBusy: changeBusy,
-      onSettings: settings => setStatus(current => current ? { ...current, settings } : current),
+      onBusy: value => {
+        saving.current = value
+        changeBusy(value)
+      },
+      onSettings: settings => {
+        setStatus(current => current ? { ...current, settings } : current)
+        if (clearPrompt) {
+          dirty.current = false
+          setPrompt(undefined)
+        }
+      },
       onNote: setNote,
       onError: setError,
     })
   }
 
-  function savePrompt(next: string) {
-    if (!status || busyRef.current || reading.current || external.current) return
-    readGate.reset()
-    const token = work.beginRequest()
-    setError('')
-    void runTitleSettingsSave({
-      call,
-      prompt: next,
-      expectedRevision: status.settings.revision,
-      isCurrent: () => work.isRequest(token),
-      savedMessage: messages.saved,
-      failedMessage: messages.failed,
-      onBusy: changeBusy,
-      onSettings: settings => {
-        setStatus(current => current ? { ...current, settings } : current)
-        dirty.current = false
-        setPrompt(undefined)
+  function saveCadence(next: TitleCadence) {
+    if (!status || external.current) return
+    if (busyRef.current || reading.current) {
+      queuedCadence.current = next
+      return
+    }
+    queuedCadence.current = undefined
+    const pendingPrompt = promptToSave(prompt, savedPrompt, seat.locale)
+    if (next === cadence && pendingPrompt === undefined) return
+    commitSettingsSave(
+      {
+        cadence: next,
+        ...(pendingPrompt !== undefined ? { prompt: pendingPrompt } : {}),
       },
-      onNote: setNote,
-      onError: setError,
-    })
+      pendingPrompt !== undefined,
+    )
+  }
+
+  flushCadenceRef.current = () => {
+    const next = queuedCadence.current
+    queuedCadence.current = undefined
+    if (next !== undefined) saveCadence(next)
+  }
+
+  function savePrompt(next: string) {
+    commitSettingsSave({ prompt: next }, true)
   }
 
   function resetPrompt() {
@@ -230,13 +270,64 @@ export function TitleSettings(props: {
     savePrompt('')
   }
 
+  function refreshKeepingDraft() {
+    readGate.reset()
+    refreshStatus()
+  }
+
   function reloadFromConflict() {
+    queuedCadence.current = undefined
     setPrompt(undefined)
     dirty.current = false
     external.current = false
     setExternalChange(false)
     readGate.reset()
     syncRef.current()
+  }
+
+  async function handleRegenerate() {
+    if (!sessionId || !status || busyRef.current || reading.current || external.current) return
+    readGate.reset()
+    const pendingPrompt = promptToSave(prompt, savedPrompt, seat.locale)
+    setError('')
+    setNote('')
+    if (pendingPrompt !== undefined) {
+      const saveToken = ++saveSeq.current
+      let saved = false
+      saving.current = true
+      await runTitleSettingsSave({
+        call,
+        prompt: pendingPrompt,
+        expectedRevision: status.settings.revision,
+        isCurrent: () => !work.disposed && saveSeq.current === saveToken,
+        savedMessage: messages.saved,
+        failedMessage: messages.failed,
+        onBusy: value => {
+          saving.current = value
+          changeBusy(value)
+        },
+        onSettings: settings => {
+          saved = true
+          setStatus(current => current ? { ...current, settings } : current)
+          dirty.current = false
+          setPrompt(undefined)
+        },
+        onNote: setNote,
+        onError: setError,
+      })
+      if (!saved || work.disposed || saveSeq.current !== saveToken) return
+    }
+    const token = work.beginRequest()
+    await runTitleRegenerateFlow({
+      call,
+      sessionId,
+      isCurrent: () => work.isRequest(token),
+      failedMessage: messages.failed,
+      onBusy: changeBusy,
+      onStatus: next => setStatus(current => current && external.current ? { ...next, settings: current.settings } : next),
+      onError: setError,
+      onMarker: commitMarker,
+    })
   }
 
   return <section className="current-title-settings ct-root ct-body" lang={seat.locale} data-testid="current-title-settings">
@@ -249,17 +340,24 @@ export function TitleSettings(props: {
 
     <div className="dsh-ui-field" data-testid="current-title-cadence">
       <span className="dsh-ui-label">{text.cadence}</span>
-      <SegmentedTabs<'all-prompts' | 'first-prompt'>
-        size="sm"
-        label={text.cadence}
-        items={[
-          { id: `${controlId}-all`, panelId: cadencePanelId, value: 'all-prompts', label: text.cadenceAll },
-          { id: `${controlId}-first`, panelId: cadencePanelId, value: 'first-prompt', label: text.cadenceFirst },
-        ]}
-        value={cadence}
-        onChange={saveCadence}
-      />
-      <p className="dsh-ui-help" id={cadencePanelId}>{text.cadenceHint}</p>
+      <div
+        aria-describedby={cadenceHintId}
+        onMouseDown={event => { if (dirty.current && !external.current) event.preventDefault() }}
+      >
+        <SegmentedTabs<'all-prompts' | 'first-prompt'>
+          size="sm"
+          label={text.cadence}
+          items={[
+            { id: allTabId, panelId: allPanelId, value: 'all-prompts', label: text.cadenceAll },
+            { id: firstTabId, panelId: firstPanelId, value: 'first-prompt', label: text.cadenceFirst },
+          ]}
+          value={cadence}
+          onChange={saveCadence}
+        />
+      </div>
+      <div role="tabpanel" id={allPanelId} aria-labelledby={allTabId} hidden={cadence !== 'all-prompts'} />
+      <div role="tabpanel" id={firstPanelId} aria-labelledby={firstTabId} hidden={cadence !== 'first-prompt'} />
+      <p className="dsh-ui-help" id={cadenceHintId}>{text.cadenceHint}</p>
     </div>
 
     <div className="dsh-ui-field" data-testid="current-title-prompt">
@@ -288,7 +386,7 @@ export function TitleSettings(props: {
         onChange={event => { dirty.current = true; setPrompt(event.target.value); setNote('') }}
         onBlur={() => {
           if (!status || busyRef.current || reading.current || external.current) return
-          const next = promptToSave(prompt, savedPrompt)
+          const next = promptToSave(prompt, savedPrompt, seat.locale)
           if (next === undefined) { dirty.current = false; setPrompt(undefined); return }
           savePrompt(next)
         }}
@@ -300,7 +398,7 @@ export function TitleSettings(props: {
     {error ? (
       <div className="dsh-ui-row ct-feedback">
         <p role="alert" className="dsh-ui-error dsh-ui-wrap">{titleMessage(error, seat.locale)}</p>
-        <Button variant="outline" size="sm" disabled={busy} onClick={() => { readGate.reset(); refreshStatus() }}>
+        <Button variant="outline" size="sm" disabled={busy} onClick={refreshKeepingDraft}>
           {text.retry}
         </Button>
       </div>
@@ -309,14 +407,14 @@ export function TitleSettings(props: {
       <div className="dsh-ui-row ct-feedback" data-testid="current-title-conflict">
         <p role="alert" className="dsh-ui-error dsh-ui-wrap">{text.externalChange}</p>
         <Button variant="outline" size="sm" disabled={busy || loadingSettings} onClick={reloadFromConflict}>
-          {text.reload}
+          {text.discardAndReload}
         </Button>
       </div>
     ) : null}
     {syncError ? (
       <div className="dsh-ui-row ct-feedback">
         <p role="status" className="dsh-ui-hint dsh-ui-wrap">{text.syncUnavailable}</p>
-        <Button variant="ghost" size="sm" disabled={busy || loadingSettings} onClick={reloadFromConflict}>
+        <Button variant="ghost" size="sm" disabled={busy || loadingSettings} onClick={refreshKeepingDraft}>
           {text.reload}
         </Button>
       </div>
@@ -330,32 +428,17 @@ export function TitleSettings(props: {
             className={`ct-session-title dsh-ui-truncate${title ? '' : ' dsh-ui-muted'}`}
             title={title || undefined}
           >
-            {title || text.untitled}
+            {sessionMatches ? (title || text.untitled) : text.loading}
           </span>
           {pinned ? <Tag tone="quiet">{text.pinned}</Tag> : null}
-          {status?.session?.generating ? <span role="status" className="dsh-ui-hint">{text.generating}</span> : null}
+          {generating ? <span role="status" className="dsh-ui-hint">{text.generating}</span> : null}
         </div>
         <Button
           variant="outline"
           size="sm"
           disabled={!canRegenerate}
-          onClick={() => {
-            if (!sessionId) return
-            readGate.reset()
-            const token = work.beginRequest()
-            setError('')
-            setNote('')
-            void runTitleRegenerateFlow({
-              call,
-              sessionId,
-              isCurrent: () => work.isRequest(token),
-              failedMessage: messages.failed,
-              onBusy: changeBusy,
-              onStatus: setStatus,
-              onError: setError,
-              onMarker: commitMarker,
-            })
-          }}
+          onMouseDown={event => { if (dirty.current && !external.current) event.preventDefault() }}
+          onClick={() => { void handleRegenerate() }}
         >
           {text.regenerate}
         </Button>

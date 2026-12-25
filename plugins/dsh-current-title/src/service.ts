@@ -304,11 +304,22 @@ export class CurrentTitleService {
 
 export function hostLocalePreference(host: CurrentTitleHost): string | undefined {
   try {
-    const settings = host.get('settings') as { get?(namespace: string): unknown } | undefined
-    const value = settings?.get?.('locale')
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
-    const preference = (value as Record<string, unknown>).preference
-    return typeof preference === 'string' ? preference : undefined
+    const settings = host.get('settings') as {
+      get?(namespace: string): unknown
+      describe?(): ReadonlyArray<{ ns?: string; value?: unknown }>
+    } | undefined
+    const direct = settings?.get?.('locale')
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
+      const preference = (direct as Record<string, unknown>).preference
+      if (typeof preference === 'string') return preference
+    }
+    const described = settings?.describe?.()
+    const row = Array.isArray(described) ? described.find(entry => entry?.ns === 'locale')?.value : undefined
+    if (row && typeof row === 'object' && !Array.isArray(row)) {
+      const preference = (row as Record<string, unknown>).preference
+      if (typeof preference === 'string') return preference
+    }
+    return undefined
   } catch {
     return undefined
   }
@@ -335,7 +346,6 @@ export async function handleRpc(
         ok: true,
         value: await service.updateSettings({
           ...(body.prompt !== undefined ? { prompt: body.prompt } : {}),
-          ...(body.model !== undefined ? { model: body.model } : {}),
           ...(body.cadence !== undefined ? { cadence: body.cadence } : {}),
           expectedRevision: body.expectedRevision,
         }),
