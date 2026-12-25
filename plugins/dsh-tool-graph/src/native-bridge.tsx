@@ -292,16 +292,37 @@ export function installToolGraphSlot(
 }
 
 interface NativeRowBoundaryProps {
+  readonly resetKey: unknown
   readonly fallback: ReactNode
+  readonly onError?: (error: unknown) => void
   readonly children: ReactNode
 }
 
-export class NativeRowBoundary extends Component<NativeRowBoundaryProps, { failed: boolean }> {
-  override state = { failed: false }
-  static getDerivedStateFromError(): { failed: boolean } {
+interface NativeRowBoundaryState {
+  readonly failed: boolean
+  readonly resetKey: unknown
+}
+
+export class NativeRowBoundary extends Component<NativeRowBoundaryProps, NativeRowBoundaryState> {
+  override state: NativeRowBoundaryState = { failed: false, resetKey: this.props.resetKey }
+  static getDerivedStateFromProps(
+    props: NativeRowBoundaryProps,
+    state: NativeRowBoundaryState,
+  ): NativeRowBoundaryState | null {
+    if (state.failed && !Object.is(props.resetKey, state.resetKey)) {
+      return { failed: false, resetKey: props.resetKey }
+    }
+    if (!Object.is(props.resetKey, state.resetKey)) {
+      return { failed: state.failed, resetKey: props.resetKey }
+    }
+    return null
+  }
+  static getDerivedStateFromError(): Partial<NativeRowBoundaryState> {
     return { failed: true }
   }
-  override componentDidCatch(): void {}
+  override componentDidCatch(error: unknown): void {
+    this.props.onError?.(error)
+  }
   override render(): ReactNode {
     return this.state.failed ? this.props.fallback : this.props.children
   }

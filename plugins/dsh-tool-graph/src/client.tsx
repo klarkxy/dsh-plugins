@@ -39,6 +39,7 @@ export interface ToolGraphProps {
   cwd?: string
   nativeTree?: ComponentType<Record<string, unknown>>
   renderSlot?: SlotRenderFn
+  onNativeError?: (callId: string, error: unknown) => void
   readonly [key: string]: unknown
 }
 
@@ -68,7 +69,7 @@ function soloMember(node: ToolGraphProps['node']): RunMember[] {
 
 /** The keyed tool-call renderer. Display only: it never starts or joins a tool. */
 export function ToolGraphNode(props: ToolGraphProps) {
-  const { nativeTree, renderSlot } = props
+  const { nativeTree, renderSlot, onNativeError } = props
   const locale = useLocale(props.locale)
   const copy = trajectoryCopy(locale)
   const sessionCwd = props.useSessions?.(state => (props.sessionId ? state?.byId?.[props.sessionId]?.cwd : undefined))
@@ -92,7 +93,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
     return map
   }, [graph, projected, cwd])
   const hostProps = useMemo(() => {
-    const { nativeTree: _nativeTree, locale: _locale, ...rest } = props
+    const { nativeTree: _nativeTree, locale: _locale, onNativeError: _onNativeError, ...rest } = props
     return rest
   }, [props])
   const renderToolview = useCallback<SlotRenderFn>(
@@ -227,21 +228,23 @@ export function ToolGraphNode(props: ToolGraphProps) {
               data-chat-call-id={!useNative ? row.id : undefined}
             >
               {useNative ? (
-                <>
-                  <div className="tgr-native-host">
-                    <NativeRowBoundary fallback={fallbackRow}>
-                      <NativeToolRow
-                        NativeTree={nativeTree}
-                        hostProps={hostProps}
-                        baseNode={props.node}
-                        rowKey={row.id}
-                        block={block}
-                        renderToolview={renderToolview}
-                      />
-                    </NativeRowBoundary>
-                  </div>
-                  {parallel ? <span className="tgr-parallel">{copy.parallel(parallel)}</span> : null}
-                </>
+                <div className="tgr-native-host">
+                  <NativeRowBoundary
+                    resetKey={block}
+                    fallback={fallbackRow}
+                    onError={error => onNativeError?.(row.id, error)}
+                  >
+                    <NativeToolRow
+                      NativeTree={nativeTree}
+                      hostProps={hostProps}
+                      baseNode={props.node}
+                      rowKey={row.id}
+                      block={block}
+                      renderToolview={renderToolview}
+                    />
+                    {parallel ? <span className="tgr-parallel">{copy.parallel(parallel)}</span> : null}
+                  </NativeRowBoundary>
+                </div>
               ) : fallbackRow}
             </li>
           )
@@ -506,6 +509,12 @@ export function apply(ctx: Context): void {
         {...(props as ToolGraphProps)}
         locale={(props.locale as LocaleSource | undefined) ?? client.locale}
         nativeTree={nativeTree}
+        onNativeError={(callId, error) => {
+          logger.warn('native.row.fallback', `Native tool row failed for ${callId}; fell back to trajectory row.`, {
+            callId,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }}
       />
     ),
   ), 'tool-graph.node')

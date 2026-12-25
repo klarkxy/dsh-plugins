@@ -280,23 +280,53 @@ describe('run trajectory rendering', () => {
     expect(view.element.querySelector('.tgr-parallel')?.textContent).toBe('并行 ×2')
   })
 
-  it('degrades a throwing native row cleanly to the fallback renderer without breaking siblings', () => {
-    const a = node('a', settled('ok-1', 'read', 0, 10, 1, { path: 'src/ok.ts' }))
-    const b = node('b', settled('boom-1', 'bash', 20, 30, 2, { command: 'echo hi' }))
-    const snap = snapFor([a, b])
+  it('degrades a throwing native parallel row without duplicating the parallel badge and recovers when the block updates', () => {
+    const a = node('a', {
+      phase: 'start', callId: 'boom-1', name: 'bash', turn: 1, step: 1, time: 0,
+      argsRaw: JSON.stringify({ command: 'echo hi' }),
+    })
+    const b = node('b', settled('ok-1', 'read', 5, 20, 1, { path: 'src/ok.ts' }))
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onNativeError = vi.fn()
 
     function FlakyNativeTree(treeProps: Record<string, unknown>) {
       const n = treeProps.node as { data: { root: ToolBlock } }
-      if (n.data.root.callId === 'boom-1') throw new Error('native crash')
+      if (n.data.root.callId === 'boom-1' && n.data.root.kind !== 'tool-result') {
+        throw new Error('transient streaming crash')
+      }
       return <div className="native-ok">{n.data.root.callId}</div>
     }
 
-    const view = render({ node: a, useChat: chat(snap), locale: zhLocale, nativeTree: FlakyNativeTree })
+    const view = render({
+      node: a,
+      useChat: chat(snapFor([a, b])),
+      locale: zhLocale,
+      nativeTree: FlakyNativeTree,
+      onNativeError,
+    })
     mounted = view.root
-    consoleError.mockRestore()
-    expect(view.element.querySelector('.native-ok')?.textContent).toBe('ok-1')
+    expect(onNativeError).toHaveBeenCalledTimes(1)
     expect(view.element.querySelector('.tgr-row-button[data-call-id="boom-1"]')).not.toBeNull()
+    expect(view.element.querySelectorAll('.tgr-parallel')).toHaveLength(1)
+    expect(view.element.querySelector('.native-ok')?.textContent).toBe('ok-1')
+
+    // Once the call settles with a new block object, the boundary resets and renders natively again.
+    const aSettled = node('a', settled('boom-1', 'bash', 0, 18, 1, { command: 'echo hi' }, 'hi'))
+    act(() => {
+      view.root.render(
+        <ToolGraphNode
+          node={aSettled}
+          useChat={chat(snapFor([aSettled, b]))}
+          locale={zhLocale}
+          nativeTree={FlakyNativeTree}
+          onNativeError={onNativeError}
+        />,
+      )
+    })
+    consoleError.mockRestore()
+    expect(view.element.querySelector('.tgr-row-button[data-call-id="boom-1"]')).toBeNull()
+    expect(Array.from(view.element.querySelectorAll('.native-ok')).map(el => el.textContent)).toEqual(['boom-1', 'ok-1'])
+    expect(view.element.querySelectorAll('.tgr-parallel')).toHaveLength(1)
   })
 })
 
