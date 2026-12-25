@@ -43,7 +43,7 @@ async function useDom(run: (dom: JSDOM) => Promise<void>): Promise<void> {
 /** A config view without the self-fork flag: an older host's answer. */
 const legacy: ConfigView = {
   recapMinutes: 15, compactMinutes: 60, continueText: '', continueMode: 'fixed',
-  model: null, ghostModel: null, judgeModel: null, handoffModel: null, autoContinueMode: 'off', autoContinueMax: 3,
+  autoContinueMode: 'off', autoContinueMax: 3,
 } as unknown as ConfigView
 
 const initial: ConfigView = { ...legacy, allowSelfFork: false }
@@ -91,6 +91,8 @@ describe('agent action settings', () => {
           root = createRoot(dom.window.document.getElementById('root')!)
           root.render(<AgentActionsSettings model={model} locale="zh" />)
         })
+        expect(dom.window.document.querySelector('details')).toBeNull()
+        expect(dom.window.document.querySelector('[data-testid="session-manager-agent-actions-settings-item"]')).not.toBeNull()
         expect(switchRow(dom, '允许自我 fork').getAttribute('aria-checked')).toBe('false')
         expect(dom.window.document.body.textContent).toContain('独立分支')
 
@@ -118,6 +120,8 @@ describe('agent action settings', () => {
           root = createRoot(dom.window.document.getElementById('root')!)
           root.render(<AgentActionsSettings model={model} locale="zh" />)
         })
+        expect(dom.window.document.querySelector('details')).toBeNull()
+        expect(dom.window.document.querySelector('[data-testid="session-manager-agent-actions-settings-item"]')).not.toBeNull()
         expect(switchRow(dom, '允许自我 fork').getAttribute('aria-checked')).toBe('false')
       } finally {
         await act(async () => { root?.unmount() })
@@ -133,6 +137,8 @@ describe('agent action settings', () => {
           root = createRoot(dom.window.document.getElementById('root')!)
           root.render(<AgentActionsSettings model={model} locale="zh" />)
         })
+        expect(dom.window.document.querySelector('details')).toBeNull()
+        expect(dom.window.document.querySelector('[data-testid="session-manager-agent-actions-settings-item"]')).not.toBeNull()
         expect(switchRow(dom, '允许自我 fork').getAttribute('aria-checked')).toBe('false')
       } finally {
         await act(async () => { root?.unmount() })
@@ -162,6 +168,8 @@ describe('agent action settings', () => {
         // notice, and the switch stays off.
         expect(dom.window.document.body.textContent).toContain('无法确认')
         expect(dom.window.document.body.textContent).not.toContain('已保存')
+        expect(dom.window.document.querySelector('details')).toBeNull()
+        expect(dom.window.document.querySelector('[data-testid="session-manager-agent-actions-settings-item"]')).not.toBeNull()
         expect(switchRow(dom, '允许自我 fork').getAttribute('aria-checked')).toBe('false')
 
         // Retrying succeeds.

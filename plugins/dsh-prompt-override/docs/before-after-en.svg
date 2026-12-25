@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 480" width="980" height="480" role="img" aria-label="Prompt Override before and after comparison">
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Opaque card background -->
+  <rect x="2" y="2" width="976" height="476" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="42" class="sans" font-size="20" font-weight="700" fill="#0f172a">Prompt Override · Native Prompt vs Enhanced Prompt</text>
+  <text x="32" y="64" class="sans" font-size="13" fill="#475569">Adds a working contract, upgrades built-in tool guidance, and trims DSH self-dev notes without altering tools, permissions, or sandbox</text>
+
+  <!-- Left Panel -->
+  <rect x="28" y="88" width="388" height="364" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <rect x="44" y="104" width="150" height="24" rx="12" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="119" y="120" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#475569">Before · Native DSH</text>
+
+  <rect x="44" y="142" width="356" height="50" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="58" y="164" class="sans" font-size="13" font-weight="700" fill="#334155">One-Line Identity</text>
+  <text x="58" y="182" class="sans" font-size="11.5" fill="#64748b">Minimal persona without shared engineering habits</text>
+
+  <rect x="44" y="204" width="356" height="68" rx="10" fill="#fffbeb" stroke="#fde68a"/>
+  <text x="58" y="226" class="sans" font-size="13" font-weight="700" fill="#92400e">No General Working Contract</text>
+  <text x="58" y="246" class="sans" font-size="11.5" fill="#78350f">Lacks conventions for reading first, minimal diffs,</text>
+  <text x="58" y="263" class="sans" font-size="11.5" fill="#78350f">verification, risky-action checks, and parallel calls</text>
+
+  <rect x="44" y="284" width="356" height="68" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="58" y="306" class="sans" font-size="13" font-weight="700" fill="#334155">Terse Isolated Tool Rules</text>
+  <text x="58" y="326" class="sans" font-size="11.5" fill="#64748b">Brief read / edit / grep snippets omit line-prefix</text>
+  <text x="58" y="343" class="sans" font-size="11.5" fill="#64748b">stripping, unique edit context, and shell discipline</text>
+
+  <rect x="44" y="364" width="356" height="68" rx="10" fill="#fef2f2" stroke="#fecaca"/>
+  <text x="58" y="386" class="sans" font-size="13" font-weight="700" fill="#991b1b">Per-Turn DSH Self-Dev Notes</text>
+  <text x="58" y="406" class="sans" font-size="11.5" fill="#7f1d1d">DSH source &amp; Web GUI dev notes appear even in</text>
+  <text x="58" y="423" class="sans" font-size="11.5" fill="#7f1d1d">unrelated projects, adding prompt noise every turn</text>
+
+  <!-- Center Arrow -->
+  <line x1="424" y1="270" x2="500" y2="270" stroke="#2563eb" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
+  <rect x="424" y="224" width="76" height="34" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="462" y="239" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#1d4ed8">Zero Config</text>
+  <text x="462" y="253" text-anchor="middle" class="sans" font-size="10" fill="#3b82f6">All sessions</text>
+
+  <!-- Right Panel -->
+  <rect x="510" y="88" width="442" height="364" rx="14" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.8"/>
+  <rect x="526" y="104" width="184" height="24" rx="12" fill="#dbeafe" stroke="#93c5fd"/>
+  <text x="618" y="120" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#1d4ed8">After · Prompt Override</text>
+
+  <rect x="526" y="142" width="410" height="84" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+  <text x="542" y="164" class="sans" font-size="13" font-weight="700" fill="#1e3a8a">+ Inserted Working Contract</text>
+  <text x="542" y="184" class="sans" font-size="11.5" fill="#334155">Understand first · Infer intent · Minimal diffs · Verify changes</text>
+  <text x="542" y="202" class="sans" font-size="11.5" fill="#334155">Honest reporting · Confirm risks · Parallel tools · User's language</text>
+  <text x="542" y="218" class="sans" font-size="11" font-weight="600" fill="#059669">✓ Host plan mode, permissions &amp; presets always take precedence</text>
+
+  <rect x="526" y="236" width="410" height="84" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+  <text x="542" y="258" class="sans" font-size="13" font-weight="700" fill="#1e3a8a">✎ Upgraded Built-in Tool Guidance</text>
+  <text x="542" y="278" class="sans" font-size="11.5" fill="#334155">Rewrites read / write / edit / glob / grep for accuracy &amp; speed</text>
+  <text x="542" y="296" class="sans" font-size="11.5" fill="#334155">Appends shell discipline to bash / pwsh; disabled tools stay hidden</text>
+  <text x="542" y="312" class="sans" font-size="11" font-weight="600" fill="#059669">✓ Native tool schemas &amp; other plugins' prompts stay untouched</text>
+
+  <rect x="526" y="330" width="410" height="102" rx="10" fill="#ecfdf5" stroke="#86efac" stroke-width="1.3"/>
+  <text x="542" y="352" class="sans" font-size="13" font-weight="700" fill="#065f46">✂ Smart DSH Dev-Notes Pruning</text>
+  <text x="542" y="373" class="sans" font-size="11.5" fill="#047857">• Normal workspaces: automatically removes DSH self-dev notes</text>
+  <text x="542" y="392" class="sans" font-size="11.5" fill="#047857">• DSH-development presets (e.g. cordis): automatically kept</text>
+  <text x="542" y="411" class="sans" font-size="11.5" fill="#047857">• Unknown preset context: safely falls back to keeping them</text>
+</svg>

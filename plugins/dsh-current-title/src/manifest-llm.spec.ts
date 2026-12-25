@@ -36,7 +36,7 @@ describe('current title host compatibility', () => {
         return {
           config: { provider: 'p', model: 'm', maxTokens: 80 },
           stream: async function* () {
-            yield { type: 'block-end', index: 0, block: { type: 'text', text: '{"type":"fix","summary":"login"}' } }
+            yield { type: 'block-end', index: 0, block: { type: 'text', text: '0903 | Fix | login' } }
             yield { type: 'finish', reason: { kind: 'stop' } }
           },
         }
@@ -44,7 +44,7 @@ describe('current title host compatibility', () => {
       async resolveCallConfig() { throw new Error('unused') },
     }
     const title = await generateCurrentTitle({
-      llm, host: {}, model: { provider: 'p', model: 'm' }, config: defaultGenerateConfig('auto'),
+      llm, host: {}, route: { provider: 'p', model: 'm' }, config: defaultGenerateConfig('auto'),
       sessionId: 's', messages: [{ seq: 1, text: 'Fix login' }], signal: new AbortController().signal, isCurrent: () => true,
     })
     expect(title.title).toContain('login')

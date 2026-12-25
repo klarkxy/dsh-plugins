@@ -19,13 +19,13 @@ function caller(stream: (options: GenerateOptions) => AsyncIterable<StreamChunk>
 }
 
 function generate(llm: LlmTextCaller, signal = new AbortController().signal, isCurrent = () => true) {
-  return generateCurrentTitle({ llm, host: {}, model: { provider: 'p', model: 'm' },
+  return generateCurrentTitle({ llm, host: {}, route: { provider: 'p', model: 'm' },
     config: { ...defaultGenerateConfig(), timeoutMs: 50 }, sessionId: 's',
     messages: [{ seq: 1, text: 'Fix login' }], signal, isCurrent })
 }
 
 async function* normalStream(): AsyncIterable<StreamChunk> {
-  yield { type: 'block-end', index: 0, block: { type: 'text', text: '{"type":"fix","summary":"login"}' } }
+  yield { type: 'block-end', index: 0, block: { type: 'text', text: '0903 | Fix | login' } }
   yield { type: 'finish', reason: { kind: 'stop' } }
 }
 

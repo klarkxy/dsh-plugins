@@ -36,18 +36,10 @@ export const SESSION_SETTINGS_ITEMS = [
   { id: 'session-manager.composer', order: 60 },
   { id: 'session-manager.auto-continue', order: 62 },
   { id: 'session-manager.return', order: 64 },
-  { id: 'session-manager.handoff', order: 66 },
   { id: 'session-manager.agent-actions', order: 68 },
 ] as const
 
-/**
- * Stable feature ids stamped on `callLlmText` requests: each generated call is
- * attributed to its own per-session × feature context. The ghost bucket is
- * never shared with the judge — see buildAuxiliaryUserText in the kit.
- */
-export const FEATURE_RECAP = 'session-manager.recap'
-export const FEATURE_GHOST = 'session-manager.ghost'
-export const FEATURE_JUDGE = 'session-manager.judge'
+/** Stable feature id stamped on `read_session` handoff summarization calls. */
 export const FEATURE_HANDOFF = 'session-manager.handoff'
 
 /** Card entry id in the chat flow; the recap renders at the latest completed turn's tail. */
@@ -176,20 +168,12 @@ export interface ContinueSuggestValue {
   readonly fallback?: true | undefined
 }
 
-/** The user-facing presence settings view served to the bundle config page. */
+/** The user-facing presence settings view served to the settings page. */
 export interface ConfigView {
   readonly recapMinutes: number
   readonly compactMinutes: number
   readonly continueText: string
   readonly continueMode: ContinueMode
-  /** Plugin-owned welcome-back recap model; null follows the default auxiliary model. */
-  readonly model: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null
-  /** Plugin-owned ghost model; null follows the default auxiliary model. */
-  readonly ghostModel: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null
-  /** Plugin-owned auto-continue judge model; null follows the default auxiliary model. */
-  readonly judgeModel: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null
-  /** Plugin-owned read_session handoff model; null follows the default auxiliary model. */
-  readonly handoffModel: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null
   /** Initial auto-continue mode for sessions created later. */
   readonly autoContinueMode: AutoContinueMode
   /** Automatic continuations allowed after each human message in an auto-continue session. */
@@ -198,20 +182,12 @@ export interface ConfigView {
   readonly allowSelfFork: boolean
 }
 
-/** Sparse settings patch from the bundle config page; every key optional. */
+/** Sparse settings patch from the settings page; every key optional. */
 export interface ConfigPatch {
   readonly recapMinutes?: number | undefined
   readonly compactMinutes?: number | undefined
   readonly continueText?: string | undefined
   readonly continueMode?: ContinueMode | undefined
-  /** Null resumes following the default auxiliary model. */
-  readonly model?: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null
-  /** Null resumes following the default auxiliary model for the ghost. */
-  readonly ghostModel?: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null
-  /** Null resumes following the default auxiliary model for the auto-continue judge. */
-  readonly judgeModel?: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null
-  /** Null resumes following the default auxiliary model for read_session handoff summaries. */
-  readonly handoffModel?: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null
   readonly autoContinueMode?: AutoContinueMode | undefined
   readonly autoContinueMax?: number | undefined
   readonly allowSelfFork?: boolean | undefined
