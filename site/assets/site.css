@@ -295,8 +295,10 @@ img { max-width: 100%; }
 .readme p, .readme ul, .readme ol { margin: 0 0 1rem; }
 .readme li + li { margin-top: 0.25rem; }
 .readme :not(pre) > code { background: var(--surface-2); border-radius: 4px; padding: 0.1em 0.35em; font-size: 0.86em; overflow-wrap: anywhere; }
-.readme pre { position: relative; background: var(--surface); box-shadow: var(--card-shadow); border-radius: 12px; padding: 0.9rem 1rem; overflow-x: auto; margin: 0 0 1.2rem; line-height: 1.55; }
-.readme pre .copy { position: absolute; top: 0.5rem; right: 0.5rem; font-family: var(--body); font-size: 12.5px; padding: 0.15rem 0.55rem; }
+.readme .code-wrap { position: relative; margin: 0 0 1.2rem; }
+.readme pre { background: var(--surface); box-shadow: var(--card-shadow); border-radius: 12px; padding: 0.9rem 1rem; overflow-x: auto; margin: 0 0 1.2rem; line-height: 1.55; }
+.readme .code-wrap pre { margin: 0; }
+.readme .code-wrap .copy { position: absolute; top: 0.5rem; right: 0.5rem; font-family: var(--body); font-size: 12.5px; padding: 0.15rem 0.55rem; }
 .readme blockquote { margin: 0 0 1rem; padding: 0.1rem 0 0.1rem 1rem; border-left: 2px solid var(--link); color: var(--ink-2); }
 .readme hr { border: 0; border-top: 0.5px solid var(--line); margin: 2rem 0; }
 .table-wrap { overflow-x: auto; margin: 0 0 1.2rem; }

@@ -35,10 +35,8 @@ const T = {
     count: (n) => `${n} 个插件`,
     empty: "没有匹配的插件，换个关键词试试。",
     copyInstall: "复制安装命令",
-    copyInstallFor: (name) => `复制 ${name} 的安装命令`,
+    copyInstallFor: (name) => `复制安装命令：${name}`,
     copy: "复制",
-    installCommand: "安装命令",
-    tableRegion: "可滚动表格",
     needs: (list) => `依赖 ${list}`,
     recent: "最近发布",
     changelog: "版本动态",
@@ -105,8 +103,6 @@ const T = {
     copyInstall: "Copy install command",
     copyInstallFor: (name) => `Copy install command for ${name}`,
     copy: "Copy",
-    installCommand: "Install command",
-    tableRegion: "Scrollable table",
     needs: (list) => `Depends on ${list}`,
     recent: "Recent releases",
     changelog: "Release timeline",
@@ -313,7 +309,7 @@ export function renderReadme(markdown, ctx) {
       },
       code({ text, lang }) {
         const language = (lang ?? "").split(/\s/)[0];
-        return `<pre tabindex="0"><code${language ? ` class="language-${esc(language)}"` : ""}>${esc(text.replace(/\n$/, ""))}</code></pre>\n`;
+        return `<div class="code-wrap"><pre><code${language ? ` class="language-${esc(language)}"` : ""}>${esc(text.replace(/\n$/, ""))}</code></pre></div>\n`;
       },
       // Raw HTML is never passed through. Images survive; other tags are dropped, text is escaped.
       html({ text, block }) {
@@ -429,10 +425,9 @@ export function renderReadme(markdown, ctx) {
     }
   }
 
-  const tableLabel = (T[ctx.lang] ?? T.en).tableRegion;
   const html = marked
     .parser(tokens)
-    .replaceAll("<table>", `<div class="table-wrap" tabindex="0" role="region" aria-label="${esc(tableLabel)}"><table>`)
+    .replaceAll("<table>", '<div class="table-wrap"><table>')
     .replaceAll("</table>", "</table></div>");
   return { html, toc };
 }
@@ -638,7 +633,7 @@ ${categories.map((c) => `<li><a href="#cat-${c.id}" data-category="${esc(c.id)}"
 <p class="eyebrow">${esc(t.heroEyebrow)}</p>
 <h1>${esc(t.heroTitleA)}<span class="grad">${esc(t.heroTitleGrad)}</span>${esc(t.heroTitleB)}</h1>
 <p class="lede">${esc(t.heroLead(plugins.length))}</p>
-<pre class="terminal hero-terminal" tabindex="0" role="region" aria-label="${esc(t.install)}"><span class="prompt" aria-hidden="true">$</span> dsh plugin --profile web add <span class="arg">${esc(t.heroArg)}</span></pre>
+<pre class="terminal hero-terminal" aria-label="${esc(t.install)}"><span class="prompt" aria-hidden="true">$</span> dsh plugin --profile web add <span class="arg">${esc(t.heroArg)}</span></pre>
 <p class="hero-note">${esc(t.heroNote)}</p>
 <div class="hero-market"><span>${esc(t.marketLabel)}</span><code>${esc(MARKET_INDEX_URL)}</code>${copyButton(lang, [MARKET_INDEX_URL], t.copyMarket)}<span class="small">${esc(t.marketNote)}</span></div>
 <ul class="hero-stats">
@@ -740,7 +735,6 @@ function detailPage(ctx, plugin, lang) {
   const assetPages = Object.fromEntries(Object.keys(npm.assets ?? {}).map(file => [file, root + assetUrl(plugin.slug, file)]));
   const rendered = readme
     ? renderReadme(readme.text, {
-        lang,
         repository: plugin.repository,
         directory: plugin.directory,
         readmePath: readme.path,
@@ -833,7 +827,7 @@ ${plugin.webUi ? `<span class="tag">${esc(t.webUi)}</span>` : ""}
 <section class="install card" aria-labelledby="install-title">
 <h2 id="install-title">${t.install}</h2>
 <div class="terminal-wrap">
-<pre class="terminal" tabindex="0" role="region" aria-label="${esc(t.installCommand)}">${plugin.commands.map((c) => `<span class="prompt" aria-hidden="true">$</span> ${esc(c)}`).join("\n")}</pre>
+<pre class="terminal">${plugin.commands.map((c) => `<span class="prompt" aria-hidden="true">$</span> ${esc(c)}`).join("\n")}</pre>
 ${copyButton(lang, plugin.commands, t.copyInstall, "primary", t.copyInstallFor(plugin.title[lang]))}
 </div>
 ${depsNote}

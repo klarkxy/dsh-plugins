@@ -46,7 +46,7 @@ test("README rendering drops the title and language switch, and rewrites links",
   assert.match(html, /href="https:\/\/github\.com\/klarkxy\/dsh-editor\/blob\/HEAD\/docs\/design\.md#limits"/);
   assert.match(html, /src="\.\.\/\.\.\/assets\/packages\/memory\/docs\/shot\.png"/);
   assert.match(html, /src="https:\/\/raw\.githubusercontent\.com\/klarkxy\/dsh-editor\/HEAD\/assets\/x\.png"/);
-  assert.match(html, /<div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable table"><table>/);
+  assert.match(html, /<div class="table-wrap"><table>/);
   assert.deepEqual(toc.map((h) => h.id), ["install", "install-1", "use-it"]);
 });
 
@@ -512,39 +512,46 @@ test("templates expose localized nav labels, distinct copy labels, scrollable re
 
   const files = renderSite(catalog, data, { generatedAt: "2026-03-01T00:00:00.000Z" });
 
-  // Home pages: localized masthead nav, scrollable hero terminal, and unique copy button aria-labels.
+  // Home pages: localized masthead nav, no unconditional tabindex/region on hero terminal, and unique copy button aria-labels.
   for (const [lang, prefix, siteNav, installLabel] of [
     ["zh", "", "主导航", "安装"],
     ["en", "en/", "Site navigation", "Install"],
   ]) {
     const home = files.get(`${prefix}index.html`);
     assert.match(home, new RegExp(`<nav class="masthead-nav" aria-label="${siteNav}">`));
-    assert.match(home, new RegExp(`<pre class="terminal hero-terminal" tabindex="0" role="region" aria-label="${installLabel}">`));
+    assert.match(home, new RegExp(`<pre class="terminal hero-terminal" aria-label="${installLabel}">`));
     const dom = new JSDOM(home);
-    const cardButtons = [...dom.window.document.querySelectorAll(".row-meta button.copy")];
-    assert.equal(cardButtons.length, catalog.plugins.length);
-    const labels = cardButtons.map((b) => b.getAttribute("aria-label"));
-    assert.ok(labels.every(Boolean), `${lang} home copy buttons must have aria-label`);
-    assert.equal(new Set(labels).size, labels.length, `${lang} home copy button aria-labels must be unique`);
+    try {
+      const cardButtons = [...dom.window.document.querySelectorAll(".row-meta button.copy")];
+      assert.equal(cardButtons.length, catalog.plugins.length);
+      const labels = cardButtons.map((b) => b.getAttribute("aria-label"));
+      assert.ok(labels.every(Boolean), `${lang} home copy buttons must have aria-label`);
+      assert.equal(new Set(labels).size, labels.length, `${lang} home copy button aria-labels must be unique`);
+      for (const b of cardButtons) {
+        assert.ok(b.getAttribute("aria-label").startsWith(b.textContent), `${lang} home copy aria-label must start with visible label`);
+      }
+    } finally {
+      dom.window.close();
+    }
   }
 
-  // Detail pages: localized breadcrumbs, scrollable terminal & table-wrap, plugin-specific copy label, fallback lang.
+  // Detail pages: localized breadcrumbs, Label in Name on install button, code-wrap, no duplicate table-wrap region, fallback lang.
   const zhDetail = files.get("plugins/zhihu/index.html");
   assert.match(zhDetail, /<nav class="crumbs" aria-label="当前位置">/);
-  assert.match(zhDetail, /<pre class="terminal" tabindex="0" role="region" aria-label="安装命令">/);
-  assert.match(zhDetail, /<button type="button" class="copy primary"[^>]+aria-label="复制 知乎 的安装命令"/);
-  assert.match(zhDetail, /<div class="table-wrap" tabindex="0" role="region" aria-label="可滚动表格"><table>/);
-  assert.match(zhDetail, /<pre tabindex="0"><code class="language-sh">echo hi<\/code><\/pre>/);
+  assert.match(zhDetail, /<pre class="terminal"><span class="prompt"/);
+  assert.match(zhDetail, /<button type="button" class="copy primary"[^>]+aria-label="复制安装命令：知乎">复制安装命令<\/button>/);
+  assert.match(zhDetail, /<div class="table-wrap"><table>/);
+  assert.match(zhDetail, /<div class="code-wrap"><pre><code class="language-sh">echo hi<\/code><\/pre><\/div>/);
   assert.match(zhDetail, /<p class="readme-note">这个包没有中文 README，下面是英文原文。<\/p>\n<div lang="en">/);
 
   const enDetail = files.get("en/plugins/deep-view/index.html");
   assert.match(enDetail, /<nav class="crumbs" aria-label="Breadcrumb">/);
-  assert.match(enDetail, /<pre class="terminal" tabindex="0" role="region" aria-label="Install command">/);
-  assert.match(enDetail, /<button type="button" class="copy primary"[^>]+aria-label="Copy install command for Deep View intelligent UI"/);
+  assert.match(enDetail, /<pre class="terminal"><span class="prompt"/);
+  assert.match(enDetail, /<button type="button" class="copy primary"[^>]+aria-label="Copy install command for Deep View intelligent UI">Copy install command<\/button>/);
   assert.match(enDetail, /<p class="readme-note">This package has no English README; the Chinese original follows\.<\/p>\n<div lang="zh-CN">/);
 });
 
-test("site.js announces repeated copies via role=status, labels README code blocks, and uses Ctrl+K/Meta+K", async () => {
+test("site.js queues rapid copy announcements, scopes README headings, respects fallback lang, and toggles overflow tabindex", async () => {
   const siteJs = readFileSync(new URL("./assets/site.js", import.meta.url), "utf8");
   const data = fixture();
   data["@klarkxy/dsh-zhihu"].readme = {
@@ -563,21 +570,45 @@ test("site.js announces repeated copies via role=status, labels README code bloc
         "echo step1",
         "```",
         "",
+        "> ### Note",
+        ">",
+        "> Quoted heading must not leak outside blockquote.",
+        "",
         "```sh",
         "echo step2",
         "```",
         "",
-        "## Options",
+        "## About title",
+        "",
+        "```sh",
+        "echo about",
+        "```",
+        "",
+        "## Section A",
+        "",
+        "### Config",
         "",
         "```json",
-        "{}",
+        '{"a":1}',
         "```",
+        "",
+        "## Section B",
+        "",
+        "### Config",
+        "",
+        "```json",
+        '{"b":2}',
+        "```",
+        "",
+        "| Col A | Col B |",
+        "| - | - |",
+        "| 1 | 2 |",
       ].join("\n"),
     },
   };
   const files = renderSite(catalog, data, { generatedAt: "2026-03-01T00:00:00.000Z" });
 
-  // 1. Test home page: live region attributes, repeated copy announcements, and Ctrl+K / Meta+K vs bare '/'.
+  // 1. Test home page: live region attributes, rapid queued copy announcements, and Ctrl+K / Meta+K vs bare '/'.
   {
     const dom = new JSDOM(files.get("en/index.html"), { runScripts: "outside-only", url: "https://example.test/en/" });
     const { window } = dom;
@@ -593,18 +624,30 @@ test("site.js announces repeated copies via role=status, labels README code bloc
     assert.equal(live.getAttribute("aria-live"), "polite");
     assert.equal(live.getAttribute("aria-atomic"), "true");
 
-    const buttons = [...window.document.querySelectorAll(".row-meta button.copy")];
-    buttons[0].click();
-    await new Promise((r) => setTimeout(r, 40));
-    const firstMsg = live.textContent;
-    assert.match(firstMsg, /^Copied:/);
+    const seen = [];
+    const observer = new window.MutationObserver(() => {
+      if (live.textContent) seen.push(live.textContent);
+    });
+    observer.observe(live, { childList: true, characterData: true, subtree: true });
 
+    const buttons = [...window.document.querySelectorAll(".row-meta button.copy")];
+    // Rapidly click two different buttons within 5ms (inside the old 20ms cancel window).
+    buttons[0].click();
+    await new Promise((r) => setTimeout(r, 5));
     buttons[1].click();
-    await new Promise((r) => setTimeout(r, 40));
-    const secondMsg = live.textContent;
-    assert.match(secondMsg, /^Copied:/);
-    assert.notEqual(secondMsg, firstMsg);
+    await new Promise((r) => setTimeout(r, 220));
     assert.equal(copied.length, 2);
+    assert.equal(seen.length, 2, `both rapid copy announcements must be written, got: ${JSON.stringify(seen)}`);
+    assert.match(seen[0], /^Copied:/);
+    assert.match(seen[1], /^Copied:/);
+    assert.notEqual(seen[0], seen[1]);
+
+    // Clicking the same button again clears and re-writes so screen readers re-announce.
+    buttons[1].click();
+    await new Promise((r) => setTimeout(r, 220));
+    assert.equal(seen.length, 3);
+    assert.equal(seen[2], seen[1]);
+    observer.disconnect();
 
     const filterInput = window.document.getElementById("filter");
     assert.notEqual(window.document.activeElement, filterInput);
@@ -637,23 +680,76 @@ test("site.js announces repeated copies via role=status, labels README code bloc
     dom.window.close();
   }
 
-  // 2. Test detail page: README <pre> tabindex and distinct heading-scoped / indexed copy button labels.
+  // 2. Test English detail page: container-scoped headings, buttons outside <pre>, and dynamic overflow-only tabindex.
   {
     const dom = new JSDOM(files.get("en/plugins/zhihu/index.html"), { runScripts: "outside-only", url: "https://example.test/en/plugins/zhihu/" });
     const { window } = dom;
     window.eval(siteJs);
 
     const pres = [...window.document.querySelectorAll(".readme pre")];
-    assert.equal(pres.length, 4);
-    for (const pre of pres) assert.equal(pre.getAttribute("tabindex"), "0");
+    assert.equal(pres.length, 6);
+    for (const pre of pres) {
+      assert.equal(pre.querySelector("button.copy"), null, "copy button must live outside scrollable <pre>");
+      assert.ok(pre.parentElement.classList.contains("code-wrap"));
+      assert.equal(pre.getAttribute("tabindex"), null, "non-overflowing <pre> must not have tabindex");
+    }
 
-    const preButtons = pres.map((pre) => pre.querySelector("button.copy")?.getAttribute("aria-label"));
+    const preButtons = pres.map((pre) => pre.parentElement.querySelector(":scope > button.copy")?.getAttribute("aria-label"));
     assert.deepEqual(preButtons, [
       "Copy code block 1",
       "Copy code block 1 for Setup",
       "Copy code block 2 for Setup",
-      "Copy code block for Options",
+      "Copy code block for About title",
+      "Copy code block for Config",
+      "Copy code block for Config",
     ]);
+
+    // Simulate horizontal overflow on one <pre> and .table-wrap, then resize back.
+    const tableWrap = window.document.querySelector(".table-wrap");
+    assert.equal(tableWrap.getAttribute("tabindex"), null);
+    let preOverflow = true;
+    Object.defineProperty(pres[0], "scrollWidth", { get: () => (preOverflow ? 600 : 280), configurable: true });
+    Object.defineProperty(pres[0], "clientWidth", { get: () => 280, configurable: true });
+    Object.defineProperty(tableWrap, "scrollWidth", { get: () => 500, configurable: true });
+    Object.defineProperty(tableWrap, "clientWidth", { get: () => 300, configurable: true });
+    window.dispatchEvent(new window.Event("resize"));
+    assert.equal(pres[0].getAttribute("tabindex"), "0");
+    assert.equal(pres[1].getAttribute("tabindex"), null);
+    assert.equal(tableWrap.getAttribute("tabindex"), "0");
+
+    preOverflow = false;
+    window.dispatchEvent(new window.Event("resize"));
+    assert.equal(pres[0].getAttribute("tabindex"), null);
+    dom.window.close();
+  }
+
+  // 3. Test Chinese detail page with English fallback README: injected buttons match <div lang="en"> and live region switches lang.
+  {
+    const dom = new JSDOM(files.get("plugins/zhihu/index.html"), { runScripts: "outside-only", url: "https://example.test/plugins/zhihu/" });
+    const { window } = dom;
+    Object.defineProperty(window.navigator, "clipboard", {
+      value: { writeText: async () => {} },
+      configurable: true,
+    });
+    window.eval(siteJs);
+
+    const live = window.document.querySelector('[role="status"]');
+    const fallbackButtons = [...window.document.querySelectorAll('.readme [lang="en"] .code-wrap > button.copy')];
+    assert.equal(fallbackButtons.length, 6);
+    assert.equal(fallbackButtons[1].textContent, "Copy");
+    assert.equal(fallbackButtons[1].dataset.done, "Copied");
+    assert.equal(fallbackButtons[1].getAttribute("aria-label"), "Copy code block 1 for Setup");
+
+    fallbackButtons[1].click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(live.lang, "en");
+    assert.equal(live.textContent, "Copied: code block 1 for Setup");
+
+    const installBtn = window.document.querySelector(".install button.copy");
+    installBtn.click();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(live.lang, "zh-CN");
+    assert.equal(live.textContent, "已复制：安装命令：知乎");
     dom.window.close();
   }
 });
