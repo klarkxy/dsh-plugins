@@ -852,4 +852,75 @@ describe('PR #136 follow-up edge cases', () => {
     expect(onValuesChange).toHaveBeenCalledWith(expect.objectContaining({ sc1: [] }))
     await act(async () => root2.unmount())
   })
+
+  it('does not swallow Escape for host inputs, sibling plugin document listeners, or open native dialogs', async () => {
+    const hostOnKeyDown = vi.fn()
+    const siblingDocEscape = vi.fn()
+    const root = createRoot(document.getElementById('root')!)
+    const view: ViewNode = {
+      type: 'sources',
+      id: 'refs-host',
+      numbered: true,
+      items: [{ label: 'Ref 1', url: 'https://ref.example.com/1' }],
+    }
+    await act(async () => {
+      root.render(
+        <div>
+          <textarea
+            data-testid="host-input"
+            onKeyDown={event => {
+              if (event.key === 'Escape') hostOnKeyDown(event.defaultPrevented)
+            }}
+          />
+          <WidgetCard view={view} t={key => key} labels={labels} localOnly />
+        </div>,
+      )
+    })
+    document.addEventListener('keydown', siblingDocEscape)
+    try {
+      const textarea = document.querySelector<HTMLTextAreaElement>('[data-testid="host-input"]')!
+      const link = document.querySelector<HTMLAnchorElement>('.dvui-source')!
+      const tip = document.getElementById(link.getAttribute('aria-describedby')!)!
+
+      // Hover source link while focus stays in host textarea
+      await act(async () => {
+        textarea.focus()
+        link.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true }))
+      })
+      expect(tip.hidden).toBe(false)
+
+      // Escape inside host textarea must reach textarea onKeyDown and sibling document listeners untouched
+      const escInTextarea = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      await act(async () => { textarea.dispatchEvent(escInTextarea) })
+      expect(hostOnKeyDown).toHaveBeenCalledWith(false)
+      expect(siblingDocEscape).toHaveBeenCalledTimes(1)
+      expect(escInTextarea.defaultPrevented).toBe(false)
+      expect(tip.hidden).toBe(false)
+
+      // When a native <dialog open> is active and focus is on document.body, Escape is not swallowed
+      const dialog = document.createElement('dialog')
+      dialog.setAttribute('open', '')
+      document.body.appendChild(dialog)
+      textarea.blur()
+      siblingDocEscape.mockClear()
+      const escWithDialog = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      await act(async () => { document.body.dispatchEvent(escWithDialog) })
+      expect(escWithDialog.defaultPrevented).toBe(false)
+      expect(siblingDocEscape).toHaveBeenCalledTimes(1)
+      expect(tip.hidden).toBe(false)
+      dialog.remove()
+
+      // With nothing focused and no dialog/fullscreen, Escape still dismisses the hovered tooltip (WCAG 1.4.13)
+      // without preventing sibling document listeners from running
+      siblingDocEscape.mockClear()
+      const escUnfocused = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      await act(async () => { document.body.dispatchEvent(escUnfocused) })
+      expect(tip.hidden).toBe(true)
+      expect(escUnfocused.defaultPrevented).toBe(false)
+      expect(siblingDocEscape).toHaveBeenCalledTimes(1)
+    } finally {
+      document.removeEventListener('keydown', siblingDocEscape)
+      await act(async () => root.unmount())
+    }
+  })
 })

@@ -3,26 +3,92 @@
 // - Single-pointer viewport pan/zoom/reset toolbar (SC 2.5.7 G219)
 // - Throttled live-region helper for continuous drag readouts (SC 4.1.3 ARIA22)
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { english, type ViewT } from './ui.tsx'
 
-type EscapeHandler = () => void
-const escapeStack: EscapeHandler[] = []
+type EscapeEntry = {
+  dismiss: () => void
+  scopeRef?: RefObject<Element | null>
+}
+const escapeStack: EscapeEntry[] = []
 let escapeDoc: Document | null = null
+
+const DEEP_VIEW_ROOT_SELECTOR = '.dvui-root, .dvui-view, .dvui-card'
+
+function isElementNode(node: EventTarget | null): node is Element {
+  return node !== null && typeof node === 'object' && 'nodeType' in node && (node as Node).nodeType === 1
+}
+
+function isDocumentSurface(node: EventTarget | null, doc: Document): boolean {
+  return node === null || node === doc || node === doc.body || node === doc.documentElement
+}
+
+function getEntryRoot(entry: EscapeEntry): Element | null {
+  const el = entry.scopeRef?.current ?? null
+  if (!el) return null
+  return el.closest(DEEP_VIEW_ROOT_SELECTOR) ?? el
+}
+
+function matchEscapeEntry(event: KeyboardEvent, entry: EscapeEntry, doc: Document): 'scoped' | 'unfocused' | null {
+  const root = getEntryRoot(entry)
+  const target = event.target
+  if (!isDocumentSurface(target, doc)) {
+    if (!isElementNode(target)) return null
+    if (root ? root.contains(target) : target.closest(DEEP_VIEW_ROOT_SELECTOR) !== null) {
+      return 'scoped'
+    }
+    return null
+  }
+  const active = doc.activeElement
+  if (!isDocumentSurface(active, doc)) {
+    if (!isElementNode(active)) return null
+    if (root ? root.contains(active) : active.closest(DEEP_VIEW_ROOT_SELECTOR) !== null) {
+      return 'scoped'
+    }
+    return null
+  }
+  if (doc.fullscreenElement != null || doc.querySelector('dialog[open]') !== null) {
+    return null
+  }
+  return 'unfocused'
+}
+
+/**
+ * Check whether an active Escape overlay in the shared LIFO stack matches this
+ * keyboard event's Deep View context, allowing local key handlers (such as
+ * chart SVG Escape) to yield to the top-most overlay without double-dismissing.
+ */
+export function hasMatchingEscapeDismiss(event: KeyboardEvent): boolean {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return false
+  const doc = escapeDoc ?? (typeof document !== 'undefined' ? document : null)
+  if (!doc) return false
+  for (let i = escapeStack.length - 1; i >= 0; i--) {
+    if (matchEscapeEntry(event, escapeStack[i]!, doc) !== null) return true
+  }
+  return false
+}
 
 function handleGlobalEscape(event: KeyboardEvent) {
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-  const top = escapeStack.pop()
-  if (!top) return
-  detachEscapeListener()
-  event.preventDefault()
-  event.stopPropagation()
-  top()
+  const doc = escapeDoc ?? (typeof document !== 'undefined' ? document : null)
+  if (!doc) return
+  for (let i = escapeStack.length - 1; i >= 0; i--) {
+    const entry = escapeStack[i]!
+    const match = matchEscapeEntry(event, entry, doc)
+    if (match === null) continue
+    escapeStack.splice(i, 1)
+    detachEscapeListener()
+    if (match === 'scoped') {
+      event.preventDefault()
+    }
+    entry.dismiss()
+    return
+  }
 }
 
 function detachEscapeListener() {
   if (escapeDoc && escapeStack.length === 0) {
-    escapeDoc.removeEventListener('keydown', handleGlobalEscape, true)
+    escapeDoc.removeEventListener('keydown', handleGlobalEscape)
     escapeDoc = null
   }
 }
@@ -30,30 +96,37 @@ function detachEscapeListener() {
 /**
  * Dismiss the top-most open hover/focus overlay when Escape is pressed without
  * moving keyboard focus or requiring pointer movement (WCAG 2.2 SC 1.4.13 SCR39).
+ * Scoped to the owning Deep View container so Escape inside host inputs, native
+ * dialogs, fullscreen, or sibling plugins is never swallowed.
  */
-export function useEscapeDismiss(active: boolean, onDismiss: () => void) {
+export function useEscapeDismiss(active: boolean, onDismiss: () => void, scopeRef?: RefObject<Element | null>) {
   const dismissRef = useRef(onDismiss)
   dismissRef.current = onDismiss
   useEffect(() => {
     if (!active || typeof document === 'undefined') return undefined
-    const handler: EscapeHandler = () => dismissRef.current()
-    if (escapeDoc !== document) {
-      if (escapeDoc) escapeDoc.removeEventListener('keydown', handleGlobalEscape, true)
-      escapeDoc = document
-      escapeDoc.addEventListener('keydown', handleGlobalEscape, true)
+    const entry: EscapeEntry = {
+      dismiss: () => dismissRef.current(),
+      scopeRef,
     }
-    escapeStack.push(handler)
+    if (escapeDoc !== document) {
+      if (escapeDoc) escapeDoc.removeEventListener('keydown', handleGlobalEscape)
+      escapeDoc = document
+      escapeDoc.addEventListener('keydown', handleGlobalEscape)
+    }
+    escapeStack.push(entry)
     return () => {
-      const idx = escapeStack.lastIndexOf(handler)
+      const idx = escapeStack.lastIndexOf(entry)
       if (idx !== -1) escapeStack.splice(idx, 1)
       detachEscapeListener()
     }
-  }, [active])
+  }, [active, scopeRef])
 }
 
 export type HoverFocusTooltipOptions = {
   /** Milliseconds to wait before closing after pointer leaves trigger or tooltip. */
   closeDelay?: number
+  /** Container ref scoping Escape dismissal to the owning Deep View card. */
+  scopeRef?: RefObject<Element | null>
 }
 
 /**
@@ -62,7 +135,7 @@ export type HoverFocusTooltipOptions = {
  * - Dismissible: pressing Escape closes the tooltip without moving focus or pointer.
  * - Persistent: stays visible while hovered or focused until dismissed.
  */
-export function useHoverFocusTooltip({ closeDelay = 120 }: HoverFocusTooltipOptions = {}) {
+export function useHoverFocusTooltip({ closeDelay = 120, scopeRef }: HoverFocusTooltipOptions = {}) {
   const [open, setOpen] = useState(false)
   const hoveringTrigger = useRef(false)
   const hoveringTooltip = useRef(false)
@@ -97,7 +170,7 @@ export function useHoverFocusTooltip({ closeDelay = 120 }: HoverFocusTooltipOpti
     setOpen(false)
   }, [clearTimer])
 
-  useEscapeDismiss(open, dismiss)
+  useEscapeDismiss(open, dismiss, scopeRef)
 
   const onTriggerPointerEnter = useCallback(() => {
     clearTimer()
@@ -189,8 +262,9 @@ export function HoverFocusTooltip({
   closeDelay?: number
 }) {
   const tooltipId = useId()
-  const { open, triggerProps, tooltipProps } = useHoverFocusTooltip({ closeDelay })
-  return <span className={className} role={role}>
+  const containerRef = useRef<HTMLSpanElement>(null)
+  const { open, triggerProps, tooltipProps } = useHoverFocusTooltip({ closeDelay, scopeRef: containerRef })
+  return <span ref={containerRef} className={className} role={role}>
     {children({ 'aria-describedby': tooltipId, ...triggerProps })}
     <span
       id={tooltipId}

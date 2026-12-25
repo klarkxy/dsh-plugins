@@ -1201,7 +1201,7 @@ function useChartHandles() {
 function ViewMenu({ charts, t }: { charts: ChartHandle[]; t: ViewT }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
-  useEscapeDismiss(open, () => setOpen(false))
+  useEscapeDismiss(open, () => setOpen(false), root)
   useEffect(() => {
     if (!open) return undefined
     const away = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }

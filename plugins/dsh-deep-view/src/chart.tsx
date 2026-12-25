@@ -7,7 +7,7 @@ import { isRecord, type Scalar, type ViewNode } from './contracts.ts'
 import { AskButton } from './ask.tsx'
 import type { AskHandler, FollowupElement } from './followup.ts'
 import { english, type ViewT } from './ui.tsx'
-import { useEscapeDismiss } from './viz-a11y.tsx'
+import { hasMatchingEscapeDismiss, useEscapeDismiss } from './viz-a11y.tsx'
 
 export const PALETTE_FALLBACKS = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#06b6d4', '#ec4899', '#84cc16', '#d946ef'] as const
 export const PALETTE = PALETTE_FALLBACKS.map((hex, index) => `var(--dvui-chart-${index + 1}, ${hex})`)
@@ -687,7 +687,7 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
   const legendBeside = isDonut && width >= 360
   const count = isScatter ? scatter.points.length : categories.length
   const safeActive = active !== null && active >= 0 && active < count ? active : null
-  useEscapeDismiss(safeActive !== null, () => activate(null))
+  useEscapeDismiss(safeActive !== null, () => activate(null), box)
   const drawn = isScatter ? scatterPlot(scatter, width, safeActive, selectedList, editable, activate, toggleCategory)
     : isDonut ? donut(data, legendBeside ? width - 200 : width, safeActive, activate)
       : kind === 'sparkline' ? sparkline(data, width)
@@ -699,6 +699,7 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
     const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
     if (event.key === 'Escape') {
       if (event.defaultPrevented || event.nativeEvent.defaultPrevented || event.nativeEvent.isComposing) return
+      if (hasMatchingEscapeDismiss(event.nativeEvent)) return
       if (safeActive !== null) {
         event.preventDefault()
         activate(null)
