@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 540" width="980" height="540" role="img" aria-label="Secret Manager security boundary and defense-in-depth overview">
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Opaque card background for light & dark themes -->
+  <rect x="2" y="2" width="976" height="536" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="42" class="sans" font-size="20" font-weight="700" fill="#0f172a">Secret Manager · Security Boundary &amp; Scoped Grants</text>
+  <text x="32" y="64" class="sans" font-size="13" fill="#475569">Secrets go straight to the local Host and stay out of chat; tools see only secret://&lt;slot&gt; with per-session permissions</text>
+
+  <!-- Top Lane Container -->
+  <rect x="28" y="84" width="924" height="256" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="44" y="98" width="224" height="24" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="156" y="114" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#1d4ed8">1. Secret Entry &amp; Per-Session Grants</text>
+
+  <!-- Step 1 -->
+  <rect x="44" y="140" width="174" height="114" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="58" y="166" class="sans" font-size="13" font-weight="700" fill="#0f172a">1. Agent Requests</text>
+  <rect x="58" y="178" width="130" height="24" rx="6" fill="#eef2ff"/>
+  <text x="123" y="194" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#4338ca">request_secret</text>
+  <text x="58" y="220" class="sans" font-size="11.5" fill="#475569">Names slot, purpose &amp;</text>
+  <text x="58" y="238" class="sans" font-size="11.5" fill="#475569">shell / HTTPS request</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="218" y1="197" x2="250" y2="197" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+  <!-- Step 2 -->
+  <rect x="258" y="140" width="214" height="114" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.8"/>
+  <text x="274" y="166" class="sans" font-size="13" font-weight="700" fill="#1e3a8a">2. Dedicated Masked Modal</text>
+  <text x="274" y="188" class="sans" font-size="11.5" fill="#1e40af">• Masked input or reuse saved slot</text>
+  <text x="274" y="207" class="sans" font-size="11.5" fill="#1e40af">• Toggle shell / HTTPS separately</text>
+  <rect x="274" y="220" width="182" height="24" rx="6" fill="#dcfce7" stroke="#86efac" stroke-width="1"/>
+  <text x="365" y="236" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#166534">Direct to Host · Never in chat</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="472" y1="197" x2="504" y2="197" stroke="#059669" stroke-width="2" marker-end="url(#arrow-green)"/>
+
+  <!-- Step 3 -->
+  <rect x="512" y="140" width="188" height="114" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
+  <text x="528" y="166" class="sans" font-size="13" font-weight="700" fill="#065f46">3. Local Host Store</text>
+  <text x="528" y="188" class="sans" font-size="11.5" fill="#047857">Persisted locally by Host</text>
+  <rect x="528" y="199" width="156" height="22" rx="6" fill="#ffffff" stroke="#a7f3d0" stroke-width="1"/>
+  <text x="606" y="214" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#065f46">secret://github-token</text>
+  <text x="528" y="241" class="sans" font-size="11" fill="#047857">Model only gets ref &amp; grant flags</text>
+
+  <!-- Branch arrows -->
+  <path d="M 700 174 L 722 174 L 722 150 L 738 150" fill="none" stroke="#059669" stroke-width="1.8" marker-end="url(#arrow-green)"/>
+  <path d="M 700 220 L 722 220 L 722 238 L 738 238" fill="none" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow-blue)"/>
+
+  <!-- Step 4A -->
+  <rect x="746" y="116" width="190" height="68" rx="10" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+  <text x="760" y="138" class="sans" font-size="12.5" font-weight="700" fill="#166534">Non-persistent Shell Env</text>
+  <text x="760" y="157" class="mono" font-size="10.8" fill="#15803d">DSH_SECRET_GITHUB_TOKEN</text>
+  <text x="760" y="174" class="sans" font-size="11" fill="#475569">Current top-level session only</text>
+
+  <!-- Step 4B -->
+  <rect x="746" y="198" width="190" height="76" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+  <text x="760" y="220" class="sans" font-size="12.5" font-weight="700" fill="#1d4ed8">secret_http Exact Origin</text>
+  <text x="760" y="239" class="mono" font-size="11" fill="#1e40af">https://api.github.com</text>
+  <text x="760" y="258" class="sans" font-size="11" fill="#475569">Blocks cross-origin, HTTP, redirects</text>
+
+  <!-- Session Boundary Banner -->
+  <rect x="44" y="286" width="892" height="38" rx="8" fill="#fef2f2" stroke="#fecaca" stroke-width="1.2"/>
+  <text x="60" y="310" class="sans" font-size="12" font-weight="700" fill="#991b1b">Strict Scope &amp; Lifetime:</text>
+  <text x="206" y="310" class="sans" font-size="12" fill="#7f1d1d">Never inherited by subagents · Expires in ~1h · Cleared on replace/delete/restart · Instant revoke in Settings</text>
+
+  <!-- Bottom Lane -->
+  <rect x="28" y="356" width="924" height="158" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="44" y="370" width="248" height="24" rx="12" fill="#f5f3ff" stroke="#ddd6fe" stroke-width="1"/>
+  <text x="168" y="386" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#6d28d9">2. Default Host Defense-in-Depth Guards</text>
+
+  <!-- Card 1 -->
+  <rect x="44" y="406" width="286" height="92" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="60" y="429" class="sans" font-size="13" font-weight="700" fill="#0f172a">Credential File Masking</text>
+  <text x="60" y="451" class="sans" font-size="11.5" fill="#475569">Masks local DSH, cloud &amp; registry</text>
+  <text x="60" y="469" class="sans" font-size="11.5" fill="#475569">credentials in sandbox &amp; file tools</text>
+  <text x="60" y="487" class="mono" font-size="11" fill="#64748b">dsh · cloud · registry</text>
+
+  <!-- Card 2 -->
+  <rect x="347" y="406" width="286" height="92" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="363" y="429" class="sans" font-size="13" font-weight="700" fill="#0f172a">Solicitation &amp; Token Blocking</text>
+  <text x="363" y="451" class="sans" font-size="11.5" fill="#475569">Blocks chat paste prompts, token dumps,</text>
+  <text x="363" y="469" class="sans" font-size="11.5" fill="#475569">&amp; raw token literals in tool arguments</text>
+  <text x="363" y="487" class="mono" font-size="11" fill="#64748b">github_pat_* · ghp_* · sk-*</text>
+
+  <!-- Card 3 -->
+  <rect x="650" y="406" width="286" height="92" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="666" y="429" class="sans" font-size="13" font-weight="700" fill="#0f172a">Output Pattern Redaction</text>
+  <text x="666" y="451" class="sans" font-size="11.5" fill="#475569">Masks active secrets &amp; token patterns</text>
+  <text x="666" y="469" class="sans" font-size="11.5" fill="#475569">before tool results enter chat history</text>
+  <text x="666" y="487" class="mono" font-size="11" fill="#059669">[REDACTED:...]</text>
+</svg>
