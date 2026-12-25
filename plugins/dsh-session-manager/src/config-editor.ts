@@ -69,7 +69,6 @@ export function readPresenceConfig(config: ResolvedConfig, store?: PresenceModel
     autoContinueMode: config.autoContinueMode,
     autoContinueMax: config.autoContinueMax,
     allowSelfFork: config.allowSelfFork,
-    allowSendMessage: config.allowSendMessage,
   }
 }
 
@@ -153,7 +152,6 @@ export function sanitizeConfigPatch(patch: unknown): ConfigPatch {
     else if (key === 'autoContinueMode') next.autoContinueMode = autoContinueMode(record[key])
     else if (key === 'autoContinueMax') next.autoContinueMax = autoContinueMax(record[key])
     else if (key === 'allowSelfFork') next.allowSelfFork = flag(record[key], key)
-    else if (key === 'allowSendMessage') next.allowSendMessage = flag(record[key], key)
     else throw new PresenceError('session-manager/invalid-request', `unknown config key: ${key}`)
   }
   return next

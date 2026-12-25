@@ -13,7 +13,6 @@ export const LIST_TOOL = 'list_sessions'
 export const SEARCH_TOOL = 'search_sessions'
 export const READ_TOOL = 'read_session'
 export const FORK_TOOL = 'fork_session'
-export const SEND_TOOL = 'send_session_message'
 /**
  * Durable message-source kind shared with the host's adjacent-agent delivery
  * (dsh-subagent/continuation-messages): `form: 'relay'` plus the sender's
@@ -197,8 +196,6 @@ export interface ConfigView {
   readonly autoContinueMax: number
   /** Whether the agent may fork its own session without per-call approval. */
   readonly allowSelfFork: boolean
-  /** Whether the agent may message other unarchived sessions without per-call approval. */
-  readonly allowSendMessage: boolean
 }
 
 /** Sparse settings patch from the bundle config page; every key optional. */
@@ -218,7 +215,6 @@ export interface ConfigPatch {
   readonly autoContinueMode?: AutoContinueMode | undefined
   readonly autoContinueMax?: number | undefined
   readonly allowSelfFork?: boolean | undefined
-  readonly allowSendMessage?: boolean | undefined
 }
 
 export interface ConfigWriteRequest {
@@ -263,8 +259,6 @@ export interface Config {
   autoContinueMax?: number | undefined
   /** Register the fork_session tool: one-call forks of the calling session, approved once by the toggle. */
   allowSelfFork?: boolean | undefined
-  /** Register the send_session_message tool: agent-attributed messages to other unarchived sessions, approved once by the toggle. */
-  allowSendMessage?: boolean | undefined
   /** Inherit the conversation's effective reasoningEffort during same-model compaction summarization (default: true). */
   compactionInheritEffort?: boolean | undefined
   /** Optional explicit reasoningEffort override for compaction summarization calls. */
@@ -290,7 +284,6 @@ export interface ResolvedConfig {
   readonly autoContinueMode: AutoContinueMode
   readonly autoContinueMax: number
   readonly allowSelfFork: boolean
-  readonly allowSendMessage: boolean
   readonly compactionInheritEffort: boolean
   readonly compactionReasoningEffort: string
   readonly progressNoteMinutes: number
@@ -311,7 +304,6 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     autoContinueMode: boundAutoContinueMode(config.autoContinueMode, 'autoContinueMode'),
     autoContinueMax: boundInteger(config.autoContinueMax, DEFAULT_AUTO_CONTINUE_MAX, MIN_AUTO_CONTINUE_MAX, MAX_AUTO_CONTINUE_MAX, 'autoContinueMax'),
     allowSelfFork: boundFlag(config.allowSelfFork, 'allowSelfFork'),
-    allowSendMessage: boundFlag(config.allowSendMessage, 'allowSendMessage'),
     compactionInheritEffort: boundFlagDefault(config.compactionInheritEffort, true, 'compactionInheritEffort'),
     compactionReasoningEffort: boundText(config.compactionReasoningEffort, 64, 'compactionReasoningEffort'),
     progressNoteMinutes: boundInteger(config.progressNoteMinutes, DEFAULT_PROGRESS_NOTE_MINUTES, 0, MAX_PROGRESS_NOTE_MINUTES, 'progressNoteMinutes'),

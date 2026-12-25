@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Safe Auto",
-    "description": "Adds a Safe Auto approval level: a reviewer model answers approval requests one call at a time, with full review history and audit trails."
-  }
-}

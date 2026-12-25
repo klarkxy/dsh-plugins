@@ -74,26 +74,6 @@
       "directory": "plugins/dsh-git-commit"
     },
     {
-      "slug": "delegation",
-      "package": "@klarkxy/dsh-delegation",
-      "category": "workflow",
-      "kind": "plugin",
-      "title": {
-        "zh": "委派模式",
-        "en": "Delegation Mode"
-      },
-      "summary": {
-        "zh": "按会话开启委派模式：主代理负责拆解、委派和验收，子代理执行具体任务，支持多智能体协作。",
-        "en": "Per-session Delegation Mode: the main agent plans, delegates, and reviews while subagents carry out the work, enabling multi-agent orchestration."
-      },
-      "readme": {
-        "zh": "README.md",
-        "en": "README.en.md"
-      },
-      "repository": "https://github.com/klarkxy/dsh-plugins",
-      "directory": "plugins/dsh-delegation"
-    },
-    {
       "slug": "current-title",
       "package": "@klarkxy/dsh-current-title",
       "category": "sessions",
@@ -112,26 +92,6 @@
       },
       "repository": "https://github.com/klarkxy/dsh-plugins",
       "directory": "plugins/dsh-current-title"
-    },
-    {
-      "slug": "web-search-manager",
-      "package": "@klarkxy/dsh-web-search-manager",
-      "category": "models",
-      "kind": "plugin",
-      "title": {
-        "zh": "网页搜索",
-        "en": "Web Search"
-      },
-      "summary": {
-        "zh": "在一个设置页编排多源联网搜索（RRF 并发融合、主备降级、单源）与网页读取链式回退，内置 DuckDuckGo、Jina Reader、Exa、Tavily、Linkup、智谱等并整合插件搜索源，为模型提供 web_search 与 web_fetch。",
-        "en": "Orchestrate multi-source web search (parallel RRF fusion, failover, single; DuckDuckGo, Exa, Tavily, Brave, Bocha, Serper, Linkup, Zhipu, and plugin sources) and waterfall page reading (Jina Reader and plugin sources) in one settings page for web_search and web_fetch."
-      },
-      "readme": {
-        "zh": "README.md",
-        "en": "README.en.md"
-      },
-      "repository": "https://github.com/klarkxy/dsh-plugins",
-      "directory": "plugins/dsh-web-search-manager"
     },
     {
       "slug": "zhihu",
@@ -174,26 +134,6 @@
       "directory": "plugins/dsh-dev-index"
     },
     {
-      "slug": "safe-auto",
-      "package": "@klarkxy/dsh-safe-auto",
-      "category": "workflow",
-      "kind": "plugin",
-      "title": {
-        "zh": "Safe Auto",
-        "en": "Safe Auto"
-      },
-      "summary": {
-        "zh": "新增「Safe Auto」审批档位：需要审批的请求交给审核模型判断，通过才放行，并记录完整的审核历史。",
-        "en": "Adds a Safe Auto approval level: a reviewer model answers approval requests one call at a time, with full review history and audit trails."
-      },
-      "readme": {
-        "zh": "README.md",
-        "en": "README.en.md"
-      },
-      "repository": "https://github.com/klarkxy/dsh-plugins",
-      "directory": "plugins/dsh-safe-auto"
-    },
-    {
       "slug": "session-manager",
       "package": "@klarkxy/dsh-session-manager",
       "category": "sessions",
@@ -203,8 +143,8 @@
         "en": "Session Manager"
       },
       "summary": {
-        "zh": "跨工作目录搜索和阅读 DeepSeek Harness 会话，使用临时工作区；空输入一键续写或自动继续，久离回来给出摘要与上下文压缩建议；可选择让 agent 分叉当前会话或向其他会话发送消息。",
-        "en": "Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue with one tap or automatically when a reply stops early, recap on return with context-compaction hints, and optionally let the agent fork the current session or message other sessions."
+        "zh": "跨工作目录搜索和阅读 DeepSeek Harness 会话，使用临时工作区；空输入一键续写或自动继续，久离回来给出摘要与上下文压缩建议；可选择让 agent 分叉当前会话。",
+        "en": "Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue with one tap or automatically when a reply stops early, recap on return with context-compaction hints, and optionally let the agent fork the current session."
       },
       "readme": {
         "zh": "README.md",
@@ -263,8 +203,8 @@
         "en": "Subagents"
       },
       "summary": {
-        "zh": "配置子代理模型与思考强度、查看最后使用的模型，并按会话开启委派模式。",
-        "en": "Configure subagent models and reasoning effort, review their last-used models, and enable Delegation Mode per session."
+        "zh": "配置子代理模型与思考强度，并查看最后使用的模型。",
+        "en": "Configure subagent models and reasoning effort, and review their last-used models."
       },
       "readme": {
         "zh": "README.md",
@@ -454,24 +394,44 @@
       "directory": "plugins/dsh-prompt-override"
     },
     {
-      "slug": "update",
-      "package": "@klarkxy/dsh-update",
-      "category": "dev",
+      "slug": "sidebar-layout",
+      "package": "@klarkxy/dsh-sidebar-layout",
+      "category": "workflow",
       "kind": "plugin",
       "title": {
-        "zh": "更新与变更预览",
-        "en": "Update and Changelog Preview"
+        "zh": "侧栏布局",
+        "en": "Sidebar Layout"
       },
       "summary": {
-        "zh": "拦截「新版本」自动下载并提供插件级更新能力，先展示版本区间的 Release 变更日志，用户确认后再更新生效。",
-        "en": "Intercepts automatic version downloads and adds plugin-level updates: preview the release changelog across the version range first, then apply after confirmation."
+        "zh": "在常规、抽屉、正文三种方式之间切换右侧边栏布局，并提供 open_sidebar 工具让智能体直接在侧栏打开文件或网页预览。",
+        "en": "Switch the right Sidebar between push, drawer overlay, and body-swap layouts, and let the agent open workspace files or HTTP(S) previews via open_sidebar."
       },
       "readme": {
         "zh": "README.md",
         "en": "README.en.md"
       },
       "repository": "https://github.com/klarkxy/dsh-plugins",
-      "directory": "plugins/dsh-update"
+      "directory": "plugins/dsh-sidebar-layout"
+    },
+    {
+      "slug": "tool-graph",
+      "package": "@klarkxy/dsh-tool-graph",
+      "category": "workflow",
+      "kind": "plugin",
+      "title": {
+        "zh": "工具轨迹",
+        "en": "Tool trajectory"
+      },
+      "summary": {
+        "zh": "把对话里的工具调用与嵌套调用画成 Git 式轨迹图，用彩色侧线展示并行重叠，并支持折叠与缩略滚动条。",
+        "en": "Draw each conversation tool call and its nested calls as a Git-style trajectory with colored side lanes, collapsing, and a minimap."
+      },
+      "readme": {
+        "zh": "README.md",
+        "en": "README.en.md"
+      },
+      "repository": "https://github.com/klarkxy/dsh-plugins",
+      "directory": "plugins/dsh-tool-graph"
     }
   ]
 }

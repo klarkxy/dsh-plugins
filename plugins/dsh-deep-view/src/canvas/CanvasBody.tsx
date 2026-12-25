@@ -7,6 +7,7 @@
 // liliMozi/showcard (Agent Showcard 1.0 Specification §1.4, §1.7).
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { CardStateStore } from '../client-state.ts'
 import { sessionFileAddress, sessionFileOf } from '../file-address.ts'
 import { fillComposerDraft, type ComposerActions, type InputSnapshot } from '../draft.ts'
 import { ComposerDraftChoice } from '../draft-fill.tsx'
@@ -101,6 +102,10 @@ export type CanvasBodyProps = {
   readonly openSidebar?: () => void
   /** Focuses a resource in the right sidebar; the sidebar slot injects it. */
   readonly openResource?: (address: string) => void
+  /** Stable card identity key for `dv.getState` / `dv.setState` (defaults to `resourceAddress`). */
+  readonly stateKey?: string
+  /** Optional card state store override (defaults to `defaultCardStateStore`). */
+  readonly stateStore?: CardStateStore
 }
 
 type CanvasFrame = {
@@ -351,6 +356,8 @@ export function CanvasBody(props: CanvasBodyProps): ReactNode {
     hostNonce: frame?.hostNonce,
     live: bridgeLive,
     input,
+    stateKey: props.stateKey ?? resourceAddress,
+    ...(props.stateStore !== undefined ? { stateStore: props.stateStore } : {}),
     ...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {}),
     ...(openSidebar !== undefined ? { openSidebar } : {}),
     reportError: (report) => {
@@ -462,6 +469,8 @@ export type InlineCanvasCardProps = {
   readonly useInput?: <T>(selector: (snapshot: InputSnapshot) => T, equal?: (left: T, right: T) => boolean) => T
   /** Opens this card in the right sidebar; absent refuses `dv.openSidebar()`. */
   readonly openSidebar?: () => void
+  /** Optional card state store override (defaults to `defaultCardStateStore`). */
+  readonly stateStore?: CardStateStore
 }
 
 type TrackedDep = {
@@ -632,6 +641,7 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
           {...(reportFirstPaint !== undefined ? { reportFirstPaint } : {})}
           sessionId={sessionId}
           t={t}
+          {...(props.stateStore !== undefined ? { stateStore: props.stateStore } : {})}
           {...(props.openSidebar !== undefined ? { openSidebar: props.openSidebar } : {})}
           {...(props.inputActions !== undefined ? { inputActions: props.inputActions } : {})}
           {...(props.useInput !== undefined ? { useInput: props.useInput } : {})}

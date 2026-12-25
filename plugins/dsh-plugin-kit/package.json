@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-plugin-kit",
-  "version": "0.8.9",
+  "version": "0.8.10",
   "description": "Shared support library for klarkxy DSH plugins, providing the default auxiliary model, shared session settings, diagnostic logging, independent feature contexts, RPC, UI helpers and optional shared model picker integration; installed automatically by dependent plugins.",
   "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/plugin-kit/",
   "license": "SEE LICENSE IN LICENSE",
@@ -170,20 +170,20 @@
   },
   "devDependencies": {
     "zod": "4.6.6",
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-storage-json": "0.3.0-rc.1",
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-storage-json": "0.3.0-rc.5",
     "@types/react": "~19.3",
     "@types/react-dom": "~19.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-attachment": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.1"
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-attachment": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.5"
   },
   "keywords": [
     "dsh",
@@ -205,6 +205,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "6ccee50378686ad984b896d5b68717745a2c899a2265374f81644644047f0449"
+    "contentHash": "040226506ccb9d5be7a9987f7a8ae332fd3cfe3b08c4fba35b78ffec425548ce"
   }
 }

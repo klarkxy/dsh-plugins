@@ -1,6 +1,5 @@
 /**
- * The two agent-action switches: independent permissions, default off, one
- * sparse field per save.
+ * The agent-action self-fork switch: default off, one sparse field per save.
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -41,13 +40,13 @@ async function useDom(run: (dom: JSDOM) => Promise<void>): Promise<void> {
   }
 }
 
-/** A config view without the agent-action flags: an older host's answer. */
+/** A config view without the self-fork flag: an older host's answer. */
 const legacy: ConfigView = {
   recapMinutes: 15, compactMinutes: 60, continueText: '', continueMode: 'fixed',
   model: null, ghostModel: null, judgeModel: null, handoffModel: null, autoContinueMode: 'off', autoContinueMax: 3,
 } as unknown as ConfigView
 
-const initial: ConfigView = { ...legacy, allowSelfFork: false, allowSendMessage: false }
+const initial: ConfigView = { ...legacy, allowSelfFork: false }
 
 function configModel(host: { read: () => ConfigView; apply?: (patch: Partial<ConfigView>) => void; write?: (patch: Partial<ConfigView>) => void }) {
   const patches: Partial<ConfigView>[] = []
@@ -79,7 +78,7 @@ function click(dom: JSDOM, element: HTMLElement): void {
 }
 
 describe('agent action settings', () => {
-  it('shows both switches off by default and saves only the touched field', async () => {
+  it('shows the self-fork switch off by default and saves only its own field', async () => {
     await useDom(async dom => {
       let current: ConfigView = { ...initial }
       const { model, patches } = configModel({
@@ -93,61 +92,15 @@ describe('agent action settings', () => {
           root.render(<AgentActionsSettings model={model} locale="zh" />)
         })
         expect(switchRow(dom, '允许自我 fork').getAttribute('aria-checked')).toBe('false')
-        expect(switchRow(dom, '允许发送消息').getAttribute('aria-checked')).toBe('false')
-        // Each switch explains what it grants. The message hint must not say a
-        // running session is woken: an idle session is woken, a running one
-        // queues the message.
         expect(dom.window.document.body.textContent).toContain('独立分支')
-        expect(dom.window.document.body.textContent).toContain('未归档会话')
-        expect(dom.window.document.body.textContent).toContain('空闲会话会被唤醒')
-        expect(dom.window.document.body.textContent).toContain('运行中的会话会排队接收')
-        expect(dom.window.document.body.textContent).not.toContain('可能唤醒运行中的会话')
 
-        // One switch writes exactly its own field.
         await act(async () => { click(dom, switchRow(dom, '允许自我 fork')) })
         expect(patches).toEqual([{ allowSelfFork: true }])
         expect(current.allowSelfFork).toBe(true)
-        expect(current.allowSendMessage).toBe(false)
 
-        // The other switch writes its own field only — it never rewrites the
-        // first one, and turning it on leaves the fork permission alone.
-        await act(async () => { click(dom, switchRow(dom, '允许发送消息')) })
-        expect(patches[1]).toEqual({ allowSendMessage: true })
-        expect(current.allowSelfFork).toBe(true)
-        expect(current.allowSendMessage).toBe(true)
-
-        // Turning one back off writes only that field.
         await act(async () => { click(dom, switchRow(dom, '允许自我 fork')) })
-        expect(patches[2]).toEqual({ allowSelfFork: false })
-        expect(current.allowSendMessage).toBe(true)
-      } finally {
-        await act(async () => { root?.unmount() })
-      }
-    })
-  })
-
-  it('keeps two rapid clicks on different switches as two separate field writes', async () => {
-    await useDom(async dom => {
-      let current: ConfigView = { ...initial }
-      const { model, patches } = configModel({
-        read: () => current,
-        apply: patch => { current = { ...current, ...patch } },
-      })
-      let root: Root | undefined
-      try {
-        await act(async () => {
-          root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<AgentActionsSettings model={model} locale="zh" />)
-        })
-        // Both clicks land while the first save is still in flight: the second
-        // must not be dropped, and neither may carry the other's field.
-        await act(async () => {
-          click(dom, switchRow(dom, '允许自我 fork'))
-          click(dom, switchRow(dom, '允许发送消息'))
-        })
-        expect(patches).toEqual([{ allowSelfFork: true }, { allowSendMessage: true }])
-        expect(current.allowSelfFork).toBe(true)
-        expect(current.allowSendMessage).toBe(true)
+        expect(patches[1]).toEqual({ allowSelfFork: false })
+        expect(current.allowSelfFork).toBe(false)
       } finally {
         await act(async () => { root?.unmount() })
       }
@@ -156,7 +109,7 @@ describe('agent action settings', () => {
 
   it('normalizes a missing or malformed flag to off', async () => {
     await useDom(async dom => {
-      // A host that predates the flags answers without them; a malformed one
+      // A host that predates the flag answers without it; a malformed one
       // answers with a non-boolean. Neither may read as granted.
       const { model } = configModel({ read: () => legacy })
       let root: Root | undefined
@@ -166,14 +119,13 @@ describe('agent action settings', () => {
           root.render(<AgentActionsSettings model={model} locale="zh" />)
         })
         expect(switchRow(dom, '允许自我 fork').getAttribute('aria-checked')).toBe('false')
-        expect(switchRow(dom, '允许发送消息').getAttribute('aria-checked')).toBe('false')
       } finally {
         await act(async () => { root?.unmount() })
       }
     })
 
     await useDom(async dom => {
-      const malformed = { ...initial, allowSelfFork: 'yes', allowSendMessage: 1 } as unknown as ConfigView
+      const malformed = { ...initial, allowSelfFork: 'yes' } as unknown as ConfigView
       const { model } = configModel({ read: () => malformed })
       let root: Root | undefined
       try {
@@ -182,7 +134,6 @@ describe('agent action settings', () => {
           root.render(<AgentActionsSettings model={model} locale="zh" />)
         })
         expect(switchRow(dom, '允许自我 fork').getAttribute('aria-checked')).toBe('false')
-        expect(switchRow(dom, '允许发送消息').getAttribute('aria-checked')).toBe('false')
       } finally {
         await act(async () => { root?.unmount() })
       }

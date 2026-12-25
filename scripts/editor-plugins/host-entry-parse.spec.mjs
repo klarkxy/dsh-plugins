@@ -22,8 +22,6 @@ const hostEntries = [
   'plugins/dsh-current-title/lib/contracts.js',
   'plugins/dsh-git-commit/lib/index.js',
   'plugins/dsh-git-commit/lib/contracts.js',
-  'plugins/dsh-safe-auto/src/index.js',
-  'plugins/dsh-safe-auto/src/ui-host.js',
 ]
 
 const bareDecorator = /^\s*@[A-Za-z_$][\w$]*\s*(\(|[^\s(=])/m

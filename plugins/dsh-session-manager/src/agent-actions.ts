@@ -1,8 +1,8 @@
 /**
- * Agent-initiated write tools behind two independent opt-in switches.
+ * Agent-initiated self-fork write tool behind an opt-in switch.
  *
- * Both paths use the host session domain's own admission rules and never the
- * Remote prompt wrapper: `sessionController.prompt`'s Remote entry stamps a
+ * Uses the host session domain's own admission rules and never the Remote
+ * prompt wrapper: `sessionController.prompt`'s Remote entry stamps a
  * `user-rpc` source (`kind: 'user'`), which would make an agent message read
  * as a human prompt. `agent.followup` queues a next turn and wakes the
  * driver, and the recorded source stays the shared `'agent-message'` relay
@@ -15,7 +15,6 @@
  * step/turn closers for an open tail, so a cut inside a turn cannot leave a
  * dangling tool call or silently re-execute it in the child.
  */
-import { isSubagentSession } from '@klarkxy/dsh-plugin-kit/contracts'
 import type { MessageSource } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
@@ -82,11 +81,6 @@ export interface ForkRequest {
   readonly prompt?: string
 }
 
-export interface SendRequest {
-  readonly sessionId?: string
-  readonly message?: string
-}
-
 /** Attribution matching the host's own adjacent-agent delivery shape. */
 function agentSource(senderSessionId: SessionId): MessageSource {
   return {
@@ -94,11 +88,6 @@ function agentSource(senderSessionId: SessionId): MessageSource {
     form: 'relay',
     senderSessionId,
   }
-}
-
-/** Human-readable attribution prefix, mirroring the host's delivery convention. */
-function relayText(senderSessionId: string, text: string): string {
-  return `Agent ${senderSessionId} sent a message: ${text}`
 }
 
 const UNAVAILABLE = 'SESSION_ACTION_UNAVAILABLE'
@@ -166,23 +155,21 @@ function isArchived(registry: ActionWorkspaceRegistry | undefined, sessionId: st
 
 /**
  * A message whose followup dispatch may wake the target: abort checks and the
- * archive re-check both precede it. The fork seed prompt stays verbatim — it
- * is the branch's task, not an inter-agent note; only send_session_message
- * carries the host-style attribution prefix.
+ * archive re-check both precede it. The fork seed prompt stays verbatim as
+ * the branch's task.
  */
 function relay(
   agent: { followup?(message: unknown): void },
   senderSessionId: SessionId,
   text: string,
   targetSessionId: string,
-  prefix: boolean,
 ): ToolOutcome {
   if (typeof agent.followup !== 'function') {
     return unavailable('Agent follow-up delivery')
   }
   try {
     const message = createUserMessage({
-      content: [{ type: 'text' as const, text: prefix ? relayText(senderSessionId, text) : text }],
+      content: [{ type: 'text' as const, text }],
       source: agentSource(senderSessionId),
     })
     agent.followup(message)
@@ -278,7 +265,7 @@ export async function forkSession(
       if (isArchived(services.workspaceRegistry, childId)) {
         return failed(ARCHIVED, 'the forked session was archived before the prompt was delivered', { sessionId: childId, partial: true })
       }
-      const outcome = relay(agent, caller.sessionId as SessionId, prompt, childId, false)
+      const outcome = relay(agent, caller.sessionId as SessionId, prompt, childId)
       return outcome.status === 'ok' ? outcome : partial(outcome, childId)
     } catch (error) {
       if (signal.aborted || error instanceof Error && error.name === 'AbortError') {
@@ -289,82 +276,5 @@ export async function forkSession(
   } catch (error) {
     if (signal.aborted || error instanceof Error && error.name === 'AbortError') return aborted()
     return failed(FAILED, error instanceof Error ? error.message : 'session fork failed')
-  }
-}
-
-/**
- * Queue an agent-attributed message into another session's inbox and wake its
- * driver. Any unarchived ordinary session may be addressed; archived,
- * self-addressed, and subagent-owned targets are refused, and the archive
- * check runs both before and after the async resolve so a concurrent archive
- * cannot leak a wake.
- */
-export async function sendSessionMessage(
-  services: ActionServices,
-  request: SendRequest,
-  exec: CallerExecution,
-  signal: AbortSignal,
-  enabled: () => boolean,
-): Promise<ToolOutcome> {
-  try {
-    if (!enabled()) return failed(DISABLED, `${PLUGIN_NAME}: send_session_message is disabled`)
-    const caller = callerFromExecution(exec)
-    if (caller.sessionId === undefined) {
-      return failed(INVALID, 'send_session_message requires a calling agent session')
-    }
-    const targetId = request.sessionId?.trim() ?? ''
-    if (targetId === '') {
-      return failed(INVALID, 'session_id must be a non-empty target session id')
-    }
-    if (targetId === caller.sessionId) {
-      return failed(INVALID, 'session_id must name another session; this session is the sender')
-    }
-    const text = request.message?.trim() ?? ''
-    if (text === '') {
-      return failed(INVALID, 'message must be a non-empty text')
-    }
-    const controller = services.sessionController
-    if (controller === undefined || typeof controller.resolveAgent !== 'function') {
-      return unavailable('Session messaging')
-    }
-    if (!archiveRegistryReady(services.workspaceRegistry)) {
-      return unavailable('The workspace archive registry')
-    }
-    if (isArchived(services.workspaceRegistry, targetId)) {
-      return failed(ARCHIVED, `session "${targetId}" is archived`)
-    }
-    signal.throwIfAborted()
-    let resolved: { agent?: unknown; error?: { code?: unknown; message?: unknown } }
-    try {
-      resolved = await controller.resolveAgent(targetId)
-    } catch (error) {
-      return actionError(error, signal)
-    }
-    if ('error' in resolved && resolved.error !== undefined) {
-      return failed(typeof resolved.error.code === 'string' ? resolved.error.code : FAILED,
-        typeof resolved.error.message === 'string' ? resolved.error.message : 'the target session could not be resolved')
-    }
-    const agent = resolved.agent as ActionAgentLike | undefined
-    if (agent === undefined) {
-      return failed(FAILED, 'the target session resolved no agent')
-    }
-    // resolveAgent can resume an addressable child thread. Refuse it before
-    // followup: a subagent inbox is not an ordinary session the tool may wake.
-    if (isSubagentSession(agent.session)) {
-      return failed(INVALID, 'session_id must name an ordinary session; subagent threads cannot be addressed')
-    }
-    // A disable or unload racing the resolve must not deliver the message.
-    if (!enabled()) return failed(DISABLED, `${PLUGIN_NAME}: send_session_message is disabled`)
-    signal.throwIfAborted()
-    // Archive race: an archived session's pre-step gate would block the step,
-    // but the message would still land in its log — refuse the delivery instead.
-    // Fresh read, not the pre-resolve snapshot.
-    if (isArchived(services.workspaceRegistry, targetId)) {
-      return failed(ARCHIVED, `session "${targetId}" was archived before delivery`)
-    }
-    return relay(agent, caller.sessionId as SessionId, text, targetId, true)
-  } catch (error) {
-    if (signal.aborted || error instanceof Error && error.name === 'AbortError') return aborted()
-    return failed(FAILED, error instanceof Error ? error.message : 'session message failed')
   }
 }

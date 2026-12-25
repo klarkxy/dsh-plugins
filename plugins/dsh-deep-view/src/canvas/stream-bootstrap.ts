@@ -11,10 +11,227 @@
 // workspace file.
 import { INLINE_SELF_CONTAINED_CSP } from './bootstrap.ts'
 import { CANVAS_HTML_EVENT, CANVAS_HTML_PING_EVENT, CANVAS_HTML_READY_EVENT, createCaptureScript } from './capture.ts'
+import { SANDBOX_DESIGN_SYSTEM_CSS, SANDBOX_DESIGN_SYSTEM_STYLE_ID, SANDBOX_SANS_FONT_STACK } from './design-system.ts'
 import { MORPHDOM_SOURCE } from './vendor-morphdom.ts'
 
 /** Element id of the live container the author HTML is morphed into. */
 export const INLINE_HTML_ROOT_ID = 'dvui-inline-html-root'
+/** Clamped range for optional initial height hints (`<meta name="dv-height">` or fence `height=`). */
+export const INLINE_HTML_MIN_HEIGHT_HINT = 80
+export const INLINE_HTML_MAX_HEIGHT_HINT = 1200
+
+/** Clamp a positive finite height hint to `80..1200` px; invalid values return undefined. */
+export function clampInitialHeightHint(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined
+  return Math.round(Math.min(INLINE_HTML_MAX_HEIGHT_HINT, Math.max(INLINE_HTML_MIN_HEIGHT_HINT, value)))
+}
+
+/** Parse an optional `height=360` (or `height=360px`) hint from a fence info/meta string. */
+export function parseFenceHeightHint(info: string | undefined): number | undefined {
+  if (typeof info !== 'string' || info.trim() === '') return undefined
+  const match = /(?:^|[\s,])height\s*=\s*(\d+(?:\.\d+)?)(?:px)?(?=$|[\s,])/iu.exec(info)
+  if (!match) return undefined
+  return clampInitialHeightHint(Number(match[1]))
+}
+
+/** Parse an optional `<meta name="dv-height" content="360">` hint from author HTML. */
+export function parseMetaHeightHint(html: string): number | undefined {
+  if (!html || !/dv-height/iu.test(html)) return undefined
+  const stripped = html
+    .replace(/<!--[\s\S]*?-->/gu, '')
+    .replace(/<script\b[\s\S]*?(?:<\/script\s*>|$)/giu, '')
+  const metaPattern = /<meta\b([^>]*)>/giu
+  let match: RegExpExecArray | null
+  while ((match = metaPattern.exec(stripped)) !== null) {
+    const attrs = match[1] ?? ''
+    if (!/(?:^|\s)name\s*=\s*(?:"dv-height"|'dv-height'|dv-height(?=\s|\/|$))/iu.test(attrs)) continue
+    const contentMatch = /(?:^|\s)content\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`\/]+))/iu.exec(attrs)
+    const raw = (contentMatch?.[1] ?? contentMatch?.[2] ?? contentMatch?.[3] ?? '').trim()
+    const numMatch = /^(\d+(?:\.\d+)?)(?:px)?$/iu.exec(raw)
+    if (!numMatch) continue
+    const clamped = clampInitialHeightHint(Number(numMatch[1]))
+    if (clamped !== undefined) return clamped
+  }
+  return undefined
+}
+
+const SNAPSHOT_URL_ATTRS = new Set([
+  'href', 'src', 'srcset', 'action', 'formaction', 'data', 'poster',
+  'background', 'cite', 'longdesc', 'ping', 'xlink:href',
+])
+const SNAPSHOT_BLOCKED_TAGS = new Set([
+  'IFRAME', 'OBJECT', 'EMBED', 'APPLET', 'BASE', 'FRAME', 'FRAMESET',
+])
+const SNAPSHOT_SMIL_TAGS = new Set([
+  'SET', 'ANIMATE', 'ANIMATEMOTION', 'ANIMATETRANSFORM',
+])
+const SNAPSHOT_INTERNAL_ATTRS = new Set([
+  'data-dvui-handlers', 'data-dvui-held', 'data-dvui-type',
+  'data-dvui-src', 'data-dvui-srcset', 'data-dvui-href', 'data-dvui-fouc-hold', 'data-dvui-rendered',
+])
+
+function isSnapshotScriptUrl(name: string, value: string): boolean {
+  if (!SNAPSHOT_URL_ATTRS.has(name)) return false
+  return /^javascript:/iu.test(value.replace(/[\u0000-\u0020]+/gu, ''))
+}
+
+function isSnapshotUnsafeSmil(el: Element): boolean {
+  const attrName = (el.getAttribute('attributeName') ?? '').trim().toLowerCase()
+  if (attrName === 'href' || attrName === 'xlink:href' || attrName.startsWith('on')) return true
+  for (const key of ['to', 'from', 'values', 'by']) {
+    const value = el.getAttribute(key)
+    if (value && /(?:javascript|data):/iu.test(value.replace(/[\u0000-\u0020]+/gu, ''))) return true
+  }
+  return false
+}
+
+function sanitizeThemeDeclarations(raw: string | undefined): string {
+  if (!raw) return ''
+  return raw.replace(/[<>{}\\]/gu, '').trim()
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/gu, '&amp;')
+    .replace(/"/gu, '&quot;')
+    .replace(/</gu, '&lt;')
+    .replace(/>/gu, '&gt;')
+}
+
+function escapeHtmlText(value: string): string {
+  return value
+    .replace(/&/gu, '&amp;')
+    .replace(/</gu, '&lt;')
+    .replace(/>/gu, '&gt;')
+}
+
+function extractHtmlTitle(html: string): string {
+  const match = /<title\b[^>]*>([\s\S]*?)<\/title>/iu.exec(html)
+  return (match?.[1] ?? '').trim()
+}
+
+/** Suggest a safe `.html` filename from an optional `<title>` in the author HTML. */
+export function standaloneHtmlFilename(html: string): string {
+  const raw = extractHtmlTitle(html)
+  const slug = raw
+    .replace(/[^\p{L}\p{N}\s_-]+/gu, '')
+    .trim()
+    .replace(/\s+/gu, '-')
+    .slice(0, 64)
+  return slug !== '' ? `${slug}.html` : 'deep-view-card.html'
+}
+
+function buildScrubbedStandaloneInnerDocument(html: string, safeTheme: string): string {
+  // Keep `html` first so `ui-scope.spec.mjs` recognizes this string as an in-document sheet rather than host DOM CSS.
+  const baseCss = 'html{font-family:' + SANDBOX_SANS_FONT_STACK + ';font-size:14px;line-height:1.5;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);-webkit-text-size-adjust:100%}'
+    + 'html :where(*,*::before,*::after){box-sizing:border-box}'
+    + 'body{margin:0;padding:16px}'
+  const Parser = typeof DOMParser === 'function'
+    ? DOMParser
+    : (typeof window !== 'undefined' && typeof window.DOMParser === 'function' ? window.DOMParser : undefined)
+  if (!Parser) {
+    const themeBlock = safeTheme !== '' ? '<style id="dvui-theme-bridge">html{' + safeTheme + '}</style>' : ''
+    const fallbackScrubbed = html
+      .replace(/<(iframe|object|applet|frameset)\b[\s\S]*?<\/\1\s*>/giu, '')
+      .replace(/<(?:iframe|object|embed|applet|base|frame|frameset)\b[^>]*>/giu, '')
+      .replace(/<\/(?:iframe|object|embed|applet|base|frame|frameset)\s*>/giu, '')
+      .replace(/<meta\b[^>]*http-equiv\s*=\s*(?:"refresh"|'refresh'|refresh(?=\s|\/|>))[^>]*>/giu, '')
+      .replace(/\b(?:href|src|srcset|action|formaction|data|poster|background|cite|longdesc|ping|xlink:href)\s*=\s*(?:"[\s\u0000-\u0020]*javascript:[^"]*"|'[\s\u0000-\u0020]*javascript:[^']*'|javascript:[^\s>]+)/giu, '')
+      .replace(/\bsrcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/giu, '')
+    return [
+      '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
+      INLINE_SELF_CONTAINED_CSP,
+      themeBlock,
+      '<style id="dvui-sizing-bridge">', baseCss, '</style>',
+      '<style id="', SANDBOX_DESIGN_SYSTEM_STYLE_ID, '">', SANDBOX_DESIGN_SYSTEM_CSS, '</style>',
+      '</head><body>', fallbackScrubbed, '</body></html>',
+    ].join('')
+  }
+  const doc = new Parser().parseFromString(html, 'text/html')
+  for (const el of [...doc.querySelectorAll('*')]) {
+    const tag = el.nodeName.toUpperCase()
+    if (SNAPSHOT_BLOCKED_TAGS.has(tag)) { el.remove(); continue }
+    if (SNAPSHOT_SMIL_TAGS.has(tag) && isSnapshotUnsafeSmil(el)) { el.remove(); continue }
+    if (tag === 'META' && /^\s*refresh\s*$/iu.test(el.getAttribute('http-equiv') ?? '')) { el.remove(); continue }
+    const id = el.getAttribute('id')
+    if (id === 'dvui-theme-bridge' || id === 'dvui-sizing-bridge' || id === SANDBOX_DESIGN_SYSTEM_STYLE_ID) {
+      el.remove()
+      continue
+    }
+    for (const attr of [...el.attributes]) {
+      const lower = attr.name.toLowerCase()
+      if (SNAPSHOT_INTERNAL_ATTRS.has(lower) || lower === 'srcdoc' || isSnapshotScriptUrl(lower, attr.value)) {
+        el.removeAttribute(attr.name)
+      }
+    }
+  }
+  const head = doc.head ?? doc.documentElement.insertBefore(doc.createElement('head'), doc.documentElement.firstChild)
+  const injected: Element[] = []
+  if (!head.querySelector('meta[charset]')) {
+    const metaCharset = doc.createElement('meta')
+    metaCharset.setAttribute('charset', 'utf-8')
+    injected.push(metaCharset)
+  }
+  if (!head.querySelector('meta[name="viewport" i]')) {
+    const metaViewport = doc.createElement('meta')
+    metaViewport.setAttribute('name', 'viewport')
+    metaViewport.setAttribute('content', 'width=device-width, initial-scale=1')
+    injected.push(metaViewport)
+  }
+  const cspContent = /content="([^"]*)"/u.exec(INLINE_SELF_CONTAINED_CSP)?.[1]
+  if (cspContent) {
+    const metaCsp = doc.createElement('meta')
+    metaCsp.setAttribute('http-equiv', 'Content-Security-Policy')
+    metaCsp.setAttribute('content', cspContent)
+    injected.push(metaCsp)
+  }
+  if (safeTheme !== '') {
+    const themeStyle = doc.createElement('style')
+    themeStyle.id = 'dvui-theme-bridge'
+    themeStyle.textContent = 'html{' + safeTheme + '}'
+    injected.push(themeStyle)
+  }
+  const sizingStyle = doc.createElement('style')
+  sizingStyle.id = 'dvui-sizing-bridge'
+  sizingStyle.textContent = baseCss
+  injected.push(sizingStyle)
+  const designStyle = doc.createElement('style')
+  designStyle.id = SANDBOX_DESIGN_SYSTEM_STYLE_ID
+  designStyle.textContent = SANDBOX_DESIGN_SYSTEM_CSS
+  injected.push(designStyle)
+  const firstChild = head.firstChild
+  for (const node of injected) head.insertBefore(node, firstChild)
+  return `<!doctype html>\n${doc.documentElement.outerHTML}`
+}
+
+/**
+ * Build a standalone offline `.html` snapshot for download wrapped in a
+ * full-viewport `<iframe sandbox="allow-scripts" srcdoc="...">` shell so
+ * locally opened files stay interactive offline while remaining isolated from
+ * `file://` origin, popups, and top-level navigation. Contains the bridged
+ * `--dsw-*` theme declarations, the `.dvui-root` preset design system, offline
+ * CSP, and scrubbed author HTML — with zero host nonces or `dv` runtime scripts.
+ */
+export function createStandaloneHtmlSnapshot(html: string, themeDeclarations?: string): string {
+  const safeTheme = sanitizeThemeDeclarations(themeDeclarations)
+  const innerDocument = buildScrubbedStandaloneInnerDocument(html, safeTheme)
+  const title = extractHtmlTitle(html) || 'Deep View Card'
+  const themeStyle = safeTheme !== '' ? '<style id="dvui-theme-bridge">html{' + safeTheme + '}</style>' : ''
+  // Keep `html` first so `ui-scope.spec.mjs` recognizes this string as an exported standalone sheet.
+  const shellCss = 'html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:var(--dsw-alias-bg-base)}'
+    + 'iframe{display:block;width:100%;height:100%;border:0}'
+  return [
+    '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<title>', escapeHtmlText(title), '</title>',
+    themeStyle,
+    '<style>', shellCss, '</style>',
+    '</head><body><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="',
+    escapeHtmlAttr(title),
+    '" srcdoc="',
+    escapeHtmlAttr(innerDocument),
+    '"></iframe></body></html>',
+  ].join('')
+}
 
 export type StreamDocumentOptions = {
   readonly nonce: string
@@ -158,8 +375,52 @@ function streamRuntime(nonce: string, hostNonce: string): string {
     'if(s.parentNode)s.parentNode.replaceChild(ph,s);',
     '}',
     '}',
+    'function hasUnclosedStyle(html){',
+    'var s=html.replace(/<!--[\\s\\S]*?-->/g,"").replace(/<(script|textarea|title)\\b[\\s\\S]*?(?:<\\/\\1\\s*>|$)/gi,"");',
+    'var inStyle=false,i=0,n=s.length;',
+    'while(i<n){',
+    'var lt=s.indexOf("<",i);',
+    'if(lt===-1)break;',
+    'if(inStyle){',
+    'var close=/^<\\/style\\s*>/i.exec(s.slice(lt));',
+    'if(close){inStyle=false;i=lt+close[0].length;continue;}',
+    'i=lt+1;continue;',
+    '}',
+    'var open=/^<style(?=[\\s\\/>]|$)/i.exec(s.slice(lt));',
+    'if(open){',
+    'inStyle=true;',
+    'var gt=s.indexOf(">",lt+open[0].length);',
+    'if(gt===-1)return true;',
+    'i=gt+1;continue;',
+    '}',
+    'var j=lt+1,q="";',
+    'while(j<n){',
+    'var ch=s.charAt(j);',
+    'if(q){if(ch===q)q="";}',
+    'else if(ch==="\\""||ch==="\'"){q=ch;}',
+    'else if(ch===">"){j++;break;}',
+    'j++;',
+    '}',
+    'i=j;',
+    '}',
+    'return inStyle;',
+    '}',
+    'var META_TAGS=["STYLE","META","LINK","TITLE","SCRIPT","TEMPLATE","NOSCRIPT"];',
+    'var VISUAL_TAGS=["SVG","CANVAS","IMG","INPUT","TEXTAREA","SELECT","BUTTON","HR","TABLE","VIDEO","AUDIO","PROGRESS","METER"];',
+    'function hasVisibleContent(node){',
+    'for(var i=0;i<node.childNodes.length;i++){',
+    'var c=node.childNodes[i];',
+    'if(c.nodeType===3&&/\\S/.test(c.nodeValue||""))return true;',
+    'if(c.nodeType===1){',
+    'var tag=String(c.nodeName||"").toUpperCase();',
+    'if(META_TAGS.indexOf(tag)!==-1)continue;',
+    'if(VISUAL_TAGS.indexOf(tag)!==-1)return true;',
+    'if(hasVisibleContent(c))return true;',
+    '}',
+    '}',
+    'return false;',
+    '}',
     'function parse(html,final){',
-    'syncRootShell(extractBodyShell(html));',
     'var tpl=document.createElement("template");',
     'tpl.innerHTML=html;',
     'neutralize(tpl.content);',
@@ -183,7 +444,10 @@ function streamRuntime(nonce: string, hostNonce: string): string {
     '}',
     'var finalized=false,pending=null,scheduled=false;',
     'function apply(html,final){',
+    'var holdHidden=!final&&hasUnclosedStyle(html);',
+    'var shell=extractBodyShell(html);',
     'var holder=parse(html,final);',
+    'if(holdHidden){syncRootShell(shell);root.style.visibility="hidden";root.setAttribute("data-dvui-fouc-hold","1");}',
     'morphdom(root,holder,{childrenOnly:true,onBeforeElUpdated:function(fromEl,toEl){',
     'if(isControl(fromEl)&&(touched.indexOf(fromEl)!==-1||fromEl===document.activeElement)){',
     'if(final&&toEl&&toEl.hasAttribute("data-dvui-handlers"))fromEl.setAttribute("data-dvui-handlers",toEl.getAttribute("data-dvui-handlers"));',
@@ -191,7 +455,22 @@ function streamRuntime(nonce: string, hostNonce: string): string {
     '}',
     'return true;',
     '}});',
-    'if(final){finalized=true;runScripts();restoreHandlers();}',
+    'if(final){',
+    'finalized=true;',
+    'syncRootShell(shell);',
+    'root.removeAttribute("data-dvui-fouc-hold");',
+    'runScripts();',
+    'restoreHandlers();',
+    'root.setAttribute("data-dvui-rendered","1");',
+    'if(typeof window.__dvuiSyncSize==="function")window.__dvuiSyncSize();',
+    '}else if(!holdHidden){',
+    'syncRootShell(shell);',
+    'root.removeAttribute("data-dvui-fouc-hold");',
+    'if(hasVisibleContent(root)){',
+    'root.setAttribute("data-dvui-rendered","1");',
+    'if(typeof window.__dvuiSyncSize==="function")window.__dvuiSyncSize();',
+    '}',
+    '}',
     '}',
     'function schedule(html,final){',
     'if(finalized)return;',

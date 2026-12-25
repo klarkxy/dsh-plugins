@@ -45,7 +45,7 @@ describe('portable Editor plugin boundaries', () => {
  * or model-route, including a side-effect `import 'pkg'`. This only checks
  * that the install dependency can stay a devDependency.
  */
-const bundledOnly = ['dsh-font', 'dsh-shortcuts', 'dsh-update', 'dsh-sidebar-layout', 'dsh-tool-graph']
+const bundledOnly = ['dsh-font', 'dsh-sidebar-layout', 'dsh-tool-graph']
 const bundledSpecifier = String.raw`['"](@klarkxy\/dsh-plugin-kit(?:\/[^'"]*)?|@klarkxy\/dsh-model-route(?:\/[^'"]*)?)['"]`
 const runtimeImport = new RegExp([
   String.raw`(?:^|[^\w.$])import\s+${bundledSpecifier}`,
@@ -79,9 +79,7 @@ const clientBundled = [
   'dsh-model-hub',
   'dsh-current-title',
   'dsh-session-manager',
-  'dsh-safe-auto',
   'dsh-git-commit',
-  'dsh-update',
   'dsh-sidebar-layout',
   'dsh-tool-graph',
 ]

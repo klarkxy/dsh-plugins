@@ -70,52 +70,8 @@
       },
       "versions": [
         {
-          "version": "0.3.15",
-          "publishTimestamp": 1797346494,
-          "source": {
-            "type": "npm"
-          },
-          "engines": {
-            "dsh": ">=0.2.1-rc.1"
-          }
-        }
-      ]
-    },
-    {
-      "name": "@klarkxy/dsh-delegation",
-      "title": {
-        "zh": "委派模式",
-        "en": "Delegation Mode"
-      },
-      "description": {
-        "zh": "按会话开启委派模式：主代理负责拆解、委派和验收，子代理执行具体任务，支持多智能体协作。",
-        "en": "Per-session Delegation Mode: the main agent plans, delegates, and reviews while subagents carry out the work, enabling multi-agent orchestration."
-      },
-      "author": "klarkxy",
-      "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/delegation/",
-      "repository": {
-        "url": "https://github.com/klarkxy/dsh-plugins",
-        "directory": "plugins/dsh-delegation"
-      },
-      "metadata": {
-        "category": "workflow",
-        "keywords": [
-          "dsh",
-          "dsh-plugin",
-          "dsh-plugins",
-          "deepseek-harness",
-          "deepseek-harness-plugin",
-          "delegation",
-          "delegation-mode",
-          "subagent",
-          "multi-agent",
-          "orchestration"
-        ]
-      },
-      "versions": [
-        {
-          "version": "0.2.14",
-          "publishTimestamp": 1797346462,
+          "version": "0.3.16",
+          "publishTimestamp": 1798133365,
           "source": {
             "type": "npm"
           },
@@ -157,70 +113,13 @@
       },
       "versions": [
         {
-          "version": "0.3.15",
-          "publishTimestamp": 1797346475,
+          "version": "0.3.16",
+          "publishTimestamp": 1798133441,
           "source": {
             "type": "npm"
           },
           "engines": {
             "dsh": ">=0.2.1-rc.1"
-          }
-        }
-      ]
-    },
-    {
-      "name": "@klarkxy/dsh-web-search-manager",
-      "title": {
-        "zh": "网页搜索",
-        "en": "Web Search"
-      },
-      "description": {
-        "zh": "在一个设置页编排多源联网搜索（RRF 并发融合、主备降级、单源）与网页读取链式回退，内置 DuckDuckGo、Jina Reader、Exa、Tavily、Linkup、智谱等并整合插件搜索源，为模型提供 web_search 与 web_fetch。",
-        "en": "Orchestrate multi-source web search (parallel RRF fusion, failover, single; DuckDuckGo, Exa, Tavily, Brave, Bocha, Serper, Linkup, Zhipu, and plugin sources) and waterfall page reading (Jina Reader and plugin sources) in one settings page for web_search and web_fetch."
-      },
-      "author": "klarkxy",
-      "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/web-search-manager/",
-      "repository": {
-        "url": "https://github.com/klarkxy/dsh-plugins",
-        "directory": "plugins/dsh-web-search-manager"
-      },
-      "metadata": {
-        "category": "models",
-        "keywords": [
-          "dsh",
-          "dsh-plugin",
-          "dsh-plugins",
-          "deepseek-harness",
-          "deepseek-harness-plugin",
-          "web-search",
-          "web-fetch",
-          "web_search",
-          "web_fetch",
-          "search-provider",
-          "page-fetching",
-          "duckduckgo",
-          "exa",
-          "tavily",
-          "brave",
-          "bocha",
-          "serper",
-          "perplexity",
-          "firecrawl",
-          "jina",
-          "you.com",
-          "linkup",
-          "zhipu"
-        ]
-      },
-      "versions": [
-        {
-          "version": "0.4.7",
-          "publishTimestamp": 1797346629,
-          "source": {
-            "type": "npm"
-          },
-          "engines": {
-            "dsh": ">=0.2.0-rc.2"
           }
         }
       ]
@@ -263,8 +162,8 @@
       },
       "versions": [
         {
-          "version": "0.3.16",
-          "publishTimestamp": 1797352740,
+          "version": "0.3.17",
+          "publishTimestamp": 1798133344,
           "source": {
             "type": "npm"
           },
@@ -312,58 +211,13 @@
       },
       "versions": [
         {
-          "version": "0.3.12",
-          "publishTimestamp": 1797346466,
+          "version": "0.3.13",
+          "publishTimestamp": 1798133297,
           "source": {
             "type": "npm"
           },
           "engines": {
             "dsh": ">=0.2.0-rc.2"
-          }
-        }
-      ]
-    },
-    {
-      "name": "@klarkxy/dsh-safe-auto",
-      "title": {
-        "zh": "Safe Auto",
-        "en": "Safe Auto"
-      },
-      "description": {
-        "zh": "新增「Safe Auto」审批档位：需要审批的请求交给审核模型判断，通过才放行，并记录完整的审核历史。",
-        "en": "Adds a Safe Auto approval level: a reviewer model answers approval requests one call at a time, with full review history and audit trails."
-      },
-      "author": "klarkxy",
-      "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/safe-auto/",
-      "repository": {
-        "url": "https://github.com/klarkxy/dsh-plugins",
-        "directory": "plugins/dsh-safe-auto"
-      },
-      "metadata": {
-        "category": "workflow",
-        "keywords": [
-          "dsh",
-          "dsh-plugin",
-          "dsh-plugins",
-          "deepseek-harness",
-          "deepseek-harness-plugin",
-          "approval",
-          "security",
-          "safe-auto",
-          "approval-workflow",
-          "auto-review",
-          "audit"
-        ]
-      },
-      "versions": [
-        {
-          "version": "0.5.17",
-          "publishTimestamp": 1797346514,
-          "source": {
-            "type": "npm"
-          },
-          "engines": {
-            "dsh": ">=0.2.1-rc.1"
           }
         }
       ]
@@ -375,8 +229,8 @@
         "en": "Session Manager"
       },
       "description": {
-        "zh": "跨工作目录搜索和阅读 DeepSeek Harness 会话，使用临时工作区；空输入一键续写或自动继续，久离回来给出摘要与上下文压缩建议；可选择让 agent 分叉当前会话或向其他会话发送消息。",
-        "en": "Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue with one tap or automatically when a reply stops early, recap on return with context-compaction hints, and optionally let the agent fork the current session or message other sessions."
+        "zh": "跨工作目录搜索和阅读 DeepSeek Harness 会话，使用临时工作区；空输入一键续写或自动继续，久离回来给出摘要与上下文压缩建议；可选择让 agent 分叉当前会话。",
+        "en": "Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue with one tap or automatically when a reply stops early, recap on return with context-compaction hints, and optionally let the agent fork the current session."
       },
       "author": "klarkxy",
       "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/session-manager/",
@@ -401,8 +255,8 @@
       },
       "versions": [
         {
-          "version": "0.5.15",
-          "publishTimestamp": 1797352218,
+          "version": "0.5.16",
+          "publishTimestamp": 1798133326,
           "source": {
             "type": "npm"
           },
@@ -419,8 +273,8 @@
         "en": "Subagents"
       },
       "description": {
-        "zh": "配置子代理模型与思考强度、查看最后使用的模型，并按会话开启委派模式。",
-        "en": "Configure subagent models and reasoning effort, review their last-used models, and enable Delegation Mode per session."
+        "zh": "配置子代理模型与思考强度，并查看最后使用的模型。",
+        "en": "Configure subagent models and reasoning effort, and review their last-used models."
       },
       "author": "klarkxy",
       "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/model-hub/",
@@ -446,8 +300,8 @@
       },
       "versions": [
         {
-          "version": "0.2.17",
-          "publishTimestamp": 1797346477,
+          "version": "0.2.19",
+          "publishTimestamp": 1798133338,
           "source": {
             "type": "npm"
           },
@@ -491,8 +345,8 @@
       },
       "versions": [
         {
-          "version": "0.2.16",
-          "publishTimestamp": 1797346469,
+          "version": "0.2.17",
+          "publishTimestamp": 1798133331,
           "source": {
             "type": "npm"
           },
@@ -536,8 +390,8 @@
       },
       "versions": [
         {
-          "version": "0.4.12",
-          "publishTimestamp": 1797346802,
+          "version": "0.4.13",
+          "publishTimestamp": 1798133398,
           "source": {
             "type": "npm"
           },
@@ -618,8 +472,8 @@
       },
       "versions": [
         {
-          "version": "0.4.5",
-          "publishTimestamp": 1797346509,
+          "version": "0.4.6",
+          "publishTimestamp": 1798133445,
           "source": {
             "type": "npm"
           },
@@ -662,8 +516,8 @@
       },
       "versions": [
         {
-          "version": "0.1.13",
-          "publishTimestamp": 1797346532,
+          "version": "0.1.14",
+          "publishTimestamp": 1798133311,
           "source": {
             "type": "npm"
           },
@@ -705,8 +559,8 @@
       },
       "versions": [
         {
-          "version": "0.1.10",
-          "publishTimestamp": 1797346518,
+          "version": "0.1.11",
+          "publishTimestamp": 1798133322,
           "source": {
             "type": "npm"
           },
@@ -743,8 +597,8 @@
       },
       "versions": [
         {
-          "version": "0.1.10",
-          "publishTimestamp": 1797346536,
+          "version": "0.1.11",
+          "publishTimestamp": 1798133345,
           "source": {
             "type": "npm"
           },
@@ -783,8 +637,8 @@
       },
       "versions": [
         {
-          "version": "0.1.8",
-          "publishTimestamp": 1797346521,
+          "version": "0.1.9",
+          "publishTimestamp": 1798133320,
           "source": {
             "type": "npm"
           },
@@ -825,8 +679,8 @@
       },
       "versions": [
         {
-          "version": "0.1.7",
-          "publishTimestamp": 1797390793,
+          "version": "0.1.8",
+          "publishTimestamp": 1798133472,
           "source": {
             "type": "npm"
           },
@@ -837,44 +691,86 @@
       ]
     },
     {
-      "name": "@klarkxy/dsh-update",
+      "name": "@klarkxy/dsh-sidebar-layout",
       "title": {
-        "zh": "更新与变更预览",
-        "en": "Update and Changelog Preview"
+        "zh": "侧栏布局",
+        "en": "Sidebar Layout"
       },
       "description": {
-        "zh": "拦截「新版本」自动下载并提供插件级更新能力，先展示版本区间的 Release 变更日志，用户确认后再更新生效。",
-        "en": "Intercepts automatic version downloads and adds plugin-level updates: preview the release changelog across the version range first, then apply after confirmation."
+        "zh": "在常规、抽屉、正文三种方式之间切换右侧边栏布局，并提供 open_sidebar 工具让智能体直接在侧栏打开文件或网页预览。",
+        "en": "Switch the right Sidebar between push, drawer overlay, and body-swap layouts, and let the agent open workspace files or HTTP(S) previews via open_sidebar."
       },
       "author": "klarkxy",
-      "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/update/",
+      "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/sidebar-layout/",
       "repository": {
         "url": "https://github.com/klarkxy/dsh-plugins",
-        "directory": "plugins/dsh-update"
+        "directory": "plugins/dsh-sidebar-layout"
       },
       "metadata": {
-        "category": "dev",
+        "category": "workflow",
         "keywords": [
           "dsh",
           "dsh-plugin",
           "dsh-plugins",
           "deepseek-harness",
           "deepseek-harness-plugin",
-          "update",
-          "changelog",
-          "release-notes",
-          "plugin-manager"
+          "drawer",
+          "layout",
+          "sidebar",
+          "ui-customization"
         ]
       },
       "versions": [
         {
-          "version": "0.1.7",
-          "publishTimestamp": 1797346866,
+          "version": "0.1.6",
+          "publishTimestamp": 1798133331,
           "source": {
             "type": "npm"
           },
           "engines": {
-            "dsh": ">=0.2.0-rc.2"
+            "dsh": ">=0.2.2-rc.5"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@klarkxy/dsh-tool-graph",
+      "title": {
+        "zh": "工具轨迹",
+        "en": "Tool trajectory"
+      },
+      "description": {
+        "zh": "把对话里的工具调用与嵌套调用画成 Git 式轨迹图，用彩色侧线展示并行重叠，并支持折叠与缩略滚动条。",
+        "en": "Draw each conversation tool call and its nested calls as a Git-style trajectory with colored side lanes, collapsing, and a minimap."
+      },
+      "author": "klarkxy",
+      "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/tool-graph/",
+      "repository": {
+        "url": "https://github.com/klarkxy/dsh-plugins",
+        "directory": "plugins/dsh-tool-graph"
+      },
+      "metadata": {
+        "category": "workflow",
+        "keywords": [
+          "dsh",
+          "dsh-plugin",
+          "dsh-plugins",
+          "deepseek-harness",
+          "deepseek-harness-plugin",
+          "tool-call",
+          "trajectory",
+          "git-graph"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.1",
+          "publishTimestamp": 1798133395,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5"
           }
         }
       ]

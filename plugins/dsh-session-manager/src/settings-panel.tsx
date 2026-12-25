@@ -472,14 +472,9 @@ export function HandoffSettings(props: RowProps & CatalogProps): React.ReactElem
 /**
  * 代理操作 / Agent actions row.
  *
- * Two independent switches: each one saves only its own field, so toggling
- * one never rewrites the other. Both default to off, and the agent decides
- * on its own once a switch is on — there is no per-call approval here.
- *
- * The switches share one sparse writer: the config model accepts a single
- * write at a time, so a second click while a save is in flight must queue
- * rather than be dropped. The shared writer merges the pending patches and
- * flushes them once the current save settles.
+ * Self-fork defaults to off; once enabled, the agent decides on its own
+ * without per-call approval. Cross-session messaging is handled by DSH's
+ * built-in `session_send_message` tool.
  */
 export function AgentActionsSettings(props: RowProps): React.ReactElement {
   const { snapshot, values, gate } = useRowGate(props)
@@ -497,19 +492,6 @@ export function AgentActionsSettings(props: RowProps): React.ReactElement {
             label={copy(props.locale, 'allowSelfForkLabel')}
             checked={values.allowSelfFork === true}
             onChange={next => { send({ allowSelfFork: next }) }}
-          />
-        </div>
-      </div>
-      <div className="dsm-feature">
-        <div className="dsh-ui-toggle-row">
-          <span className="dsh-ui-toggle-text">
-            <span className="dsh-ui-toggle-label">{copy(props.locale, 'allowSendMessageLabel')}</span>
-            <span className="dsh-ui-hint">{copy(props.locale, 'allowSendMessageHint')}</span>
-          </span>
-          <Switch
-            label={copy(props.locale, 'allowSendMessageLabel')}
-            checked={values.allowSendMessage === true}
-            onChange={next => { send({ allowSendMessage: next }) }}
           />
         </div>
       </div>

@@ -1,7 +1,7 @@
 {
   "name": "@klarkxy/dsh-model-hub",
-  "version": "0.2.17",
-  "description": "Subagents: configure models and reasoning effort, review each subagent's last-used model, and use per-session delegation mode.",
+  "version": "0.2.19",
+  "description": "Subagents: configure models and reasoning effort, and review each subagent's last-used model.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "engines": {
@@ -50,7 +50,6 @@
     "test": "vitest run --root ../.. --config vitest.editor-plugins.config.ts --maxWorkers=2 plugins/dsh-model-hub/src"
   },
   "dependencies": {
-    "@klarkxy/dsh-delegation": "workspace:*",
     "@klarkxy/dsh-model-route": "workspace:*",
     "@klarkxy/dsh-plugin-kit": "workspace:*"
   },
@@ -77,18 +76,18 @@
   "devDependencies": {
     "jsdom": "29.1.1",
     "@types/jsdom": "28.0.3",
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/schemastery": "3.20.0",
-    "@deepseek-ai/dsh-settings": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-tool-subagent": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.1",
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/schemastery": "3.20.1",
+    "@deepseek-ai/dsh-settings": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-tool-subagent": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@types/react": "~19.3",
     "@types/react-dom": "~19.3",
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.5",
     "esbuild": "^0.25.0"
   },
   "keywords": [
@@ -115,6 +114,6 @@
   },
   "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/model-hub/",
   "dshRelease": {
-    "contentHash": "df21da8b1d5cdd29075bfb214eae0c26faddfa21323c15b6bdb8126573b403b3"
+    "contentHash": "deddf77df2cf56df7ba0bd5a71acfca2f337f0260809c68a2eff290f3119e780"
   }
 }

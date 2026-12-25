@@ -186,8 +186,12 @@ export function mergeStatements(existing: string, patch: string, rootId = 'root'
     asts.set(stmt.id, stmt.ast)
   }
 
-  // GC: remove statements unreachable from root or title
-  gcUnreachable(order, merged, asts, [rootId, TITLE_ID])
+  // GC: remove statements unreachable from root, title, or top-level State() declarations
+  const stateRoots: string[] = []
+  for (const [id, ast] of asts) {
+    if (ast.k === 'Comp' && ast.name === 'State') stateRoots.push(id)
+  }
+  gcUnreachable(order, merged, asts, [rootId, TITLE_ID, ...stateRoots])
 
   return order
     .filter(id => merged.has(id))

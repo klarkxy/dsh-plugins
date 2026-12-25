@@ -73,8 +73,12 @@ describe('model-facing Deep View protocols', () => {
     expect(DEEP_VIEW_PROMPT).toContain('window.dv')
     expect(DEEP_VIEW_SKILL).toContain('Sandbox runtime SDK')
     expect(DEEP_VIEW_SKILL).toContain('dv-btn')
+    for (const expected of ['when', 'State(', 'Action(', 'currency', 'compact', 'dv-height', 'getState', 'setState', '.dv-c-blue', '.dv-svg-label']) {
+      expect(DEEP_VIEW_PROMPT, expected).toContain(expected)
+      expect(DEEP_VIEW_SKILL, expected).toContain(expected)
+    }
     for (const text of [DEEP_VIEW_POLICY, DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]) {
-      for (const removed of ['show_widget', 'dv.state', 'dv.setState', 'dv.answer', 'Pin to board', 'Export PNG']) {
+      for (const removed of ['show_widget', 'dv.state', 'dv.answer', 'Pin to board', 'Export PNG']) {
         expect(text, removed).not.toContain(removed)
       }
       for (const component of REMOVED_COMPONENT_TYPES) {
@@ -143,7 +147,7 @@ describe('model-facing Deep View protocols', () => {
 describe('deepui-lang prompt and skill examples', () => {
   it('compiles every deepui-lang example to a complete card', () => {
     const bodies = [...examples(DEEP_VIEW_PROMPT), ...examples(DEEP_VIEW_SKILL)].filter(body => /^[A-Za-z_]\w*\s*=/.test(body.trim()))
-    expect(bodies.length).toBeGreaterThanOrEqual(6)
+    expect(bodies.length).toBeGreaterThanOrEqual(7)
     for (const body of bodies) expect(compileDeepUi(body), body).toMatchObject({ state: 'complete' })
   })
 })

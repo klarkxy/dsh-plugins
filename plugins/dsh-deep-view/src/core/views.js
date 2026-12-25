@@ -24,6 +24,7 @@ const TONES = ['good', 'warn', 'bad', 'accent']
 const TEXT_TONES = ['muted']
 const CALLOUT_TONES = ['info', 'good', 'warn', 'bad']
 const BADGE_TONES = ['neutral', 'good', 'warn', 'bad', 'accent']
+const ACTION_TONES = ['neutral', 'primary', 'accent', 'warn', 'bad']
 const TABLE_FORMATS = ['number', 'currency', 'percent', 'badge', 'bar', 'sparkline']
 const STEP_STATUSES = ['done', 'active', 'pending', 'blocked']
 
@@ -45,6 +46,8 @@ const MAX_ROWS = 50
 const MAX_OPTIONS = 8
 const MAX_PANELS = 8
 const MAX_STEPS = 12
+const MAX_STATE_KEYS = 32
+const MAX_ACTION_SETS = 16
 const SUMMARY_PART = 40
 const SUMMARY_COUNT = 8
 
@@ -100,6 +103,12 @@ const FLOW_TONE_ALIASES = {
   warning: 'warn', caution: 'warn',
   error: 'bad', danger: 'bad', critical: 'bad',
   default: 'neutral', muted: 'neutral',
+}
+const ACTION_TONE_ALIASES = {
+  default: 'neutral', secondary: 'neutral',
+  info: 'accent', highlight: 'accent',
+  warning: 'warn', caution: 'warn',
+  error: 'bad', danger: 'bad', critical: 'bad', destructive: 'bad',
 }
 const CHART_KIND_ALIASES = {
   pie: 'donut',
@@ -270,6 +279,8 @@ function normalizeBadgeCell(cell) {
     else if (key === 'tone' && typeof cell[key] === 'string') {
       const tone = cell[key].trim().toLowerCase()
       setOwn(next, 'tone', Object.hasOwn(METRIC_TONE_ALIASES, tone) ? METRIC_TONE_ALIASES[tone] : tone)
+    } else if (key === 'when') {
+      setOwn(next, 'when', boolean(cell[key]))
     } else setOwn(next, key, cell[key])
   }
   return next
@@ -300,7 +311,7 @@ function normalizeComponent(out, depth, state) {
   for (const key of collections) if (Object.hasOwn(out, key)) setOwn(out, key, asArray(out[key]))
 
   for (const key of ['delta', 'target']) if (Object.hasOwn(out, key)) setOwn(out, key, numeric(out[key]))
-  for (const key of ['stacked', 'sortable', 'freezeFirstColumn', 'numbered', 'collapsible', 'panZoom']) {
+  for (const key of ['stacked', 'sortable', 'freezeFirstColumn', 'numbered', 'collapsible', 'panZoom', 'when']) {
     if (Object.hasOwn(out, key)) setOwn(out, key, boolean(out[key]))
   }
   if (Array.isArray(out.trend)) setOwn(out, 'trend', out.trend.map(numeric))
@@ -327,6 +338,9 @@ function normalizeComponent(out, depth, state) {
     } else if (type === 'badge') {
       const tone = out.tone.trim().toLowerCase()
       setOwn(out, 'tone', Object.hasOwn(METRIC_TONE_ALIASES, tone) ? METRIC_TONE_ALIASES[tone] : tone)
+    } else if (type === 'action') {
+      const tone = out.tone.trim().toLowerCase()
+      setOwn(out, 'tone', Object.hasOwn(ACTION_TONE_ALIASES, tone) ? ACTION_TONE_ALIASES[tone] : tone)
     }
   }
 
@@ -593,26 +607,29 @@ export function normalizeView(value, depth = 0, state = { seq: 0, ids: new Set()
   return normalizeNode(value, depth, state, true)
 }
 
-function normalizeNode(value, depth, state, asComponent) {
+function normalizeNode(value, depth, state, asComponent, preserveStrings = false) {
   if (state.nesting > MAX_NORMALIZE_DEPTH) return value
   state.nesting += 1
   try {
-    if (Array.isArray(value)) return value.map(item => normalizeNode(item, depth, state, asComponent))
+    if (Array.isArray(value)) return value.map(item => normalizeNode(item, depth, state, asComponent, preserveStrings))
     if (!isRecord(value)) return value
     const keys = Object.keys(value)
     if (keys.length === 1 && keys[0] === 'item') {
-      const inner = normalizeNode(value.item, depth, state, asComponent)
+      const inner = normalizeNode(value.item, depth, state, asComponent, preserveStrings)
       if (Array.isArray(inner)) return inner
     }
     const out = {}
     const isContainer = asComponent && typeof value.type === 'string' && CONTAINER_TYPES.has(value.type.trim().toLowerCase())
     for (const key of keys) {
       const nextDepth = isContainer && key === 'children' ? depth + 1 : depth
-      setOwn(out, key, normalizeNode(value[key], nextDepth, state, isContainer && key === 'children'))
+      const keepStrings = preserveStrings || (asComponent && (key === 'state' || key === 'set' || key === 'let'))
+      setOwn(out, key, normalizeNode(value[key], nextDepth, state, isContainer && key === 'children', keepStrings))
     }
-    const textValue = typeof out.type === 'string' && out.type.trim().toLowerCase() === 'input'
-    for (const field of NUMERIC) if ((field !== 'value' || !textValue) && Object.hasOwn(out, field)) out[field] = numeric(out[field])
-    if (Array.isArray(out.values)) out.values = out.values.map(numeric)
+    if (!preserveStrings) {
+      const textValue = typeof out.type === 'string' && out.type.trim().toLowerCase() === 'input'
+      for (const field of NUMERIC) if ((field !== 'value' || !textValue) && Object.hasOwn(out, field)) out[field] = numeric(out[field])
+      if (Array.isArray(out.values)) out.values = out.values.map(numeric)
+    }
     return asComponent ? normalizeComponent(out, depth, state) : out
   } finally {
     state.nesting -= 1
@@ -620,7 +637,17 @@ function normalizeNode(value, depth, state, asComponent) {
 }
 
 export function validateView(view) {
-  const ctx = { ids: new Set(), nodes: 0, interactive: false, inputs: new Map(), lets: new Map(), formulas: [] }
+  const ctx = {
+    ids: new Set(),
+    nodes: 0,
+    interactive: false,
+    inputs: new Map(),
+    state: new Map(),
+    editableTargets: new Map(),
+    lets: new Map(),
+    formulas: [],
+    actionSets: [],
+  }
   const error = checkNode(view, 'view', 1, ctx) ?? checkFormulas(ctx)
   return error === undefined ? { ok: true, interactive: ctx.interactive } : { ok: false, error }
 }
@@ -669,6 +696,8 @@ function checkNode(node, path, depth, ctx) {
     return `${path}.${key}: unknown property ${quoted(key)}; allowed: ${allowed(props)}`
   }
   if (INTERACTIVE.has(type)) ctx.interactive = true
+  const whenError = checkWhen(node, path, ctx)
+  if (whenError !== undefined) return whenError
   switch (type) {
     case 'stack': case 'row': return checkLayout(node, path, depth, ctx)
     case 'tabs': return checkPanels(node, path, depth, ctx)
@@ -687,9 +716,20 @@ function checkNode(node, path, depth, ctx) {
     case 'choice': return checkChoice(node, path, ctx)
     case 'toggle': return checkToggle(node, path, ctx)
     case 'input': return checkTextInput(node, path, ctx)
+    case 'action': return checkAction(node, path, ctx)
     case 'options': return checkOptions(node, path, ctx)
     default: return checkSubmit(node, path, ctx)
   }
+}
+
+function checkWhen(node, path, ctx) {
+  if (node.when === undefined) return undefined
+  if (isFormula(node.when)) {
+    ctx.formulas.push({ source: node.when['='], path: `${path}.when`, kind: 'boolean' })
+    return undefined
+  }
+  if (typeof node.when !== 'boolean') return `${path}.when: expected true, false or a formula`
+  return undefined
 }
 
 function checkLayout(node, path, depth, ctx) {
@@ -700,6 +740,20 @@ function checkLayout(node, path, depth, ctx) {
       if (!isSafeId(name)) return `${path}.let.${name}: a name is letters, digits and _, and starts with a letter or _`
       if (typeof source !== 'string') return `${path}.let.${name}: expected a formula string`
       ctx.lets.set(name, { source, path: `${path}.let.${name}` })
+    }
+  }
+  if (node.state !== undefined) {
+    if (depth !== 1) return `${path}.state: only the outermost component can define state`
+    if (!isRecord(node.state)) return `${path}.state: expected an object of names to scalar values`
+    const entries = Object.entries(node.state)
+    if (entries.length > MAX_STATE_KEYS) return `${path}.state: ${entries.length} keys exceeds the limit of ${MAX_STATE_KEYS}`
+    for (const [name, value] of entries) {
+      const at = `${path}.state.${name}`
+      if (!isSafeId(name)) return `${at}: a state name is letters, digits and _, and starts with a letter or _`
+      if (!isScalar(value)) return `${at}: expected a string, a number or true/false`
+      if (typeof value === 'string' && value.length > MAX_TEXT) return `${at}: ${value.length} characters exceeds the limit of ${MAX_TEXT}`
+      ctx.state.set(name, { value, path: at })
+      ctx.editableTargets.set(name, { kind: 'state' })
     }
   }
   if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
@@ -847,7 +901,7 @@ function checkTable(node, path, ctx) {
       if (isRecord(cells[column]) && cells[column].type === 'badge') {
         const badKey = Object.keys(cells[column]).find(key => key !== 'type' && (FORBIDDEN_PROPS.has(key) || !PROPS.badge.includes(key)))
         if (badKey !== undefined) return `${at}.${badKey}: unknown property ${quoted(badKey)}; allowed: ${allowed(PROPS.badge)}`
-        const badgeError = checkBadge(cells[column], at, ctx)
+        const badgeError = checkWhen(cells[column], at, ctx) ?? checkBadge(cells[column], at, ctx)
         if (badgeError !== undefined) return badgeError
         continue
       }
@@ -1009,6 +1063,7 @@ function checkNumberInput(node, path, ctx) {
   if ((node.min !== undefined && node.value < node.min) || (node.max !== undefined && node.value > node.max)) return `${path}.value: expected a number from ${node.min ?? '-∞'} to ${node.max ?? '∞'}`
   if (node.unit !== undefined && typeof node.unit !== 'string') return `${path}.unit: expected a string`
   ctx.inputs.set(node.id, node.value)
+  ctx.editableTargets.set(node.id, { kind: 'number', min: node.min, max: node.max })
   return undefined
 }
 
@@ -1062,6 +1117,7 @@ function checkChoice(node, path, ctx) {
   const validCustom = node.allowCustom === true && typeof chosen === 'string' && chosen.trim() !== '' && chosen.length <= MAX_TEXT
   if (!values.has(chosen) && !validCustom) return `${path}.value: expected one of the options' values`
   ctx.inputs.set(node.id, chosen)
+  ctx.editableTargets.set(node.id, { kind: 'choice', node })
   return undefined
 }
 
@@ -1070,6 +1126,7 @@ function checkToggle(node, path, ctx) {
   if (idError !== undefined) return idError
   if (node.value !== undefined && typeof node.value !== 'boolean') return `${path}.value: expected true or false`
   ctx.inputs.set(node.id, node.value === true)
+  ctx.editableTargets.set(node.id, { kind: 'boolean' })
   return undefined
 }
 
@@ -1088,6 +1145,32 @@ function checkTextInput(node, path, ctx) {
   }
   if (node.maxLength !== undefined && typeof node.value === 'string' && node.value.length > node.maxLength) return `${path}.value: ${node.value.length} characters exceeds maxLength ${node.maxLength}`
   ctx.inputs.set(node.id, typeof node.value === 'string' ? node.value : '')
+  if (node.readOnly !== true) ctx.editableTargets.set(node.id, { kind: 'string', maxLength: node.maxLength })
+  return undefined
+}
+
+function checkAction(node, path, ctx) {
+  const labelError = richLabel(node.label, `${path}.label`)
+  if (labelError !== undefined) return labelError
+  const toneError = checkValue(node, 'tone', path, ctx, ACTION_TONES)
+  if (toneError !== undefined) return toneError
+  if (!isRecord(node.set)) return `${path}.set: expected an object of target names to values`
+  const entries = Object.entries(node.set)
+  if (entries.length === 0 || entries.length > MAX_ACTION_SETS) {
+    return `${path}.set: expected 1 to ${MAX_ACTION_SETS} state updates; got ${entries.length}`
+  }
+  for (const [target, value] of entries) {
+    const at = `${path}.set.${target}`
+    if (!isSafeId(target)) return `${at}: a target name is letters, digits and _, and starts with a letter or _`
+    if (isFormula(value)) {
+      ctx.actionSets.push({ target, formula: value['='], path: at })
+    } else if (isScalar(value)) {
+      if (typeof value === 'string' && value.length > MAX_TEXT) return `${at}: ${value.length} characters exceeds the limit of ${MAX_TEXT}`
+      ctx.actionSets.push({ target, literal: value, path: at })
+    } else {
+      return `${at}: expected a string, a number, true/false or a formula`
+    }
+  }
   return undefined
 }
 
@@ -1119,6 +1202,7 @@ function checkRichNode(node, path, ctx) {
       for (const key of [`${point.id}X`, `${point.id}Y`]) {
         if (ctx.inputs.has(key) || key === node.id) return `${at}: duplicate binding ${key}`
         ctx.inputs.set(key, point[key.endsWith('X') ? 'x' : 'y'])
+        ctx.editableTargets.set(key, { kind: 'mathCoord' })
       }
     }
     if (node.curves !== undefined && (!Array.isArray(node.curves) || node.curves.length > 4)) return `${path}.curves: expected at most 4 curves`
@@ -1216,6 +1300,7 @@ function checkRichNode(node, path, ctx) {
       for (const item of node.nodes) if (item.group !== undefined) return `${path}.nodes: declare groups before assigning a node to one`
     }
     ctx.inputs.set(node.id, '')
+    ctx.editableTargets.set(node.id, { kind: 'flow', node })
     return undefined
   }
   if (!Array.isArray(node.locations) || node.locations.length < 1 || node.locations.length > 60) return `${path}.locations: expected 1 to 60 locations`
@@ -1237,6 +1322,7 @@ function checkRichNode(node, path, ctx) {
     if (route.coordinates.some(point => !pair(point) || Math.abs(point[0]) > 180 || Math.abs(point[1]) > 90)) return `${path}.routes[${index}]: invalid coordinates`
   }
   ctx.inputs.set(node.id, '')
+  ctx.editableTargets.set(node.id, { kind: 'map', node })
   return undefined
 }
 
@@ -1283,18 +1369,25 @@ function checkId(node, path, ctx) {
 }
 
 function checkFormulas(ctx) {
-  const userNames = [...ctx.inputs.keys(), ...ctx.lets.keys()]
+  for (const [name, entry] of ctx.state) {
+    if (ctx.inputs.has(name)) return `${entry.path}: ${quoted(name)} is already an input id`
+  }
+  const userNames = [...ctx.state.keys(), ...ctx.inputs.keys(), ...ctx.lets.keys()]
   const known = new Set([...userNames, ...MATH_CONSTANTS.keys()])
   const lets = new Map()
   for (const [name, entry] of ctx.lets) {
     if (ctx.inputs.has(name)) return `${entry.path}: ${quoted(name)} is already an input id`
+    if (ctx.state.has(name)) return `${entry.path}: ${quoted(name)} is already a state name`
     const compiled = compileFormula(entry.source)
     if (compiled.error !== undefined) return `${entry.path}: ${compiled.error}`
     const unknown = compiled.names.find(item => !known.has(item))
     if (unknown !== undefined) return `${entry.path}: unknown name ${quoted(unknown)}; known: ${allowed(userNames) || '(none)'}`
     lets.set(name, compiled.tree)
   }
-  const lookup = createScope(ctx.inputs, lets)
+  const scopeInputs = new Map()
+  for (const [name, entry] of ctx.state) scopeInputs.set(name, entry.value)
+  for (const [name, value] of ctx.inputs) scopeInputs.set(name, value)
+  const lookup = createScope(scopeInputs, lets)
   for (const [name, entry] of ctx.lets) {
     const result = evaluate(lets.get(name), lookup)
     if (result.error !== undefined) return `${entry.path}: ${result.error}`
@@ -1316,11 +1409,65 @@ function checkFormulas(ctx) {
     if (problem !== undefined) return `${formula.path}: the formula gives ${quoted(result.value)}; ${problem}`
     if (formula.nonNegative === true && isNumber(result.value) && result.value < 0) return `${formula.path}: the formula gives ${quoted(result.value)}; expected a number from 0 up`
   }
+  for (const entry of ctx.actionSets) {
+    if (ctx.lets.has(entry.target)) return `${entry.path}: ${quoted(entry.target)} is a read-only let binding and cannot be updated`
+    const targetInfo = ctx.editableTargets.get(entry.target)
+    if (targetInfo === undefined) {
+      return `${entry.path}: unknown or read-only target ${quoted(entry.target)}; editable: ${allowed([...ctx.editableTargets.keys()]) || '(none)'}`
+    }
+    let value
+    if (entry.formula !== undefined) {
+      const compiled = compileFormula(entry.formula)
+      if (compiled.error !== undefined) return `${entry.path}: ${compiled.error}`
+      const unknown = compiled.names.find(item => !known.has(item))
+      if (unknown !== undefined) return `${entry.path}: unknown name ${quoted(unknown)}; known: ${allowed(userNames) || '(none)'}`
+      const result = evaluate(compiled.tree, lookup)
+      if (result.error !== undefined) return `${entry.path}: ${result.error}`
+      value = result.value
+    } else {
+      value = entry.literal
+    }
+    const problem = actionTargetProblem(value, targetInfo)
+    if (problem !== undefined) return `${entry.path}: ${entry.formula !== undefined ? `the formula gives ${quoted(value)}; ` : ''}${problem}`
+  }
   return undefined
+}
+
+function actionTargetProblem(value, targetInfo) {
+  switch (targetInfo.kind) {
+    case 'state':
+      if (!isScalar(value)) return 'expected a string, a number or true/false'
+      if (typeof value === 'string' && value.length > MAX_TEXT) return `${value.length} characters exceeds the limit of ${MAX_TEXT}`
+      return undefined
+    case 'number':
+      return isNumber(value) ? undefined : 'expected a number'
+    case 'mathCoord':
+      return isNumber(value) && Math.abs(value) <= 1e6 ? undefined : 'expected a finite number within ±1000000'
+    case 'boolean':
+      return typeof value === 'boolean' ? undefined : 'expected true or false'
+    case 'string':
+      if (typeof value !== 'string') return 'expected a string'
+      if (value.length > MAX_TEXT) return `${value.length} characters exceeds the limit of ${MAX_TEXT}`
+      if (targetInfo.maxLength !== undefined && value.length > targetInfo.maxLength) return `${value.length} characters exceeds maxLength ${targetInfo.maxLength}`
+      return undefined
+    case 'choice': {
+      const checked = validateChoiceInput(targetInfo.node, value, 'set')
+      return checked.error === undefined ? undefined : checked.error.replace(/^set: /, '')
+    }
+    case 'flow':
+      return value === '' || (targetInfo.node.nodes ?? []).some(item => item.id === value)
+        ? undefined : 'expected a declared node id or ""'
+    case 'map':
+      return value === '' || (targetInfo.node.locations ?? []).some(item => item.id === value)
+        ? undefined : 'expected a declared location id or ""'
+    default:
+      return undefined
+  }
 }
 
 function kindProblem(value, kind) {
   if (kind === 'number') return isNumber(value) ? undefined : 'expected a number'
+  if (kind === 'boolean') return isScalar(value) ? undefined : 'expected true, false, a string or a number'
   if (Array.isArray(kind)) return kind.includes(value) ? undefined : `expected one of ${allowed(kind)}`
   if (kind === 'string') return isScalar(value) ? undefined : 'expected text'
   return isScalar(value) ? undefined : 'expected a string or a number'
@@ -1391,10 +1538,28 @@ export function viewBindings(view) {
   return bindings
 }
 
+export function viewState(view) {
+  const out = {}
+  if (!isRecord(view) || !isRecord(view.state)) return out
+  for (const [name, value] of Object.entries(view.state)) {
+    if (isSafeId(name) && isScalar(value)) setOwn(out, name, value)
+  }
+  return out
+}
+
 export const hasInputs = view => viewInputs(view).length > 0
+
+export function hasActions(view) {
+  let found = false
+  walk(view, (node) => { if (node.type === 'action') found = true })
+  return found
+}
 
 export function viewScope(view, values = {}) {
   const inputs = new Map()
+  for (const [name, initial] of Object.entries(viewState(view))) {
+    inputs.set(name, Object.hasOwn(values, name) ? values[name] : initial)
+  }
   for (const binding of viewBindings(view)) {
     const { id, node } = binding
     if (binding.kind === 'math' && id !== node.id) {
@@ -1419,6 +1584,9 @@ export function resolve(value, lookup, fallback = undefined) {
   const result = evaluate(entry.tree, lookup)
   return result.error === undefined ? result.value : fallback
 }
+
+const isTruthy = value => (typeof value === 'string' ? value !== '' : Boolean(value))
+export const isNodeVisible = (node, lookup) => isRecord(node) && (node.when === undefined || isTruthy(resolve(node.when, lookup, false)))
 
 export const asText = value => (value === undefined || value === null ? '' : show(value))
 
@@ -1473,9 +1641,10 @@ function componentSummary(node, lookup) {
     case 'sources': return `sources: ${(Array.isArray(node.items) ? node.items : []).map(item => item?.label).filter(Boolean).join('/')}`
     case 'steps': return `steps: ${(Array.isArray(node.items) ? node.items : []).map(item => item?.label).filter(Boolean).join('/')}`
     case 'image': return `image: ${node.alt ?? ''}`
-    case 'tabs': return `tabs: ${(Array.isArray(node.children) ? node.children : []).map(child => child?.label).filter(Boolean).join('/')}`
+    case 'tabs': return `tabs: ${(Array.isArray(node.children) ? node.children : []).filter(child => isNodeVisible(child, lookup)).map(child => child?.label).filter(Boolean).join('/')}`
     case 'slider': case 'number': case 'choice': case 'toggle': case 'math': case 'flow': case 'map': case 'input':
       return `${node.type}: ${node.label || node.id}=${inputText(node, inputDefault(node))}`
+    case 'action': return `action: ${node.label ?? ''}`
     case 'options': return `options: ${(Array.isArray(node.options) ? node.options : []).map(option => option?.label).filter(Boolean).join('/')}`
     case 'submit': return `submit: ${node.label ?? 'Send'}`
     default: return undefined
@@ -1486,7 +1655,7 @@ export function viewSummary(view) {
   const parts = []
   const lookup = viewScope(view)
   const visit = (node) => {
-    if (parts.length >= SUMMARY_COUNT || !isRecord(node)) return
+    if (parts.length >= SUMMARY_COUNT || !isRecord(node) || !isNodeVisible(node, lookup)) return
     const line = componentSummary(node, lookup)
     if (line !== undefined) parts.push(clip(line))
     if (parts.length >= SUMMARY_COUNT || !isContainerNode(node) || !Array.isArray(node.children)) return
@@ -1496,9 +1665,21 @@ export function viewSummary(view) {
   return parts.join('; ')
 }
 
+function visibleViewInputs(view, lookup) {
+  const found = []
+  const visit = (node) => {
+    if (!isRecord(node) || !isNodeVisible(node, lookup)) return
+    if (isInputNode(node)) found.push(node)
+    if (isContainerNode(node) && Array.isArray(node.children)) for (const child of node.children) visit(child)
+  }
+  visit(view)
+  return found
+}
+
 export function inputsSummary(view, inputs) {
   if (!isRecord(inputs)) return ''
-  return viewInputs(view)
+  const lookup = viewScope(view, inputs)
+  return visibleViewInputs(view, lookup)
     .filter(node => Object.hasOwn(inputs, node.id))
     .map(node => `${node.label || node.id}=${inputText(node, inputs[node.id])}`)
     .join('; ')

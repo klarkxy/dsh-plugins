@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createViewStateStore } from './client-state.ts'
+import { createCardStateStore, createViewStateStore } from './client-state.ts'
 
 const pending = (id: string) => ({ id, sessionId: 's', callId: id, title: id, view: { type: 'confirm' as const, id: 'confirm' }, interactive: true, revision: 1 })
 const settled = (id: string, sessionId = 's', revision = 1) => ({
@@ -128,5 +128,35 @@ describe('settled view LRU eviction', () => {
     for (let i = 0; i < 205; i += 1) nanStore.setSnapshot(settled(`n${i}`))
     expect(nanStore.latest('s', 'n0')).toBeUndefined()
     expect(nanStore.latest('s', 'n204')?.id).toBe('n204')
+  })
+})
+
+describe('sandbox card state store', () => {
+  it('shallow-merges plain objects, clones snapshots, rejects prototype keys and enforces byte + LRU caps', () => {
+    const store = createCardStateStore({ maxCards: 2, maxBytes: 128 })
+    expect(store.get('card-1')).toEqual({})
+    const first = store.merge('card-1', { tab: 'a', count: 1 })
+    expect(first).toEqual({ ok: true, state: { tab: 'a', count: 1 } })
+    // Mutating the returned snapshot must not mutate stored state.
+    if (first.ok) first.state.tab = 'mutated'
+    expect(store.get('card-1')).toEqual({ tab: 'a', count: 1 })
+
+    const second = store.merge('card-1', { count: 2, extra: true })
+    expect(second).toEqual({ ok: true, state: { tab: 'a', count: 2, extra: true } })
+
+    // Prototype pollution keys and cumulative byte overflow are rejected cleanly.
+    expect(store.merge('card-1', JSON.parse('{"__proto__":{"x":1}}'))).toMatchObject({ ok: false })
+    expect(store.merge('card-1', { constructor: 'bad' })).toMatchObject({ ok: false })
+    expect(store.merge('card-1', { nested: { prototype: {} } })).toMatchObject({ ok: false })
+    expect(store.merge('card-1', { big: 'x'.repeat(120) })).toMatchObject({ ok: false })
+    expect(store.get('card-1')).toEqual({ tab: 'a', count: 2, extra: true })
+
+    // LRU eviction drops the oldest untouched card once capacity is exceeded.
+    expect(store.merge('card-2', { id: 2 })).toMatchObject({ ok: true })
+    expect(store.get('card-1')).toEqual({ tab: 'a', count: 2, extra: true })
+    expect(store.merge('card-3', { id: 3 })).toMatchObject({ ok: true })
+    expect(store.get('card-2')).toEqual({})
+    expect(store.get('card-1')).toEqual({ tab: 'a', count: 2, extra: true })
+    expect(store.get('card-3')).toEqual({ id: 3 })
   })
 })

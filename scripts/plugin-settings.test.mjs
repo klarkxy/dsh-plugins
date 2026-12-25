@@ -34,7 +34,6 @@ const exempted = new Map([
 const mergedSeats = new Map([
   ['plugins/dsh-current-title/src/client.tsx', 'the shared Session Management column'],
   ['plugins/dsh-git-commit/src/client.tsx', 'conversation.session.header.actions'],
-  ['plugins/dsh-safe-auto/src/client.jsx', 'the shared Session Management column'],
   ['plugins/dsh-session-manager/src/client.tsx', 'the shared Session Management column'],
 ])
 
@@ -57,7 +56,6 @@ const nativeCellOverrides = new Map([
 const columnParticipants = [
   { dir: 'plugins/dsh-current-title', pkg: '@klarkxy/dsh-current-title' },
   { dir: 'plugins/dsh-session-manager', pkg: '@klarkxy/dsh-session-manager' },
-  { dir: 'plugins/dsh-safe-auto', pkg: '@klarkxy/dsh-safe-auto' },
 ]
 // The shared item list is declared once, by the kit's page service; the slot
 // name lives in the shared contracts, so no participant spells it out.

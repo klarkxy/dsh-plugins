@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-newapi",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Manage New API site accounts with model catalog, group ratios and balance sync, generating native model providers for each enabled group.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
@@ -52,16 +52,16 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-credentials": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.1",
-    "@deepseek-ai/schemastery": "3.20.0",
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-credentials": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",
+    "@deepseek-ai/schemastery": "3.20.1",
     "@types/react": "~19.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@types/react-dom": "~19.3",
-    "@deepseek-ai/dsh-settings": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-llm-pi-ai": "0.3.0-rc.1"
+    "@deepseek-ai/dsh-settings": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-llm-pi-ai": "0.3.0-rc.5"
   },
   "dsh": {
     "bundle": {
@@ -100,6 +100,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "27b520f86f5b9be5bd3e4d70bf2d2688a103e41c724d3e3d1f1493c9f51c4e8c"
+    "contentHash": "46c1d344cc2459b49b1139ab9096b570f730e93757643538f2fdbaec992393b3"
   }
 }

@@ -4,12 +4,16 @@
 // window, with another nonce, with an unknown type or an unknown method is
 // dropped without a reply and without any side effect.
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { defaultCardStateStore, type CardStateStore } from '../client-state.ts'
 import { useComposerDraftFill, type ComposerDraftFill } from '../draft-fill.tsx'
 import type { ComposerActions, InputSnapshot } from '../draft.ts'
 import type { CanvasErrorReport } from './capture.ts'
 import {
   DV_ASK_MAX_CHARS,
+  DV_ASK_STATE_MAX_BYTES,
   DV_ERROR_MAX_CHARS,
+  dvFormatAskWithState,
+  dvPlainObjectOf,
   dvRequestOf,
   dvResponseMessage,
   dvTextOf,
@@ -34,6 +38,10 @@ export type DvBridgeOptions = {
   readonly openSidebar?: () => void
   /** Adds one message to the card's error bar. */
   readonly reportError: (report: CanvasErrorReport) => void
+  /** Stable card identity key for `dv.getState` / `dv.setState` persistence. */
+  readonly stateKey?: string
+  /** Optional card state store override (defaults to `defaultCardStateStore`). */
+  readonly stateStore?: CardStateStore
 }
 
 export type DvBridge = {
@@ -45,26 +53,63 @@ export type DvBridge = {
 
 const refuse = (code: string, message: string): DvReply => ({ ok: false, error: { code, message } })
 
+let bridgeKeySeq = 0
+function nextFallbackStateKey(): string {
+  bridgeKeySeq += 1
+  return `dv-card:${bridgeKeySeq}`
+}
+
 /**
  * Route the sandbox SDK of one frame.
  *
- * `dv.ask` only fills the composer draft and reuses the shared replace/append
- * confirmation; `dv.openSidebar` and `dv.reportError` need a sidebar target
- * and an error sink.
+ * `dv.ask` only fills the composer draft (with optional compact context state)
+ * and reuses the shared replace/append confirmation; `dv.getState` and
+ * `dv.setState` persist prototype-safe plain-object state keyed by card
+ * identity; `dv.openSidebar` and `dv.reportError` need a sidebar target and an
+ * error sink.
  */
 export function useDvBridge(options: DvBridgeOptions): DvBridge {
   const [status, setStatus] = useState<DvStatus | undefined>()
   const draft = useComposerDraftFill(options.input, options.inputActions)
+  const fallbackStateKeyRef = useRef<string | undefined>(undefined)
+  if (fallbackStateKeyRef.current === undefined) {
+    fallbackStateKeyRef.current = nextFallbackStateKey()
+  }
+  const explicitStateKey = options.stateKey
+  const activeStateStore = options.stateStore ?? defaultCardStateStore
+  useEffect(() => {
+    if (explicitStateKey !== undefined) return
+    const ephemeralKey = fallbackStateKeyRef.current!
+    return () => {
+      activeStateStore.delete(ephemeralKey)
+    }
+  }, [explicitStateKey, activeStateStore])
   const optionsRef = useRef(options)
   const draftRef = useRef(draft)
   optionsRef.current = options
   draftRef.current = draft
   const handle = useCallback(async (request: DvRequest): Promise<DvReply> => {
     const options = optionsRef.current
+    const store = options.stateStore ?? defaultCardStateStore
+    const stateKey = options.stateKey ?? fallbackStateKeyRef.current!
+    if (request.method === 'getState') {
+      return { ok: true, value: store.get(stateKey) }
+    }
+    if (request.method === 'setState') {
+      const merged = store.merge(stateKey, request.params.patch)
+      if (!merged.ok) return refuse('invalid', `setState: ${merged.reason}`)
+      return { ok: true, value: merged.state }
+    }
     if (request.method === 'ask') {
       const text = dvTextOf(request.params.text, DV_ASK_MAX_CHARS)
       if (text === undefined) return refuse('invalid', `ask: expected a non-empty text of at most ${DV_ASK_MAX_CHARS} characters`)
-      const outcome = draftRef.current.request(text)
+      let composed = text
+      if (request.params.state !== undefined) {
+        const checkedState = dvPlainObjectOf(request.params.state, DV_ASK_STATE_MAX_BYTES)
+        if (!checkedState.ok) return refuse('invalid', `ask: invalid state (${checkedState.reason})`)
+        composed = dvFormatAskWithState(text, checkedState.value)
+      }
+      const outcome = draftRef.current.request(composed)
       if (outcome === 'filled') {
         setStatus({ copyKey: 'filled', tone: 'status' })
         return { ok: true, value: { status: 'filled' } }

@@ -272,6 +272,13 @@ export function parseExpressionChecked(tokens: Token[]): ParsedExpression {
       return inner
     }
 
+    // JSX/HTML tag in expression position (e.g. `root = <Stack>...</Stack>`)
+    if (tok.t === T.Less && (tokens[pos + 1]?.t === T.Type || tokens[pos + 1]?.t === T.Ident)) {
+      fail('JSX/HTML tags are not valid in deepui-lang; use call syntax like Stack([Text("Hi")])')
+      adv()
+      return { k: 'Null' }
+    }
+
     // Unknown token — record it and keep going so one line never throws
     fail(`unexpected ${tokenText(tok)}`)
     adv()

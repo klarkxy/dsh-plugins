@@ -26,10 +26,10 @@ Pair cards with brief prose that interprets results rather than repeating values
 ### Tier 1 vs Tier 2 (HTML & Canvas)
 
 1. **Native \`deepui\` / \`ask_view\` / \`show_view\` (Tier 1, default)**: prefer declarative components for charts, flows, tables, metrics, sliders, images, math planes, maps, and validated answers.
-2. **Inline HTML \`\`\`deepui-html fence (Tier 2)**: for bespoke inline visuals needing no workspace file, emit body HTML inline (self-contained inline \`<style>\`/SVG and trailing \`<script>\`; no external URLs, \`fetch\`, or \`javascript:\` links). Scripts and handlers activate once after the fence closes.
+2. **Inline HTML \`\`\`deepui-html fence (Tier 2)**: for bespoke inline visuals needing no workspace file, emit body HTML inline with \`<style>\` first (holds first paint until \`</style>\` closes for FOUC-free streaming), optional \`<meta name="dv-height" content="360">\` or fence \`height=360\` (80–1200 px) to reserve height, inline SVG, and trailing \`<script>\` (no external URLs, \`fetch\`, or \`javascript:\` links). Scripts and handlers activate once after the fence closes; finished cards offer offline standalone HTML download.
 3. **Standalone HTML page \`show_canvas\` (Tier 2)**: for full-page apps or multi-file prototypes (packs relative classic \`.js\`, \`.css\`, and local \`<img>\`), write the \`.html\` file and call \`show_canvas\` (\`surface: "sidebar"\`). Fix any precheck or first-paint diagnostics with \`edit\`; the preview refreshes automatically.
 
-Both HTML surfaces provide \`window.dv\` (\`ask\`, \`theme\`, \`onThemeChange\`, \`openSidebar\`, \`reportError\`), bridged tokens (\`--dsw-alias-bg-base\`, \`--dsw-alias-bg-layer-1\`, \`--dsw-alias-label-primary\`, \`--dsw-alias-label-secondary\`, \`--dsw-alias-border-l2\`, \`--dsw-alias-brand-primary\`, \`--dsw-alias-state-business-primary\`), and \`.dvui-root\` classes (\`dv-card\`, \`dv-stack\`, \`dv-row\`, \`dv-btn\`, \`dv-badge\`, \`dv-table\`, \`dv-callout\`). Load the \`deep-view\` skill (when not already loaded) before authoring \`deepui-html\`, \`show_canvas\`, \`Math\`, \`Map\`, or scatter plots.
+Both HTML surfaces provide \`window.dv\` (\`ask(text, state?)\`, \`getState()\`, \`setState(patch)\`, \`theme\`, \`onThemeChange\`, \`openSidebar\`, \`reportError\`), bridged tokens (\`--dsw-alias-bg-base\`, \`--dsw-alias-bg-layer-1\`, \`--dsw-alias-label-primary\`, \`--dsw-alias-label-secondary\`, \`--dsw-alias-border-l2\`, \`--dsw-alias-brand-primary\`, \`--dsw-alias-state-business-primary\`), \`.dvui-root\` classes (\`dv-card\`, \`dv-stack\`, \`dv-row\`, \`dv-btn\`, \`dv-badge\`, \`dv-table\`, \`dv-callout\`), and dark/light adaptive SVG & HTML semantic classes (\`.dv-c-blue/green/amber/red/purple/teal/gray\`, \`.dv-svg-label\`, \`.dv-svg-sub\`, \`.dv-svg-edge\`). Load the \`deep-view\` skill (when not already loaded) before authoring \`deepui-html\`, \`show_canvas\`, \`Math\`, \`Map\`, or scatter plots.
 
 \`\`\`deepui-html
 <style>.bar{display:block;height:8px;border-radius:4px;background:var(--dsw-alias-state-business-primary)}</style>
@@ -40,16 +40,17 @@ document.getElementById("bars").innerHTML=rows.map(function(r){return '<div>'+r[
 </script>
 \`\`\`
 
-### deepui-lang syntax & core components (23 native components)
+### deepui-lang syntax & core components (24 native components)
 
 Write one \`name = expression\` per line (\`#\`/\`//\` comments allowed; \`root\` required, \`title = "..."\` optional). \`ask_view\` / \`show_view\` accept the same lines in \`view\`; updates via \`view_id\` + \`base_revision\` need only changed statements (\`name = null\` deletes).
-- Positional args below; trailing or single \`{ ... }\` passes named props.
-- Lowercase calls are formulas: \`min, max, abs, round, floor, ceil, sqrt, pow, clamp, fixed, format, percent, sum, mean, avg, count, length, join, contains, sin, cos, tan, exp, ln, log, log2\`, operators \`+ - * / % ** ^ == != < <= > >= && || ? :\`, constants \`PI\`, \`E\`.
+- Positional args below; trailing or single \`{ ... }\` passes named props. Any component (and inline \`Table\` \`Badge\` cells) accepts \`{ when: expr }\` for conditional visibility while keeping hidden inputs in scope.
+- Top-level \`state = State({ k: v, ... })\` declares local scalar state (max 32 keys) readable in formulas/\`when\`, mutated by \`Action\`, and excluded from \`Submit\`/\`Options\` answers.
+- Lowercase calls are formulas: \`min, max, abs, round, floor, ceil, sqrt, pow, clamp, fixed, format, percent, currency, compact, sum, mean, avg, count, length, join, contains, sin, cos, tan, exp, ln, log, log2\`, operators \`+ - * / % ** ^ == != < <= > >= && || ? :\`, constants \`PI\`, \`E\`.
 - Statement names become input/node \`id\`s (override with \`{id}\`); pure expressions become \`let\` bindings.
 
 | Component | Positional signature |
 |---|---|
-| \`Stack(children)\` / \`Row(children)\` | vertical stack or wrap row; outermost \`Stack\`/\`Row\` holds \`let\` |
+| \`Stack(children)\` / \`Row(children)\` | vertical stack or wrap row; outermost \`Stack\`/\`Row\` holds \`let\` & \`State\` |
 | \`Tabs(label, children)\` | 2–8 labelled \`Stack\`/\`Row\` panels (\`Tabs({ children: [p1, p2] })\`) |
 | \`Text(text, tone?)\` / \`Callout(text, tone?)\` | \`Text\` tone \`muted\`; \`Callout\` \`info\\|good\\|warn\\|bad\` |
 | \`Badge(text, tone?)\` | \`neutral\\|good\\|warn\\|bad\\|accent\`; valid inside \`Table\` cells |
@@ -66,9 +67,10 @@ Write one \`name = expression\` per line (\`#\`/\`//\` comments allowed; \`root\
 | \`Number(label, value, min?, max?, step?, unit?)\` | numeric field |
 | \`Choice(label, options, value?)\` | \`Option(label, value?)\` or string array; \`{multi, allowCustom}\` |
 | \`Toggle(label, value)\` / \`Input(label, placeholder?, value?)\` | boolean switch; text box (\`{multiline: true}\`) |
+| \`Action(label, { set, tone? })\` | local state/input mutation button (\`tone\`: \`neutral\\|primary\\|accent\\|warn\\|bad\`); never submits reply |
 | \`Options(options)\` / \`Submit(label?)\` | answer controls: single-click quick picks or form submit |
 
-Load the \`deep-view\` skill for detailed schemas and examples of \`Math\`, \`Map\`, scatter \`Chart("scatter", { id, data, xKey, yKey, colorKey? })\`, \`Flow\` groups/styles, \`deepui-html\`, \`show_canvas\`, \`window.dv\`, and \`.dvui-root\` styling. Use Deep View inputs only for non-sensitive values.
+Load the \`deep-view\` skill for detailed schemas and examples of \`when\`/\`State\`/\`Action\`, \`currency\`/\`compact\`, \`Math\`, \`Map\`, scatter \`Chart("scatter", { id, data, xKey, yKey, colorKey? })\`, \`Flow\` groups/styles, \`deepui-html\`, \`show_canvas\`, \`window.dv\`, and \`.dvui-root\` styling. Use Deep View inputs only for non-sensitive values.
 
 \`\`\`deepui
 title = "调用链与性能对比"

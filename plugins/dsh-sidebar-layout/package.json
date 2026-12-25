@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-sidebar-layout",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Sidebar Layout: switch the right Sidebar between push, drawer overlay and body-swap layouts in the DeepSeek Harness Web GUI.",
   "icon": "./icon.svg",
   "license": "SEE LICENSE IN LICENSE",
@@ -68,14 +68,14 @@
     "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-shortcuts": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-layout": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-sidebar-right": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-shortcuts": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-ui-layout": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-ui-sidebar-right": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.5",
     "@klarkxy/dsh-plugin-kit": "workspace:*",
     "@types/jsdom": "28.0.3",
     "@types/react": "~19.3",
@@ -132,6 +132,6 @@
     }
   },
   "dshRelease": {
-    "contentHash": "fb92b1133f0e361e9eb0cd8de6a997641930ba40b103dd925189f32efce1186d"
+    "contentHash": "3a74f3d7f04b5981d2ffaf54f1d4c0d42d2bcbb8941beb006f543f530993f7ef"
   }
 }

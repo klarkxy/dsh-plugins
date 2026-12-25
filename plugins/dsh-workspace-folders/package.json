@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-workspace-folders",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Add multiple folders to each workspace and use them together in Agent conversations.",
   "icon": "./icon.svg",
   "license": "SEE LICENSE IN LICENSE",
@@ -114,28 +114,28 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-workspace": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-agent": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-session": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-context-menu": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-workspace": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.1",
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-workspace": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-ui-context-menu": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-ui-workspace": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.5",
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@types/react": "~19.3",
     "@types/react-dom": "~19.3",
-    "@deepseek-ai/dsh-sandbox": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-sandbox-policy": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-host-directory-picker": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-fs-sandbox": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-agent-loop-testkit": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-session-data": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-session-store": "0.3.0-rc.1"
+    "@deepseek-ai/dsh-sandbox": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-sandbox-policy": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-host-directory-picker": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-fs-sandbox": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-agent-loop-testkit": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.5"
   },
   "keywords": [
     "dsh",
@@ -159,6 +159,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "e652cf00267e832388016af9d717c640f0e5467696ba746759e5db58953bebf0"
+    "contentHash": "aaa0a5d0a28f501afe8e9f40b1915b72d7c9c9e81cf36000ffd0bc29c7dbd692"
   }
 }

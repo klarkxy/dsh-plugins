@@ -115,14 +115,15 @@
       "name": "@klarkxy/dsh-delegation",
       "state": "published",
       "reason": {
-        "zh": "已有 npm 发布记录；后续版本按正常更新流程维护。",
-        "en": "Published on npm; subsequent versions follow the normal update workflow."
+        "zh": "源码已移除；保留历史发布凭据，已移出构建与发布。",
+        "en": "Source removed; retains historical publication proof and stays outside builds and releases."
       },
       "publication": {
         "version": "0.1.0",
         "publishedAt": "2026-11-01T00:09:05.166Z",
         "integrity": "sha512-HDnudgGGll6gznRA/6iqVsN3NZLoesUpXRJvD/kgQ3t2IuWMIyxZerPG7IgOuIY9FVxES9oCq3oemoLGx4td7A=="
-      }
+      },
+      "retired": true
     },
     {
       "name": "@klarkxy/dsh-dev-index",
@@ -247,14 +248,15 @@
       "name": "@klarkxy/dsh-safe-auto",
       "state": "published",
       "reason": {
-        "zh": "已有 npm 发布记录；后续修复、测试和版本更新保持已发布。",
-        "en": "Published on npm; fixes, testing and version updates keep the Published lifecycle."
+        "zh": "源码已移除；保留历史发布凭据，已移出构建与发布。",
+        "en": "Source removed; retains historical publication proof and stays outside builds and releases."
       },
       "publication": {
         "version": "0.1.0-rc.3",
         "publishedAt": "2026-09-27T07:05:52.72Z",
         "integrity": "sha512-/y9ZnWZ8YPzdy2PtaL0VGTwVrE/ceajED4zpY8c6tAdqnyoxGsuwd4P3ZKXjtw3qZ9CVRA5obIhL3ZfXhkuV2Q=="
-      }
+      },
+      "retired": true
     },
     {
       "name": "@klarkxy/dsh-secret-manager",
@@ -300,9 +302,10 @@
       "name": "@klarkxy/dsh-shortcuts",
       "state": "draft",
       "reason": {
-        "zh": "新增快捷键管理与可扩展命令面板，待完成首次发布验收。",
-        "en": "New shortcut manager and extensible command palette; awaiting first-release acceptance."
-      }
+        "zh": "源码已移除；已移出构建与发布。",
+        "en": "Source removed; excluded from this repository's builds and releases."
+      },
+      "retired": true
     },
     {
       "name": "@klarkxy/dsh-sidebar-layout",
@@ -321,14 +324,15 @@
       "name": "@klarkxy/dsh-update",
       "state": "published",
       "reason": {
-        "zh": "已有 npm 发布记录；后续版本按正常更新流程维护。",
-        "en": "Published on npm; subsequent versions follow the normal update workflow."
+        "zh": "源码已移除；保留历史发布凭据，已移出构建与发布。",
+        "en": "Source removed; retains historical publication proof and stays outside builds and releases."
       },
       "publication": {
         "version": "0.1.0",
         "publishedAt": "2026-11-19T16:57:18.452Z",
         "integrity": "sha512-z9CzXHZM2VOH9IGvADJuhhochzyZ9fXgBF1JZv9NeqfIGI98BXX/1eYiV5wnKgGh+iX5Tk3RBEwMhTiP6KLYOg=="
-      }
+      },
+      "retired": true
     },
     {
       "name": "@klarkxy/dsh-prompt-override",
@@ -373,14 +377,15 @@
       "name": "@klarkxy/dsh-web-search-manager",
       "state": "published",
       "reason": {
-        "zh": "已有 npm 发布记录；后续修复、测试和版本更新保持已发布。",
-        "en": "Published on npm; fixes, testing and version updates keep the Published lifecycle."
+        "zh": "源码已移除；保留历史发布凭据，已移出构建与发布。",
+        "en": "Source removed; retains historical publication proof and stays outside builds and releases."
       },
       "publication": {
         "version": "0.1.0",
         "publishedAt": "2026-09-21T06:00:28.616Z",
         "integrity": "sha512-Zg001/eSP56j/SQWlKovKY9Xynlepk8GTpBYF6bZ837j3dddNED+psiEixODHULdnIDBmJNt51lXAz9HNMmaig=="
-      }
+      },
+      "retired": true
     },
     {
       "name": "@klarkxy/dsh-zhihu",

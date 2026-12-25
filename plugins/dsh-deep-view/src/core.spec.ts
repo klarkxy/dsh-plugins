@@ -209,4 +209,13 @@ describe('bounded views and formulas', () => {
     })
     expect(badBadge.error).toContain('unknown property')
   })
+
+  it('normalizes negative near-zero currency values without producing -$0.00', () => {
+    const empty = viewScope({ type: 'stack', children: [{ type: 'text', text: 'x' }] })
+    expect(resolve({ '=': 'currency(-0.001)' }, empty)).toBe('$0.00')
+    expect(resolve({ '=': 'currency(-0.004, "USD")' }, empty)).toBe('$0.00')
+    expect(resolve({ '=': 'currency(-0.005, "USD")' }, empty)).toBe('-$0.01')
+    expect(resolve({ '=': 'currency(-0.4, "JPY")' }, empty)).toBe('¥0')
+    expect(resolve({ '=': 'currency(-0.5, "JPY")' }, empty)).toBe('-¥1')
+  })
 })
