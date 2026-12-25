@@ -368,12 +368,12 @@ export type MenuEntry =
   | { type: 'separator'; id: string }
   | { type: 'label'; id: string; text: string }
 
-/** MenuSurface double: a plain div carrying the class and children (no macOS backing). */
+/** MenuSurface double: carries the real material marker and children (no macOS backing). */
 export const MenuSurface = React.forwardRef<HTMLDivElement, {
   compact?: boolean
   children?: React.ReactNode
 } & React.ComponentPropsWithoutRef<'div'>>(function MenuSurface({ compact: _compact, children, ...rest }, ref) {
-  return h('div', { ...rest, ref }, children)
+  return h('div', { 'data-menu-material': 'translucent', ...rest, ref }, children)
 })
 
 /** MenuGroup double: a section with its visible heading, no sticky observation. */
