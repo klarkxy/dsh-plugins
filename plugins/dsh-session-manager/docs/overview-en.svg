@@ -43,7 +43,7 @@
     <text x="108" y="32" text-anchor="middle" class="t" font-size="11.5" font-weight="700" fill="#6d28d9">Suggestions &amp; Auto-Continue</text>
     <text x="16" y="62" class="t" font-size="13" font-weight="700" fill="#0f172a">Tab Fill · Off / Cautious / Bold</text>
     <text x="16" y="84" class="t" font-size="11.5" fill="#475569">• Press Tab to fill empty-composer hints</text>
-    <text x="16" y="106" class="t" font-size="11.5" fill="#475569">• Judge model auto-resumes early stops</text>
+    <text x="16" y="106" class="t" font-size="11.5" fill="#475569">• Current model auto-resumes early stops</text>
     <text x="16" y="128" class="t" font-size="11.5" fill="#475569">• Cap 1–10x; halts on error or approval</text>
     <text x="16" y="152" class="t" font-size="11" fill="#64748b">Fixed text or model-generated source</text>
   </g>
