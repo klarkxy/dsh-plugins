@@ -122,16 +122,53 @@ describe('run trajectory rendering', () => {
     expect(view.element.innerHTML).toBe('')
   })
 
-  it('expands an edit into human-readable red and green diff lines', () => {
+  it('expands an edit into human-readable red and green diff lines with unchanged context stripped', () => {
     const edit = node('edit-node', settled('ed', 'edit', 0, 10, 1, {
-      path: 'src/a.ts', old_string: 'old line', new_string: 'new line',
+      path: 'src/a.ts',
+      old_string: 'keep top\nold line\nkeep bottom',
+      new_string: 'keep top\nnew line\nkeep bottom',
     }))
     const view = render({ node: edit, useChat: chat(snapFor([edit])), locale: zhLocale })
     mounted = view.root
+    expect(view.element.querySelector('.tgr-diff-add')?.textContent).toBe('+1')
+    expect(view.element.querySelector('.tgr-diff-remove')?.textContent).toBe('−1')
     act(() => { (view.element.querySelector('[data-call-id="ed"]') as HTMLButtonElement).click() })
-    expect(view.element.querySelector('.tgr-line-remove')?.textContent).toBe('- old line')
-    expect(view.element.querySelector('.tgr-line-add')?.textContent).toBe('+ new line')
+    expect(Array.from(view.element.querySelectorAll('.tgr-line-remove')).map(el => el.textContent)).toEqual(['- old line'])
+    expect(Array.from(view.element.querySelectorAll('.tgr-line-add')).map(el => el.textContent)).toEqual(['+ new line'])
     expect(view.element.querySelector('[data-call-id="ed"]')?.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('resolves session cwd from sessionId and useSessions for both row summary and expanded details', () => {
+    const read = node('read-node', settled('rd', 'read', 0, 10, 1, {
+      file_path: 'C:/repo/src/a.ts',
+    }))
+    const view = render({
+      node: read,
+      useChat: chat(snapFor([read])),
+      sessionId: 'sess-1',
+      useSessions: selector => selector({ byId: { 'sess-1': { cwd: 'C:\\repo' } } }),
+      locale: zhLocale,
+    })
+    mounted = view.root
+    expect(view.element.querySelector('.tgr-arg')?.textContent).toBe('src/a.ts')
+    act(() => { (view.element.querySelector('[data-call-id="rd"]') as HTMLButtonElement).click() })
+    expect(view.element.querySelector('.tgr-detail-text')?.textContent).toContain('src/a.ts')
+    expect(view.element.querySelector('.tgr-detail-text')?.textContent).not.toContain('C:/repo')
+  })
+
+  it('colors unified diff headers as mute while keeping hunk lines starting with -- or ++ as edits', () => {
+    const patch = node('patch-node', settled('pt', 'apply_patch', 0, 10, 1, {
+      patch: '--- a/x.sql\n+++ b/x.sql\n@@\n--- note\n+++i\n+keep',
+    }))
+    const view = render({ node: patch, useChat: chat(snapFor([patch])), locale: zhLocale })
+    mounted = view.root
+    expect(view.element.querySelector('.tgr-arg')?.textContent).toBe('x.sql')
+    expect(view.element.querySelector('.tgr-diff-add')?.textContent).toBe('+2')
+    expect(view.element.querySelector('.tgr-diff-remove')?.textContent).toBe('−1')
+    act(() => { (view.element.querySelector('[data-call-id="pt"]') as HTMLButtonElement).click() })
+    expect(Array.from(view.element.querySelectorAll('.tgr-line-mute')).map(el => el.textContent)).toEqual(['--- a/x.sql', '+++ b/x.sql', '@@'])
+    expect(Array.from(view.element.querySelectorAll('.tgr-line-remove')).map(el => el.textContent)).toEqual(['--- note'])
+    expect(Array.from(view.element.querySelectorAll('.tgr-line-add')).map(el => el.textContent)).toEqual(['+++i', '+keep'])
   })
 
   it('expands bash into a prefixed command and output, clamped to twelve lines until asked', () => {

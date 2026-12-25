@@ -9,8 +9,8 @@ import { boxesFor, colorLane, laneX, railPaths, railWidth, rowAnchor, type RowBo
 import { childrenIndex, layoutTree, type GraphRow } from './model.ts'
 import { locationOf, toolRunEqual, toolRunFor, type RootSnap, type RootSnapNode, type RunMember } from './run.ts'
 import {
-  argsRawOf, argsRecord, callText, changeStats, displayPath,
-  projectRun, toolNameOf, type ToolBlock,
+  argsRawOf, argsRecord, callText, changeStats, classifyPatchLines, displayPath,
+  editDiff, projectRun, toolNameOf, type ToolBlock,
 } from './project.ts'
 import { styles } from './styles.ts'
 
@@ -22,9 +22,15 @@ export interface LocaleSource {
   subscribe(listener: () => void): () => void
 }
 
+export interface SessionsSnap {
+  readonly byId?: Readonly<Record<string, { readonly cwd?: string } | undefined>>
+}
+
 export interface ToolGraphProps {
   node: RootSnapNode & { readonly key: string }
   useChat<T>(selector: (snap: RootSnap) => T, equal?: (left: T, right: T) => boolean): T
+  sessionId?: string
+  useSessions?<T>(selector: (state: SessionsSnap) => T): T
   locale?: LocaleSource
   cwd?: string
 }
@@ -60,6 +66,8 @@ function soloMember(node: ToolGraphProps['node']): RunMember[] {
 export function ToolGraphNode(props: ToolGraphProps) {
   const locale = useLocale(props.locale)
   const copy = trajectoryCopy(locale)
+  const sessionCwd = props.useSessions?.(state => (props.sessionId ? state?.byId?.[props.sessionId]?.cwd : undefined))
+  const cwd = props.cwd ?? sessionCwd
   const selectedRun = props.useChat(snap => toolRunFor(snap, props.node.key), toolRunEqual)
   const members = useMemo(
     () => !selectedRun.leader ? [] : selectedRun.members.length > 0 ? selectedRun.members : soloMember(props.node),
@@ -74,10 +82,10 @@ export function ToolGraphNode(props: ToolGraphProps) {
     const map = new Map<string, ReturnType<typeof callText>>()
     for (const row of graph.rows) {
       const block = projected.blocks.get(row.id)
-      if (block) map.set(row.id, callText(block, { cwd: props.cwd }))
+      if (block) map.set(row.id, callText(block, { cwd }))
     }
     return map
-  }, [graph, projected, props.cwd])
+  }, [graph, projected, cwd])
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
   const listRef = useRef<HTMLOListElement>(null)
   const [measured, setMeasured] = useState<RowBox[] | undefined>(undefined)
@@ -166,7 +174,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
                 {row.call.end === null ? <span className="tgr-state">{copy.running}</span> : null}
                 {row.call.error ? <span className="tgr-state tgr-state-error">{copy.failed}</span> : null}
               </button>
-              {expanded && block ? <Detail block={block} text={text} copy={copy} cwd={props.cwd} /> : null}
+              {expanded && block ? <Detail block={block} text={text} copy={copy} cwd={cwd} /> : null}
             </li>
           )
         })}
@@ -218,9 +226,10 @@ function Detail(props: DetailProps) {
     sections.push(<PathLine key="path" path={stringArg(args, 'path') || stringArg(args, 'file_path')} copy={copy} cwd={props.cwd} />)
     const oldText = stringArg(args, 'old_string') || stringArg(args, 'oldString')
     const newText = stringArg(args, 'new_string') || stringArg(args, 'newString')
+    const changed = editDiff(oldText, newText)
     const diff = [
-      ...linesOf(oldText).map(text => ({ text: `- ${text}`, tone: 'remove' })),
-      ...linesOf(newText).map(text => ({ text: `+ ${text}`, tone: 'add' })),
+      ...changed.removed.map(text => ({ text: `- ${text}`, tone: 'remove' })),
+      ...changed.added.map(text => ({ text: `+ ${text}`, tone: 'add' })),
     ]
     if (diff.length) sections.push(<LineBlock key="diff" copy={copy} label={copy.diff} lines={diff} />)
     if (args?.replace_all === true) sections.push(<div key="replace-all" className="tgr-detail-note">{copy.replaceAll}</div>)
@@ -229,9 +238,9 @@ function Detail(props: DetailProps) {
     sections.push(<PathLine key="path" path={stringArg(args, 'path') || stringArg(args, 'file_path')} copy={copy} cwd={props.cwd} />)
     const patch = stringArg(args, 'patch') || stringArg(args, 'content') || stringArg(args, 'input')
     if (patch) {
-      sections.push(<LineBlock key="patch" copy={copy} label={copy.patch} lines={linesOf(patch).map(text => ({
+      sections.push(<LineBlock key="patch" copy={copy} label={copy.patch} lines={classifyPatchLines(patch).map(({ text, kind }) => ({
         text,
-        tone: text.startsWith('+++') || text.startsWith('---') ? 'mute' : text.startsWith('+') ? 'add' : text.startsWith('-') ? 'remove' : text.startsWith('@@') ? 'mute' : '',
+        tone: kind === 'header' || kind === 'hunk' ? 'mute' : kind === 'add' ? 'add' : kind === 'remove' ? 'remove' : '',
       }))} />)
     }
     if (result) sections.push(<LineBlock key="result" copy={copy} label={copy.result} lines={linesOf(result)} />)

@@ -101,21 +101,57 @@ function clampTotal(boxes: readonly RowBox[]): number {
   return boxes.length === 0 ? 0 : bottom(boxes, boxes.length - 1)
 }
 
+/** Extract every vertical coordinate referenced by an SVG path (including `V` commands). */
+export function pathYs(d: string): number[] {
+  const tokens = d.match(/[A-Za-z]|-?\d+(?:\.\d+)?/g) ?? []
+  const ys: number[] = []
+  let command = ''
+  let index = 0
+  while (index < tokens.length) {
+    const token = tokens[index]!
+    if (/^[A-Za-z]$/.test(token)) {
+      command = token
+      index += 1
+      continue
+    }
+    if (command === 'V') {
+      ys.push(Number(token))
+      index += 1
+    } else if (command === 'H') {
+      index += 1
+    } else if (command === 'M' || command === 'L' || command === 'C') {
+      if (index + 1 < tokens.length) ys.push(Number(tokens[index + 1]))
+      index += 2
+    } else {
+      index += 1
+    }
+  }
+  return ys
+}
+
+function batchForkY(graph: TrajectoryGraph, batch: GraphBatch, boxes: readonly RowBox[]): number {
+  if (batch.landRow === 0) return 0
+  const forkRow = graph.rows[batch.forkRow]
+  if (forkRow && (forkRow.lane !== batch.parentLane || isRootBatch(graph, batch))) {
+    // A root braid has no parent row; it leaves at the boundary after the
+    // preceding serial call. Likewise, a braid following another side lane
+    // starts only after that lane has rejoined.
+    return bottom(boxes, batch.forkRow)
+  }
+  return rowAnchor(boxes, batch.forkRow)
+}
+
 /**
  * Stems, shared-window forks, and joins for one contiguous run. The trunk never
  * sticks out above its first trunk node or below its last one, except for the
- * explicit connector needed by a root-level batch at the very top or bottom of
- * the run. A single solo call draws only its glyph.
+ * connector needed where a batch forks from or joins back onto lane 0. A single
+ * solo call draws only its glyph.
  */
 export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): RailPath[] {
   if (graph.rows.length <= 1 && graph.batches.length === 0) return []
   const paths: RailPath[] = []
   const totalHeight = clampTotal(boxes)
-  const lastRow = graph.rows.length - 1
   const trunkRows = graph.rows.flatMap((row, index) => row.lane === 0 ? [index] : [])
-  const rootBatches = graph.batches.filter(batch => batch.parentLane === 0 && isRootBatch(graph, batch))
-  const topRootBatch = rootBatches.some(batch => batch.landRow === 0)
-  const endRootBatch = rootBatches.find(batch => batch.joinRow === lastRow)
 
   let trunkStart: number | undefined
   let trunkEnd: number | undefined
@@ -123,10 +159,22 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
     trunkStart = rowAnchor(boxes, trunkRows[0]!)
     trunkEnd = rowAnchor(boxes, trunkRows[trunkRows.length - 1]!)
   }
-  if (topRootBatch) trunkStart = 0
-  if (endRootBatch) {
-    trunkStart ??= 0
-    trunkEnd = Math.max(trunkEnd ?? 0, bottom(boxes, endRootBatch.joinRow))
+
+  for (const batch of graph.batches) {
+    const sideLanes = batch.lanes.filter(lane => lane !== batch.parentLane)
+    if (sideLanes.length === 0) continue
+    const forkY = batchForkY(graph, batch, boxes)
+    if (batch.parentLane === 0) {
+      trunkStart = trunkStart === undefined ? forkY : Math.min(trunkStart, forkY)
+      trunkEnd = trunkEnd === undefined ? forkY : Math.max(trunkEnd, forkY)
+    }
+    const joinY = rowAnchor(boxes, batch.joinRow)
+    const joinEnd = Math.max(bottom(boxes, batch.joinRow), joinY)
+    const hasSettledSide = sideLanes.some(lane => !liveLane(graph, batch, lane))
+    if (joinTarget(graph, batch) === 0 && hasSettledSide && joinEnd > joinY) {
+      trunkStart ??= 0
+      trunkEnd = Math.max(trunkEnd ?? 0, joinEnd)
+    }
   }
   if (trunkStart !== undefined && trunkEnd !== undefined && trunkEnd > trunkStart) {
     paths.push({
@@ -138,15 +186,7 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
   }
 
   for (const batch of graph.batches) {
-    const rootBatch = isRootBatch(graph, batch)
-    const forkRow = graph.rows[batch.forkRow]
-    let forkY = batch.landRow === 0 ? 0 : rowAnchor(boxes, batch.forkRow)
-    if (batch.landRow > 0 && forkRow && (forkRow.lane !== batch.parentLane || rootBatch)) {
-      // A root braid has no parent row; it leaves at the boundary after the
-      // preceding serial call. Likewise, a braid following another side lane
-      // starts only after that lane has rejoined.
-      forkY = bottom(boxes, batch.forkRow)
-    }
+    const forkY = batchForkY(graph, batch, boxes)
     const landY = Math.max(rowAnchor(boxes, batch.landRow), forkY)
     const joinY = rowAnchor(boxes, batch.joinRow)
     const joinEnd = Math.max(bottom(boxes, batch.joinRow), joinY)
@@ -186,9 +226,5 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
 
   // Geometry is derived from measured boxes, but clamp anyway: a host-side
   // fractional resize must never leave ink outside the run's vertical extent.
-  return paths.filter(path => {
-    const numbers = path.d.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? []
-    const ys = numbers.filter((_, index) => index % 2 === 1)
-    return ys.every(y => y >= 0 && y <= totalHeight)
-  })
+  return paths.filter(path => pathYs(path.d).every(y => y >= 0 && y <= totalHeight))
 }

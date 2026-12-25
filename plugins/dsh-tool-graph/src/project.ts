@@ -43,9 +43,10 @@ export interface ProjectRunMember {
 }
 
 const LABEL_KEYS = ['title', 'description'] as const
-const SUMMARY_KEYS = ['command', 'cmd', 'path', 'file_path', 'filePath', 'file', 'pattern', 'query', 'url', 'description', 'prompt', 'title', 'target']
+const SUMMARY_KEYS = ['command', 'cmd', 'code', 'path', 'file_path', 'filePath', 'file', 'pattern', 'query', 'url', 'description', 'prompt', 'title', 'target']
 const PATH_KEYS = ['path', 'file_path', 'filePath', 'file'] as const
 const TEXT_LIMIT = 4000
+const PRETTY_JSON_LIMIT = 200_000
 
 function assignId(block: ToolBlock, fallback: string, seen: Map<string, number>): string {
   const raw = typeof block.callId === 'string' && block.callId !== '' ? block.callId : fallback
@@ -196,11 +197,13 @@ function summaryOf(
       return { text: path, labeled: false }
     }
     if (name === 'apply_patch') {
-      const targets = patchTargets(patchText(args), cwd)
+      const patch = patchText(args)
+      const targets = patchTargets(patch, cwd)
       if (targets.length > 0) return { text: targets.join(' · '), labeled: false }
+      if (patch.trim()) return { text: patch, labeled: false }
     }
     if (['bash', 'pwsh', 'run_code'].includes(name)) {
-      const command = firstString(args, ['command', 'cmd'] as const)
+      const command = firstString(args, ['command', 'cmd', 'code'] as const)
       if (command) return { text: command, labeled: false }
     }
     if (name === 'web_search' && typeof args.query === 'string' && args.query.trim()) return { text: args.query, labeled: false }
@@ -310,10 +313,11 @@ export function resultOf(block: ToolBlock): string {
     if (typeof item === 'string') parts.push(item)
     else if (item && typeof item === 'object' && 'text' in item && typeof item.text === 'string') parts.push(item.text)
   }
-  return cap(parts.join('\n'))
+  return parts.join('\n')
 }
 
 export function prettyResult(text: string): string {
+  if (text.length === 0 || text.length > PRETTY_JSON_LIMIT) return text
   try {
     const value = JSON.parse(text) as unknown
     if (value && typeof value === 'object') return JSON.stringify(value, null, 2)
@@ -323,16 +327,96 @@ export function prettyResult(text: string): string {
   return text
 }
 
-function lineCount(value: unknown): number {
-  if (typeof value !== 'string' || value.length === 0) return 0
+function splitLines(value: unknown): string[] {
+  if (typeof value !== 'string' || value.length === 0) return []
   const lines = value.split(/\r?\n/)
   if (lines.at(-1) === '') lines.pop()
-  return lines.length
+  return lines
+}
+
+function lineCount(value: unknown): number {
+  return splitLines(value).length
+}
+
+export interface EditDiff {
+  readonly removed: readonly string[]
+  readonly added: readonly string[]
+}
+
+/** Strip unchanged leading and trailing matching context lines from an edit pair. */
+export function editDiff(oldText: unknown, newText: unknown): EditDiff {
+  const oldLines = splitLines(oldText)
+  const newLines = splitLines(newText)
+  let prefix = 0
+  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
+    prefix += 1
+  }
+  let oldEnd = oldLines.length
+  let newEnd = newLines.length
+  while (oldEnd > prefix && newEnd > prefix && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd -= 1
+    newEnd -= 1
+  }
+  return {
+    removed: oldLines.slice(prefix, oldEnd),
+    added: newLines.slice(prefix, newEnd),
+  }
 }
 
 export interface ChangeStats {
   readonly added: number
   readonly removed: number
+}
+
+export interface PatchLine {
+  readonly text: string
+  readonly kind: 'header' | 'hunk' | 'add' | 'remove' | 'context'
+}
+
+/** Classify apply_patch / unified diff lines so hunk lines starting with `--` or `++` stay counted as edits. */
+export function classifyPatchLines(patch: string): PatchLine[] {
+  const rawLines = patch === '' ? [] : patch.split(/\r?\n/)
+  const out: PatchLine[] = []
+  let inHunk = false
+  for (let i = 0; i < rawLines.length; i++) {
+    const text = rawLines[i]!
+    if (text.startsWith('diff --git ') || text.startsWith('*** Begin Patch') || text.startsWith('*** End Patch')
+      || text.startsWith('*** Update File:') || text.startsWith('*** Delete File:') || text.startsWith('*** Move to:')) {
+      inHunk = false
+      out.push({ text, kind: 'header' })
+      continue
+    }
+    if (text.startsWith('*** Add File:')) {
+      inHunk = true
+      out.push({ text, kind: 'header' })
+      continue
+    }
+    if (text.startsWith('@@')) {
+      inHunk = true
+      out.push({ text, kind: 'hunk' })
+      continue
+    }
+    const next = rawLines[i + 1]
+    const afterNext = rawLines[i + 2]
+    const startsUnifiedHeaderPair = text.startsWith('--- ')
+      && next?.startsWith('+++ ')
+      && (!inHunk || afterNext?.startsWith('@@') || i + 2 >= rawLines.length)
+    if (startsUnifiedHeaderPair) {
+      inHunk = false
+      out.push({ text, kind: 'header' })
+      out.push({ text: next!, kind: 'header' })
+      i += 1
+      continue
+    }
+    if (!inHunk && (text.startsWith('--- ') || text.startsWith('+++ ') || text === '---' || text === '+++')) {
+      out.push({ text, kind: 'header' })
+      continue
+    }
+    if (text.startsWith('+')) out.push({ text, kind: 'add' })
+    else if (text.startsWith('-')) out.push({ text, kind: 'remove' })
+    else out.push({ text, kind: 'context' })
+  }
+  return out
 }
 
 function patchText(args: Record<string, unknown>): string {
@@ -342,17 +426,59 @@ function patchText(args: Record<string, unknown>): string {
         : ''
 }
 
+function unifiedDiffPath(raw: string, stripPrefix: 'a/' | 'b/'): string {
+  let value = raw.split('\t')[0]?.trim() ?? ''
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1)
+  if (!value || value === '/dev/null') return ''
+  if (value.startsWith(stripPrefix)) value = value.slice(stripPrefix.length)
+  return value
+}
+
 function patchTargets(patch: string, cwd: string | undefined): string[] {
   const targets: string[] = []
+  const seen = new Set<string>()
+  const push = (target: string) => {
+    if (!target || seen.has(target)) return
+    seen.add(target)
+    targets.push(target)
+  }
+  const lines = classifyPatchLines(patch)
   let updateIndex = -1
-  for (const line of patch.split(/\r?\n/)) {
+  for (let i = 0; i < lines.length; i++) {
+    const entry = lines[i]!
+    const line = entry.text
     const match = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line)
     if (match) {
-      targets.push(displayPath(match[1].trim(), cwd))
-      updateIndex = line.startsWith('*** Update File:') ? targets.length - 1 : -1
-    } else if (updateIndex >= 0 && line.startsWith('*** Move to:')) {
-      targets[updateIndex] = `${targets[updateIndex]} → ${displayPath(line.slice('*** Move to:'.length).trim(), cwd)}`
+      const target = displayPath(match[1].trim(), cwd)
+      if (target && !seen.has(target)) {
+        seen.add(target)
+        targets.push(target)
+        updateIndex = line.startsWith('*** Update File:') ? targets.length - 1 : -1
+      } else {
+        updateIndex = -1
+      }
+      continue
+    }
+    if (updateIndex >= 0 && line.startsWith('*** Move to:')) {
+      const moved = displayPath(line.slice('*** Move to:'.length).trim(), cwd)
+      const prev = targets[updateIndex]!
+      seen.delete(prev)
+      const combined = `${prev} → ${moved}`
+      targets[updateIndex] = combined
+      seen.add(combined)
       updateIndex = -1
+      continue
+    }
+    if (entry.kind === 'header' && line.startsWith('--- ')) {
+      const next = lines[i + 1]
+      if (next?.kind === 'header' && next.text.startsWith('+++ ')) {
+        const oldPath = unifiedDiffPath(line.slice(4), 'a/')
+        const newPath = unifiedDiffPath(next.text.slice(4), 'b/')
+        if (oldPath && newPath && oldPath !== newPath) push(`${displayPath(oldPath, cwd)} → ${displayPath(newPath, cwd)}`)
+        else if (newPath) push(displayPath(newPath, cwd))
+        else if (oldPath) push(displayPath(oldPath, cwd))
+        i += 1
+      }
     }
   }
   return targets
@@ -364,8 +490,9 @@ export function changeStats(block: ToolBlock): ChangeStats | undefined {
   const args = argsRecord(block)
   if (!args) return undefined
   if (name === 'edit') {
-    const added = lineCount(args.new_string ?? args.newString)
-    const removed = lineCount(args.old_string ?? args.oldString)
+    const diff = editDiff(args.old_string ?? args.oldString, args.new_string ?? args.newString)
+    const added = diff.added.length
+    const removed = diff.removed.length
     return added || removed ? { added, removed } : undefined
   }
   if (name === 'write') {
@@ -377,10 +504,9 @@ export function changeStats(block: ToolBlock): ChangeStats | undefined {
     if (!patch) return undefined
     let added = 0
     let removed = 0
-    for (const line of patch.split(/\r?\n/)) {
-      if (line.startsWith('+++') || line.startsWith('---')) continue
-      if (line.startsWith('+')) added++
-      else if (line.startsWith('-')) removed++
+    for (const line of classifyPatchLines(patch)) {
+      if (line.kind === 'add') added++
+      else if (line.kind === 'remove') removed++
     }
     return added || removed ? { added, removed } : undefined
   }

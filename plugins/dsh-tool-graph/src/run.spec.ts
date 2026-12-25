@@ -55,5 +55,22 @@ describe('tool run selection', () => {
     const left = toolRunFor(value, 'a')
     expect(toolRunEqual(left, toolRunFor(value, 'a'))).toBe(true)
     expect(toolRunEqual(left, { ...left, leader: false })).toBe(false)
+    expect(toolRunEqual(left, { ...left, members: left.members.slice(0, 1) })).toBe(false)
+    expect(toolRunEqual(left, {
+      ...left,
+      members: [{ ...left.members[0]!, key: 'x' }, left.members[1]!],
+    })).toBe(false)
+    expect(toolRunEqual(left, {
+      ...left,
+      members: [{ ...left.members[0]!, root: root('a') }, left.members[1]!],
+    })).toBe(false)
+    expect(toolRunEqual(left, {
+      ...left,
+      members: [{ ...left.members[0]!, location: { turn: 2, step: 2 } }, left.members[1]!],
+    })).toBe(false)
+    expect(toolRunEqual(left, {
+      ...left,
+      members: [{ ...left.members[0]!, location: { turn: 1, step: 3 } }, left.members[1]!],
+    })).toBe(false)
   })
 })

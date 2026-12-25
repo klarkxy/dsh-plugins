@@ -20,7 +20,7 @@ Replace `web` with your profile name, then restart that profile or reload the pa
 
 Once the plugin is enabled, the conversation's tool-call tree is this trajectory. Adjacent top-level tool calls form one graph. A reasoning row or anything else between them ends that graph, and the next run starts a new one.
 
-A row shows an action, a summary, and, when they apply, change counts, a parallel badge, or a running/failed state. The summary prefers a title or description already recorded on the call. Without one, it shows the path, command, search pattern, query, or URL according to the tool. Paths under the workspace are shown relative to it.
+A row shows an action, a summary, and, when they apply, change counts, a parallel badge, or a running/failed state. The summary prefers a title or description already recorded on the call. Without one, it shows the path, command, search pattern, query, or URL according to the tool. Paths under the working directory are shown relative to it.
 
 Click a row to open its details and click again to close them. Long output first shows 12 lines and can be expanded.
 

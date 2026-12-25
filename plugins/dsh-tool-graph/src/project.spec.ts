@@ -52,9 +52,12 @@ describe('row summaries and change stats', () => {
     expect(callText(call('read', { path: 'c:/Users/me/repo/src/a.js' }), { cwd: 'C:/Users/me/repo' }).summary).toBe('src/a.js')
     expect(callText(call('glob', { pattern: '*.ts', path: 'c:/Users/me/repo/src' }), { cwd: 'C:/Users/me/repo' }).summary).toBe('*.ts · src')
     expect(callText(call('bash', { command: 'pnpm test' })).summary).toBe('pnpm test')
+    expect(callText(call('run_code', { code: 'print(1)' })).summary).toBe('print(1)')
     expect(callText(call('web_search', { query: 'dsh plugins' })).summary).toBe('dsh plugins')
     expect(callText(call('web_fetch', { url: 'https://example.com' })).summary).toBe('https://example.com')
     expect(callText(call('apply_patch', { input: '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-x\n+y\n*** Add File: src/b.ts\n+new\n*** End Patch' })).summary).toBe('src/a.ts · src/b.ts')
+    expect(callText(call('apply_patch', { patch: '--- a/src/a.ts\n+++ b/src/a.ts\n@@\n-old\n+new' })).summary).toBe('src/a.ts')
+    expect(callText(call('apply_patch', { patch: '--- /dev/null\n+++ b/C:/repo/src/new.ts\n@@\n+hello' }), { cwd: 'C:/repo' }).summary).toBe('src/new.ts')
   })
 
   it('keeps a recorded title or description ahead of kind-specific fields', () => {
@@ -63,11 +66,22 @@ describe('row summaries and change stats', () => {
     expect(callText(call('subagent', { name: 'reviewer', description: 'Fix login' })).summary).toBe('reviewer · Fix login')
   })
 
-  it('counts edit, write, and apply-patch changes', () => {
-    expect(changeStats(call('edit', { old_string: 'a\nb', new_string: 'a\nc\nd' }))).toEqual({ added: 3, removed: 2 })
+  it('counts edit, write, and apply-patch changes accurately', () => {
+    expect(changeStats(call('edit', { old_string: 'a\nb', new_string: 'a\nc\nd' }))).toEqual({ added: 2, removed: 1 })
+    expect(changeStats(call('edit', { old_string: '1\n2\n3\n4\n5', new_string: '1\n2\nX\n4\n5' }))).toEqual({ added: 1, removed: 1 })
     expect(changeStats(call('write', { content: 'a\nb\nc' }))).toEqual({ added: 3, removed: 0 })
     expect(changeStats(call('write', { content: 'report\n' }))).toEqual({ added: 1, removed: 0 })
     expect(changeStats(call('apply_patch', { patch: '--- a/x\n+++ b/x\n@@\n-old\n+new\n+more' }))).toEqual({ added: 2, removed: 1 })
+    expect(changeStats(call('apply_patch', { patch: '--- a/x\n+++ b/x\n@@\n--- note\n+++i\n+keep' }))).toEqual({ added: 2, removed: 1 })
     expect(changeStats(call('apply_patch', { input: '*** Begin Patch\n*** Update File: x\n@@\n-old\n+new\n*** End Patch' }))).toEqual({ added: 1, removed: 1 })
+  })
+
+  it('pretty-prints JSON tool results larger than the display cap before truncating', () => {
+    const payload = JSON.stringify({ items: Array.from({ length: 200 }, (_, i) => ({ id: i, value: `item-${i}` })) })
+    expect(payload.length).toBeGreaterThan(4000)
+    const text = callText(call('custom_tool', {}, { content: [{ type: 'text', text: payload }] }))
+    expect(text.resultText).toContain('\n  "items": [\n')
+    expect(text.resultText.length).toBe(4000)
+    expect(text.resultText.endsWith('…')).toBe(true)
   })
 })

@@ -198,7 +198,7 @@ export function layoutTree(
   const batches: GraphBatch[] = []
   let maxLane = rootLane
 
-  const emit = (call: TimedCall, lane: number, parentLane: number, floor: number) => {
+  const emit = (call: TimedCall, lane: number, parentLane: number, floor: number): number => {
     maxLane = Math.max(maxLane, lane)
     rows.push({
       id: call.id,
@@ -211,14 +211,17 @@ export function layoutTree(
       fork: false,
       join: false,
     })
-    emitSegments(childrenOf(call.id), lane, floor, true)
+    return emitSegments(childrenOf(call.id), lane, floor, true)
   }
 
-  const emitSegments = (calls: readonly TimedCall[], lane: number, floor: number, nested: boolean) => {
+  const emitSegments = (calls: readonly TimedCall[], lane: number, floor: number, nested: boolean): number => {
+    let segmentMax = lane
     for (const segment of siblingSegments(calls)) {
       const kind = !nested && segment.kind === 'subagent' ? 'serial' : segment.kind
       if (kind === 'serial') {
-        for (const child of segment.members) emit(child, lane, lane, floor)
+        for (const child of segment.members) {
+          segmentMax = Math.max(segmentMax, emit(child, lane, lane, floor))
+        }
         continue
       }
       const startRow = rows.length
@@ -226,8 +229,9 @@ export function layoutTree(
       let cursor = Math.max(lane + 1, floor)
       for (const child of segment.members) {
         memberLanes.push(cursor)
-        emit(child, cursor, lane, floor)
-        cursor = maxLane + 1
+        const usedMax = emit(child, cursor, lane, floor)
+        segmentMax = Math.max(segmentMax, usedMax)
+        cursor = usedMax + 1
       }
       const joinRow = rows.length - 1
       const batchId = `b:${segment.members[0]!.id}`
@@ -250,6 +254,7 @@ export function layoutTree(
       if (first) first.fork = true
       if (last) last.join = true
     }
+    return segmentMax
   }
 
   emitSegments(roots, rootLane, laneFloor, false)
