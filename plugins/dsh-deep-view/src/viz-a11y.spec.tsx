@@ -853,23 +853,40 @@ describe('PR #136 follow-up edge cases', () => {
     await act(async () => root2.unmount())
   })
 
-  it('does not swallow Escape for host inputs, sibling plugin document listeners, or open native dialogs', async () => {
+  it('dismisses hovered tooltips from host inputs without swallowing Escape, respects dialogs, and arbitrates sibling document listeners', async () => {
     const hostOnKeyDown = vi.fn()
     const siblingDocEscape = vi.fn()
     const root = createRoot(document.getElementById('root')!)
     const view: ViewNode = {
-      type: 'sources',
-      id: 'refs-host',
-      numbered: true,
-      items: [{ label: 'Ref 1', url: 'https://ref.example.com/1' }],
+      type: 'stack',
+      children: [
+        {
+          type: 'chart',
+          id: 'bar-sib',
+          kind: 'bar',
+          caption: 'Metric',
+          categories: ['A', 'B'],
+          series: [{ name: 'Val', values: [10, 20] }],
+        },
+        {
+          type: 'sources',
+          id: 'refs-host',
+          numbered: true,
+          items: [{ label: 'Ref 1', url: 'https://ref.example.com/1' }],
+        },
+      ],
     }
+    let preventHostEscape = false
     await act(async () => {
       root.render(
         <div>
           <textarea
             data-testid="host-input"
             onKeyDown={event => {
-              if (event.key === 'Escape') hostOnKeyDown(event.defaultPrevented)
+              if (event.key === 'Escape') {
+                hostOnKeyDown(event.defaultPrevented)
+                if (preventHostEscape) event.preventDefault()
+              }
             }}
           />
           <WidgetCard view={view} t={key => key} labels={labels} localOnly />
@@ -881,6 +898,7 @@ describe('PR #136 follow-up edge cases', () => {
       const textarea = document.querySelector<HTMLTextAreaElement>('[data-testid="host-input"]')!
       const link = document.querySelector<HTMLAnchorElement>('.dvui-source')!
       const tip = document.getElementById(link.getAttribute('aria-describedby')!)!
+      const svg = document.querySelector<SVGSVGElement>('.dvui-chart-svg')!
 
       // Hover source link while focus stays in host textarea
       await act(async () => {
@@ -889,15 +907,34 @@ describe('PR #136 follow-up edge cases', () => {
       })
       expect(tip.hidden).toBe(false)
 
-      // Escape inside host textarea must reach textarea onKeyDown and sibling document listeners untouched
+      // 1) Idle host textarea (does not preventDefault): Escape reaches textarea onKeyDown and
+      // sibling document listeners untouched, AND dismisses the hovered tooltip without moving focus (SC 1.4.13)
       const escInTextarea = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
       await act(async () => { textarea.dispatchEvent(escInTextarea) })
       expect(hostOnKeyDown).toHaveBeenCalledWith(false)
       expect(siblingDocEscape).toHaveBeenCalledTimes(1)
       expect(escInTextarea.defaultPrevented).toBe(false)
+      expect(tip.hidden).toBe(true)
+      expect(document.activeElement).toBe(textarea)
+
+      // Re-open hovered tooltip via pointer leave + re-enter
+      await act(async () => {
+        link.dispatchEvent(new dom.window.MouseEvent('pointerout', { bubbles: true }))
+        link.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true }))
+      })
       expect(tip.hidden).toBe(false)
 
-      // When a native <dialog open> is active and focus is on document.body, Escape is not swallowed
+      // 2) Host textarea that handles Escape with preventDefault(): tooltip does not interfere
+      preventHostEscape = true
+      hostOnKeyDown.mockClear()
+      const escHandledByHost = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      await act(async () => { textarea.dispatchEvent(escHandledByHost) })
+      expect(hostOnKeyDown).toHaveBeenCalledWith(false)
+      expect(escHandledByHost.defaultPrevented).toBe(true)
+      expect(tip.hidden).toBe(false)
+      preventHostEscape = false
+
+      // 3) When a native <dialog open> is active and focus is on document.body, Escape is not swallowed
       const dialog = document.createElement('dialog')
       dialog.setAttribute('open', '')
       document.body.appendChild(dialog)
@@ -910,7 +947,7 @@ describe('PR #136 follow-up edge cases', () => {
       expect(tip.hidden).toBe(false)
       dialog.remove()
 
-      // With nothing focused and no dialog/fullscreen, Escape still dismisses the hovered tooltip (WCAG 1.4.13)
+      // 4) With nothing focused and no dialog/fullscreen, Escape dismisses the hovered tooltip (SC 1.4.13)
       // without preventing sibling document listeners from running
       siblingDocEscape.mockClear()
       const escUnfocused = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
@@ -918,6 +955,43 @@ describe('PR #136 follow-up edge cases', () => {
       expect(tip.hidden).toBe(true)
       expect(escUnfocused.defaultPrevented).toBe(false)
       expect(siblingDocEscape).toHaveBeenCalledTimes(1)
+
+      // 5) Earlier-registered sibling document bubble listener (like model-picker/model-route calling preventDefault)
+      // and a listener ignoring defaultPrevented (like git-commit/quick-review) must neither preempt nor double-close
+      // when Escape originates inside a focused Deep View card
+      const earlierSiblingDismissed = vi.fn()
+      const unguardedSiblingDismissed = vi.fn()
+      const earlierSiblingPrevent = (event: KeyboardEvent) => {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+          event.preventDefault()
+          earlierSiblingDismissed()
+        }
+      }
+      const unguardedSibling = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          unguardedSiblingDismissed()
+        }
+      }
+      document.addEventListener('keydown', earlierSiblingPrevent)
+      document.addEventListener('keydown', unguardedSibling)
+      try {
+        await act(async () => {
+          svg.focus()
+          svg.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+        })
+        expect(document.querySelector('.dvui-chart-tip')).not.toBeNull()
+
+        const escInDeepView = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        await act(async () => { svg.dispatchEvent(escInDeepView) })
+        expect(escInDeepView.defaultPrevented).toBe(true)
+        expect(document.querySelector('.dvui-chart-tip')).toBeNull()
+        expect(earlierSiblingDismissed).not.toHaveBeenCalled()
+        expect(unguardedSiblingDismissed).not.toHaveBeenCalled()
+      } finally {
+        document.removeEventListener('keydown', earlierSiblingPrevent)
+        document.removeEventListener('keydown', unguardedSibling)
+      }
     } finally {
       document.removeEventListener('keydown', siblingDocEscape)
       await act(async () => root.unmount())

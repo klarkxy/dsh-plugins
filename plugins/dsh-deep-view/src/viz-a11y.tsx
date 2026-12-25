@@ -9,6 +9,7 @@ import { english, type ViewT } from './ui.tsx'
 type EscapeEntry = {
   dismiss: () => void
   scopeRef?: RefObject<Element | null>
+  allowUnscopedDismiss: boolean
 }
 const escapeStack: EscapeEntry[] = []
 let escapeDoc: Document | null = null
@@ -29,28 +30,19 @@ function getEntryRoot(entry: EscapeEntry): Element | null {
   return el.closest(DEEP_VIEW_ROOT_SELECTOR) ?? el
 }
 
-function matchEscapeEntry(event: KeyboardEvent, entry: EscapeEntry, doc: Document): 'scoped' | 'unfocused' | null {
+function matchesScopedEscape(event: KeyboardEvent, entry: EscapeEntry, doc: Document): boolean {
   const root = getEntryRoot(entry)
   const target = event.target
   if (!isDocumentSurface(target, doc)) {
-    if (!isElementNode(target)) return null
-    if (root ? root.contains(target) : target.closest(DEEP_VIEW_ROOT_SELECTOR) !== null) {
-      return 'scoped'
-    }
-    return null
+    if (!isElementNode(target)) return false
+    return root ? root.contains(target) : target.closest(DEEP_VIEW_ROOT_SELECTOR) !== null
   }
   const active = doc.activeElement
   if (!isDocumentSurface(active, doc)) {
-    if (!isElementNode(active)) return null
-    if (root ? root.contains(active) : active.closest(DEEP_VIEW_ROOT_SELECTOR) !== null) {
-      return 'scoped'
-    }
-    return null
+    if (!isElementNode(active)) return false
+    return root ? root.contains(active) : active.closest(DEEP_VIEW_ROOT_SELECTOR) !== null
   }
-  if (doc.fullscreenElement != null || doc.querySelector('dialog[open]') !== null) {
-    return null
-  }
-  return 'unfocused'
+  return false
 }
 
 /**
@@ -63,32 +55,72 @@ export function hasMatchingEscapeDismiss(event: KeyboardEvent): boolean {
   const doc = escapeDoc ?? (typeof document !== 'undefined' ? document : null)
   if (!doc) return false
   for (let i = escapeStack.length - 1; i >= 0; i--) {
-    if (matchEscapeEntry(event, escapeStack[i]!, doc) !== null) return true
+    if (matchesScopedEscape(event, escapeStack[i]!, doc)) return true
   }
   return false
 }
 
-function handleGlobalEscape(event: KeyboardEvent) {
+/**
+ * Capture-phase handler for Escape events originating inside a Deep View card:
+ * consumes only the top-most matching LIFO overlay for that card and stops
+ * propagation so sibling plugin document listeners (whether registered earlier
+ * or ignoring defaultPrevented) neither preempt nor double-close with it.
+ * Events originating outside Deep View (host inputs, dialogs, sibling plugins)
+ * are left completely untouched.
+ */
+function handleScopedEscape(event: KeyboardEvent) {
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
   const doc = escapeDoc ?? (typeof document !== 'undefined' ? document : null)
   if (!doc) return
   for (let i = escapeStack.length - 1; i >= 0; i--) {
     const entry = escapeStack[i]!
-    const match = matchEscapeEntry(event, entry, doc)
-    if (match === null) continue
+    if (!matchesScopedEscape(event, entry, doc)) continue
     escapeStack.splice(i, 1)
-    detachEscapeListener()
-    if (match === 'scoped') {
-      event.preventDefault()
-    }
+    detachEscapeListeners()
+    event.preventDefault()
+    event.stopPropagation()
     entry.dismiss()
     return
   }
 }
 
-function detachEscapeListener() {
+/**
+ * Bubble-phase fallback for hover-opened tooltips when focus is outside Deep
+ * View (e.g. host message input or document body, WCAG 2.2 SC 1.4.13): runs
+ * after target handlers and skips if already prevented or if a native dialog /
+ * fullscreen element is active, and never calls preventDefault() or
+ * stopPropagation() so host and sibling plugin handlers remain unaffected.
+ */
+function handleUnscopedEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  const doc = escapeDoc ?? (typeof document !== 'undefined' ? document : null)
+  if (!doc) return
+  if (doc.fullscreenElement != null || doc.querySelector('dialog[open]') !== null) return
+  for (let i = escapeStack.length - 1; i >= 0; i--) {
+    const entry = escapeStack[i]!
+    if (!entry.allowUnscopedDismiss) continue
+    escapeStack.splice(i, 1)
+    detachEscapeListeners()
+    entry.dismiss()
+    return
+  }
+}
+
+function attachEscapeListeners(doc: Document) {
+  if (escapeDoc === doc) return
+  if (escapeDoc) {
+    escapeDoc.removeEventListener('keydown', handleScopedEscape, true)
+    escapeDoc.removeEventListener('keydown', handleUnscopedEscape, false)
+  }
+  escapeDoc = doc
+  escapeDoc.addEventListener('keydown', handleScopedEscape, true)
+  escapeDoc.addEventListener('keydown', handleUnscopedEscape, false)
+}
+
+function detachEscapeListeners() {
   if (escapeDoc && escapeStack.length === 0) {
-    escapeDoc.removeEventListener('keydown', handleGlobalEscape)
+    escapeDoc.removeEventListener('keydown', handleScopedEscape, true)
+    escapeDoc.removeEventListener('keydown', handleUnscopedEscape, false)
     escapeDoc = null
   }
 }
@@ -96,10 +128,17 @@ function detachEscapeListener() {
 /**
  * Dismiss the top-most open hover/focus overlay when Escape is pressed without
  * moving keyboard focus or requiring pointer movement (WCAG 2.2 SC 1.4.13 SCR39).
- * Scoped to the owning Deep View container so Escape inside host inputs, native
- * dialogs, fullscreen, or sibling plugins is never swallowed.
+ * Scoped Deep View events are consumed deterministically in capture phase;
+ * external-focus hover tooltips dismiss in bubble phase without calling
+ * preventDefault() or stopPropagation() so host inputs, native dialogs,
+ * fullscreen, and sibling plugins are never swallowed.
  */
-export function useEscapeDismiss(active: boolean, onDismiss: () => void, scopeRef?: RefObject<Element | null>) {
+export function useEscapeDismiss(
+  active: boolean,
+  onDismiss: () => void,
+  scopeRef?: RefObject<Element | null>,
+  allowUnscopedDismiss = true,
+) {
   const dismissRef = useRef(onDismiss)
   dismissRef.current = onDismiss
   useEffect(() => {
@@ -107,19 +146,16 @@ export function useEscapeDismiss(active: boolean, onDismiss: () => void, scopeRe
     const entry: EscapeEntry = {
       dismiss: () => dismissRef.current(),
       scopeRef,
+      allowUnscopedDismiss,
     }
-    if (escapeDoc !== document) {
-      if (escapeDoc) escapeDoc.removeEventListener('keydown', handleGlobalEscape)
-      escapeDoc = document
-      escapeDoc.addEventListener('keydown', handleGlobalEscape)
-    }
+    attachEscapeListeners(document)
     escapeStack.push(entry)
     return () => {
       const idx = escapeStack.lastIndexOf(entry)
       if (idx !== -1) escapeStack.splice(idx, 1)
-      detachEscapeListener()
+      detachEscapeListeners()
     }
-  }, [active, scopeRef])
+  }, [active, scopeRef, allowUnscopedDismiss])
 }
 
 export type HoverFocusTooltipOptions = {
