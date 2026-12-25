@@ -291,8 +291,9 @@ describe('run trajectory rendering', () => {
     })
     const snap = snapFor([a, b])
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onNativeError = vi.fn()
     const events: Array<{ level: string; event: string; context?: Record<string, unknown> }> = []
-    let sawLoggerProp = false
+    let sawPrivateProp = false
     const logger = {
       debug: (event: string, _msg: string, context?: Record<string, unknown>) => { events.push({ level: 'debug', event, context }); return true },
       info: (event: string, _msg: string, context?: Record<string, unknown>) => { events.push({ level: 'info', event, context }); return true },
@@ -301,16 +302,17 @@ describe('run trajectory rendering', () => {
     }
 
     function FlakyNativeTree(treeProps: Record<string, unknown>) {
-      if ('logger' in treeProps) sawLoggerProp = true
+      if ('logger' in treeProps || 'onNativeError' in treeProps) sawPrivateProp = true
       const n = treeProps.node as { data: { root: ToolBlock } }
       if (n.data.root.callId === 'boom-1' && n.data.root.kind !== 'tool-result') throw new Error('streaming crash')
       return <div className="native-ok">{n.data.root.callId}</div>
     }
 
-    const view = render({ node: a, useChat: chat(snap), locale: zhLocale, nativeTree: FlakyNativeTree, logger })
+    const view = render({ node: a, useChat: chat(snap), locale: zhLocale, nativeTree: FlakyNativeTree, onNativeError, logger })
     mounted = view.root
     consoleError.mockRestore()
-    expect(sawLoggerProp).toBe(false)
+    expect(sawPrivateProp).toBe(false)
+    expect(onNativeError).toHaveBeenCalledTimes(1)
     expect(view.element.querySelector('.native-ok')?.textContent).toBe('ok-1')
     const degradedRow = view.element.querySelector('li[data-chat-call-id="boom-1"]')
     expect(degradedRow).not.toBeNull()

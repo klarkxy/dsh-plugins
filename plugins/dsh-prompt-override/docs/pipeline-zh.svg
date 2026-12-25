@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 280" width="980" height="280" role="img" aria-label="提示词优化生效优先级与本地覆盖控制示意">
+  <defs>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="976" height="276" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <text x="32" y="40" class="sans" font-size="18" font-weight="700" fill="#0f172a">生效优先级与按段自定义</text>
+  <text x="32" y="61" class="sans" font-size="12.5" fill="#475569">按提示词段名安全匹配，宿主改名时自动保留原文不误切；支持通过本地覆盖配置细粒度开关或替换</text>
+
+  <!-- 3 Priority Boxes -->
+  <rect x="28" y="84" width="286" height="114" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="1.6"/>
+  <text x="44" y="108" class="sans" font-size="13" font-weight="700" fill="#065f46">最高优先 · 宿主与安全规则</text>
+  <text x="44" y="132" class="sans" font-size="12" fill="#047857">• 计划模式、权限审批与沙箱</text>
+  <text x="44" y="152" class="sans" font-size="12" fill="#047857">• minimal Preset（宿主锁定完整提示词）</text>
+  <text x="44" y="172" class="sans" font-size="12" fill="#047857">• 始终压过插件与本地覆盖</text>
+
+  <line x1="314" y1="141" x2="342" y2="141" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+
+  <rect x="350" y="84" width="286" height="114" rx="12" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.6"/>
+  <text x="366" y="108" class="sans" font-size="13" font-weight="700" fill="#5b21b6">次优先 · 本地覆盖配置</text>
+  <text x="366" y="132" class="mono" font-size="11.5" fill="#6d28d9">core / tools / devContext</text>
+  <text x="366" y="152" class="mono" font-size="11.5" fill="#6d28d9">coreText · sections[name]</text>
+  <text x="366" y="172" class="sans" font-size="12" fill="#4c1d95">按段替换或置 null 删除 · 坏文件拒绝回落</text>
+
+  <line x1="636" y1="141" x2="664" y2="141" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+
+  <rect x="672" y="84" width="280" height="114" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
+  <text x="688" y="108" class="sans" font-size="13" font-weight="700" fill="#1e3a8a">默认层 · 插件内置增强</text>
+  <text x="688" y="132" class="sans" font-size="12" fill="#1e40af">• 通用工作规范（英文指令，用户语言回复）</text>
+  <text x="688" y="152" class="sans" font-size="12" fill="#1e40af">• 改写文件检索工具 + 追加 shell 纪律</text>
+  <text x="688" y="172" class="sans" font-size="12" fill="#1e40af">• devContext: auto 智能裁剪</text>
+
+  <!-- Footer -->
+  <rect x="28" y="214" width="924" height="42" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="46" y="240" class="sans" font-size="12" fill="#475569">适用范围：安装并重启 profile 后对所有会话与子代理生效；已有会话在下一次组装系统提示词时平滑切换。</text>
+</svg>

@@ -28,8 +28,8 @@ export const styles = `
   min-width: 0;
   min-height: calc(24px + var(--dsh-content-font-delta));
 }
-.tgr-root .tgr-native-host { min-width: 0; }
-.tgr-root .tgr-row[data-native][data-parallel] > .tgr-parallel {
+.tgr-root .tgr-native-host { position: relative; min-width: 0; }
+.tgr-root .tgr-row[data-native][data-parallel] .tgr-native-host > .tgr-parallel {
   position: absolute;
   top: calc((24px + var(--dsh-content-font-delta) - 18px) / 2);
   inset-inline-end: 0;

@@ -39,6 +39,7 @@ export interface ToolGraphProps {
   cwd?: string
   nativeTree?: ComponentType<Record<string, unknown>>
   renderSlot?: SlotRenderFn
+  onNativeError?: (callId: string, error: unknown) => void
   logger?: BridgeLogger
   readonly [key: string]: unknown
 }
@@ -106,7 +107,7 @@ function nativeTreeId(tree: ToolGraphProps['nativeTree']): number {
 
 /** The keyed tool-call renderer. Display only: it never starts or joins a tool. */
 export function ToolGraphNode(props: ToolGraphProps) {
-  const { nativeTree, renderSlot, logger } = props
+  const { nativeTree, renderSlot, onNativeError, logger } = props
   const locale = useLocale(props.locale)
   const copy = trajectoryCopy(locale)
   const sessionCwd = props.useSessions?.(state => (props.sessionId ? state?.byId?.[props.sessionId]?.cwd : undefined))
@@ -130,7 +131,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
     return map
   }, [graph, projected, cwd])
   const hostProps = useMemo(() => {
-    const { nativeTree: _nativeTree, locale: _locale, logger: _logger, ...rest } = props
+    const { nativeTree: _nativeTree, locale: _locale, onNativeError: _onNativeError, logger: _logger, ...rest } = props
     return rest
   }, [props])
   const renderToolview = useCallback<SlotRenderFn>(
@@ -310,6 +311,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
                       next.set(row.id, resetKey)
                       return next
                     })
+                    onNativeError?.(row.id, error)
                     logger?.warn('row.native.crashed', 'Native tool row crashed; degraded that row to fallback renderer.', error, {
                       toolName: row.call.name || 'unknown',
                       phase,
@@ -327,8 +329,8 @@ export function ToolGraphNode(props: ToolGraphProps) {
                       block={block}
                       renderToolview={renderToolview}
                     />
+                    {parallel ? <span className="tgr-parallel">{copy.parallel(parallel)}</span> : null}
                   </div>
-                  {parallel ? <span className="tgr-parallel">{copy.parallel(parallel)}</span> : null}
                 </NativeRowBoundary>
               ) : fallbackRow}
             </li>

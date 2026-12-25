@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="440" viewBox="0 0 960 440" role="img" aria-label="@klarkxy/dsh-model-route 模型路由与共享选择菜单架构图">
+  <defs>
+    <style>
+      .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }
+      .t-title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .t-sub { font-size: 13px; fill: #475569; }
+      .t-sec { font-size: 12px; font-weight: 700; fill: #1d4ed8; }
+      .t-sec-m { font-size: 12px; font-weight: 700; fill: #475569; }
+      .t-card { font-size: 14px; font-weight: 600; fill: #0f172a; }
+      .t-desc { font-size: 12px; fill: #475569; }
+      .t-pill { font-size: 12px; font-weight: 600; fill: #1e293b; }
+      .t-badge { font-size: 12px; font-weight: 600; fill: #0f766e; }
+    </style>
+    <marker id="mr-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+  </defs>
+
+  <rect x="2" y="2" width="956" height="436" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="36" y="42" class="f t-title">@klarkxy/dsh-model-route 统一模型路由契约</text>
+  <text x="36" y="64" class="f t-sub">让不同插件用一致的方式声明「供应商 + 模型 + 思考强度」并复用同一套选模界面</text>
+  <rect x="706" y="26" width="218" height="30" rx="15" fill="#ccfbf1" stroke="#5eead4"/>
+  <text x="815" y="45" text-anchor="middle" class="f t-badge">随依赖插件自动安装 · 无需手装</text>
+
+  <!-- Column 1: Schema Declaration -->
+  <rect x="36" y="90" width="256" height="314" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="56" y="118" class="f t-sec-m">1. 统一配置声明</text>
+
+  <rect x="56" y="136" width="216" height="62" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="72" y="160" class="f t-card">Zod 配置模式</text>
+  <text x="72" y="181" class="f t-desc">面向使用 Zod 的插件设置</text>
+
+  <rect x="56" y="210" width="216" height="62" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="72" y="234" class="f t-card">Schemastery 配置模式</text>
+  <text x="72" y="255" class="f t-desc">兼容 Cordis 原生设置表单</text>
+
+  <rect x="56" y="288" width="216" height="96" rx="10" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="72" y="312" class="f t-sec">标准三元组字段</text>
+  <text x="72" y="335" class="f t-pill">• 供应商 (Provider)</text>
+  <text x="72" y="355" class="f t-pill">• 模型名称 (Model)</text>
+  <text x="72" y="375" class="f t-pill">• 思考强度 (Reasoning Effort)</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="292" y1="247" x2="334" y2="247" stroke="#2563eb" stroke-width="2.2" marker-end="url(#mr-arr)"/>
+
+  <!-- Column 2: dsh-model-route Core -->
+  <rect x="342" y="90" width="286" height="314" rx="14" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <rect x="342" y="90" width="286" height="38" rx="14" fill="#eff6ff"/>
+  <rect x="342" y="114" width="286" height="14" fill="#eff6ff"/>
+  <line x1="342" y1="128" x2="628" y2="128" stroke="#bfdbfe"/>
+  <text x="362" y="114" class="f t-sec">2. @klarkxy/dsh-model-route 核心</text>
+
+  <rect x="362" y="144" width="246" height="72" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <rect x="362" y="144" width="5" height="72" rx="2.5" fill="#2563eb"/>
+  <text x="380" y="169" class="f t-card">路由归一化与字段识别</text>
+  <text x="380" y="190" class="f t-desc">空配置自动回落到宿主默认模型</text>
+  <text x="380" y="206" class="f t-desc">便于设置中心自动发现模型项</text>
+
+  <rect x="362" y="228" width="246" height="72" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <rect x="362" y="228" width="5" height="72" rx="2.5" fill="#0d9488"/>
+  <text x="380" y="253" class="f t-card">共享模型目录与状态反馈</text>
+  <text x="380" y="274" class="f t-desc">按供应商分组，内置加载中、错误</text>
+  <text x="380" y="290" class="f t-desc">提示与一键重试机制</text>
+
+  <rect x="362" y="312" width="246" height="72" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <rect x="362" y="312" width="5" height="72" rx="2.5" fill="#4f46e5"/>
+  <text x="380" y="337" class="f t-card">统一选择菜单与平滑升级</text>
+  <text x="380" y="358" class="f t-desc">原生风格搜索列表 + 思考强度滑块</text>
+  <text x="380" y="374" class="f t-desc">装了「模型选择器」自动协同升级</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="628" y1="247" x2="670" y2="247" stroke="#2563eb" stroke-width="2.2" marker-end="url(#mr-arr)"/>
+
+  <!-- Column 3: Consuming Plugins -->
+  <rect x="678" y="90" width="246" height="314" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="698" y="118" class="f t-sec-m">3. 受益插件与一致体验</text>
+
+  <g class="f t-pill" text-anchor="middle">
+    <rect x="698" y="136" width="98" height="36" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="747" y="159">模型选择器</text>
+
+    <rect x="806" y="136" width="98" height="36" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="855" y="159">子代理</text>
+
+    <rect x="698" y="182" width="98" height="36" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="747" y="205">自动标题</text>
+
+    <rect x="806" y="182" width="98" height="36" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="855" y="205">会话管理</text>
+
+    <rect x="698" y="228" width="98" height="36" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="747" y="251">Git 提交</text>
+
+    <rect x="806" y="228" width="98" height="36" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="855" y="251">插件共享库</text>
+  </g>
+
+  <rect x="698" y="286" width="206" height="98" rx="10" fill="#f0fdfa" stroke="#99f6e4"/>
+  <text x="714" y="311" class="f t-badge">对用户的直接价值</text>
+  <text x="714" y="334" class="f t-desc">• 交互与官方输入框选模一致</text>
+  <text x="714" y="354" class="f t-desc">• 支持名称子序列模糊检索</text>
+  <text x="714" y="374" class="f t-desc">• 自动跟随宿主语言与主题</text>
+</svg>
