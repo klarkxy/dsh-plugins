@@ -2,7 +2,23 @@
 
 [简体中文](README.md) / English
 
-DeepSeek Harness (DSH) plugins by klarkxy. Browse the [plugin site](https://klarkxy.github.io/dsh-plugins/en/) for install commands, release timelines, and full documentation.
+DeepSeek Harness (DSH) plugins by klarkxy — browse the [plugin site](https://klarkxy.github.io/dsh-plugins/en/) for install commands, release timelines, and full documentation.
+
+![klarkxy DeepSeek Harness plugin ecosystem overview](docs/assets/ecosystem-en.svg)
+
+## Visual Showcase
+
+| [**Deep View**](plugins/dsh-deep-view/README.en.md) · Streaming cards, charts & interactive UI | [**Tool Graph**](plugins/dsh-tool-graph/README.en.md) · Git-style parallel tool trajectory |
+| --- | --- |
+| ![Deep View demo](plugins/dsh-deep-view/docs/streaming-skeleton.gif) | ![Tool Graph demo](plugins/dsh-tool-graph/docs/demo.gif) |
+| [**Model Picker**](plugins/dsh-model-picker/README.en.md) · Periodic-table cards & reasoning effort | [**New API Gateway**](plugins/dsh-newapi/README.en.md) · Balance, group ratios & native providers |
+| ![Model Picker demo](plugins/dsh-model-picker/docs/model-picker-demo.gif) | ![New API Gateway demo](plugins/dsh-newapi/docs/newapi-demo.gif) |
+| [**Sidebar Layout**](plugins/dsh-sidebar-layout/README.en.md) · Push, drawer & body-swap layouts | [**Font**](plugins/dsh-font/README.en.md) · Custom UI, chat, code & terminal typography |
+| ![Sidebar Layout demo](plugins/dsh-sidebar-layout/docs/demo.gif) | ![Font settings demo](plugins/dsh-font/docs/demo.gif) |
+| [**Secret Manager**](plugins/dsh-secret-manager/README.en.md) · Out-of-chat secrets & session scope | [**Session Manager**](plugins/dsh-session-manager/README.en.md) · Cross-repo search, temp workspace & resume |
+| ![Secret Manager demo](plugins/dsh-secret-manager/docs/demo.gif) | ![Session Manager demo](plugins/dsh-session-manager/docs/workspace-picker.gif) |
+| [**Workspace Folders**](plugins/dsh-workspace-folders/README.en.md) · Multi-folder workspace collaboration | [**DSH Docs**](plugins/dsh-dev-index/README.en.md) · In-app bilingual docs & Creator read-only tools |
+| ![Workspace Folders demo](plugins/dsh-workspace-folders/docs/demo.gif) | ![DSH Docs demo](plugins/dsh-dev-index/docs/demo-en.gif) |
 
 ## Install
 
@@ -10,9 +26,7 @@ DeepSeek Harness (DSH) plugins by klarkxy. Browse the [plugin site](https://klar
 dsh plugin --profile web add @klarkxy/dsh-current-title
 ```
 
-Replace `web` with your profile name and restart the profile after installing; required shared libraries are installed automatically.
-
-To browse the plugin list in DSH, enable the experimental **Custom Plugin Market** bundle, then choose **Plugins → Discover → Add index source** and enter:
+Replace `web` with your profile name and restart the profile; required shared libraries install automatically. To browse in DSH, enable the experimental **Custom Plugin Market** bundle and add this source under **Plugins → Discover → Add index source**:
 
 ```text
 https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
@@ -54,8 +68,6 @@ Published cataloged packages listed above follow the normal update workflow; the
 
 ## Downloads
 
-Daily npm downloads across all plugins (from the official npm statistics, refreshed every day; counts include CI and mirror traffic and are best read relatively):
-
 [![Daily npm downloads across all klarkxy DSH plugins](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-all.svg)](https://www.npmjs.com/~klarkxy)
 
 ## Development
@@ -67,7 +79,7 @@ pnpm install
 pnpm check
 ```
 
-The code is the developer documentation. See the [contributing guide](CONTRIBUTING.en.md) and [release guide](RELEASING.md).
+See the [contributing guide](CONTRIBUTING.en.md) and [release guide](RELEASING.md).
 
 ## License
 

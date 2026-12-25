@@ -4,7 +4,28 @@
 
 [简体中文](README.md) / English
 
-Draws each contiguous run of tool calls in the conversation as one Git-style trajectory. Calls in the same step whose times overlap bend onto side lanes with a `Parallel ×N` badge, then merge back when they finish. A subtask has a double ring, and calls inside it can branch again. Open a row for readable details: commands and output, edit diffs, search parameters, file content, or a subtask prompt.
+Render contiguous tool calls in conversation as a Git-style trajectory with coloured parallel lanes, double-ring subtasks, and click-to-expand diffs and command output.
+
+![Interactive tool trajectory: expanding search parameters, subtask prompt, colour-coded edit diff, and test output](docs/demo.gif)
+
+## Showcase
+
+| Light theme · parallel lanes, subtask & edit diff | Dark theme · command output & live/queued states |
+| --- | --- |
+| ![Light-theme tool trajectory showing Parallel ×3 lanes, concentric subtask node, and expanded edit diff](docs/trajectory-light.png) | ![Dark-theme tool trajectory showing expanded command output, 12-line toggle, and Running/Queued states](docs/trajectory-dark.png) |
+
+## Visual Legend
+
+| Cue | Meaning |
+| --- | --- |
+| **Coloured side lane + `Parallel ×N`** | Overlapping calls in the same step branch onto side lanes and merge back when settled |
+| **Double ring (Subtask)** | Marks delegated subtasks whose nested calls can branch again |
+| **Diamond + `+N −M`** | File edits and patches with line counts; click to inspect red/green diffs |
+| **Pulse / Hollow dot / Red badge** | Indicates **Running**, trunk-queued **Queued**, or **Failed** calls |
+
+## Downloads
+
+[![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-tool-graph.svg)](https://www.npmjs.com/package/@klarkxy/dsh-tool-graph)
 
 ## Install
 
@@ -14,16 +35,18 @@ dsh plugin --profile web add @klarkxy/dsh-tool-graph
 
 Replace `web` with your profile name, then restart that profile or reload the page.
 
-## Use
+## Usage
 
-Once the plugin is enabled, the conversation's tool-call tree is this trajectory. Adjacent top-level tool calls form one graph. A reasoning row or anything else between them ends that graph, and the next run starts a new one.
+1. Once enabled, adjacent top-level tool calls merge into one trajectory (reasoning or prose starts a new run).
+2. Each row shows an action verb, title or workspace-relative summary, diff counts, parallel badge, and live status.
+3. Click any row to toggle details (commands and output, edit diffs, search chips, file contents, or subtask prompts); long output clamps to 12 lines with an expand toggle.
 
-A row shows an action, a summary, and, when they apply, change counts, a parallel badge, or a running/queued/failed state. The summary prefers a title or description already recorded on the call. Without one, it shows the path, command, search pattern, query, or URL according to the tool. Paths under the working directory are shown relative to it.
+## Limitations
 
-Click a row to open its details and click again to close them. Long output first shows 12 lines and can be expanded.
+- Native tool cards are replaced; embedded terminals and custom tool views from other plugins do not appear on the trajectory (edit diffs are rendered directly).
+- Parallel lanes are inferred from overlapping start/end timestamps; unstarted queued calls stay on the trunk as **Queued**.
+- Display-only: injects no prompts and never changes how DeepSeek Harness schedules or runs tools.
 
-## Limits
+## License
 
-- **The original tool cards are not kept.** Terminals and the views other plugins draw inside a tool card do not appear on this trajectory; edit diffs are drawn by this plugin from the recorded arguments.
-- **Parallelism is inferred from time.** The host stores start and finish times, not a batch id, so overlapping started calls in the same step are drawn as parallel. Queued calls waiting for dispatch stay on the trunk as queued.
-- **It does not change tool execution.** The plugin only renders the trajectory; it does not inject prompts or alter how DeepSeek Harness schedules calls.
+[SATA License 2.1](LICENSE)

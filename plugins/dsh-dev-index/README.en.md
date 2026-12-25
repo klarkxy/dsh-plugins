@@ -4,15 +4,30 @@
 
 [简体中文](README.md) / English
 
-Browse the official DeepSeek Harness developer documentation inside DSH; in Creator mode the agent also gets two read-only tools to search docs and inspect plugins before installing them.
+Browse the official DeepSeek Harness developer docs directly inside DSH; in Creator mode the agent also gets two read-only tools to search docs and inspect candidate plugins before installing.
 
-## Demo
+![Browse official DSH docs and switch language in-app](docs/demo-en.gif)
 
-![Browsing the DSH developer docs on the Plugins page](screenshots/docs-en.png)
+## Capabilities
 
-## Downloads
+### 1. In-App Official Docs Browser
 
-[![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-dev-index.svg)](https://www.npmjs.com/package/@klarkxy/dsh-dev-index)
+Open **Plugins → DSH Docs** to read the [official DeepSeek Harness documentation](https://deepseek-harness.github.io/deepseek-harness/) without leaving DSH, with one-click **中文 / English** switching, a home reload button, and an external browser link.
+
+| English UI | Chinese UI |
+| --- | --- |
+| ![DSH Docs in English](docs/docs-en.png) | ![DSH Docs in Chinese](docs/docs-zh.png) |
+
+### 2. Creator Mode Read-Only Tools
+
+Registered **only in Creator mode**, guiding the agent to verify official APIs and runtime contracts before writing or installing plugins:
+
+![Creator mode read-only toolchain](docs/creator-tools-en.svg)
+
+| Tool | Purpose |
+| --- | --- |
+| `dsh_docs` | Search the official docs index by title, category, or path (`search`), and fetch paginated doc sections by ID (`fetch`). |
+| `dsh_plugins` | Search candidate plugins across the klarkxy catalog, npm, or GitHub (`search`), inspect exact npm versions and metadata (`fetch_npm`), or inspect a GitHub repo and pin a ref to an exact commit spec (`fetch_github`). |
 
 ## Install
 
@@ -20,45 +35,18 @@ Browse the official DeepSeek Harness developer documentation inside DSH; in Crea
 dsh plugin --profile web add @klarkxy/dsh-dev-index
 ```
 
-Replace `web` with your profile name and restart the profile.
-
-## Usage
-
-### In-App Documentation Browser
-
-Open **Plugins → DSH Docs** to read the [official DeepSeek Harness documentation site](https://deepseek-harness.github.io/deepseek-harness/) inside DSH, complete with a Chinese / English switch, documentation home button, and an option to open in your browser.
-
-### Agent Tools (Creator Mode Only)
-
-In Creator mode the agent receives these read-only tools; other modes never register them:
-
-| Tool | Purpose |
-| --- | --- |
-| `dsh_docs` | Search the official docs index by title, category, or path (`search`), and fetch document sections by ID (`fetch`). |
-| `dsh_plugins` | Search candidate plugins from the klarkxy catalog, npm, or GitHub (`search`), read exact npm metadata and versions (`fetch_npm`), or inspect a GitHub repository and pin a ref to an exact commit spec (`fetch_github`). |
-
-The same mode also prompts the agent to verify APIs via `dsh_docs` and inspect runtime Service, Event, Slot, and Tool contracts with `cordis_inspect_list` and `cordis_inspect_query`.
+Replace `web` with your profile name and restart the profile to open **DSH Docs** from the Plugins page.
 
 ## Limitations
 
-- Both tools are Creator-mode only and strictly read-only; installing and removing plugins stays with the DSH plugin manager.
-- The documentation website tracks the latest DSH release and may differ from the version you run locally.
-- npm and GitHub metadata reflect declared package or repository details, not runtime compatibility proof; verify host and dependency compatibility before use.
-- GitHub queries use your local signed-in `gh` CLI when available and fall back to anonymous GitHub API requests (subject to hourly rate limits) for repo search and metadata; the plugin stores zero GitHub credentials. Code search for `dsh.plugin.json` manifests (`github-code`) requires a signed-in `gh` CLI.
-- Cancelling the last request using the `gh` CLI waits for that check to stop; unloading the plugin waits for active GitHub requests and CLI processes to exit.
+- Both tools are Creator-mode only and strictly read-only; installing and removing plugins stays in the DSH plugin manager.
+- The docs site tracks the latest DSH release and may differ from your local DSH version.
+- npm and GitHub metadata reflect declared package details, not runtime compatibility proof—check host and dependency requirements before installing.
+- GitHub queries reuse your local signed-in `gh` CLI when available (falling back to rate-limited anonymous API calls) and store zero credentials; manifest code search (`github-code`) requires a signed-in `gh` CLI.
 
-## Install from GitHub
+## Downloads
 
-```sh
-dsh plugin --profile web add "github:klarkxy/dsh-plugins#path:/plugins/dsh-dev-index"
-```
-
-A GitHub install runs a local build, so pnpm first asks you to allow build scripts. Add the following to `$DSH_HOME/profiles/web/pnpm-workspace.yaml`, then run the install command again:
-
-```yaml
-allowBuilds:
-  '@klarkxy/dsh-dev-index': true
-```
+[![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-dev-index.svg)](https://www.npmjs.com/package/@klarkxy/dsh-dev-index)
 
 ## License
 

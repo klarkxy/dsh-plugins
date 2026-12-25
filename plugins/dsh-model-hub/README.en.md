@@ -4,11 +4,19 @@
 
 [简体中文](README.md) / English
 
-Configure models and reasoning effort for new DeepSeek Harness subagents, and inspect each subagent's last-used model in the read-only popup.
+Configure allowed models, reasoning effort, and task tendencies for new DeepSeek Harness subagents, and inspect each subagent's actual last-used route in the read-only header popup.
 
-## Downloads
+![Subagents settings demo: add models, pick reasoning effort, enter task tendencies, and enable subagent model selection](docs/model-hub-settings.gif)
 
 [![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-model-hub.svg)](https://www.npmjs.com/package/@klarkxy/dsh-model-hub)
+
+## How It Works
+
+![Subagent allowlist configuration, main-agent delegation, and read-only header route readout](docs/model-hub-flow-en.svg)
+
+| Settings (Light) | Settings (Dark) |
+| --- | --- |
+| ![Settings → Subagents configured in light theme](docs/model-hub-settings-light.png) | ![Settings → Subagents configured in dark theme](docs/model-hub-settings-dark.png) |
 
 ## Install
 
@@ -16,21 +24,23 @@ Configure models and reasoning effort for new DeepSeek Harness subagents, and in
 dsh plugin --profile web add @klarkxy/dsh-model-hub
 ```
 
-Replace `web` with your profile name and restart the profile after installation.
+Replace `web` with your profile name and restart the profile to open **Settings → Subagents**.
 
-## Usage
+## Key Capabilities
 
-- **Configure subagent models**: Open **Settings → Subagents** to add, replace, or remove allowed models, choose a reasoning effort for each route, and enter optional task tendencies (saved on blur). Add at least one model before turning on **Enable subagent model selection**; these settings guide delegation while the agent makes the final choice. When subagent model selection is enabled with at least one model and the chosen model uses high reasoning effort or is slow, the guidance asks the main agent to split work into fewer parallel tracks.
-- **Optional picker upgrade**: When the optional **Model Picker** (`@klarkxy/dsh-model-picker`) plugin is installed, model menus here upgrade to the shared searchable picker with a reasoning-effort slider; without it, the built-in menus keep working as-is.
-- **Inspect last-used models**: In a conversation, open the subagent count or breadcrumb switcher to view each child's last-used model and reasoning effort in read-only mode.
+| Area | Behavior |
+| --- | --- |
+| **Allowlist & effort** | Add, replace, or remove allowed models, pick reasoning effort per route, and enter optional task tendencies (auto-saved on blur); add at least one model before enabling selection. |
+| **Parallelism guidance** | When enabled with a high-effort or slow model, guides the main agent to split work into fewer parallel tracks. |
+| **Optional picker upgrade** | Upgrades model menus automatically when **Model Picker** (`@klarkxy/dsh-model-picker`) is also installed; built-in menus keep working standalone. |
+| **Read-only route popup** | Open the subagent count or breadcrumb switcher in a session header to view each child's last-used model and reasoning effort. |
 
-## Limitations
+## Limits
 
-- List changes apply only to new conversations; existing conversations keep their saved lists. Effort preferences apply to new subagents and do not alter running ones.
-- Explicit model selection requires host delegation tools that support specifying a subagent model; omitting a model still inherits the parent model.
-- Model and effort options come from the host catalog; if loading fails, click **Retry**, while other available providers remain usable.
-- The popup relies on the host's private tree and style contracts and shows routes only for subagents that have sent a model request (external subagents and children with no model request yet have no route to show).
-- Settings changed elsewhere sync automatically; if a conflicting edit occurs, refresh and review before saving again.
+- Allowlist edits apply only to new conversations; reasoning effort preferences apply to new subagents without changing running ones.
+- Explicit model selection requires host delegation tools that support specifying a subagent model; omitting a model inherits the parent model.
+- The header popup shows routes only for subagents that have sent a model request; external or idle children have no route to show.
+- Options come from the host catalog (click **Retry** on load failure); edits made elsewhere sync automatically, and conflicting edits prompt you to refresh first.
 
 ## License
 
