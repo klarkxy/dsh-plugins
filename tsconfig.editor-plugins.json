@@ -76,6 +76,9 @@
       "@klarkxy/dsh-plugin-kit/official-ui": [
         "./plugins/dsh-plugin-kit/src/official-ui.ts"
       ],
+      "@klarkxy/dsh-plugin-kit/overlay-a11y": [
+        "./plugins/dsh-plugin-kit/src/overlay-a11y.ts"
+      ],
       "@klarkxy/dsh-current-title": [
         "./plugins/dsh-current-title/src/index.ts"
       ],

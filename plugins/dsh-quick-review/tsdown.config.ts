@@ -31,6 +31,7 @@ export default defineConfig([
         '@klarkxy/dsh-plugin-kit/contracts', '@klarkxy/dsh-plugin-kit/client-utils',
         '@klarkxy/dsh-plugin-kit/client-logger', '@klarkxy/dsh-plugin-kit/log-shared',
         '@klarkxy/dsh-plugin-kit/official-ui',
+        '@klarkxy/dsh-plugin-kit/overlay-a11y',
         '@klarkxy/dsh-model-route', '@klarkxy/dsh-model-route/ui', '@klarkxy/dsh-model-route/model-picker',
       ],
     },

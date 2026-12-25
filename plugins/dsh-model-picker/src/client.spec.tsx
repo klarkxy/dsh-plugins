@@ -1616,3 +1616,109 @@ describe('native model pane compatibility', () => {
     }
   })
 })
+
+describe('PeriodicCardMenu overlay and provider listbox accessibility', () => {
+  const choices = directoryChoices(periodicGroups)
+  const kit = {
+    t: pickerCopy('en'),
+    useFactorySlot: (_name: string, fallback: unknown) => fallback,
+    useActiveLocale: (selector?: (s: { active: string }) => unknown) => selector ? selector({ active: 'en' }) : { active: 'en' },
+  }
+
+  it('exposes role="dialog" and aria-haspopup="dialog" on portaled PeriodicCardMenu and restores trigger focus on Escape', async () => {
+    const env = jsdomEnv()
+    const root = mount(env.dom)
+    const { document, KeyboardEvent } = env.dom.window
+    try {
+      await act(async () => root.render(
+        <ModelPicker
+          {...kit}
+          choices={choices}
+          selected={{ provider: 'google', model: 'gemini-4-neon' }}
+          onPick={() => {}}
+          efforts={[{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }]}
+          selectedEffort="high"
+          onPickEffort={() => {}}
+        />,
+      ))
+      const trigger = document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+      expect(trigger).not.toBeNull()
+      trigger.focus()
+      await env.click(trigger)
+
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(dialog).not.toBeNull()
+      expect(dialog.contains(document.activeElement)).toBe(true)
+
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+    } finally {
+      await env.done(root)
+    }
+  })
+
+  it('supports ArrowUp, ArrowDown, Home, End, Escape, and focus restoration on the provider listbox', async () => {
+    const env = jsdomEnv()
+    const root = mount(env.dom)
+    const { document, KeyboardEvent } = env.dom.window
+    const onPick = vi.fn()
+    try {
+      await act(async () => root.render(
+        <ModelPicker
+          {...kit}
+          choices={choices}
+          selected={{ provider: 'google', model: 'gemini-4-neon' }}
+          onPick={onPick}
+          efforts={[{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }]}
+          selectedEffort="high"
+          onPickEffort={() => {}}
+        />,
+      ))
+      await env.click(document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!)
+      const card = document.querySelector<HTMLElement>('[data-card-key="gemini-4-neon"]')!
+      const provBtn = card.querySelector<HTMLButtonElement>('.dsh-model-picker-provBtn')!
+      provBtn.focus()
+      await env.click(provBtn)
+
+      const listbox = card.querySelector<HTMLElement>('[role="listbox"]')!
+      expect(listbox).not.toBeNull()
+      const options = [...listbox.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+      expect(options).toHaveLength(2)
+      expect(document.activeElement).toBe(options[0])
+
+      await act(async () => { keyDown(listbox, 'ArrowDown') })
+      expect(document.activeElement).toBe(options[1])
+
+      await act(async () => { keyDown(listbox, 'Home') })
+      expect(document.activeElement).toBe(options[0])
+
+      await act(async () => { keyDown(listbox, 'End') })
+      expect(document.activeElement).toBe(options[1])
+
+      await act(async () => { keyDown(listbox, 'ArrowUp') })
+      expect(document.activeElement).toBe(options[0])
+
+      // Escape closes the provider listbox without closing the outer dialog, and restores focus to provBtn.
+      await act(async () => {
+        listbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      expect(card.querySelector('[role="listbox"]')).toBeNull()
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+      expect(document.activeElement).toBe(provBtn)
+
+      // Selecting a provider closes the listbox and restores focus to provBtn.
+      await env.click(provBtn)
+      const vertexOption = [...card.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+        .find(opt => opt.textContent?.includes('Vertex'))!
+      await env.click(vertexOption)
+      expect(onPick).toHaveBeenCalledWith({ provider: 'vertex', model: 'google/gemini-4-neon' })
+      expect(card.querySelector('[role="listbox"]')).toBeNull()
+      expect(document.activeElement).toBe(provBtn)
+    } finally {
+      await env.done(root)
+    }
+  })
+})

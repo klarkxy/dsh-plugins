@@ -576,18 +576,7 @@ function CatalogRows({
         toggleBranch(entry.id)
       }
       return <div key={entry.id} className={cx(NATIVE_CLASS.node, 'mh-node')}>
-        <div
-          role="treeitem"
-          tabIndex={external ? -1 : 0}
-          aria-disabled={external || undefined}
-          aria-level={level}
-          aria-current={isCurrent || undefined}
-          aria-label={[label, secondary, metrics, routeLine].filter((value) => value !== '').join(' ')}
-          {...canExpand ? { 'aria-expanded': isExpanded } : {}}
-          className={cx(NATIVE_CLASS.row, 'mh-row')}
-          onClick={open}
-          onKeyDown={handleKey}
-        >
+        <div className={cx(NATIVE_CLASS.row, 'mh-row')}>
           {!canExpand ? (reserveDisclosure ? <span className={cx(NATIVE_CLASS.disclosureSpace, 'mh-disclosure-space')} /> : null)
             : <button type="button" tabIndex={-1}
               className={cx(NATIVE_CLASS.disclosure, 'mh-disclosure', isExpanded ? NATIVE_CLASS.disclosureOpen : '', isExpanded ? 'mh-disclosure-open' : '')}
@@ -596,7 +585,18 @@ function CatalogRows({
             >
               <IconChevronRightOutlineRegular />
             </button>}
-          <div className={cx(NATIVE_CLASS.clickarea, 'mh-clickarea')}>
+          <div
+            role="treeitem"
+            tabIndex={external ? -1 : 0}
+            aria-disabled={external || undefined}
+            aria-level={level}
+            aria-current={isCurrent || undefined}
+            aria-label={[label, secondary, metrics, route.kind === 'failed' ? '' : routeLine].filter((value) => value !== '').join(' ')}
+            {...canExpand ? { 'aria-expanded': isExpanded } : {}}
+            className={cx(NATIVE_CLASS.clickarea, 'mh-clickarea')}
+            onClick={open}
+            onKeyDown={handleKey}
+          >
             <span className={cx(NATIVE_CLASS.rowActivitySlot, 'mh-row-activity-slot')}>
               <StateDot state={entry.activity === 'running' ? 'ongoing' : completed ? 'done' : 'idle'} />
             </span>
@@ -604,29 +604,31 @@ function CatalogRows({
               <span className={cx(NATIVE_CLASS.label, 'mh-label', isCurrent ? NATIVE_CLASS.currentLabel : '')}>{label}</span>
               <span className={cx(NATIVE_CLASS.summary, 'mh-summary')}>{secondary}</span>
               {route.kind === 'failed'
-                ? <button type="button" className="mh-route mh-route-retry" onClick={(event) => { event.stopPropagation(); requestProjection(entry.id, true) }}>{routeLine}</button>
+                ? null
                 : <span className="mh-route" title={route.kind === 'used' ? `${route.selection.provider} / ${route.selection.model} · ${route.selection.reasoningEffort ?? routeT('route.effortDefault')}` : undefined}>{routeLine}</span>}
             </span>
             {metrics !== '' ? <span className={cx(NATIVE_CLASS.metrics, 'mh-metrics')}>
               {tokenMetric !== undefined ? <span className={cx(NATIVE_CLASS.metricToken, 'mh-metric-token')}>{tokenMetric}</span> : null}
               {durationMetric !== undefined ? <span className={cx(NATIVE_CLASS.metricDuration, 'mh-metric-duration')} title={t('duration.exactTitle', { duration: durationMetric.exact })}>{durationMetric.compact}</span> : null}
             </span> : null}
-            {isCurrent || external ? <span className={cx(NATIVE_CLASS.sidebarSpace, 'mh-sidebar-space')} />
-              : <Tooltip label={t('open.sidebar')} side="bottom" align="end">
-                <button type="button" className={cx(NATIVE_CLASS.sidebarButton, 'mh-sidebar-button')}
-                  aria-label={t('open.sidebar.aria', { label })}
-                  onClick={(event) => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    openChildAside({ parentSessionId, childSessionId: entry.id, mode: addressMode(entry) })
-                    closeCatalog()
-                  }}
-                  onKeyDown={(event) => { event.stopPropagation() }}
-                >
-                  <IconChevronRightOutlineRegular />
-                </button>
-              </Tooltip>}
           </div>
+          {route.kind === 'failed'
+            ? <button type="button" className="mh-route mh-route-retry" onClick={(event) => { event.stopPropagation(); requestProjection(entry.id, true) }}>{routeLine}</button>
+            : null}
+          {isCurrent || external ? <span className={cx(NATIVE_CLASS.sidebarSpace, 'mh-sidebar-space')} />
+            : <Tooltip label={t('open.sidebar')} side="bottom" align="end">
+              <button type="button" className={cx(NATIVE_CLASS.sidebarButton, 'mh-sidebar-button')}
+                aria-label={t('open.sidebar.aria', { label })}
+                onClick={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  openChildAside({ parentSessionId, childSessionId: entry.id, mode: addressMode(entry) })
+                  closeCatalog()
+                }}
+              >
+                <IconChevronRightOutlineRegular />
+              </button>
+            </Tooltip>}
         </div>
         {isExpanded ? <div role="group" className={cx(NATIVE_CLASS.children, 'mh-children')} aria-busy={childLoading || undefined}>
           {childCatalog === undefined ? <div className={cx(NATIVE_CLASS.notice, 'mh-notice')}>{t('loading.label')}</div>

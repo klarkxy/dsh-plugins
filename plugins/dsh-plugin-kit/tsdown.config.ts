@@ -33,6 +33,7 @@ export default defineConfig({
     'log-shared': 'src/log-shared.ts',
     logger: 'src/logger.ts',
     'client-logger': 'src/client-logger.ts',
+    'overlay-a11y': 'src/overlay-a11y.ts',
   },
   format: ['esm'], dts: true, clean: true, outDir: 'lib', platform: 'neutral', target: 'es2022', sourcemap: true, hash: false,
   plugins: [{ name: 'native-remote-decorators', transform: {

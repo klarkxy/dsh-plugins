@@ -287,4 +287,51 @@ describe('subagent catalog model readout', () => {
     expect(used.length).toBeGreaterThan(0)
     for (const token of used) expect(allowed.has(token), `${token} is not a host token`).toBe(true)
   })
+
+  it('never nests interactive buttons inside role="treeitem" and closes on Escape from rows or action buttons with focus restoration', async () => mounted(async (dom, root) => {
+    const state = structuredClone(STATE)
+    state.projectionsBySession.child5 = { state: 'error', error: { message: 'offline' }, values: {} }
+    await act(async () => root.render(createElement(SubagentCatalogAction, catalogProps({ useSessions: selector => selector(state) }))))
+
+    const { document, KeyboardEvent } = dom.window
+    const trigger = document.querySelector<HTMLButtonElement>('[aria-haspopup="tree"]')!
+
+    // 1. Open and assert zero <button> elements nested inside any [role="treeitem"].
+    trigger.focus()
+    await openCatalog(dom)
+    expect(document.querySelectorAll('[role="treeitem"]').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('[role="treeitem"] button')).toHaveLength(0)
+    expect(document.querySelector('.mh-disclosure')).not.toBeNull()
+    expect(document.querySelector('.mh-sidebar-button')).not.toBeNull()
+    expect(document.querySelector('.mh-route-retry')).not.toBeNull()
+
+    // 2. Escape from a treeitem closes the dropdown and restores focus to trigger.
+    const firstTreeItem = document.querySelector<HTMLElement>('[role="treeitem"]')!
+    firstTreeItem.focus()
+    await act(async () => {
+      firstTreeItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(document.querySelector('[data-subagent-panel]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+
+    // 3. Escape from .mh-sidebar-button closes the dropdown and restores focus to trigger.
+    await openCatalog(dom)
+    const sidebarBtn = document.querySelector<HTMLButtonElement>('.mh-sidebar-button')!
+    sidebarBtn.focus()
+    await act(async () => {
+      sidebarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(document.querySelector('[data-subagent-panel]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+
+    // 4. Escape from .mh-route-retry closes the dropdown and restores focus to trigger.
+    await openCatalog(dom)
+    const retryBtn = document.querySelector<HTMLButtonElement>('.mh-route-retry')!
+    retryBtn.focus()
+    await act(async () => {
+      retryBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(document.querySelector('[data-subagent-panel]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  }))
 })

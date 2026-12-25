@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { MenuGroup, MenuItemButton } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
+import { activateOverlay } from '@klarkxy/dsh-plugin-kit/overlay-a11y'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { useId } from 'react'
 import {
@@ -328,7 +329,10 @@ export function apply(ctx: Context): void {
     if (typeof document === 'undefined') return () => {}
     let frame: Element | null = null
     let centre: Element | null = null
+    let rightbar: Element | null = null
     let observer: MutationObserver | undefined
+    let frameObserver: MutationObserver | undefined
+    let drawerCleanup: (() => void) | undefined
     let raf: number | undefined
     let disposed = false
     const schedule = (callback: () => void) => {
@@ -339,8 +343,41 @@ export function apply(ctx: Context): void {
       const release = globalThis.cancelAnimationFrame ?? clearTimeout
       release(handle)
     }
+    const syncDrawerOverlay = () => {
+      if (
+        frame === null
+        || centre === null
+        || rightbar === null
+        || store.get() !== 'drawer'
+        || frame.hasAttribute('data-rightbar-collapsed')
+        || frame.hasAttribute('data-rightbar-fullscreen')
+      ) {
+        drawerCleanup?.()
+        drawerCleanup = undefined
+        return
+      }
+      if (drawerCleanup !== undefined) return
+      const container = rightbar.querySelector<HTMLElement>('[data-sidebar-right-panel]') ?? (rightbar as HTMLElement)
+      drawerCleanup = activateOverlay({
+        container,
+        inertElements: [centre as HTMLElement],
+        initialFocus: 'first',
+        trapFocus: true,
+        restoreFocus: true,
+        onEscape: () => {
+          try {
+            if (client.sidebarRight.isExpanded()) client.sidebarRight.toggleExpanded()
+          } catch (error) {
+            logger.debug('drawer.escape-toggle-failed', 'Could not toggle the right panel from Escape.', {
+              error: error instanceof Error ? error.message : String(error),
+            })
+          }
+        },
+      })
+    }
     const applyMode = () => {
       frame?.setAttribute(FRAME_ATTRIBUTE, store.get())
+      syncDrawerOverlay()
     }
     /* The drawer's dim mask is a ::after on the centre column; a click that
      * lands on it reports the column element itself as target, while any real
@@ -358,11 +395,23 @@ export function apply(ctx: Context): void {
       }
     }
     const untag = () => {
+      drawerCleanup?.()
+      drawerCleanup = undefined
+      frameObserver?.disconnect()
+      frameObserver = undefined
       centre?.removeEventListener('click', onClick)
       centre?.removeAttribute(CENTER_ATTRIBUTE)
       frame?.removeAttribute(FRAME_ATTRIBUTE)
       centre = null
       frame = null
+      rightbar = null
+    }
+    const watchFrame = () => {
+      frameObserver?.disconnect()
+      frameObserver = undefined
+      if (frame === null) return
+      frameObserver = new MutationObserver(() => syncDrawerOverlay())
+      frameObserver.observe(frame, { attributes: true, attributeFilter: ['data-rightbar-collapsed', 'data-rightbar-fullscreen'] })
     }
     const watchParent = () => {
       observer?.disconnect()
@@ -373,17 +422,19 @@ export function apply(ctx: Context): void {
       observer.observe(parent, { childList: true })
     }
     const locate = (): boolean => {
-      const rightbar = document.querySelector('[data-rightbar-col]')
-      const nextFrame = rightbar?.parentElement ?? null
-      const nextCentre = rightbar?.previousElementSibling ?? null
-      if (nextFrame !== null && nextCentre !== null && nextFrame === frame && nextCentre === centre) return true
+      const nextRightbar = document.querySelector('[data-rightbar-col]')
+      const nextFrame = nextRightbar?.parentElement ?? null
+      const nextCentre = nextRightbar?.previousElementSibling ?? null
+      if (nextFrame !== null && nextCentre !== null && nextFrame === frame && nextCentre === centre && nextRightbar === rightbar) return true
       untag()
-      if (nextFrame === null || nextCentre === null) return false
+      if (nextFrame === null || nextCentre === null || nextRightbar === null) return false
       frame = nextFrame
       centre = nextCentre
+      rightbar = nextRightbar
       centre.setAttribute(CENTER_ATTRIBUTE, '')
       centre.addEventListener('click', onClick)
       applyMode()
+      watchFrame()
       watchParent()
       return true
     }

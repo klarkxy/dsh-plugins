@@ -373,3 +373,115 @@ describe('sidebar layout components', () => {
     await act(async () => { root.unmount() })
   })
 })
+
+describe('drawer overlay accessibility', () => {
+  const DRAWER_HTML = `
+    <div id="root">
+      <div id="frame">
+        <div class="sidebar"><button id="sidebar-btn">Sidebar</button></div>
+        <div class="centre"><button id="centre-btn">Centre</button></div>
+        <div data-rightbar-col>
+          <button id="drawer-first">First</button>
+          <button id="drawer-last">Last</button>
+        </div>
+      </div>
+    </div>
+  `
+
+  it('sets inert on centre, traps Tab focus inside drawer, closes on Escape, and restores focus', () => {
+    let expanded = true
+    const toggle = vi.fn(() => {
+      expanded = !expanded
+      const frame = mounted.dom.window.document.getElementById('frame')!
+      frame.toggleAttribute('data-rightbar-collapsed', !expanded)
+    })
+    const mounted = mountClient({
+      html: DRAWER_HTML,
+      sidebarRight: { isExpanded: () => expanded, toggleExpanded: toggle },
+    })
+    const { document, KeyboardEvent } = mounted.dom.window
+    const centre = document.querySelector<HTMLElement>('.centre')!
+    const centreBtn = document.getElementById('centre-btn') as HTMLButtonElement
+    const first = document.getElementById('drawer-first') as HTMLButtonElement
+    const last = document.getElementById('drawer-last') as HTMLButtonElement
+
+    centreBtn.focus()
+    expect(document.activeElement).toBe(centreBtn)
+
+    mounted.selectMode('drawer')
+    expect((centre as HTMLElement & { inert?: boolean }).inert).toBe(true)
+    expect(centre.hasAttribute('inert')).toBe(true)
+    expect(document.activeElement).toBe(first)
+
+    last.focus()
+    const tabForward = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    document.dispatchEvent(tabForward)
+    expect(tabForward.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(first)
+
+    const tabBackward = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+    document.dispatchEvent(tabBackward)
+    expect(tabBackward.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(last)
+
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    document.dispatchEvent(esc)
+    expect(toggle).toHaveBeenCalledTimes(1)
+    expect(document.getElementById('frame')!.hasAttribute('data-rightbar-collapsed')).toBe(true)
+
+    // MutationObserver updates the drawer overlay state asynchronously.
+    mounted.disposeAll()
+    expect((centre as HTMLElement & { inert?: boolean }).inert).toBe(false)
+    expect(centre.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(centreBtn)
+  })
+
+  it('clears inert and restores focus when the frame collapses via attribute mutation', async () => {
+    let expanded = true
+    const toggle = vi.fn(() => {
+      expanded = false
+      mounted.dom.window.document.getElementById('frame')!.setAttribute('data-rightbar-collapsed', '')
+    })
+    const mounted = mountClient({
+      html: DRAWER_HTML,
+      sidebarRight: { isExpanded: () => expanded, toggleExpanded: toggle },
+    })
+    const { document, KeyboardEvent } = mounted.dom.window
+    const centre = document.querySelector<HTMLElement>('.centre')!
+    const centreBtn = document.getElementById('centre-btn') as HTMLButtonElement
+
+    centreBtn.focus()
+    mounted.selectMode('drawer')
+    expect(centre.hasAttribute('inert')).toBe(true)
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(toggle).toHaveBeenCalledTimes(1)
+    expect((centre as HTMLElement & { inert?: boolean }).inert).toBe(false)
+    expect(centre.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(centreBtn)
+    mounted.disposeAll()
+  })
+
+  it('does not activate drawer overlay trapping in fullscreen or swap mode', () => {
+    const toggle = vi.fn()
+    const mounted = mountClient({
+      html: DRAWER_HTML.replace('<div id="frame">', '<div id="frame" data-rightbar-fullscreen>'),
+      sidebarRight: { isExpanded: () => true, toggleExpanded: toggle },
+    })
+    const { document, KeyboardEvent } = mounted.dom.window
+    const centre = document.querySelector<HTMLElement>('.centre')!
+
+    mounted.selectMode('drawer')
+    expect(centre.hasAttribute('inert')).toBe(false)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(toggle).not.toHaveBeenCalled()
+
+    document.getElementById('frame')!.removeAttribute('data-rightbar-fullscreen')
+    mounted.selectMode('swap')
+    expect(centre.hasAttribute('inert')).toBe(false)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(toggle).not.toHaveBeenCalled()
+    mounted.disposeAll()
+  })
+})

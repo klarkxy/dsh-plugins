@@ -3,6 +3,7 @@
 // remain live; only a supplied onSubmit callback may deliver an answer.
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ComponentType, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
+import { Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ANSWER_TYPES, FRAMED_TYPES, asText, choiceValue, hasActions, hasInputs, inputDefault, inputsSummary, isNodeVisible, mathDefaults, resolve, viewInputs, viewScope, viewState } from './core/index.js'
 import { isSourceItem, isStepItem, type Value, type ViewNode } from './contracts.ts'
 import { subscribeWorkspaceImageReader } from './workspace-image.ts'
@@ -258,8 +259,8 @@ function SettledOptions({ node, answer, t }: { node: ViewNode; answer?: Answer |
   const declaredLabels = new Set(declared.map(option => option.label))
   const customChosen = chosen.filter(label => !declaredLabels.has(label))
   return <div className="dvui-options" role="group" aria-label={t('Your answer')}>
-    {declared.map(option => <div key={option.label} className="dvui-option" aria-pressed={chosen.includes(option.label) || undefined}><span className="dvui-option-body"><span className="dvui-option-label">{option.label}</span>{option.description ? <span className="dvui-option-desc">{option.description}</span> : null}</span>{chosen.includes(option.label) ? <span className="dvui-check" role="img" aria-label={t('Selected')}><CheckIcon /></span> : null}</div>)}
-    {customChosen.map(label => <div key={`custom-${label}`} className="dvui-option" aria-pressed><span className="dvui-option-body"><span className="dvui-option-label">{label}</span></span><span className="dvui-check" role="img" aria-label={t('Selected')}><CheckIcon /></span></div>)}
+    {declared.map(option => <div key={option.label} className="dvui-option" data-selected={chosen.includes(option.label) ? '' : undefined}><span className="dvui-option-body"><span className="dvui-option-label">{option.label}</span>{option.description ? <span className="dvui-option-desc">{option.description}</span> : null}</span>{chosen.includes(option.label) ? <span className="dvui-check" role="img" aria-label={t('Selected')}><CheckIcon /></span> : null}</div>)}
+    {customChosen.map(label => <div key={`custom-${label}`} className="dvui-option" data-selected=""><span className="dvui-option-body"><span className="dvui-option-label">{label}</span></span><span className="dvui-check" role="img" aria-label={t('Selected')}><CheckIcon /></span></div>)}
   </div>
 }
 
@@ -818,10 +819,10 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
   const total = children.length + slots.length
   const base = useId()
   const list = useRef<HTMLDivElement>(null)
-  const panels: { slot: number; title: string; body: ReactNode }[] = []
+  const panels: { slot: number; title: string; skeleton?: boolean; body: ReactNode }[] = []
   for (let position = 0, cursor = 0; position < total; position += 1) {
     if (cursor < slots.length && slots[cursor]!.index === position) {
-      panels.push({ slot: position, title: '', body: <ViewSkeleton shape={slots[cursor]!.shape} /> })
+      panels.push({ slot: position, title: '', skeleton: true, body: <ViewSkeleton shape={slots[cursor]!.shape} /> })
       cursor += 1
       continue
     }
@@ -837,30 +838,39 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
       body: <WidgetNode key={child.id ?? `${child.type}-${position}`} node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, index]} skeletons={skeletons} />,
     })
   }
-  const [pickedSlot, setPickedSlot] = useState<number | null>(() => panels[0]?.slot ?? null)
+  const realPanels = panels.filter(panel => !panel.skeleton)
+  const [pickedSlot, setPickedSlot] = useState<number | null>(() => realPanels[0]?.slot ?? panels[0]?.slot ?? null)
   const visibleTotal = panels.length
   if (visibleTotal === 0) return null
-  const pickedIndex = pickedSlot === null ? -1 : panels.findIndex(panel => panel.slot === pickedSlot)
-  const current = pickedIndex >= 0 ? pickedIndex : 0
+  const pickedRealIndex = pickedSlot === null ? -1 : realPanels.findIndex(panel => panel.slot === pickedSlot)
+  const activeReal = pickedRealIndex >= 0 ? realPanels[pickedRealIndex] : realPanels[0]
+  const activeSlot = activeReal?.slot ?? panels[0]!.slot
   const move = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (realPanels.length === 0) return
+    const currentReal = realPanels.findIndex(panel => panel.slot === activeSlot)
+    const baseIndex = currentReal >= 0 ? currentReal : 0
     const step: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 }
     const at = event.key === 'Home' ? 0
-      : event.key === 'End' ? visibleTotal - 1
+      : event.key === 'End' ? realPanels.length - 1
         : step[event.key] === undefined ? undefined
-          : (current + step[event.key]! + visibleTotal) % visibleTotal
+          : (baseIndex + step[event.key]! + realPanels.length) % realPanels.length
     if (at === undefined) return
     event.preventDefault()
-    setPickedSlot(panels[at]!.slot)
+    setPickedSlot(realPanels[at]!.slot)
     list.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[at]?.focus()
   }
   return <div className="dvui-tabs">
-    <div className="dvui-tablist" role="tablist" aria-label={node.label ?? t('Tabs')} ref={list} onKeyDown={move}>
-      {panels.map((panel, index) => <button key={panel.slot} type="button" role="tab" className="dvui-tab" id={`${base}-tab-${panel.slot}`}
-        aria-selected={index === current} aria-controls={`${base}-panel-${panel.slot}`} tabIndex={index === current ? 0 : -1}
-        onClick={() => setPickedSlot(panel.slot)}>{panel.title}</button>)}
+    <div className="dvui-tablist" role={realPanels.length > 0 ? 'tablist' : undefined} aria-label={realPanels.length > 0 ? (node.label ?? t('Tabs')) : undefined} ref={list} onKeyDown={move}>
+      {panels.map(panel => panel.skeleton
+        ? <span key={panel.slot} className="dvui-tab dvui-tab-skeleton" aria-hidden="true" />
+        : <button key={panel.slot} type="button" role="tab" className="dvui-tab" id={`${base}-tab-${panel.slot}`}
+          aria-selected={panel.slot === activeSlot} aria-controls={`${base}-panel-${panel.slot}`} tabIndex={panel.slot === activeSlot ? 0 : -1}
+          onClick={() => setPickedSlot(panel.slot)}>{panel.title}</button>)}
     </div>
-    {panels.map((panel, index) => <div key={panel.slot} className="dvui-tabpanel" role="tabpanel" id={`${base}-panel-${panel.slot}`}
-      aria-labelledby={`${base}-tab-${panel.slot}`} tabIndex={0} hidden={index !== current}>{panel.body}</div>)}
+    {panels.map(panel => panel.skeleton
+      ? <div key={panel.slot} className="dvui-tabpanel" hidden={panel.slot !== activeSlot}>{panel.body}</div>
+      : <div key={panel.slot} className="dvui-tabpanel" role="tabpanel" id={`${base}-panel-${panel.slot}`}
+        aria-labelledby={`${base}-tab-${panel.slot}`} tabIndex={0} hidden={panel.slot !== activeSlot}>{panel.body}</div>)}
   </div>
 }
 
@@ -1164,16 +1174,51 @@ function useChartHandles() {
 
 function ViewMenu({ charts, t }: { charts: ChartHandle[]; t: ViewT }) {
   const [open, setOpen] = useState(false)
-  const root = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return undefined
-    const away = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
-    document.addEventListener('pointerdown', away, true)
-    document.addEventListener('keydown', key)
-    return () => { document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', key) }
-  }, [open])
-  return <div ref={root} className="dvui-tools" data-open={open ? '' : undefined}><button type="button" className="dvui-more" aria-label={t('Chart options')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><DotsIcon /></button>{open ? <div className="dvui-menu" role="menu">{charts.map((chart, index) => <Fragment key={`${chart.label}-${index}`}>{charts.length > 1 ? <div className="dvui-menu-label">{chart.label ?? t('Chart {n}', { n: index + 1 })}</div> : null}<button type="button" role="menuitem" onClick={() => { setOpen(false); chart.toggleTable() }}><TableIcon />{chart.asTable ? t('View as chart') : t('View as table')}</button><button type="button" role="menuitem" onClick={() => { setOpen(false); chart.copy() }}><CopyIcon />{t('Copy data')}</button></Fragment>)}</div> : null}</div>
+  const actions = new Map<string, () => void>()
+  const items: MenuEntry[] = []
+  charts.forEach((chart, index) => {
+    if (charts.length > 1) {
+      if (index > 0) items.push({ type: 'separator', id: `sep-${index}` })
+      items.push({ type: 'label', id: `label-${index}`, text: chart.label ?? t('Chart {n}', { n: index + 1 }) })
+    }
+    const toggleId = `toggle-${index}`
+    const copyId = `copy-${index}`
+    actions.set(toggleId, () => chart.toggleTable())
+    actions.set(copyId, () => chart.copy())
+    items.push(
+      { id: toggleId, label: chart.asTable ? t('View as chart') : t('View as table'), icon: <TableIcon /> },
+      { id: copyId, label: t('Copy data'), icon: <CopyIcon /> },
+    )
+  })
+  return (
+    <div className="dvui-tools" data-open={open ? '' : undefined}>
+      <Menu
+        open={open}
+        align="end"
+        portal
+        autoFocus
+        listClassName="dvui-root"
+        items={items}
+        onSelect={id => {
+          setOpen(false)
+          actions.get(id)?.()
+        }}
+        onClose={() => setOpen(false)}
+        anchor={(
+          <button
+            type="button"
+            className="dvui-more"
+            aria-label={t('Chart options')}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            onClick={() => setOpen(value => !value)}
+          >
+            <DotsIcon />
+          </button>
+        )}
+      />
+    </div>
+  )
 }
 /** Calm read-only card rendered for historical transcripts that contain retired component types. */
 export function LegacyViewCard({ legacy, t = english, children }: { legacy: LegacyViewSummary; t?: ViewT; children?: ReactNode }) {
