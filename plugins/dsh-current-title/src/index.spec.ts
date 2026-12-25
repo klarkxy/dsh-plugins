@@ -13,18 +13,20 @@ describe('plugin wiring', () => {
 
   it('disposes the service before closing its storage domain on unload', async () => {
     const order: string[] = []
+    const opened: string[] = []
     const ctx = new Context()
     const provide = ctx.provide.bind(ctx) as (name: string, value: unknown) => void
-    // The shared auxiliary store opens its own 'dsh_auxiliary' domain through
-    // the same facility and requires storageDomain/webServer/connection to be
-    // genuinely provided; its close is not part of the ordering claim.
-    provide('storageDomain', { open: async (spec?: { name?: string }) => ({
-      table: () => ({ get: () => undefined, put: async () => {} }),
-      close: async () => { if (spec?.name !== 'dsh_auxiliary') order.push('domain.close') },
-    }) })
+    provide('storageDomain', { open: async (spec?: { name?: string }) => {
+      if (spec?.name) opened.push(spec.name)
+      return {
+        table: () => ({ get: () => undefined, put: async () => {} }),
+        close: async () => { order.push('domain.close') },
+      }
+    } })
     provide('webServer', {})
     provide('connection', {})
     await apply(ctx as never)
+    expect(opened).toEqual(['dsh_editor_current_title'])
     const service = (ctx as unknown as { currentTitle: { dispose(): Promise<void> } }).currentTitle
     const dispose = service.dispose.bind(service)
     service.dispose = async () => { order.push('service.dispose'); await dispose() }

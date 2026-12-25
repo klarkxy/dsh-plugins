@@ -101,22 +101,6 @@ describe('git commit client', () => {
     // and save the row.
     const injected: string[] = []
     const registered: Array<{ spec: { name: string; id: string; inject?: () => unknown }; render: unknown }> = []
-    // The shared auxiliary-model card rendezvouses on the cordis root: its
-    // shared-column contribution and lazy 'remote' resolve happen through the
-    // root face, and the shared services need a real provide/get store. Cordis's
-    // root returns itself from `.root`; the fake mirrors that.
-    const services = new Map<string, unknown>()
-    const fakeRoot = {
-      get: (name: string) => services.get(name),
-      provide: (name: string, value: unknown) => {
-        services.set(name, value)
-        return () => { if (services.get(name) === value) services.delete(name) }
-      },
-      inject: () => ({ dispose() {} }),
-      slots: { inject: () => () => {}, register: () => () => {} },
-      root: undefined as unknown,
-    }
-    fakeRoot.root = fakeRoot
     apply({
       provide() {},
       effect: (fn: () => (() => void) | void) => { fn() },
@@ -125,7 +109,6 @@ describe('git commit client', () => {
         inject: (name: string, fn: () => void) => { injected.push(name); fn() },
         register: (spec: { name: string; id: string }, render: unknown) => { registered.push({ spec, render }) },
       },
-      root: fakeRoot,
       locale: { register: () => () => {} },
     } as never)
     expect(injected).toEqual(['conversation.session.header.actions'])
@@ -151,24 +134,11 @@ describe('git commit client', () => {
     const disposers: Array<(() => void) | void> = []
     const owned = () => [...dom.window.document.head.querySelectorAll('style[data-plugin="dsh-git-commit-client"]')]
     try {
-      const services = new Map<string, unknown>()
-      const fakeRoot = {
-        get: (name: string) => services.get(name),
-        provide: (name: string, value: unknown) => {
-          services.set(name, value)
-          return () => { if (services.get(name) === value) services.delete(name) }
-        },
-        inject: () => ({ dispose() {} }),
-        slots: { inject: () => () => {}, register: () => () => {} },
-        root: undefined as unknown,
-      }
-      fakeRoot.root = fakeRoot
       apply({
         provide() {},
         effect: (fn: () => (() => void) | void) => { disposers.push(fn()) },
         inject: (_deps: string[], callback: (scope: unknown) => void) => callback({ remote: { $mount: async () => async () => {} }, effect() {} }),
         slots: { inject: () => () => {}, register: () => () => {} },
-        root: fakeRoot,
         locale: { register: () => () => {} },
       } as never)
       await act(async () => root.render(createElement(GitCommitAction, {

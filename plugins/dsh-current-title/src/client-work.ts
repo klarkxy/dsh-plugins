@@ -1,61 +1,56 @@
-import type { RpcResult, TitleCadence, TitleModelRoute, TitleStatus } from './contracts.ts'
+import {
+  defaultTitlePrompt, isDefaultTitlePrompt, normalizePrompt,
+  type RpcResult, type TitleCadence, type TitleStatus,
+} from './contracts.ts'
 
 export const titleCopy = {
   zh: {
     label: '自动标题',
-    groupHint: '标题模型、提示词与更新节奏',
-    session: '当前会话',
-    noSession: '没有打开的会话。打开一个会话后，可以在这里查看并重新生成标题。',
+    groupHint: '更新时机与标题提示词',
+    cadence: '更新时机',
+    cadenceAll: '每次对话更新',
+    cadenceFirst: '仅首条消息',
+    cadenceHint: '随当前任务变化自动更新；手动改名后不再覆盖。',
+    prompt: '标题提示词',
+    promptHint: '提示词直接决定标题输出格式；{{date}} 会自动替换为当天日期（如 1225）。',
+    resetPrompt: '恢复默认',
+    untitled: '当前会话尚未命名',
     pinned: '已手动命名',
     generating: '正在生成标题…',
     regenerate: '重新生成',
-    locale: '类型标签语言',
-    auto: '自动',
-    prompt: '标题提示词',
-    promptHint: '留空用内置说明，仍返回类型和摘要；离开输入框即保存。',
     loading: '正在读取标题设置…',
-    model: '标题模型',
-    modelDefault: '默认辅助模型',
-    modelHint: '使用全局默认辅助模型；未设置时跟随当前会话模型，再回落到宿主默认对话模型。',
-    cadence: '更新节奏',
-    cadenceAll: '跟随当前任务（每条消息）',
-    cadenceFirst: '仅首条消息',
     saved: '已保存。',
     failed: '无法读取标题设置。',
     inactive: '标题服务未接管，新消息暂时不会自动更新。',
     retry: '重试',
-    externalChange: '设置已在别处修改。提示词草稿已保留，请重新加载后确认。',
-    syncUnavailable: '自动刷新不可用，请手动重新加载设置。',
-    reload: '重新加载（丢弃草稿）',
-    defaults: '默认设置',
+    externalChange: '设置已在其他地方修改，已保留当前编辑内容。',
+    syncUnavailable: '自动刷新不可用，请手动刷新。',
+    reload: '刷新',
+    discardAndReload: '放弃编辑并刷新',
   },
   en: {
     label: 'Auto Title',
-    groupHint: 'Title model, prompt and update cadence',
-    session: 'Current session',
-    noSession: 'No session is open. Open one to see its title and regenerate it here.',
+    groupHint: 'Update timing and title prompt',
+    cadence: 'Update timing',
+    cadenceAll: 'Every message',
+    cadenceFirst: 'First message only',
+    cadenceHint: 'Updates as your task shifts; names you set by hand stay put.',
+    prompt: 'Title prompt',
+    promptHint: 'Edits directly control the title output; {{date}} expands to today\'s MMDD (e.g. 1225).',
+    resetPrompt: 'Reset to default',
+    untitled: 'Untitled session',
     pinned: 'Renamed manually',
     generating: 'Generating title…',
     regenerate: 'Regenerate',
-    locale: 'Type-label language',
-    auto: 'Auto',
-    prompt: 'Title prompt',
-    promptHint: 'Empty uses the built-in instruction; a type and summary are still returned. Saves on blur.',
     loading: 'Loading title settings…',
-    model: 'Title model',
-    modelDefault: 'Default auxiliary model',
-    modelHint: 'Uses the global default auxiliary model; when none is set, the current conversation model, then the host default chat model.',
-    cadence: 'Update cadence',
-    cadenceAll: 'Track the current task (every message)',
-    cadenceFirst: 'First message only',
     saved: 'Saved.',
     failed: 'Could not read title settings.',
     inactive: 'Title generation is not active, so new messages will not rename this session.',
     retry: 'Retry',
-    externalChange: 'Settings changed elsewhere. Prompt draft preserved; reload and review.',
-    syncUnavailable: 'Automatic refresh unavailable; reload settings manually.',
-    reload: 'Reload (discard draft)',
-    defaults: 'Default settings',
+    externalChange: 'Settings changed elsewhere; your draft is preserved.',
+    syncUnavailable: 'Automatic refresh unavailable; refresh manually.',
+    reload: 'Refresh',
+    discardAndReload: 'Discard & refresh',
   },
 } as const
 
@@ -82,15 +77,33 @@ export function titleMessage(message: string, locale: 'zh' | 'en'): string {
   return pair?.[locale === 'zh' ? 0 : 1] ?? message
 }
 
-/** `undefined` draft = not edited; an empty string is a real edit (use built-in instruction). */
-export function promptFieldValue(draft: string | undefined, saved: string): string {
-  return draft ?? saved
+/**
+ * Displayed textarea value:
+ * - `draft` when the user is actively editing
+ * - `saved` when a custom prompt is persisted
+ * - the full built-in native default prompt for `locale` when `saved === ''`
+ */
+export function promptFieldValue(draft: string | undefined, saved: string, locale: 'zh' | 'en' = 'zh'): string {
+  if (draft !== undefined) return draft
+  return saved || defaultTitlePrompt(locale)
 }
 
-/** The prompt to persist on blur, or `undefined` when nothing changed. */
-export function promptToSave(draft: string | undefined, saved: string): string | undefined {
+/** True when the prompt differs from the built-in default (either persisted or in the active draft). */
+export function isPromptCustomized(draft: string | undefined, saved: string, locale: 'zh' | 'en' = 'zh'): boolean {
+  if (saved !== '') return true
+  if (draft === undefined) return false
+  return normalizePrompt(draft) !== defaultTitlePrompt(locale)
+}
+
+/**
+ * The prompt to persist on blur, or `undefined` when nothing changed.
+ * Editing back to exact equality with the active UI locale's built-in default
+ * (or clearing) stores `''`.
+ */
+export function promptToSave(draft: string | undefined, saved: string, locale: 'zh' | 'en' = 'zh'): string | undefined {
   if (draft === undefined) return undefined
-  const next = draft.trim()
+  const normalized = normalizePrompt(draft)
+  const next = isDefaultTitlePrompt(normalized, locale) ? '' : normalized
   return next === saved ? undefined : next
 }
 
@@ -198,7 +211,6 @@ export async function runTitleRegenerateFlow(input: {
 export async function runTitleSettingsSave(input: {
   call: TitleClientCall
   prompt?: string
-  model?: TitleModelRoute
   cadence?: TitleCadence
   expectedRevision: number
   isCurrent: () => boolean
@@ -213,7 +225,6 @@ export async function runTitleSettingsSave(input: {
   try {
     const settings = await invoke<TitleStatus['settings']>(input.call, 'settings', {
       ...(input.prompt !== undefined ? { prompt: input.prompt } : {}),
-      ...(input.model !== undefined ? { model: input.model } : {}),
       ...(input.cadence !== undefined ? { cadence: input.cadence } : {}),
       expectedRevision: input.expectedRevision,
     })

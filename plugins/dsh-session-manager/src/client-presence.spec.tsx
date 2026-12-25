@@ -6,17 +6,6 @@ import { apply } from './client.tsx'
 import { wireSharedSettingsRoot } from './client-test-ctx.ts'
 import { CONFIG_READ_ENDPOINT, CONTINUE_GHOST_SLOT, CONTINUE_SUGGEST_ENDPOINT, WELCOME_BACK_PREPARE_ENDPOINT, type ConfigView } from './contracts.ts'
 
-const settingsChanges = vi.hoisted(() => ({ listeners: new Set<() => void>() }))
-vi.mock('@klarkxy/dsh-plugin-kit/model-settings-client', () => ({
-  mountModelSettingsChanges: () => {},
-  createModelSettingsSubscriber: () => ({
-    subscribe(listener: () => void) {
-      settingsChanges.listeners.add(listener)
-      return () => { settingsChanges.listeners.delete(listener) }
-    },
-  }),
-}))
-
 /** Session list stub whose current mainView row can be swapped between notifications. */
 function sessionList(initial: string) {
   let current = initial
@@ -46,7 +35,7 @@ describe('presence triggers', () => {
       Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
     }
     let config: ConfigView = {
-      recapMinutes: 15, compactMinutes: 60, continueText: 'A', continueMode: 'fixed', model: null, ghostModel: null, judgeModel: null, handoffModel: null, autoContinueMode: 'off', autoContinueMax: 3,
+      recapMinutes: 15, compactMinutes: 60, continueText: 'A', continueMode: 'fixed', autoContinueMode: 'off', autoContinueMax: 3, allowSelfFork: false,
     }
     let unload = () => {}
     let renderGhost!: (props: unknown) => ReactNode
@@ -99,20 +88,19 @@ describe('presence triggers', () => {
         </div>)
         dom.window.dispatchEvent(new dom.window.Event('focus'))
       })
-      expect(settingsChanges.listeners.size).toBe(1)
       expect(placeholder()).toBe('A')
       config = { ...config, continueText: 'B' }
-      await act(async () => { for (const listener of settingsChanges.listeners) listener() })
+      await act(async () => { generation() })
       expect(placeholder()).toBe('B')
 
       // Invalidate while a previous request is still waiting; its eventual
       // response must never replace the new mode's line.
       config = { ...config, continueText: 'waiting' }
       holdNext = true
-      await act(async () => { for (const listener of settingsChanges.listeners) listener() })
+      await act(async () => { generation() })
       expect(delayed).toBeDefined()
       config = { ...config, continueMode: 'auto' }
-      await act(async () => { for (const listener of settingsChanges.listeners) listener() })
+      await act(async () => { generation() })
       expect(delayed!.signal?.aborted).toBe(true)
       expect(placeholder()).toBe('Automatic')
       await act(async () => { delayed!.resolve({ ok: true, value: { text: 'stale A' } }) })
@@ -128,10 +116,9 @@ describe('presence triggers', () => {
       await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')) })
       expect(placeholder()).toBe('Focus refresh')
       const count = suggestCount()
-      await act(async () => { for (const listener of settingsChanges.listeners) listener() })
+      await act(async () => { generation() })
       expect(suggestCount()).toBe(count)
       await act(async () => { unload(); root.unmount() })
-      expect(settingsChanges.listeners.size).toBe(0)
     } finally {
       await act(async () => { unload(); root.unmount() })
       for (const [key, value] of previous) {
@@ -163,7 +150,7 @@ describe('presence triggers', () => {
       sessions: { list: sessionList('alpha').list },
       connection: { rpc: { call: async (_channel: string, endpoint: string) => {
         if (endpoint === CONFIG_READ_ENDPOINT) return { ok: true, value: {
-          recapMinutes: minutes, compactMinutes: minutes, continueText: '', continueMode: 'fixed', model: null, ghostModel: null, judgeModel: null, handoffModel: null, autoContinueMode: 'off', autoContinueMax: 3,
+          recapMinutes: minutes, compactMinutes: minutes, continueText: '', continueMode: 'fixed', autoContinueMode: 'off', autoContinueMax: 3, allowSelfFork: false,
         } }
         if (endpoint === WELCOME_BACK_PREPARE_ENDPOINT) prepared.push(minutes)
         return { ok: true, value: { show: false } }
@@ -221,7 +208,7 @@ describe('presence triggers', () => {
           rpc: {
             call: vi.fn(async (_channel: string, endpoint: string, payload: { sessionId?: string }) => {
               if (endpoint === CONFIG_READ_ENDPOINT) return { ok: true, value: {
-                recapMinutes: 15, compactMinutes: 60, continueText: '', continueMode: 'fixed', model: null, ghostModel: null, judgeModel: null, handoffModel: null, autoContinueMode: 'off', autoContinueMax: 3,
+                recapMinutes: 15, compactMinutes: 60, continueText: '', continueMode: 'fixed', autoContinueMode: 'off', autoContinueMax: 3, allowSelfFork: false,
               } }
               if (endpoint === WELCOME_BACK_PREPARE_ENDPOINT) calls.push(payload.sessionId ?? '')
               return { ok: true, value: { show: false } }

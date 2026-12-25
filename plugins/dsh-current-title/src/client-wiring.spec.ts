@@ -43,19 +43,15 @@ it('mounts the changes service before subscribing, registers the settings seat a
   // so root-owned services can be handed the root context directly.
   rootCtx.root.root = rootCtx.root
   apply(rootCtx as never)
-  // The subscriber must come after the mount it resolves through; the old
-  // source-text indexOf assertion pinned the same order with a regex. The
-  // shared auxiliary card adds its own subscriber but its watch mount is its
-  // internal business, so only our mount-then-subscribe ordering is pinned.
-  expect(wiring.calls.slice(0, 2)).toEqual(['mount', 'subscribe'])
-  expect(wiring.calls.filter(call => call === 'subscribe')).toHaveLength(2)
+  // The subscriber must come after the mount it resolves through, and no
+  // shared auxiliary-model subscriber is mounted by this plugin.
+  expect(wiring.calls).toEqual(['mount', 'subscribe'])
   // The row waits on the shared child slot; the shared page service waits on
-  // the section seat through the root-bound slots face. The auxiliary card
-  // joined the same column — its root-side waits add the item slot and the
-  // nav-icon seat a second time, and the old models-footer seat is gone.
+  // the section seat through the root-bound slots face. No auxiliary-model
+  // card row is registered.
   expect(slotKeys).toContain(SESSION_SETTINGS_ITEM_SLOT)
   expect(slotKeys).toContain('root:settings.section')
-  expect(slotKeys).toContain(`root:${SESSION_SETTINGS_ITEM_SLOT}`)
+  expect(slotKeys).not.toContain(`root:${SESSION_SETTINGS_ITEM_SLOT}`)
   expect(slotKeys).not.toContain('settings.general.item')
   expect(slotKeys).not.toContain('settings.models.footer')
   expect(slotKeys).not.toContain('root:settings.models.footer')

@@ -1,7 +1,6 @@
-import { callLlmText, resolveFeatureModel, type FeatureModelRoute } from '@klarkxy/dsh-plugin-kit/llm-call'
+import { callLlmText, type FeatureModelRoute } from '@klarkxy/dsh-plugin-kit/llm-call'
 import { FEATURE_HANDOFF, PLUGIN_NAME } from './contracts.ts'
 import type { SourceReference, TurnPage } from './turns.ts'
-import type { ModelRoute } from '@klarkxy/dsh-model-route'
 
 const SECTIONS = ['objective', 'decisions', 'reportedOutcomes', 'outstanding', 'nextSteps', 'constraints'] as const
 type Section = typeof SECTIONS[number]
@@ -19,16 +18,65 @@ export interface Handoff {
 }
 export type HandoffSummarizer = (turns: readonly TurnPage[], handoff: Handoff, signal: AbortSignal, budget: number) => Promise<Handoff>
 
+type SessionModelsHost = {
+  agents?: {
+    get(sessionId: string): {
+      session?: {
+        requestHeader?: () => {
+          config?: { provider?: unknown; model?: unknown; reasoningEffort?: unknown }
+          adapterDefaults?: { reasoningEffort?: unknown }
+        } | undefined
+      }
+    } | undefined
+  }
+  sessionProjections?: {
+    stateOf(session: unknown, key: string): {
+      pending?: { provider?: unknown; model?: unknown; reasoningEffort?: unknown } | null
+    } | undefined
+  }
+  agentDefaultModel?: {
+    currentSelection(): { provider?: unknown; model?: unknown; reasoningEffort?: unknown } | undefined
+  }
+}
+
+function routeOf(value: { provider?: unknown; model?: unknown; reasoningEffort?: unknown } | undefined): FeatureModelRoute | undefined {
+  if (typeof value?.provider !== 'string' || !value.provider.trim()) return undefined
+  if (typeof value.model !== 'string' || !value.model.trim()) return undefined
+  const effort = typeof value.reasoningEffort === 'string' ? value.reasoningEffort.trim() : ''
+  return effort
+    ? { provider: value.provider.trim(), model: value.model.trim(), reasoningEffort: effort }
+    : { provider: value.provider.trim(), model: value.model.trim() }
+}
+
 /**
- * Model access for the handoff feature: an optional per-feature override and
- * the auxiliary-store health flag. `auxBroken` mirrors PresenceModelHost: a
- * failed shared auxiliary store must not silently bill the caller's chat
- * model. Result caching was deliberately dropped — every read rebuilds and
- * re-generates from the captured cut, keeping the correctness surface small.
+ * Resolve directly to the caller's live session model (pending selection, then
+ * recorded request header), falling back to the host default chat model.
+ * No auxiliary model layer is consulted.
  */
-export interface HandoffModelAccess {
-  readonly savedHandoff?: () => ModelRoute | null
-  readonly auxBroken?: boolean
+export function resolveHandoffModel(host: unknown, callerId?: string): FeatureModelRoute | undefined {
+  const face = host as SessionModelsHost | undefined
+  if (callerId && face?.agents) {
+    const session = face.agents.get(callerId)?.session
+    if (session) {
+      if (face.sessionProjections) {
+        try {
+          const pending = face.sessionProjections.stateOf(session, 'modelSelection')?.pending
+          const selected = routeOf(pending ?? undefined)
+          if (selected) return selected
+        } catch { /* fall through to the recorded route */ }
+      }
+      const header = session.requestHeader?.()
+      const recorded = header?.config
+      if (recorded) {
+        const selected = header?.adapterDefaults?.reasoningEffort === true
+          ? { provider: recorded.provider, model: recorded.model }
+          : recorded
+        const route = routeOf(selected)
+        if (route) return route
+      }
+    }
+  }
+  return routeOf(face?.agentDefaultModel?.currentSelection())
 }
 
 function sources(turns: readonly TurnPage[]) {
@@ -72,19 +120,17 @@ export function extractHandoff(turns: readonly TurnPage[], hasMoreHistory = fals
  * Read-side handoff summarizer. Material is rebuilt from the captured turn
  * pages on every call — stable excerpts in the context block, live coverage
  * and execution history in the request — and generated handoffs never feed
- * back into later reads. The route is resolved once for this call.
+ * back into later reads. Resolves directly to the caller's current session
+ * model or the host default chat model.
  */
-export function nativeHandoffSummarizer(host: unknown, callerId?: string, access: HandoffModelAccess = {}): HandoffSummarizer {
+export function nativeHandoffSummarizer(host: unknown, callerId?: string): HandoffSummarizer {
   return async (turns, extractive, signal, budget) => {
     signal.throwIfAborted()
     const material = sources(turns)
     const excerpts = material.map((part, index) => ({ id: `r${index}`, text: part.text, reference: part.reference }))
     let route: FeatureModelRoute | undefined
     try {
-      const saved = access.savedHandoff?.() ?? undefined
-      // A broken auxiliary store forbids the silent paid-model fallback.
-      if (saved === undefined && access.auxBroken) return { ...extractive, summaryStatus: 'unavailable', error: 'The shared auxiliary model store failed; pick an explicit model.' }
-      route = resolveFeatureModel(host, saved, callerId)
+      route = resolveHandoffModel(host, callerId)
       const llm = (host as { llm?: Parameters<typeof callLlmText>[0] } | undefined)?.llm
       if (!route || !llm) return { ...extractive, summaryStatus: 'unavailable', error: 'No host model is available; source excerpts are retained.' }
       const result = await callLlmText(llm, {

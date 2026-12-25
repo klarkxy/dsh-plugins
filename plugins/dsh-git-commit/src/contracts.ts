@@ -61,8 +61,8 @@ export function normalizeFallback(value: unknown): boolean {
 export interface CommitModelInfo {
   readonly provider: string
   readonly model: string
-  /** 'page' is the plugin-page selection; 'aux' the shared default auxiliary model; 'default' follows the session or host chat model. */
-  readonly source: 'page' | 'aux' | 'default'
+  /** 'page' is the plugin selection; 'default' follows the current conversation or default chat model. */
+  readonly source: 'page' | 'default'
 }
 
 export interface GitCommitStatus {

@@ -6,12 +6,13 @@ import { JSDOM } from 'jsdom'
 import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import Query from '@deepseek-ai/dsh-session-query'
-import { MessageId } from '@deepseek-ai/dsh-llm'
+import { MessageId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it, vi } from 'vitest'
 import { CONTINUE_SUGGEST_ENDPOINT, resolveConfig } from './contracts.ts'
 import { createContinueModel, type ContinueModel } from './presence-model.ts'
 import { ContinueGhost } from './presence-panel.tsx'
 import { PresenceSettingsStore } from './presence-settings.ts'
+import { PostTurnRunner } from './post-turn.ts'
 import { registerSessionManagerRpc } from './rpc.ts'
 import type { PresenceModelHost } from './welcome-back.ts'
 import { liveTestSession, mountTestSessionStack } from './session-test.ts'
@@ -23,12 +24,12 @@ function settings() {
   })
 }
 
-/** Real RPC registration, HTTP envelope and client unwrap, with a controlled LLM. */
+/** Real RPC registration, HTTP envelope and client unwrap, backed by PostTurnRunner. */
 async function withContinuation(
   run: (fixture: {
     model: ContinueModel
     seq: number
-    prepare: ReturnType<typeof vi.fn>
+    stream: ReturnType<typeof vi.fn>
     owner: AbortController
     store: PresenceSettingsStore
     restore(): void
@@ -51,23 +52,24 @@ async function withContinuation(
   const owner = new AbortController()
   let store = settings()
   const originalStore = store
-  const prepare = vi.fn(async (config: Record<string, unknown>, _signal: AbortSignal) => ({
-    config,
-    stream: async function* () {
-      yield { type: 'text-delta', index: 0, text: 'Retry the verification' }
-      yield { type: 'finish', reason: { kind: 'stop' } }
-    },
-  }))
-  function capture(signal: AbortSignal): PresenceModelHost {
+  const stream = vi.fn((_options: GenerateOptions): AsyncIterable<StreamChunk> => (async function* () {
+    yield { type: 'text-delta', index: 0, text: JSON.stringify({ suggestion: 'Retry the verification' }) }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })())
+
+  let runner!: PostTurnRunner
+  let llmSignal = owner.signal
+  function capture(): PresenceModelHost {
     const owned = store
     return {
-      host: { llm: { prepareCall: prepare }, agentDefaultModel: { currentSelection: () => ({ provider: 'fixture', model: 'same' }) } },
-      signal: AbortSignal.any([signal, owned.signal]),
-      suggestion: id => owned.suggestion(id),
-      rememberSuggestion: (id, seq, text, key, requestSignal) => owned.rememberSuggestion(id, seq, text, key, requestSignal),
+      signal: AbortSignal.any([llmSignal, owned.signal, runner.signal]),
+      suggestion: id => owned.suggestion(id) ?? runner.cachedSuggestion(id),
+      recap: id => owned.recap(id) ?? runner.cachedRecap(id),
+      awaitPending: (id, seq, signal) => runner.awaitPending(id, seq, signal),
+      ensureSuggestion: (id, seq, signal) => runner.ensureSuggestion(id, seq, signal),
     }
   }
-  let models = capture(owner.signal)
+  let models!: PresenceModelHost
   let handler!: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
   const server = createServer((req, res) => { void handler(req, res) })
   const calls: { signal?: AbortSignal; result?: unknown }[] = []
@@ -75,7 +77,6 @@ async function withContinuation(
     async call(channel, endpoint, payload, signal) {
       const call = { signal, result: undefined as unknown }
       calls.push(call)
-      // Bound a broken component retry loop so a regression fails promptly.
       if (calls.length > 3) { model.cancel(); throw new Error('automatic retry storm') }
       const port = (server.address() as { port: number }).port
       const response = await fetch(`http://127.0.0.1:${port}${channel}/${endpoint}`, {
@@ -89,7 +90,7 @@ async function withContinuation(
       return envelope.result
     },
   } })
-  let stop = () => {}
+  let stop: () => Promise<void> | void = () => {}
   try {
     await mountTestSessionStack(ctx)
     await ctx.plugin(Query, [])
@@ -100,17 +101,38 @@ async function withContinuation(
     }, { surfaceOp: 'append' })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
     const seq = session.snapshotEvents().at(-1)!.seq
+    const fakeAgent = {
+      id: 'rpc-continue',
+      session: {
+        id: 'rpc-continue',
+        header: session.header,
+        requestHeader: () => ({ config: { provider: 'fixture', model: 'same' } }),
+        deriveMessages: () => [{ role: 'user', id: 'u' as never, source: { kind: 'user' } as never, content: [{ type: 'text', text: 'Verify the repair' }] }],
+        toolHistory: () => ({ tools: [], updates: [] }),
+      },
+    }
+    runner = new PostTurnRunner({
+      service: () => undefined,
+      config: () => resolveConfig({ continueMode: 'auto', recapMinutes: 0 }),
+      llm: () => ({ service: { stream }, signal: llmSignal }),
+      storage: () => store,
+      agents: { get: id => id === 'rpc-continue' ? fakeAgent as never : undefined },
+      sessions: { flush: async () => true },
+      sessionQuery: ctx.sessionQuery as never,
+    })
+    models = capture()
     stop = registerSessionManagerRpc(ctx, {
       get: () => ({ dir: resolve('fixture-profile') }),
       connection: { requestRejection: () => undefined },
       webServer: { register(route: { handler: typeof handler }) { handler = route.handler; return () => {} } },
-    } as never, resolveConfig({ continueMode: 'auto' }), () => models)
+    } as never, resolveConfig({ continueMode: 'auto', recapMinutes: 0 }), () => models)
     await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
     await run({
-      model, seq, prepare, owner, store: originalStore, calls,
+      model, seq, stream, owner, store: originalStore, calls,
       restore() {
         store = settings()
-        models = capture(new AbortController().signal)
+        llmSignal = new AbortController().signal
+        models = capture()
       },
       async mount() {
         await act(async () => {
@@ -129,7 +151,8 @@ async function withContinuation(
   } finally {
     model.cancel()
     await act(async () => root.unmount())
-    stop()
+    await stop()
+    await runner?.dispose()
     server.closeAllConnections()
     if (server.listening) await new Promise<void>(done => server.close(() => done()))
     await originalStore.close()
@@ -148,13 +171,20 @@ describe('continuation cancellation across registered RPC', () => {
     await withContinuation(async f => {
       let release!: () => void
       const gate = new Promise<void>(done => { release = done })
-      const original = f.prepare.getMockImplementation()!
-      f.prepare.mockImplementationOnce(async (...args) => { await gate; return original(...args) })
+      f.stream.mockImplementationOnce((options: GenerateOptions): AsyncIterable<StreamChunk> => (async function* () {
+        await gate
+        if (options.signal?.aborted) {
+          yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'aborted', code: 'ABORTED' } } }
+          return
+        }
+        yield { type: 'text-delta', index: 0, text: JSON.stringify({ suggestion: 'Retry the verification' }) }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })())
       const initial = f.model.getSnapshot('rpc-continue')
       const changed = vi.fn()
       f.model.subscribe(changed)
       await f.mount()
-      await vi.waitFor(() => expect(f.prepare).toHaveBeenCalledOnce())
+      await vi.waitFor(() => expect(f.stream).toHaveBeenCalledOnce())
       if (cancelled === 'model') f.owner.abort()
       else await f.store.close()
       release()
@@ -183,32 +213,29 @@ describe('continuation cancellation across registered RPC', () => {
       })
       expect(f.calls).toHaveLength(2)
       expect(f.calls[1]!.result).toEqual({ ok: true, value: { seq: f.seq, text: 'Retry the verification' } })
-      expect(f.prepare).toHaveBeenCalledTimes(2)
+      expect(f.stream).toHaveBeenCalledTimes(2)
       expect(f.placeholder()).toBe('Retry the verification')
     })
   })
 
-  it('generates again when a finished idle session is reopened after an empty result', async () => {
+  it('settles a failed generation as null so a re-ask for the same cut does not fire a second LLM call', async () => {
     await withContinuation(async f => {
-      f.prepare.mockRejectedValueOnce(new Error('model failed'))
+      f.stream.mockImplementationOnce((): AsyncIterable<StreamChunk> => (async function* () {
+        throw new Error('model failed')
+      })())
       await f.mount()
       await act(async () => {
         await vi.waitFor(() => expect(f.model.getSnapshot('rpc-continue')).toEqual({ seq: f.seq, text: null }))
       })
       expect(f.calls[0]!.result).toEqual({ ok: true, value: { seq: f.seq, text: null } })
-      // A settled failure is persisted with its fingerprint: the null pins
-      // this cut but stays regenerable after inputs change.
-      expect(f.store.suggestion('rpc-continue')).toEqual({ seq: f.seq, text: null, key: expect.any(String) })
+      expect(f.store.suggestion('rpc-continue')).toEqual({ seq: f.seq, text: null })
       await act(async () => {
         f.model.invalidate('rpc-continue')
         f.model.load('rpc-continue')
-        await vi.waitFor(() => expect(f.model.getSnapshot('rpc-continue')).toEqual({
-          seq: f.seq, text: 'Retry the verification',
-        }))
+        await vi.waitFor(() => expect(f.calls).toHaveLength(2))
       })
-      expect(f.calls).toHaveLength(2)
-      expect(f.prepare).toHaveBeenCalledTimes(2)
-      expect(f.placeholder()).toBe('Retry the verification')
+      // Stored null for this exact seq prevents firing a second call for the same turn.
+      expect(f.stream).toHaveBeenCalledTimes(1)
     })
   })
 })
