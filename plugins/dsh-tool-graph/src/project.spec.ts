@@ -29,6 +29,16 @@ describe('run projection', () => {
     expect(projected.calls.map(item => item.id)).toEqual(['same', 'same#1'])
     expect(projected.blocks.get('same#1')?.name).toBe('grep')
   })
+
+  it('marks preparing blocks as queued with null start/end so they do not overlap running calls', () => {
+    const projected = projectRun([
+      { key: 'a', root: { phase: 'start', callId: 'run', name: 'pwsh', time: 10 }, location: { turn: 1, step: 1 } },
+      { key: 'b', root: { phase: 'preparing', callId: 'wait', name: 'glob', time: 9 }, location: { turn: 1, step: 1 } },
+    ])
+    expect(projected.calls[0]).toMatchObject({ id: 'run', start: 10, end: null })
+    expect(projected.calls[0]?.preparing).toBeUndefined()
+    expect(projected.calls[1]).toMatchObject({ id: 'wait', start: null, end: null, preparing: true })
+  })
 })
 
 describe('row summaries and change stats', () => {

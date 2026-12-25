@@ -20,6 +20,7 @@ export interface TimedCall {
   readonly parentId: string | null
   readonly order: number
   readonly error: boolean
+  readonly preparing?: boolean
 }
 
 export type RowKind = 'read' | 'search' | 'edit' | 'command' | 'subagent' | 'tool'
@@ -132,7 +133,7 @@ export function siblingSegments(children: readonly TimedCall[]): SiblingSegment[
       continue
     }
     consumed.add(call.id)
-    segments.push(rowKind(call.name) === 'subagent'
+    segments.push(!call.preparing && rowKind(call.name) === 'subagent'
       ? { kind: 'subagent', members: [call] }
       : { kind: 'serial', members: [call] })
   }
@@ -226,12 +227,12 @@ export function layoutTree(
       }
       const startRow = rows.length
       const memberLanes: number[] = []
-      let cursor = Math.max(lane + 1, floor)
+      let cursor = kind === 'parallel' ? lane : Math.max(lane + 1, floor)
       for (const child of segment.members) {
         memberLanes.push(cursor)
         const usedMax = emit(child, cursor, lane, floor)
         segmentMax = Math.max(segmentMax, usedMax)
-        cursor = usedMax + 1
+        cursor = Math.max(usedMax + 1, floor)
       }
       const joinRow = rows.length - 1
       const batchId = `b:${segment.members[0]!.id}`

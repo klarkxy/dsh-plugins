@@ -1,15 +1,17 @@
 /**
- * Rail geometry for one whole contiguous run. Fork curves of one braid share a
- * vertical window and move from the parent x to the lane x, so a higher lane
- * stays to the right of a lower lane at every height in that window.
+ * Rail geometry for one whole contiguous run. Fork and join curves use a
+ * bounded vertical bend (`CURVE_SPAN`) so expanding a row's details stretches
+ * straight vertical stems instead of distorting curves. Sibling lanes in one
+ * braid share a vertical bend window so higher lanes stay strictly to the right
+ * of lower lanes at every height.
  */
 
 import type { GraphBatch, TrajectoryGraph } from './model.ts'
 
-export const LANE_WIDTH = 16
-export const RAIL_PAD = 8
-export const ROW_HEIGHT = 28
-export const FORK_DROP = 12
+export const LANE_WIDTH = 14
+export const RAIL_PAD = 6
+export const ROW_HEIGHT = 26
+export const CURVE_SPAN = 14
 
 export interface RowBox {
   readonly top: number
@@ -22,7 +24,6 @@ export interface RailPath {
   readonly d: string
   readonly lane: number
   readonly role: 'stem' | 'fork' | 'join'
-  readonly live: boolean
 }
 
 export function laneX(lane: number): number {
@@ -73,7 +74,11 @@ function bottom(boxes: readonly RowBox[], index: number): number {
 }
 
 function liveLane(graph: TrajectoryGraph, batch: GraphBatch, lane: number): boolean {
-  return batch.memberIds.some((id, index) => batch.lanes[index] === lane && graph.rows.find(row => row.id === id)?.call.end === null)
+  return batch.memberIds.some((id, index) => {
+    if (batch.lanes[index] !== lane) return false
+    const row = graph.rows.find(item => item.id === id)
+    return row !== undefined && row.call.end === null && row.call.preparing !== true
+  })
 }
 
 /** An enclosing braid already draws this parent lane, so a join can target the outer trunk. */
@@ -90,11 +95,6 @@ function joinTarget(graph: TrajectoryGraph, batch: GraphBatch): number {
     seen.add(outer.id)
     lane = outer.parentLane
   }
-}
-
-function isRootBatch(graph: TrajectoryGraph, batch: GraphBatch): boolean {
-  const first = graph.rows[batch.landRow]
-  return first?.call.parentId === null
 }
 
 function clampTotal(boxes: readonly RowBox[]): number {
@@ -129,16 +129,58 @@ export function pathYs(d: string): number[] {
   return ys
 }
 
-function batchForkY(graph: TrajectoryGraph, batch: GraphBatch, boxes: readonly RowBox[]): number {
-  if (batch.landRow === 0) return 0
-  const forkRow = graph.rows[batch.forkRow]
-  if (forkRow && (forkRow.lane !== batch.parentLane || isRootBatch(graph, batch))) {
-    // A root braid has no parent row; it leaves at the boundary after the
-    // preceding serial call. Likewise, a braid following another side lane
-    // starts only after that lane has rejoined.
-    return bottom(boxes, batch.forkRow)
+function firstSideRow(graph: TrajectoryGraph, batch: GraphBatch): number {
+  for (let index = batch.landRow; index <= batch.joinRow; index++) {
+    const row = graph.rows[index]
+    if (row && row.lane !== batch.parentLane) return index
   }
-  return rowAnchor(boxes, batch.forkRow)
+  return batch.landRow
+}
+
+function lastRowOnLane(graph: TrajectoryGraph, batch: GraphBatch, lane: number): number {
+  for (let index = batch.joinRow; index >= batch.landRow; index--) {
+    if (graph.rows[index]?.lane === lane) return index
+  }
+  return batch.joinRow
+}
+
+function batchForkWindow(graph: TrajectoryGraph, batch: GraphBatch, boxes: readonly RowBox[]): readonly [number, number] {
+  const landRow = graph.rows[batch.landRow]
+  const landY = rowAnchor(boxes, batch.landRow)
+  const sideY = rowAnchor(boxes, firstSideRow(graph, batch))
+
+  // When the first member continues on the parent lane and either starts the
+  // run or follows a side-lane join, peel side branches cleanly below `landY`
+  // so no curve overhangs row 0 or crosses an incoming join above `landRow`.
+  if (landRow?.lane === batch.parentLane) {
+    const prevRow = batch.landRow > 0 ? graph.rows[batch.forkRow] : undefined
+    if (!prevRow || prevRow.lane !== batch.parentLane) {
+      const start = landY
+      const end = Math.min(start + CURVE_SPAN, Math.max(start, sideY))
+      return [start, end]
+    }
+  }
+
+  const prevAnchor = batch.landRow === 0 ? 0 : rowAnchor(boxes, batch.forkRow)
+  const start = Math.max(prevAnchor, landY - CURVE_SPAN)
+  return [start, Math.max(start, landY)]
+}
+
+function batchJoinWindow(
+  graph: TrajectoryGraph,
+  batch: GraphBatch,
+  boxes: readonly RowBox[],
+  target: number,
+): readonly [number, number] {
+  const joinY = rowAnchor(boxes, batch.joinRow)
+  const nextRow = graph.rows[batch.joinRow + 1]
+  // Merge directly into the next node when it sits on the target lane so there
+  // is no floating gap between the merge curve and the following row's dot.
+  const end = nextRow && nextRow.lane === target
+    ? rowAnchor(boxes, batch.joinRow + 1)
+    : Math.max(bottom(boxes, batch.joinRow), joinY)
+  const start = Math.max(joinY, end - CURVE_SPAN)
+  return [start, Math.max(start, end)]
 }
 
 /**
@@ -163,16 +205,16 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
   for (const batch of graph.batches) {
     const sideLanes = batch.lanes.filter(lane => lane !== batch.parentLane)
     if (sideLanes.length === 0) continue
-    const forkY = batchForkY(graph, batch, boxes)
+    const [forkStart] = batchForkWindow(graph, batch, boxes)
     if (batch.parentLane === 0) {
-      trunkStart = trunkStart === undefined ? forkY : Math.min(trunkStart, forkY)
-      trunkEnd = trunkEnd === undefined ? forkY : Math.max(trunkEnd, forkY)
+      trunkStart = trunkStart === undefined ? forkStart : Math.min(trunkStart, forkStart)
+      trunkEnd = trunkEnd === undefined ? forkStart : Math.max(trunkEnd, forkStart)
     }
-    const joinY = rowAnchor(boxes, batch.joinRow)
-    const joinEnd = Math.max(bottom(boxes, batch.joinRow), joinY)
+    const target = joinTarget(graph, batch)
+    const [joinStart, joinEnd] = batchJoinWindow(graph, batch, boxes, target)
     const hasSettledSide = sideLanes.some(lane => !liveLane(graph, batch, lane))
-    if (joinTarget(graph, batch) === 0 && hasSettledSide && joinEnd > joinY) {
-      trunkStart ??= 0
+    if (target === 0 && hasSettledSide && joinEnd > joinStart) {
+      trunkStart ??= forkStart
       trunkEnd = Math.max(trunkEnd ?? 0, joinEnd)
     }
   }
@@ -181,44 +223,55 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
       d: `M ${round(laneX(0))} ${round(trunkStart)} V ${round(trunkEnd)}`,
       lane: 0,
       role: 'stem',
-      live: graph.rows.some(row => row.lane === 0 && row.call.end === null),
     })
   }
 
   for (const batch of graph.batches) {
-    const forkY = batchForkY(graph, batch, boxes)
-    const landY = Math.max(rowAnchor(boxes, batch.landRow), forkY)
-    const joinY = rowAnchor(boxes, batch.joinRow)
-    const joinEnd = Math.max(bottom(boxes, batch.joinRow), joinY)
+    const [forkStart, forkEnd] = batchForkWindow(graph, batch, boxes)
     const target = joinTarget(graph, batch)
+    const [joinStart, joinEnd] = batchJoinWindow(graph, batch, boxes, target)
     const seen = new Set<number>()
     for (const lane of batch.lanes) {
       if (lane === batch.parentLane || seen.has(lane)) continue
       seen.add(lane)
       const live = liveLane(graph, batch, lane)
-      const endY = live ? totalHeight : joinY
-      if (landY >= forkY) {
+      let laneEndAnchor = rowAnchor(boxes, lastRowOnLane(graph, batch, lane))
+      if (live) {
+        for (const other of graph.batches) {
+          if (other.id === batch.id || other.landRow < batch.landRow || other.joinRow > batch.joinRow) continue
+          if (other.parentLane === lane) {
+            const [nestedForkStart] = batchForkWindow(graph, other, boxes)
+            laneEndAnchor = Math.max(laneEndAnchor, nestedForkStart)
+          }
+          const nestedTarget = joinTarget(graph, other)
+          if (nestedTarget === lane && other.lanes.some(member => member !== other.parentLane && !liveLane(graph, other, member))) {
+            const [, nestedJoinEnd] = batchJoinWindow(graph, other, boxes, nestedTarget)
+            laneEndAnchor = Math.max(laneEndAnchor, nestedJoinEnd)
+          }
+        }
+      }
+      const stemEnd = live
+        ? (batch.joinRow < graph.rows.length - 1 ? totalHeight : laneEndAnchor)
+        : joinStart
+      if (forkEnd > forkStart) {
         paths.push({
-          d: forkPath(laneX(batch.parentLane), laneX(lane), forkY, landY),
+          d: forkPath(laneX(batch.parentLane), laneX(lane), forkStart, forkEnd),
           lane,
           role: 'fork',
-          live,
         })
       }
-      if (endY > landY) {
+      if (stemEnd > forkEnd) {
         paths.push({
-          d: `M ${round(laneX(lane))} ${round(landY)} V ${round(endY)}`,
+          d: `M ${round(laneX(lane))} ${round(forkEnd)} V ${round(stemEnd)}`,
           lane,
           role: 'stem',
-          live,
         })
       }
-      if (!live && joinEnd > joinY) {
+      if (!live && joinEnd > joinStart) {
         paths.push({
-          d: forkPath(laneX(lane), laneX(target), joinY, joinEnd),
+          d: forkPath(laneX(lane), laneX(target), joinStart, joinEnd),
           lane,
           role: 'join',
-          live: false,
         })
       }
     }

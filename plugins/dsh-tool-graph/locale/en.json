@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Tool trajectory",
-    "description": "Draws each contiguous run of tool calls as one Git-style trajectory, with parallel calls on side lanes, readable details, and a prompt nudge to batch independent calls."
+    "description": "Draws each contiguous run of tool calls as one Git-style trajectory, with parallel calls on side lanes and readable details."
   }
 }

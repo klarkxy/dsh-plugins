@@ -9,12 +9,12 @@ function call(overrides: Partial<TimedCall> & { id: string }): TimedCall {
 }
 
 describe('root-run layout', () => {
-  it('puts overlapping same-step roots on side lanes and a later step back on the trunk', () => {
+  it('keeps the first parallel call on the parent lane, branches extra siblings to side lanes, and returns later steps to the trunk', () => {
     const a = call({ id: 'a', start: 0, end: 20, order: 0 })
     const b = call({ id: 'b', start: 5, end: 25, order: 1 })
     const c = call({ id: 'c', step: 2, start: 30, end: 40, order: 2 })
     const graph = layoutTree([a, b, c], childrenIndex([a, b, c]), 0, 0)
-    expect(graph.rows.map(row => [row.id, row.lane])).toEqual([['a', 1], ['b', 2], ['c', 0]])
+    expect(graph.rows.map(row => [row.id, row.lane])).toEqual([['a', 0], ['b', 1], ['c', 0]])
     expect(graph.batches).toHaveLength(1)
     expect(graph.batches[0]?.memberIds).toEqual(['a', 'b'])
   })
@@ -38,11 +38,11 @@ describe('root-run layout', () => {
     ]
     const graph = layoutTree(all, childrenIndex(all), 0, 0)
     expect(graph.rows.map(row => [row.id, row.lane])).toEqual([
-      ['a', 1], ['b', 2],
-      ['c', 1], ['d', 2],
-      ['e', 1], ['f', 2],
+      ['a', 0], ['b', 1],
+      ['c', 0], ['d', 1],
+      ['e', 0], ['f', 1],
     ])
-    expect(graph.laneCount).toBe(3)
+    expect(graph.laneCount).toBe(2)
   })
 
   it('keeps sibling branches clear of nested parallel lanes while still letting later batches reuse lanes', () => {
@@ -55,9 +55,17 @@ describe('root-run layout', () => {
     const all = [a, a1, a2, b, c, d]
     const graph = layoutTree([a, b, c, d], childrenIndex(all), 0, 0)
     expect(graph.rows.map(row => [row.id, row.lane])).toEqual([
-      ['a', 1], ['a1', 2], ['a2', 3], ['b', 4],
-      ['c', 1], ['d', 2],
+      ['a', 0], ['a1', 0], ['a2', 1], ['b', 2],
+      ['c', 0], ['d', 1],
     ])
-    expect(graph.laneCount).toBe(5)
+    expect(graph.laneCount).toBe(3)
+  })
+
+  it('keeps preparing nested subagents on the parent lane instead of branching them as live side lanes', () => {
+    const parent = call({ id: 'parent', name: 'subagent', start: 0, end: null, order: 0 })
+    const queued = call({ id: 'queued', name: 'subagent', parentId: 'parent', start: null, end: null, preparing: true, order: 0 })
+    const graph = layoutTree([parent], childrenIndex([parent, queued]), 0, 0)
+    expect(graph.rows.map(row => [row.id, row.lane])).toEqual([['parent', 0], ['queued', 0]])
+    expect(graph.batches).toEqual([])
   })
 })

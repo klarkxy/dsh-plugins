@@ -76,12 +76,18 @@ function toTimed(
   located: CallLocation,
 ): TimedCall {
   const settled = block.kind === 'tool-result'
+  const preparing = !settled && block.phase === 'preparing'
   const name = toolNameOf(block)
   const turn = finite(block.turn) ?? parent?.turn ?? finite(located.turn) ?? 0
   const step = finite(block.step) ?? parent?.step ?? finite(located.step) ?? 0
-  const start = settled ? finite(block.callTime) : finite(block.time)
+  const start = settled ? finite(block.callTime) : preparing ? undefined : finite(block.time)
   const end = settled ? finite(block.time) : null
-  return { id, name, turn, step, start: start ?? null, end: end ?? null, parentId, order, error: failed(block) }
+  return {
+    id, name, turn, step,
+    start: start ?? null, end: end ?? null,
+    parentId, order, error: failed(block),
+    ...preparing ? { preparing: true } : {},
+  }
 }
 
 /**
