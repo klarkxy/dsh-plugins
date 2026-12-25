@@ -26,12 +26,12 @@ export const styles = `
   position: relative;
   margin: 0;
   min-width: 0;
-  min-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  min-height: calc(24px + var(--dsh-content-font-delta));
 }
 .tgr-root .tgr-native-host { min-width: 0; }
 .tgr-root .tgr-row[data-native][data-parallel] > .tgr-parallel {
   position: absolute;
-  top: calc((24px + var(--dsh-content-font-delta, 0px) - 18px) / 2);
+  top: calc((24px + var(--dsh-content-font-delta) - 18px) / 2);
   inset-inline-end: 0;
   pointer-events: none;
 }
@@ -42,7 +42,7 @@ export const styles = `
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  min-height: calc(24px + var(--dsh-content-font-delta));
   margin: 0;
   padding: 0 2px;
   border: 0;
@@ -50,8 +50,8 @@ export const styles = `
   background: transparent;
   color: var(--dsw-alias-label-tertiary);
   font: inherit;
-  font-size: var(--dsh-content-font-size-secondary, 13px);
-  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  font-size: var(--dsh-content-font-size-secondary);
+  line-height: calc(24px + var(--dsh-content-font-delta));
   text-align: start;
   cursor: pointer;
   transition: color 100ms ease;
@@ -128,7 +128,7 @@ export const styles = `
   margin: 4px 0 4px 4px;
   border: 0.5px solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-lg);
-  background: var(--dsw-alias-markdown-code-block);
+  background: var(--dsw-alias-bg-layer-1);
   overflow: hidden;
 }
 .tgr-root .tgr-detail > * + * { border-top: 0.5px solid var(--dsw-alias-border-l2); }
@@ -136,7 +136,9 @@ export const styles = `
   margin: 0;
   padding: 10px 16px;
   color: var(--dsw-alias-state-error-primary);
-  font: var(--dsw-font-markdown-code-block-small, 12px/18px var(--ds-font-family-code));
+  font-family: var(--dsw-font-markdown-code-font-family, var(--ds-font-family-code));
+  font-size: 12px;
+  line-height: 18px;
   overflow-wrap: anywhere;
 }
 .tgr-root .tgr-detail-section { margin: 0; padding: 12px 16px; }
@@ -157,7 +159,9 @@ export const styles = `
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
-  font: var(--dsw-font-markdown-code-block-small, 12px/18px var(--ds-font-family-code));
+  font-family: var(--dsw-font-markdown-code-font-family, var(--ds-font-family-code));
+  font-size: 12px;
+  line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
 .tgr-root .tgr-block div { min-height: 18px; }
@@ -193,7 +197,9 @@ export const styles = `
   max-width: 100%;
   padding: 0;
   color: var(--dsw-alias-label-secondary);
-  font: var(--dsw-font-markdown-code-block-small, 12px/18px var(--ds-font-family-code));
+  font-family: var(--dsw-font-markdown-code-font-family, var(--ds-font-family-code));
+  font-size: 12px;
+  line-height: 18px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
