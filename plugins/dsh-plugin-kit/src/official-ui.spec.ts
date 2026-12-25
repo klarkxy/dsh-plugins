@@ -163,7 +163,7 @@ describe('official UI contract', () => {
     expect(css).toContain(':focus-visible')
     expect(css).toContain(`& .dsh-ui-select:focus-visible { ${officialFocus('1px')}; border-color: var(--dsw-alias-state-business-primary); }`)
     expect(css).toContain('box-shadow: var(--dsw-elevation-stroke)')
-    expect(css).not.toMatch(/\boutline\s*:\s*(?:none|0)\b/i)
+    expect(css).not.toMatch(/\boutline(?:-style|-width)?\s*:\s*(?:none|0(?:\.0+)?(?:[a-z%]+)?)(?![A-Za-z0-9_.-])/i)
   })
 
   it('styles a native textarea with the select shell and only official tokens', () => {
@@ -215,60 +215,158 @@ describe('official UI contract', () => {
   })
 
   it('never suppresses focus outlines without a paired :focus-visible indicator', () => {
-    // Removing native focus outlines (`outline: none` / `outline: 0`) without a
-    // visible `:focus-visible` ring violates WCAG 2.2 SC 2.4.7 (Failure F78).
-    // If a component legitimately resets outline on a base rule and restores it
-    // in another file, annotate the rule with `/* focus-outline-ok: <reason> */`.
-    const hasVisibleFocusRing = (body: string) =>
-      /\boutline\s*:(?!\s*(?:none|0)\b)/i.test(body)
-      || /\bofficialFocus\s*\(/.test(body)
-      || /--dsw-focus-ring-width\b/.test(body)
-      || /\bstroke-opacity\s*:\s*1\b/.test(body)
-
-    const rulePattern = /([^{};/\n][^{}]*?)\{((?:[^{}]|\$\{[^{}]*\})*)\}/g
     const offenders: string[] = []
-
     for (const file of filesWithStyling()) {
       const relative = file.slice(repoRoot.length).replaceAll('\\', '/')
-      const text = readFileSync(file, 'utf8')
-      if (!/\boutline\s*:\s*(?:none|0)\b/i.test(text)) continue
-
-      const rules = [...text.matchAll(rulePattern)].map(match => ({
-        selector: match[1]!.trim(),
-        body: match[2]!,
-        index: match.index ?? 0,
-      }))
-      const restoringRules = rules.filter(
-        rule => rule.selector.includes(':focus-visible') && hasVisibleFocusRing(rule.body),
-      )
-
-      for (const rule of rules) {
-        if (!/\boutline\s*:\s*(?:none|0)\b/i.test(rule.body)) continue
-        const before = text.slice(Math.max(0, rule.index - 160), rule.index)
-        if (/\/\*\s*focus-outline-ok:/i.test(rule.body) || /\/\*\s*focus-outline-ok:/i.test(before)) continue
-
-        if (rule.selector.includes(':focus-visible')) {
-          offenders.push(`${relative}: ${rule.selector} suppresses :focus-visible outline`)
-          continue
-        }
-
-        const classes = [...rule.selector.matchAll(/\.[A-Za-z0-9_-]+/g)].map(m => m[0])
-        const targetClass = classes.at(-1)
-        const paired = restoringRules.some(restoring => {
-          if (!targetClass) return true
-          if (restoring.selector.includes(targetClass)) return true
-          // Allow element-level `:focus-visible` rules (e.g. `input:focus-visible`)
-          // to pair with a base input class such as `.dvui-input`.
-          const suffix = targetClass.match(/-(input|textarea|select|button|summary)$/)?.[1]
-          return suffix ? new RegExp(`\\b${suffix}:focus-visible\\b`).test(restoring.selector) : false
-        })
-
-        if (!paired) {
-          offenders.push(`${relative}: ${rule.selector} sets outline: none/0 without a paired :focus-visible ring`)
-        }
-      }
+      offenders.push(...findFocusOutlineOffenders(readFileSync(file, 'utf8'), relative))
     }
-
     expect(offenders).toEqual([])
   })
+
+  it('catches class prefix collisions, tag-only rules, outline variants, and comment cross-talk in focus guard', () => {
+    expect(findFocusOutlineOffenders(`
+      .foo { outline: none; }
+      .foo-bar:focus-visible { outline: 2px solid currentColor; }
+      .fooBar:focus-visible { outline: 2px solid currentColor; }
+    `, 'prefix.css')).toHaveLength(1)
+
+    expect(findFocusOutlineOffenders(`
+      button { outline: none; }
+      input:focus { outline: 0; }
+    `, 'tags.css')).toHaveLength(2)
+
+    expect(findFocusOutlineOffenders(`
+      button { outline: none; }
+      button:focus-visible { outline: 2px solid currentColor; }
+      input:focus { outline: 0px; }
+      .scope input:focus-visible { ${officialFocus()}; }
+    `, 'tags-paired.css')).toEqual([])
+
+    expect(findFocusOutlineOffenders(`
+      .a { outline: 0px; }
+      .b { outline-style: none; }
+      .c { outline-width: 0; }
+      .d { outline: 0.5px solid currentColor; }
+    `, 'variants.css')).toHaveLength(3)
+
+    expect(findFocusOutlineOffenders(`
+      /* focus-outline-ok: restored in another file */
+      .allowed { outline: none; }
+      .leaked { outline: none; }
+    `, 'comment-scope.css')).toEqual([
+      'comment-scope.css: .leaked sets outline: none/0 without a paired :focus-visible ring',
+    ])
+  })
 })
+
+const OUTLINE_SUPPRESSION_RE = /\boutline(?:-style|-width)?\s*:\s*(?:none|0(?:\.0+)?(?:[a-z%]+)?)(?![A-Za-z0-9_.-])/i
+const VISIBLE_OUTLINE_RE = /\boutline\s*:(?!\s*(?:none|0(?:\.0+)?(?:[a-z%]+)?)(?![A-Za-z0-9_.-]))/i
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function splitTopLevelSelectors(selectorList: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < selectorList.length; i++) {
+    const ch = selectorList[i]
+    if (ch === '(' || ch === '[') depth++
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1)
+    else if (ch === ',' && depth === 0) {
+      const part = selectorList.slice(start, i).trim()
+      if (part) parts.push(part)
+      start = i + 1
+    }
+  }
+  const tail = selectorList.slice(start).trim()
+  if (tail) parts.push(tail)
+  return parts
+}
+
+function extractTarget(selector: string): { className?: string; tagName?: string } {
+  const unwrapped = selector.replace(/:(?:where|is)\(([^()]+)\)/g, ' $1 ')
+  const lastCompound = unwrapped.trim().split(/[\s>+~]+/).at(-1) ?? ''
+  const classes = [...lastCompound.matchAll(/\.[A-Za-z0-9_-]+/g)].map(m => m[0])
+  if (classes.length > 0) return { className: classes.at(-1) }
+  const stripped = lastCompound
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/::?[A-Za-z-]+(?:\([^)]*\))?/g, '')
+    .replace(/#[A-Za-z0-9_-]+/g, '')
+    .trim()
+  const tagName = stripped.match(/^([A-Za-z][A-Za-z0-9-]*)$/)?.[1]?.toLowerCase()
+  return tagName ? { tagName } : {}
+}
+
+// Removing native focus outlines (`outline: none` / `outline: 0` / `outline: 0px` /
+// `outline-style: none` / `outline-width: 0`) without a visible `:focus-visible`
+// ring violates WCAG 2.2 SC 2.4.7 (Failure F78). If a component legitimately
+// resets outline on a base rule and restores it in another file, annotate that
+// rule with `/* focus-outline-ok: <reason> */`.
+function findFocusOutlineOffenders(text: string, label: string): string[] {
+  if (!OUTLINE_SUPPRESSION_RE.test(text)) return []
+
+  const hasVisibleFocusRing = (body: string) =>
+    VISIBLE_OUTLINE_RE.test(body)
+    || /\bofficialFocus\s*\(/.test(body)
+    || /--dsw-focus-ring-width\b/.test(body)
+    || /\bstroke-opacity\s*:\s*1\b/.test(body)
+
+  const matchesClass = (selector: string, className: string) =>
+    new RegExp(`${escapeRegExp(className)}(?![A-Za-z0-9_-])`).test(selector)
+
+  const matchesTagFocusVisible = (selector: string, tagName: string) =>
+    new RegExp(`(?:^|[\\s>+~(])${escapeRegExp(tagName)}(?![A-Za-z0-9_-])[^\\s>+~]*:focus-visible\\b`, 'i').test(selector)
+
+  const rulePattern = /([^{};/\n][^{}]*?)\{((?:[^{}]|\$\{[^{}]*\})*)\}/g
+  const rules = [...text.matchAll(rulePattern)].map(match => ({
+    selector: match[1]!.trim(),
+    body: match[2]!,
+    index: match.index ?? 0,
+  }))
+  const restoringSelectors = rules
+    .filter(rule => rule.selector.includes(':focus-visible') && hasVisibleFocusRing(rule.body))
+    .flatMap(rule => splitTopLevelSelectors(rule.selector).filter(sel => sel.includes(':focus-visible')))
+
+  const offenders: string[] = []
+  for (const rule of rules) {
+    if (!OUTLINE_SUPPRESSION_RE.test(rule.body)) continue
+    const prevBoundary = Math.max(
+      text.lastIndexOf('}', rule.index - 1),
+      text.lastIndexOf('{', rule.index - 1),
+      text.lastIndexOf(';', rule.index - 1),
+    )
+    const leadingTrivia = text.slice(prevBoundary + 1, rule.index)
+    if (
+      /\/\*\s*focus-outline-ok:/i.test(rule.body)
+      || /\/\*\s*focus-outline-ok:/i.test(leadingTrivia)
+      || /\/\*\s*focus-outline-ok:/i.test(rule.selector)
+    ) continue
+
+    const cleanSelector = rule.selector.replace(/\/\*[\s\S]*?\*\//g, '').trim()
+    for (const sel of splitTopLevelSelectors(cleanSelector)) {
+      if (sel.includes(':focus-visible')) {
+        offenders.push(`${label}: ${sel} suppresses :focus-visible outline`)
+        continue
+      }
+
+      const { className, tagName } = extractTarget(sel)
+      const paired = restoringSelectors.some(restoring => {
+        if (className) {
+          if (matchesClass(restoring, className)) return true
+          // Allow element-level `:focus-visible` rules (e.g. `input:focus-visible`)
+          // to pair with a base input class such as `.dvui-input`.
+          const suffix = className.match(/-(input|textarea|select|button|summary)$/)?.[1]
+          return suffix ? matchesTagFocusVisible(restoring, suffix) : false
+        }
+        if (tagName) return matchesTagFocusVisible(restoring, tagName)
+        return false
+      })
+
+      if (!paired) {
+        offenders.push(`${label}: ${sel} sets outline: none/0 without a paired :focus-visible ring`)
+      }
+    }
+  }
+
+  return offenders
+}

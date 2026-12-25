@@ -204,9 +204,10 @@ ${scope} {
 
 & *, & *::before, & *::after { box-sizing: border-box; }
 & h1, & h2, & h3, & h4, & p, & figure { margin: 0; }
-/* Keyboard focus only: pointer input keeps the native resting appearance. The
- * ring needs no radius of its own — the outline already follows the control's
- * own border-radius, and overriding it here would flatten every control. */
+/* Focus-visible ring (keyboard focus on buttons/links, and active focus on
+ * text inputs). The ring needs no radius of its own — the outline already
+ * follows the control's own border-radius, and overriding it here would
+ * flatten every control. */
 & :focus-visible { ${officialFocus()}; }
 & [hidden] { display: none !important; }
 
