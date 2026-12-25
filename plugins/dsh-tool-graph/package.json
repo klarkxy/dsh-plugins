@@ -63,18 +63,13 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@types/react": "~19.3",
-    "@types/react-dom": "~19.3",
-    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.5"
+    "@types/react-dom": "~19.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.0.4",
-    "@deepseek-ai/dsh-system-prompt": ">=0.2.2-rc.1"
+    "@deepseek-ai/cordis": ">=4.0.4"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-system-prompt": {
       "optional": true
     }
   },

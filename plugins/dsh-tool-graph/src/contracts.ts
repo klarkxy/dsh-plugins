@@ -20,6 +20,7 @@ export function copyLocale(active: string | undefined): CopyLocale {
 const COPY = {
   zh: {
     running: '运行中',
+    queued: '等待中',
     failed: '失败',
     parallel: (count: number) => `并行 ×${count}`,
     empty: '没有可显示的工具调用',
@@ -45,6 +46,7 @@ const COPY = {
   },
   en: {
     running: 'Running',
+    queued: 'Queued',
     failed: 'Failed',
     parallel: (count: number) => `Parallel ×${count}`,
     empty: 'No tool call to show',

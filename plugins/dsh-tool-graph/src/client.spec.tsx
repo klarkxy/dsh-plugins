@@ -100,14 +100,14 @@ describe('run trajectory rendering', () => {
     return { entries: [a, b, c], snap: snapFor([a, b, c]) }
   }
 
-  it('renders a contiguous run once: parallel roots on lanes 1 and 2, the next step on lane 0', () => {
+  it('renders a contiguous run once: parallel roots on lanes 0 and 1, the next step on lane 0', () => {
     const { entries, snap } = threeNodeSnap()
     const view = render({ node: entries[0]!, useChat: chat(snap), locale: zhLocale, cwd: 'C:/repo' })
     mounted = view.root
     const lane = (id: string) => view.element.querySelector(`[data-call-id="${id}"]`)?.getAttribute('data-lane')
     expect(view.element.querySelectorAll('.tgr-row')).toHaveLength(3)
-    expect(lane('ga')).toBe('1')
-    expect(lane('gb')).toBe('2')
+    expect(lane('ga')).toBe('0')
+    expect(lane('gb')).toBe('1')
     expect(lane('rd')).toBe('0')
     expect(view.element.querySelectorAll('.tgr-parallel')).toHaveLength(1)
     expect(view.element.querySelector('.tgr-parallel')?.textContent).toBe('并行 ×2')
@@ -179,6 +179,7 @@ describe('run trajectory rendering', () => {
     const view = render({ node: bash, useChat: chat(snapFor([bash])), locale: zhLocale })
     mounted = view.root
     act(() => { (view.element.querySelector('[data-call-id="sh"]') as HTMLButtonElement).click() })
+    expect(view.element.querySelector('.tgr-detail-text')).toBeNull()
     expect(view.element.querySelector('.tgr-detail')?.textContent).toContain('$ pnpm test')
     const outputBlock = view.element.querySelectorAll('.tgr-block')[1]
     expect(outputBlock?.querySelectorAll('div')).toHaveLength(12)
@@ -200,5 +201,28 @@ describe('run trajectory rendering', () => {
     expect(view.element.querySelector('.tgr-kv')?.textContent).toContain('fast')
     expect(view.element.querySelector('.tgr-detail')?.textContent).toContain('"deep": true')
     expect(view.element.querySelector('.tgr-detail')?.textContent).toContain('"ok": true')
+  })
+
+  it('keeps preparing calls queued on the trunk instead of falsely braiding them as running parallel calls', () => {
+    const running = node('sh', {
+      phase: 'start', callId: 'sh', name: 'pwsh', turn: 1, step: 1, time: 100,
+      argsRaw: JSON.stringify({ description: 'List files', command: 'ls' }),
+    })
+    const queuedA = node('g1', {
+      phase: 'preparing', callId: 'g1', name: 'glob', turn: 1, step: 1, time: 90,
+      argsRaw: JSON.stringify({ pattern: 'mobile/**/*.ts' }),
+    })
+    const queuedB = node('g2', {
+      phase: 'preparing', callId: 'g2', name: 'glob', turn: 1, step: 1, time: 95,
+      argsRaw: JSON.stringify({ pattern: 'link/**/*.ts' }),
+    })
+    const view = render({ node: running, useChat: chat(snapFor([running, queuedA, queuedB])), locale: zhLocale })
+    mounted = view.root
+    const lane = (id: string) => view.element.querySelector(`[data-call-id="${id}"]`)?.getAttribute('data-lane')
+    expect([lane('sh'), lane('g1'), lane('g2')]).toEqual(['0', '0', '0'])
+    expect(view.element.querySelector('.tgr-parallel')).toBeNull()
+    expect(view.element.querySelector('[data-chat-call-id="sh"] .tgr-state')?.textContent).toBe('运行中')
+    expect(view.element.querySelector('[data-chat-call-id="g1"] .tgr-state-queued')?.textContent).toBe('等待中')
+    expect(view.element.querySelector('[data-chat-call-id="g2"] .tgr-state-queued')?.textContent).toBe('等待中')
   })
 })

@@ -127,7 +127,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
           <path
             key={`${path.role}:${index}`}
             d={path.d}
-            className={`tgr-stroke tgr-lane-${colorLane(path.lane)}${path.live ? ' tgr-live' : ''}`}
+            className={`tgr-stroke tgr-lane-${colorLane(path.lane)}`}
           />
         ))}
         {graph.rows.map((row, index) => (
@@ -142,11 +142,16 @@ export function ToolGraphNode(props: ToolGraphProps) {
           const batch = row.batchId ? graph.batches.find(item => item.id === row.batchId) : undefined
           const parallel = row.fork && batch && batch.memberIds.length >= 2 ? batch.memberIds.length : 0
           const expanded = open.has(row.id)
+          const preparing = row.call.preparing === true
+          const live = !preparing && row.call.end === null
           const rawName = row.call.name || row.id
           return (
             <li
               key={row.id}
               className="tgr-row"
+              data-open={expanded || undefined}
+              data-live={live || undefined}
+              data-preparing={preparing || undefined}
               data-chat-anchor-key={`call:${row.id}`}
               data-chat-call-id={row.id}
             >
@@ -168,11 +173,17 @@ export function ToolGraphNode(props: ToolGraphProps) {
               >
                 <span className="tgr-name" title={rawName}>{toolVerb(row.call.name, locale) || row.id}</span>
                 {text?.summary ? <span className="tgr-arg">{text.summary}</span> : null}
-                {stats?.added ? <span className="tgr-diff-add">+{stats.added}</span> : null}
-                {stats?.removed ? <span className="tgr-diff-remove">−{stats.removed}</span> : null}
-                {parallel ? <span className="tgr-parallel">{copy.parallel(parallel)}</span> : null}
-                {row.call.end === null ? <span className="tgr-state">{copy.running}</span> : null}
-                {row.call.error ? <span className="tgr-state tgr-state-error">{copy.failed}</span> : null}
+                <span className="tgr-meta">
+                  {stats?.added ? <span className="tgr-diff-add">+{stats.added}</span> : null}
+                  {stats?.removed ? <span className="tgr-diff-remove">−{stats.removed}</span> : null}
+                  {parallel ? <span className="tgr-parallel">{copy.parallel(parallel)}</span> : null}
+                  {live ? <span className="tgr-state">{copy.running}</span> : null}
+                  {preparing ? <span className="tgr-state tgr-state-queued">{copy.queued}</span> : null}
+                  {row.call.error ? <span className="tgr-state tgr-state-error">{copy.failed}</span> : null}
+                  <svg className="tgr-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                    <path d="M4.5 2.75L7.75 6L4.5 9.25" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </span>
               </button>
               {expanded && block ? <Detail block={block} text={text} copy={copy} cwd={cwd} /> : null}
             </li>
@@ -184,21 +195,47 @@ export function ToolGraphNode(props: ToolGraphProps) {
 }
 
 function Glyph(props: { row: GraphRow; cx: number; cy: number }) {
-  const tone = props.row.call.error ? 'tgr-glyph-error' : `tgr-lane-${colorLane(props.row.lane)}`
-  const live = props.row.call.end === null ? ' tgr-live' : ''
-  if (props.row.glyph === 'diamond') {
-    const { cx, cy } = props
-    return <polygon points={`${cx},${cy - 5} ${cx + 5},${cy} ${cx},${cy + 5} ${cx - 5},${cy}`} className={`tgr-glyph ${tone}${live}`} />
-  }
-  if (props.row.glyph === 'concentric') {
+  const preparing = props.row.call.preparing === true
+  const live = !preparing && props.row.call.end === null
+  const tone = props.row.call.error
+    ? 'tgr-glyph-error'
+    : live && props.row.lane === 0
+      ? 'tgr-glyph-live'
+      : `tgr-lane-${colorLane(props.row.lane)}`
+  const pulse = live ? <circle cx={props.cx} cy={props.cy} r={5.5} className={`tgr-pulse ${tone}`} /> : null
+  if (preparing) {
     return (
-      <g className={tone + live}>
-        <circle cx={props.cx} cy={props.cy} r={5.5} className="tgr-glyph tgr-ring" />
-        <circle cx={props.cx} cy={props.cy} r={2.5} className={`tgr-glyph ${tone}`} />
+      <g>
+        <circle cx={props.cx} cy={props.cy} r={4.5} className="tgr-ring-knockout" />
+        <circle cx={props.cx} cy={props.cy} r={3} className="tgr-glyph-queued" />
       </g>
     )
   }
-  return <circle cx={props.cx} cy={props.cy} r={props.row.glyph === 'bullet' ? 3 : 4.5} className={`tgr-glyph ${tone}${live}`} />
+  if (props.row.glyph === 'diamond') {
+    const { cx, cy } = props
+    return (
+      <g>
+        {pulse}
+        <polygon points={`${cx},${cy - 4} ${cx + 4},${cy} ${cx},${cy + 4} ${cx - 4},${cy}`} className={`tgr-glyph ${tone}`} />
+      </g>
+    )
+  }
+  if (props.row.glyph === 'concentric') {
+    return (
+      <g>
+        {pulse}
+        <circle cx={props.cx} cy={props.cy} r={6.25} className="tgr-ring-knockout" />
+        <circle cx={props.cx} cy={props.cy} r={4.5} className={`tgr-ring ${tone}`} />
+        <circle cx={props.cx} cy={props.cy} r={2} className={`tgr-glyph-core ${tone}`} />
+      </g>
+    )
+  }
+  return (
+    <g>
+      {pulse}
+      <circle cx={props.cx} cy={props.cy} r={props.row.glyph === 'bullet' ? 2.75 : 3.25} className={`tgr-glyph ${tone}`} />
+    </g>
+  )
 }
 
 interface DetailProps {
@@ -219,7 +256,9 @@ function Detail(props: DetailProps) {
   if (name === 'bash' || name === 'pwsh' || name === 'run_code') {
     const description = stringArg(args, 'description')
     const command = stringArg(args, 'command') || stringArg(args, 'cmd') || stringArg(args, 'code')
-    if (description) sections.push(<div key="description" className="tgr-detail-text">{description}</div>)
+    if (description && description !== props.text?.summary) {
+      sections.push(<div key="description" className="tgr-detail-text">{description}</div>)
+    }
     if (command) sections.push(<LineBlock key="command" copy={copy} label={copy.command} lines={linesOf(command).map((line, index) => index === 0 ? `$ ${line}` : line)} />)
     if (result) sections.push(<LineBlock key="output" copy={copy} label={copy.output} lines={linesOf(result)} />)
   } else if (name === 'edit') {
