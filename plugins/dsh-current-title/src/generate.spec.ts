@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { LlmTextCaller, LlmTextRequest, LlmTextResult } from '@klarkxy/dsh-plugin-kit'
-import { defaultGenerateConfig, TITLE_CALL_FEATURE } from './contracts.ts'
-import { generateCurrentTitle, systemPrompt, titleModelRoute } from './generate.ts'
+import { AUXILIARY_MODEL_SERVICE } from '@klarkxy/dsh-plugin-kit/contracts'
+import { defaultGenerateConfig, DEFAULT_TITLE_PROMPTS, TITLE_CALL_FEATURE } from './contracts.ts'
+import { generateCurrentTitle, renderTitlePrompt, resolveConversationModel, systemPrompt, titleModelRoute } from './generate.ts'
 import { FRAME_PREFIX } from './input.ts'
 
 const llm: LlmTextCaller = {
@@ -16,9 +17,10 @@ async function generateWith(
     sessionId: string
     messages: Array<{ seq: number; text: string }>
     prompt?: string
-    model?: { provider: string; model: string; reasoningEffort?: string }
+    route?: { provider: string; model: string }
     localePreference?: string
     isCurrent?: () => boolean
+    now?: Date
   },
 ) {
   const kit = await import('@klarkxy/dsh-plugin-kit')
@@ -31,10 +33,11 @@ async function generateWith(
       sessionId: options.sessionId,
       messages: options.messages,
       prompt: options.prompt,
-      model: options.model,
+      route: options.route,
       localePreference: options.localePreference,
       signal: new AbortController().signal,
       isCurrent: options.isCurrent ?? (() => true),
+      now: options.now,
     })
   } finally {
     spy.mockRestore()
@@ -42,13 +45,12 @@ async function generateWith(
 }
 
 describe('generateCurrentTitle', () => {
-  it('calls the host default model and formats a zh type prefix', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date(2026, 8, 3, 12))
+  it('renders the built-in default prompt with {{date}} and preserves plain-text output', async () => {
+    const now = new Date(2026, 8, 3, 12)
     const seen: LlmTextRequest[] = []
     const result = await generateWith(async request => {
       seen.push(request)
-      return { text: '{"type":"fix","summary":"登录回调失败"}', provider: 'host', model: 'chat' }
+      return { text: '0903 | 修复 | 登录回调失败', provider: 'host', model: 'chat' }
     }, {
       host: { agentDefaultModel: { currentSelection: () => ({ provider: 'host', model: 'chat' }) } },
       sessionId: 's1',
@@ -56,36 +58,69 @@ describe('generateCurrentTitle', () => {
         { seq: 1, text: '旧任务已经完成' },
         { seq: 2, text: '现在修复登录回调失败' },
       ],
+      now,
     })
     expect(result.title).toBe('0903 | 修复 | 登录回调失败')
     expect(result.messageSeqs).toEqual([1, 2])
     expect(result.model).toEqual({ provider: 'host', model: 'chat' })
     expect(seen[0]?.route).toEqual({ provider: 'host', model: 'chat' })
-    // The stable framing rule is packed as auxiliary context before the
-    // live message list, stamped with this feature's id.
+    expect(seen[0]?.system).toBe(DEFAULT_TITLE_PROMPTS.zh.replaceAll('{{date}}', '0903'))
+    expect(seen[0]?.system).not.toContain('{"type"')
     expect(seen[0]?.feature).toBe(TITLE_CALL_FEATURE)
     expect(seen[0]?.context).toBe(FRAME_PREFIX)
     expect(seen[0]?.text).toBe(JSON.stringify([{ seq: 1, text: '旧任务已经完成' }, { seq: 2, text: '现在修复登录回调失败' }]))
-    expect(seen[0]?.text).toContain('现在修复登录回调失败')
-    vi.useRealTimers()
   })
 
-  it('sends the custom instruction and an explicit model', async () => {
+  it('lets custom prompts directly control output format without appending JSON rules or wrapping', async () => {
+    const now = new Date(2026, 11, 25, 12)
     const seen: LlmTextRequest[] = []
-    await generateWith(async request => {
+    const result = await generateWith(async request => {
       seen.push(request)
-      return { text: '{"type":"docs","summary":"标题说明"}', provider: 'deepseek', model: 'chat' }
+      return { text: '🚀 1225 Auth refactor', provider: 'deepseek', model: 'chat' }
     }, {
       host: {},
       sessionId: 's1',
-      messages: [{ seq: 1, text: '补标题说明' }],
-      prompt: '标题要带模块名',
-      model: { provider: 'deepseek', model: 'chat' },
+      messages: [{ seq: 1, text: 'Refactor auth flow' }],
+      prompt: 'Prefix with an emoji and {{date}}, then 3 words.',
+      route: { provider: 'deepseek', model: 'chat' },
+      now,
     })
-    expect(seen[0]?.system.startsWith('标题要带模块名')).toBe(true)
+    expect(seen[0]?.system).toBe('Prefix with an emoji and 1225, then 3 words.')
     expect(seen[0]?.route).toEqual({ provider: 'deepseek', model: 'chat' })
-    expect(systemPrompt(defaultGenerateConfig(), '').startsWith('Name the current task')).toBe(true)
+    expect(result.title).toBe('🚀 1225 Auth refactor')
+    expect(renderTitlePrompt('', 'en', now)).toBe(DEFAULT_TITLE_PROMPTS.en.replaceAll('{{date}}', '1225'))
+    expect(systemPrompt(defaultGenerateConfig(), '', 'en', now)).toBe(DEFAULT_TITLE_PROMPTS.en.replaceAll('{{date}}', '1225'))
     expect(titleModelRoute({ provider: '', model: '' })).toBeUndefined()
+  })
+
+  it('resolves request.route -> session model -> host default and never reads auxiliary model', async () => {
+    const auxHost = {
+      get: (name: string) => name === AUXILIARY_MODEL_SERVICE
+        ? { current: () => ({ provider: 'aux', model: 'should-not-use' }) }
+        : undefined,
+      [AUXILIARY_MODEL_SERVICE]: { current: () => ({ provider: 'aux', model: 'should-not-use' }) },
+      agents: {
+        get: (id: string) => id === 's1'
+          ? { session: { requestHeader: () => ({ config: { provider: 'recorded', model: 'rec-m' } }) } }
+          : undefined,
+      },
+      sessionProjections: {
+        stateOf: () => ({ pending: { provider: 'pending', model: 'pend-m' } }),
+      },
+      agentDefaultModel: {
+        currentSelection: () => ({ provider: 'default', model: 'def-m' }),
+      },
+    }
+    expect(resolveConversationModel(auxHost, 's1', { provider: 'req', model: 'req-m' })).toEqual({ provider: 'req', model: 'req-m' })
+    expect(resolveConversationModel(auxHost, 's1')).toEqual({ provider: 'pending', model: 'pend-m' })
+    expect(resolveConversationModel({ ...auxHost, sessionProjections: { stateOf: () => ({ pending: null }) } }, 's1'))
+      .toEqual({ provider: 'recorded', model: 'rec-m' })
+    expect(resolveConversationModel(auxHost, 'other')).toEqual({ provider: 'default', model: 'def-m' })
+    // Even if only auxiliary model is set, never fall back to it.
+    expect(resolveConversationModel({
+      get: auxHost.get,
+      [AUXILIARY_MODEL_SERVICE]: auxHost[AUXILIARY_MODEL_SERVICE],
+    }, 's1')).toBeUndefined()
   })
 
   it('never forwards reasoning effort and marks the call as a session title', async () => {
@@ -93,51 +128,41 @@ describe('generateCurrentTitle', () => {
     const host = { agentDefaultModel: { currentSelection: () => ({ provider: 'g', model: 'm', reasoningEffort: 'high' }) } }
     await generateWith(async request => {
       seen.push(request)
-      return { text: '{"type":"fix","summary":"登录修复"}', provider: 'g', model: 'm' }
+      return { text: '0903 | 修复 | 登录修复', provider: 'g', model: 'm' }
     }, {
       host,
       sessionId: 's1',
       messages: [{ seq: 1, text: '修复登录' }],
     })
-    // Discard inherited effort; choose the least advertised level in prepareCall.
     expect(seen[0]?.route).toEqual({ provider: 'g', model: 'm' })
     expect(seen[0]?.purpose).toBe('session-title')
     const configure = seen[0]!.configure!
     const controls = { maxTokens: 200 }
-    // Adapter order is meaningful; opaque effort ids must never be sorted.
     expect(configure(controls, { provider: 'g', id: 'm', name: 'm', reasoning: {
       efforts: [{ id: 'z-min' as never, name: 'Minimum' }, { id: 'a-max' as never, name: 'Maximum' }], defaultEffort: 'a-max' as never,
     } })).toEqual({ maxTokens: 200, reasoningEffort: 'z-min' })
     expect(configure(controls, { provider: 'g', id: 'm', name: 'm' })).toEqual(controls)
-
-    seen.length = 0
-    await generateWith(async request => {
-      seen.push(request)
-      return { text: '{"type":"fix","summary":"登录修复"}', provider: 'g', model: 'm' }
-    }, {
-      host,
-      sessionId: 's1',
-      messages: [{ seq: 1, text: '修复登录' }],
-      model: { provider: 'g', model: 'm', reasoningEffort: 'low' },
-    })
-    expect(seen[0]?.route).toEqual({ provider: 'g', model: 'm' })
   })
 
-  it('uses the DSH locale preference for the type label', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date(2026, 8, 3, 12))
-    const result = await generateWith(async () => ({ text: '{"type":"fix","summary":"login callback"}', provider: 'p', model: 'm' }), {
+  it('uses the DSH locale preference when rendering the built-in default prompt', async () => {
+    const now = new Date(2026, 8, 3, 12)
+    const seen: LlmTextRequest[] = []
+    const result = await generateWith(async request => {
+      seen.push(request)
+      return { text: '0903 | Fix | login callback', provider: 'p', model: 'm' }
+    }, {
       host: { agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) } },
       sessionId: 's1',
       messages: [{ seq: 1, text: '现在修复登录回调失败' }],
       localePreference: 'en-US',
+      now,
     })
+    expect(seen[0]?.system).toBe(DEFAULT_TITLE_PROMPTS.en.replaceAll('{{date}}', '0903'))
     expect(result.title).toBe('0903 | Fix | login callback')
-    vi.useRealTimers()
   })
 
   it('rejects stale work before calling the model', async () => {
-    await expect(generateWith(async () => ({ text: '{"type":"fix","summary":"x"}', provider: 'p', model: 'm' }), {
+    await expect(generateWith(async () => ({ text: '0903 | Fix | x', provider: 'p', model: 'm' }), {
       host: { agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) } },
       sessionId: 's1',
       messages: [{ seq: 1, text: '修复登录' }],
@@ -145,11 +170,11 @@ describe('generateCurrentTitle', () => {
     })).rejects.toThrow(/no longer current/)
   })
 
-  it('fails when neither the page nor the host has a model', async () => {
+  it('fails when neither request, session, nor host has a conversation model', async () => {
     await expect(generateWith(async () => ({ text: 'unused', provider: 'p', model: 'm' }), {
       host: {},
       sessionId: 's1',
       messages: [{ seq: 1, text: '修复登录' }],
-    })).rejects.toThrow(/默认对话模型/)
+    })).rejects.toThrow(/对话模型/)
   })
 })

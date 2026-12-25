@@ -720,7 +720,7 @@ describe('shared Session Management settings column', () => {
       pkg: '@klarkxy/dsh-current-title',
       apply: currentTitle,
       rows: [{ id: 'current-title', order: 70, marker: 'data-testid="current-title-settings-item"' }],
-      aux: true,
+      aux: false,
     },
   ]
   const rowOrder = Object.fromEntries(participants.flatMap(entry => entry.rows.map(row => [row.id, row.order])))

@@ -25,16 +25,19 @@ export const titleSettingsSchema = z.object({
   revision: z.number().int().nonnegative(),
   locale: localeSchema,
   prompt: z.string(),
-  model: modelRouteSchema,
+  /** Optional/nullable for backward-compatible reading of existing stored rows. */
+  model: modelRouteSchema.nullable().optional(),
   /** Defaulted so rows stored before the cadence switch existed still parse. */
   cadence: z.enum(['all-prompts', 'first-prompt']).default('all-prompts'),
 }).strict()
+
+type StoredTitleSettingsRow = z.infer<typeof titleSettingsSchema>
 
 export const titleDomain = defineDomain({
   name: 'dsh_editor_current_title',
   version: 2,
   tables: {
-    settings: domainTable<string, TitleSettings>(titleSettingsSchema),
+    settings: domainTable<string, StoredTitleSettingsRow>(titleSettingsSchema),
   },
 })
 
@@ -45,7 +48,7 @@ export function parseTitleSettings(value: unknown): TitleSettings | undefined {
       revision: current.data.revision,
       locale: isTitleLocaleMode(current.data.locale) ? current.data.locale : 'auto',
       prompt: normalizePrompt(current.data.prompt),
-      model: normalizeModelRoute(current.data.model),
+      model: normalizeModelRoute(current.data.model ?? undefined),
       cadence: normalizeCadence(current.data.cadence),
     }
   }
