@@ -161,11 +161,7 @@ function batchForkWindow(graph: TrajectoryGraph, batch: GraphBatch, boxes: reado
     }
   }
 
-  if (batch.landRow === 0) {
-    return [0, Math.min(CURVE_SPAN, landY)]
-  }
-
-  const prevAnchor = rowAnchor(boxes, batch.forkRow)
+  const prevAnchor = batch.landRow === 0 ? 0 : rowAnchor(boxes, batch.forkRow)
   const start = Math.max(prevAnchor, landY - CURVE_SPAN)
   return [start, Math.max(start, landY)]
 }
@@ -239,7 +235,21 @@ export function railPaths(graph: TrajectoryGraph, boxes: readonly RowBox[]): Rai
       if (lane === batch.parentLane || seen.has(lane)) continue
       seen.add(lane)
       const live = liveLane(graph, batch, lane)
-      const laneEndAnchor = rowAnchor(boxes, lastRowOnLane(graph, batch, lane))
+      let laneEndAnchor = rowAnchor(boxes, lastRowOnLane(graph, batch, lane))
+      if (live) {
+        for (const other of graph.batches) {
+          if (other.id === batch.id || other.landRow < batch.landRow || other.joinRow > batch.joinRow) continue
+          if (other.parentLane === lane) {
+            const [nestedForkStart] = batchForkWindow(graph, other, boxes)
+            laneEndAnchor = Math.max(laneEndAnchor, nestedForkStart)
+          }
+          const nestedTarget = joinTarget(graph, other)
+          if (nestedTarget === lane && other.lanes.some(member => member !== other.parentLane && !liveLane(graph, other, member))) {
+            const [, nestedJoinEnd] = batchJoinWindow(graph, other, boxes, nestedTarget)
+            laneEndAnchor = Math.max(laneEndAnchor, nestedJoinEnd)
+          }
+        }
+      }
       const stemEnd = live
         ? (batch.joinRow < graph.rows.length - 1 ? totalHeight : laneEndAnchor)
         : joinStart

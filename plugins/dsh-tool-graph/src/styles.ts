@@ -244,10 +244,19 @@ export const styles = `
   .tgr-root .tgr-pulse { animation: none; opacity: 0.45; }
 }
 @media (forced-colors: active) {
+  .tgr-root {
+    --_lane-0-stroke: CanvasText;
+    --_lane-0-node: CanvasText;
+    --_lane-1: CanvasText;
+    --_lane-2: CanvasText;
+    --_lane-3: CanvasText;
+    --_bg: Canvas;
+  }
   .tgr-root .tgr-detail { border-color: CanvasText; }
-  .tgr-root .tgr-stroke { stroke: CanvasText; }
-  .tgr-root .tgr-glyph,
-  .tgr-root .tgr-glyph-core { fill: CanvasText; stroke: Canvas; }
+  .tgr-root .tgr-glyph.tgr-glyph-error,
+  .tgr-root .tgr-glyph-core.tgr-glyph-error { fill: CanvasText; }
+  .tgr-root .tgr-ring.tgr-glyph-error,
+  .tgr-root .tgr-pulse.tgr-glyph-error { stroke: CanvasText; }
 }
 @keyframes tgr-pulse {
   0% { opacity: 0.65; transform: scale(0.85); }

@@ -108,6 +108,23 @@ describe('run rail geometry', () => {
     }
   })
 
+  it('extends a live side lane stem to cover nested child forks and joins at the end of a run', () => {
+    const a = call({ id: 'a', start: 0, end: 20, order: 0 })
+    const b = call({ id: 'b', name: 'subagent', start: 5, end: null, order: 1 })
+    const c1 = call({ id: 'c1', parentId: 'b', start: 6, end: 12, order: 0 })
+    const c2 = call({ id: 'c2', parentId: 'b', start: 7, end: 13, order: 1 })
+    const all = [a, b, c1, c2]
+    const graph = layoutTree([a, b], childrenIndex(all), 0, 0)
+    const boxes = estimateBoxes(graph.rows.length)
+    const paths = railPaths(graph, boxes)
+    const lane1Stem = paths.find(path => path.role === 'stem' && path.lane === 1)
+    const nestedJoin = paths.find(path => path.role === 'join' && path.lane === 2)
+    expect(lane1Stem).toBeDefined()
+    expect(nestedJoin).toBeDefined()
+    const joinEndY = Math.max(...pathYs(nestedJoin!.d))
+    expect(vertical(lane1Stem!)[2]).toBeGreaterThanOrEqual(joinEndY)
+  })
+
   it('draws no rail for one solo call', () => {
     const solo = call({ id: 'solo' })
     const graph = layoutTree([solo], childrenIndex([solo]), 0, 0)
