@@ -5,6 +5,7 @@ import { join, posix } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { JSDOM } from "jsdom";
 import { overlayLocalDocs } from "./local.mjs";
 import { derive, marketIndex, renderReadme, renderSite, validateCatalog } from "./render.mjs";
 
@@ -45,7 +46,7 @@ test("README rendering drops the title and language switch, and rewrites links",
   assert.match(html, /href="https:\/\/github\.com\/klarkxy\/dsh-editor\/blob\/HEAD\/docs\/design\.md#limits"/);
   assert.match(html, /src="\.\.\/\.\.\/assets\/packages\/memory\/docs\/shot\.png"/);
   assert.match(html, /src="https:\/\/raw\.githubusercontent\.com\/klarkxy\/dsh-editor\/HEAD\/assets\/x\.png"/);
-  assert.match(html, /<div class="table-wrap"><table>/);
+  assert.match(html, /<div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable table"><table>/);
   assert.deepEqual(toc.map((h) => h.id), ["install", "install-1", "use-it"]);
 });
 
@@ -491,4 +492,168 @@ test("real workspace READMEs render cleanly with local overlay and stripSiteChro
   const spdxRendered = renderSite(catalog, data, { generatedAt: "2026-03-01T00:00:00.000Z" });
   assert.ok(spdxRendered.get("plugins/deep-view/index.html").includes('<a href="../../assets/packages/deep-view/LICENSE">Apache-2.0</a>'));
   assert.ok(spdxRendered.get("en/plugins/deep-view/index.html").includes('<a href="../../../assets/packages/deep-view/LICENSE">Apache-2.0</a>'));
+});
+
+test("templates expose localized nav labels, distinct copy labels, scrollable regions, and fallback lang", () => {
+  const data = fixture();
+  // Give zhihu an English-only README with a table and code block, and deep-view a Chinese-only README.
+  data["@klarkxy/dsh-zhihu"].readme = {
+    en: {
+      path: "README.md",
+      text: "# Zhihu\n\n## Usage\n\n| Col A | Col B |\n| - | - |\n| 1 | 2 |\n\n```sh\necho hi\n```",
+    },
+  };
+  data["@klarkxy/dsh-deep-view"].readme = {
+    zh: {
+      path: "README.md",
+      text: "# 深度查看\n\n## 用法\n\n中文说明。",
+    },
+  };
+
+  const files = renderSite(catalog, data, { generatedAt: "2026-03-01T00:00:00.000Z" });
+
+  // Home pages: localized masthead nav, scrollable hero terminal, and unique copy button aria-labels.
+  for (const [lang, prefix, siteNav, installLabel] of [
+    ["zh", "", "主导航", "安装"],
+    ["en", "en/", "Site navigation", "Install"],
+  ]) {
+    const home = files.get(`${prefix}index.html`);
+    assert.match(home, new RegExp(`<nav class="masthead-nav" aria-label="${siteNav}">`));
+    assert.match(home, new RegExp(`<pre class="terminal hero-terminal" tabindex="0" role="region" aria-label="${installLabel}">`));
+    const dom = new JSDOM(home);
+    const cardButtons = [...dom.window.document.querySelectorAll(".row-meta button.copy")];
+    assert.equal(cardButtons.length, catalog.plugins.length);
+    const labels = cardButtons.map((b) => b.getAttribute("aria-label"));
+    assert.ok(labels.every(Boolean), `${lang} home copy buttons must have aria-label`);
+    assert.equal(new Set(labels).size, labels.length, `${lang} home copy button aria-labels must be unique`);
+  }
+
+  // Detail pages: localized breadcrumbs, scrollable terminal & table-wrap, plugin-specific copy label, fallback lang.
+  const zhDetail = files.get("plugins/zhihu/index.html");
+  assert.match(zhDetail, /<nav class="crumbs" aria-label="当前位置">/);
+  assert.match(zhDetail, /<pre class="terminal" tabindex="0" role="region" aria-label="安装命令">/);
+  assert.match(zhDetail, /<button type="button" class="copy primary"[^>]+aria-label="复制 知乎 的安装命令"/);
+  assert.match(zhDetail, /<div class="table-wrap" tabindex="0" role="region" aria-label="可滚动表格"><table>/);
+  assert.match(zhDetail, /<pre tabindex="0"><code class="language-sh">echo hi<\/code><\/pre>/);
+  assert.match(zhDetail, /<p class="readme-note">这个包没有中文 README，下面是英文原文。<\/p>\n<div lang="en">/);
+
+  const enDetail = files.get("en/plugins/deep-view/index.html");
+  assert.match(enDetail, /<nav class="crumbs" aria-label="Breadcrumb">/);
+  assert.match(enDetail, /<pre class="terminal" tabindex="0" role="region" aria-label="Install command">/);
+  assert.match(enDetail, /<button type="button" class="copy primary"[^>]+aria-label="Copy install command for Deep View intelligent UI"/);
+  assert.match(enDetail, /<p class="readme-note">This package has no English README; the Chinese original follows\.<\/p>\n<div lang="zh-CN">/);
+});
+
+test("site.js announces repeated copies via role=status, labels README code blocks, and uses Ctrl+K/Meta+K", async () => {
+  const siteJs = readFileSync(new URL("./assets/site.js", import.meta.url), "utf8");
+  const data = fixture();
+  data["@klarkxy/dsh-zhihu"].readme = {
+    en: {
+      path: "README.md",
+      text: [
+        "# Zhihu",
+        "",
+        "```sh",
+        "echo intro",
+        "```",
+        "",
+        "## Setup",
+        "",
+        "```sh",
+        "echo step1",
+        "```",
+        "",
+        "```sh",
+        "echo step2",
+        "```",
+        "",
+        "## Options",
+        "",
+        "```json",
+        "{}",
+        "```",
+      ].join("\n"),
+    },
+  };
+  const files = renderSite(catalog, data, { generatedAt: "2026-03-01T00:00:00.000Z" });
+
+  // 1. Test home page: live region attributes, repeated copy announcements, and Ctrl+K / Meta+K vs bare '/'.
+  {
+    const dom = new JSDOM(files.get("en/index.html"), { runScripts: "outside-only", url: "https://example.test/en/" });
+    const { window } = dom;
+    const copied = [];
+    Object.defineProperty(window.navigator, "clipboard", {
+      value: { writeText: async (text) => { copied.push(text); } },
+      configurable: true,
+    });
+    window.eval(siteJs);
+
+    const live = window.document.querySelector('[role="status"]');
+    assert.ok(live, "live region with role=status should exist");
+    assert.equal(live.getAttribute("aria-live"), "polite");
+    assert.equal(live.getAttribute("aria-atomic"), "true");
+
+    const buttons = [...window.document.querySelectorAll(".row-meta button.copy")];
+    buttons[0].click();
+    await new Promise((r) => setTimeout(r, 40));
+    const firstMsg = live.textContent;
+    assert.match(firstMsg, /^Copied:/);
+
+    buttons[1].click();
+    await new Promise((r) => setTimeout(r, 40));
+    const secondMsg = live.textContent;
+    assert.match(secondMsg, /^Copied:/);
+    assert.notEqual(secondMsg, firstMsg);
+    assert.equal(copied.length, 2);
+
+    const filterInput = window.document.getElementById("filter");
+    assert.notEqual(window.document.activeElement, filterInput);
+
+    // Bare '/' must NOT focus the filter input.
+    window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
+    assert.notEqual(window.document.activeElement, filterInput);
+
+    // Ctrl+K focuses the filter input.
+    const ctrlK = new window.KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true });
+    window.document.dispatchEvent(ctrlK);
+    assert.equal(ctrlK.defaultPrevented, true);
+    assert.equal(window.document.activeElement, filterInput);
+
+    // Meta+K also focuses the filter input when focus is outside editable fields.
+    filterInput.blur();
+    const metaK = new window.KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true });
+    window.document.dispatchEvent(metaK);
+    assert.equal(metaK.defaultPrevented, true);
+    assert.equal(window.document.activeElement, filterInput);
+
+    // Ctrl+K inside an editable input is ignored.
+    const textarea = window.document.createElement("textarea");
+    window.document.body.append(textarea);
+    textarea.focus();
+    const inEditable = new window.KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true });
+    textarea.dispatchEvent(inEditable);
+    assert.equal(inEditable.defaultPrevented, false);
+    assert.equal(window.document.activeElement, textarea);
+    dom.window.close();
+  }
+
+  // 2. Test detail page: README <pre> tabindex and distinct heading-scoped / indexed copy button labels.
+  {
+    const dom = new JSDOM(files.get("en/plugins/zhihu/index.html"), { runScripts: "outside-only", url: "https://example.test/en/plugins/zhihu/" });
+    const { window } = dom;
+    window.eval(siteJs);
+
+    const pres = [...window.document.querySelectorAll(".readme pre")];
+    assert.equal(pres.length, 4);
+    for (const pre of pres) assert.equal(pre.getAttribute("tabindex"), "0");
+
+    const preButtons = pres.map((pre) => pre.querySelector("button.copy")?.getAttribute("aria-label"));
+    assert.deepEqual(preButtons, [
+      "Copy code block 1",
+      "Copy code block 1 for Setup",
+      "Copy code block 2 for Setup",
+      "Copy code block for Options",
+    ]);
+    dom.window.close();
+  }
 });

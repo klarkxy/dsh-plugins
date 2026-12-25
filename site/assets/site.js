@@ -4,8 +4,19 @@
   const zh = document.documentElement.lang.startsWith("zh");
   const live = document.createElement("div");
   live.className = "sr-only";
+  live.setAttribute("role", "status");
   live.setAttribute("aria-live", "polite");
+  live.setAttribute("aria-atomic", "true");
   document.body.append(live);
+
+  let announceTimer;
+  function announce(message) {
+    clearTimeout(announceTimer);
+    live.textContent = "";
+    announceTimer = setTimeout(() => {
+      live.textContent = message;
+    }, 20);
+  }
 
   async function copyText(text) {
     try {
@@ -28,12 +39,16 @@
   function bindCopy(button, getText) {
     const label = button.textContent;
     const done = button.dataset.done || (zh ? "已复制" : "Copied");
+    const targetName = (button.getAttribute("aria-label") || label || "").trim();
+    const subject = zh ? targetName.replace(/^复制\s*/, "") : targetName.replace(/^copy\s+/i, "");
+    const doneMessage = subject ? (zh ? `${done}：${subject}` : `${done}: ${subject}`) : done;
+    const failMessage = zh ? "复制失败，请手动选择文本" : "Copy failed; select the text manually";
     let timer;
     button.addEventListener("click", async () => {
       const ok = await copyText(getText());
       button.textContent = ok ? done : label;
       button.classList.toggle("done", ok);
-      live.textContent = ok ? done : zh ? "复制失败，请手动选择文本" : "Copy failed; select the text manually";
+      announce(ok ? doneMessage : failMessage);
       clearTimeout(timer);
       timer = setTimeout(() => {
         button.textContent = label;
@@ -44,14 +59,42 @@
 
   for (const button of document.querySelectorAll("button.copy[data-copy]")) bindCopy(button, () => button.dataset.copy);
 
-  // Copy buttons for README code blocks.
-  for (const pre of document.querySelectorAll(".readme pre")) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "copy";
-    button.textContent = zh ? "复制" : "Copy";
-    pre.append(button);
-    bindCopy(button, () => pre.querySelector("code")?.textContent ?? "");
+  // Copy buttons and keyboard scrollability for README code blocks.
+  const readme = document.querySelector(".readme");
+  if (readme) {
+    const entries = [];
+    const headingTotals = new Map();
+    let currentHeading = "";
+    for (const el of readme.querySelectorAll("h2:not(#about-title), h3, h4, h5, h6, pre")) {
+      if (el.tagName === "PRE") {
+        entries.push({ pre: el, heading: currentHeading });
+        if (currentHeading) headingTotals.set(currentHeading, (headingTotals.get(currentHeading) ?? 0) + 1);
+      } else {
+        currentHeading = el.textContent.trim();
+      }
+    }
+    const headingSeen = new Map();
+    for (const [index, { pre, heading }] of entries.entries()) {
+      pre.setAttribute("tabindex", "0");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = zh ? "复制" : "Copy";
+      let ariaLabel;
+      if (heading) {
+        const count = (headingSeen.get(heading) ?? 0) + 1;
+        headingSeen.set(heading, count);
+        const multi = headingTotals.get(heading) > 1;
+        ariaLabel = zh
+          ? multi ? `复制「${heading}」第 ${count} 个代码块` : `复制「${heading}」代码块`
+          : multi ? `Copy code block ${count} for ${heading}` : `Copy code block for ${heading}`;
+      } else {
+        ariaLabel = zh ? `复制第 ${index + 1} 个代码块` : `Copy code block ${index + 1}`;
+      }
+      button.setAttribute("aria-label", ariaLabel);
+      pre.append(button);
+      bindCopy(button, () => pre.querySelector("code")?.textContent ?? "");
+    }
   }
 
   // Catalog: text filter + category pills work together.
@@ -98,9 +141,17 @@
     });
   }
 
-  // "/" focuses the filter, like most dev-tool sites.
+  // Ctrl+K / Cmd+K focuses the filter without intercepting bare character keys.
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "/" || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+    if (event.defaultPrevented) return;
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    ) return;
     event.preventDefault();
     input.focus();
   });
