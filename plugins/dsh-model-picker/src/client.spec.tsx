@@ -1409,11 +1409,19 @@ describe('native model pane compatibility', () => {
       const panel = hostMenu.querySelector<HTMLElement>('.dsh-model-picker-periodicInline')!
       expect(hostMenu.classList.contains('dsh-model-picker-hostMenu')).toBe(true)
       expect(hostScroll.classList.contains('dsh-model-picker-hostScroll')).toBe(true)
-      expect(hostMenu.style.getPropertyValue('--dsh-model-picker-host-max-h')).toBe('500px')
+      expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('500px')
+      // The MenuSurface stub emits data-menu-material="translucent" like the host primitive;
+      // inline cards render a plain div so they never stack a second surface inside [data-model-menu].
       expect(panel.hasAttribute('data-menu-material')).toBe(false)
-      expect(document.querySelector('[data-menu-backing]')).toBeNull()
       expect(modelPickerCss).toContain('.dsh-model-picker-hostMenu[data-model-menu]')
       expect(modelPickerCss).toContain('.dsh-model-picker-hostScroll')
+
+      // Short viewport (e.g. centered welcome screen at 450px tall) keeps the panel above the trigger.
+      trigger.getBoundingClientRect = () => ({
+        left: 900, right: 1180, top: 215, bottom: 247, width: 280, height: 32, x: 900, y: 215, toJSON: () => ({}),
+      })
+      await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('scroll')) })
+      expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('195px')
 
       await act(async () => root.render(
         <div>
@@ -1421,11 +1429,23 @@ describe('native model pane compatibility', () => {
           <div id="host-menu-1" data-model-menu="" style={{ top: '12px' }}>
             <div className="groups scrollable" />
           </div>
+          <PeriodicCardMenu
+            open
+            onOpenChange={() => {}}
+            anchor={<button type="button">Floating</button>}
+            choices={directoryChoices(periodicGroups)}
+            onPickCard={() => {}}
+            emptyLabel="Empty"
+            modelLabel="Models"
+            prefs={{ viewMode: 'cards', cardWidth: 168, order: [], aliases: {}, providers: {}, favorites: [], hidden: [] }}
+            onPrefsChange={() => {}}
+          />
         </div>,
       ))
       expect(hostMenu.classList.contains('dsh-model-picker-hostMenu')).toBe(false)
       expect(hostScroll.classList.contains('dsh-model-picker-hostScroll')).toBe(false)
-      expect(hostMenu.style.getPropertyValue('--dsh-model-picker-host-max-h')).toBe('')
+      expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('')
+      expect(document.querySelector('.dsh-model-picker-periodicSurface:not(.dsh-model-picker-periodicInline)')?.getAttribute('data-menu-material')).toBe('translucent')
     } finally {
       await env.done(root)
     }

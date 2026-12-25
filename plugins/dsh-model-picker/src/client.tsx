@@ -111,9 +111,13 @@ export function pickerCopy(locale: string | undefined): Translate {
 
 export const modelPickerCss = `${modelMenuCss}
 .dsh-model-picker-hostMenu[data-model-menu] {
+  display: flex;
+  flex-direction: column;
   width: min(680px, calc(100vw - 24px));
   max-width: min(680px, calc(100vw - 24px));
-  max-height: min(560px, var(--dsh-model-picker-host-max-h, calc(100dvh - 80px)), calc(100dvh - 80px));
+  min-height: 0;
+  max-height: min(560px, var(--_host-max-h, calc(100dvh - 80px)), calc(100dvh - 80px));
+  overflow: hidden;
   padding: 0;
 }
 .dsh-model-picker-hostMenu[data-model-menu] .dsh-model-picker-hostScroll {
@@ -138,6 +142,9 @@ export const modelPickerCss = `${modelMenuCss}
 }
 .dsh-model-picker-hostMenu[data-model-menu] .dsh-model-picker-periodicSurface.dsh-model-picker-periodicInline {
   max-height: 100%;
+}
+.dsh-model-picker-hostMenu[data-model-menu] .dsh-model-picker-periodicSurface.dsh-model-picker-periodicInline::before {
+  display: none;
 }
 .dsh-model-picker-nativeRow {
   border: 0; border-radius: var(--dsw-radius-md); background: transparent; color: inherit;
@@ -181,7 +188,7 @@ export const modelPickerCss = `${modelMenuCss}
   box-shadow: var(--dsw-elevation-prominent);
   isolation: isolate;
 }
-.dsh-model-picker-periodicSurface:not([data-menu-material]):not(.dsh-model-picker-periodicInline)::before {
+.dsh-model-picker-periodicSurface:not([data-menu-material])::before {
   content: '';
   position: absolute;
   inset: 0;

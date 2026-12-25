@@ -90,8 +90,8 @@ export const SYMBOL_PICK_DELAY_MS = 240
 
 const HOST_MENU_CLASS = 'dsh-model-picker-hostMenu'
 const HOST_SCROLL_CLASS = 'dsh-model-picker-hostScroll'
-const HOST_MAX_HEIGHT_VAR = '--dsh-model-picker-host-max-h'
-const HOST_MIN_HEIGHT_PX = 220
+const HOST_MAX_HEIGHT_VAR = '--_host-max-h'
+const HOST_MIN_HEIGHT_PX = 120
 const HOST_TRIGGER_GAP_PX = 8
 
 export function periodicCopy(locale: string | undefined): PeriodicCopy {
@@ -415,13 +415,14 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
     }
   }, [open, cards.length, prefs.cardWidth, inline])
 
-  // DSH 0.3's native model menu locks detail panes to a 240px `.settingsMenu`
-  // width and scrolls an outer `.groups` wrapper at 360px height. While the
-  // inline card grid is mounted inside `[data-model-menu]`, tag the host menu
-  // and intermediate wrappers so the cards get their intended width and a
-  // single scrollbar, clamp height to the space above the trigger so the card
-  // never covers the composer on centered welcome screens, and restore native
-  // geometry on unmount or close.
+  // DSH 0.3's native ModelSelect puts `.menu.settingsMenu` (240px width, 420px
+  // max-width, 360px max-height) on `[data-model-menu]` and renders detail
+  // panes inside its direct `.groups.scrollable` child, unmounting the pane
+  // when leaving `pane.kind === 'detail'`. While mounted inline inside
+  // `[data-model-menu]`, tag the host menu and intermediate wrappers so the
+  // card grid expands with a single scrollbar, clamp height to the space above
+  // the trigger (down to a 120px usability floor), and restore native geometry
+  // immediately on unmount or close.
   useLayoutEffect(() => {
     if (!inline || !open) return
     const root = rootRef.current
@@ -453,8 +454,10 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
     }
     syncMaxHeight()
     window.addEventListener('resize', syncMaxHeight)
+    window.addEventListener('scroll', syncMaxHeight, true)
     return () => {
       window.removeEventListener('resize', syncMaxHeight)
+      window.removeEventListener('scroll', syncMaxHeight, true)
       hostMenu.style.removeProperty(HOST_MAX_HEIGHT_VAR)
       hostMenu.classList.remove(HOST_MENU_CLASS)
       for (const wrapper of wrappers) wrapper.classList.remove(HOST_SCROLL_CLASS)
