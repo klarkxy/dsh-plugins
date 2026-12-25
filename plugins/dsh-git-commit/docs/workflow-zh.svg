@@ -86,16 +86,13 @@
   <!-- Bottom Bar: Model Fallback Chain -->
   <rect x="28" y="346" width="924" height="62" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
   <text x="46" y="372" class="sans" font-size="12.5" font-weight="700" fill="#0f172a">规划模型解析顺序：</text>
-  <rect x="174" y="355" width="154" height="26" rx="6" fill="#eff6ff" stroke="#bfdbfe"/>
-  <text x="251" y="372" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#1d4ed8">已保存的提交规划模型</text>
-  <text x="342" y="372" text-anchor="middle" class="sans" font-size="14" fill="#64748b">→</text>
-  <rect x="356" y="355" width="194" height="26" rx="6" fill="#f5f3ff" stroke="#ddd6fe"/>
-  <text x="453" y="372" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#6d28d9">共享「默认辅助模型」（留空时）</text>
-  <text x="564" y="372" text-anchor="middle" class="sans" font-size="14" fill="#64748b">→</text>
-  <rect x="578" y="355" width="114" height="26" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
-  <text x="635" y="372" text-anchor="middle" class="sans" font-size="12" fill="#334155">当前会话模型</text>
-  <text x="706" y="372" text-anchor="middle" class="sans" font-size="14" fill="#64748b">→</text>
-  <rect x="720" y="355" width="128" height="26" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
-  <text x="784" y="372" text-anchor="middle" class="sans" font-size="12" fill="#334155">宿主默认对话模型</text>
+  <rect x="174" y="355" width="164" height="26" rx="6" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="256" y="372" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#1d4ed8">已保存的提交规划模型</text>
+  <text x="354" y="372" text-anchor="middle" class="sans" font-size="14" fill="#64748b">→</text>
+  <rect x="370" y="355" width="176" height="26" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="458" y="372" text-anchor="middle" class="sans" font-size="12" fill="#334155">当前对话模型（留空时）</text>
+  <text x="562" y="372" text-anchor="middle" class="sans" font-size="14" fill="#64748b">→</text>
+  <rect x="578" y="355" width="116" height="26" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="636" y="372" text-anchor="middle" class="sans" font-size="12" fill="#334155">默认对话模型</text>
   <text x="46" y="399" class="sans" font-size="11.5" fill="#64748b">仅在会话空闲且存在改动时启用 · 中途切目录或切分支自动中止 · 仅本地提交，推送仍由你手动决定</text>
 </svg>

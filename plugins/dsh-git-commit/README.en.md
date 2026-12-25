@@ -24,17 +24,14 @@ Replace `web` with your profile name and restart the profile if DSH asks.
 
 | Option | Behavior |
 | --- | --- |
-| **Commit planning model** | Saved as default once picked; leaving it empty falls back to **Default auxiliary model** → current session model → host default; upgrades automatically with the optional **Model Picker** plugin |
-| **Shared default auxiliary model** | Configure once under **Settings → Session Management** for every plugin that follows it; click **Retry** if catalog loading fails without losing your saved choice |
+| **Commit planning model** | Saved as default once picked; leaving it empty follows the current conversation model, or the default chat model when none is set; upgrades automatically with the optional **Model Picker** plugin, and clicking **Retry** reloads the catalog without losing your saved choice |
 | **Commit even without a model plan** | Off by default (failed plans cancel cleanly and leave the repo untouched); when enabled, falls back to a single commit with a plugin-generated message |
-
-![Shared default auxiliary model under Settings → Session Management](docs/settings.png)
 
 ## Limitations
 
 - Available only while the session is idle with uncommitted changes; changing directories or branches mid-run stops the operation.
 - Includes all uncommitted workspace changes (staged, unstaged, and untracked files) and creates local commits only—pushing stays manual.
-- Every run plans freshly from live diffs using the selected model's normal output limits; if the shared default auxiliary model cannot be read, the run fails rather than guessing.
+- Every run plans freshly from live diffs using the selected model's normal output settings and never reuses earlier plans.
 - If a run stops partway, completed commits remain intact and remaining or uncertain groups are listed for manual follow-up.
 
 ## Downloads
