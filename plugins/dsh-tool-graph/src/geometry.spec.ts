@@ -156,6 +156,19 @@ describe('run rail geometry', () => {
     const boxes = estimateBoxes(graph.rows.length)
     const paths = railPaths(graph, boxes)
 
+    expect(paths).toEqual([
+      { d: 'M 27 77 C 27 84 41 84 41 91', lane: 2, role: 'fork' },
+      { d: 'M 41 91 V 117', lane: 2, role: 'stem' },
+      { d: 'M 41 117 C 41 123.5 27 123.5 27 130', lane: 2, role: 'join' },
+      { d: 'M 55 155 C 55 162 69 162 69 169', lane: 4, role: 'fork' },
+      { d: 'M 69 169 V 195', lane: 4, role: 'stem' },
+      { d: 'M 69 195 C 69 201.5 55 201.5 55 208', lane: 4, role: 'join' },
+      { d: 'M 27 51 C 27 58 55 58 55 65', lane: 3, role: 'fork' },
+      { d: 'M 55 65 V 208', lane: 3, role: 'stem' },
+      { d: 'M 13 13 C 13 20 27 20 27 27', lane: 1, role: 'fork' },
+      { d: 'M 27 27 V 130', lane: 1, role: 'stem' },
+    ])
+
     const lane1Stem = paths.find(path => path.role === 'stem' && path.lane === 1)
     const lane2Join = paths.find(path => path.role === 'join' && path.lane === 2)
     const lane3Stem = paths.find(path => path.role === 'stem' && path.lane === 3)
@@ -176,6 +189,19 @@ describe('run rail geometry', () => {
     const settledAll = [rootA, rootB, mid1, settledMid2, leaf1, leaf2, leaf3, leaf4]
     const settledGraph = layoutTree([rootA, rootB], childrenIndex(settledAll), 0, 0)
     const settledPaths = railPaths(settledGraph, estimateBoxes(settledGraph.rows.length))
+    expect(settledPaths).toEqual([
+      { d: 'M 27 77 C 27 84 41 84 41 91', lane: 2, role: 'fork' },
+      { d: 'M 41 91 V 117', lane: 2, role: 'stem' },
+      { d: 'M 41 117 C 41 123.5 27 123.5 27 130', lane: 2, role: 'join' },
+      { d: 'M 55 155 C 55 162 69 162 69 169', lane: 4, role: 'fork' },
+      { d: 'M 69 169 V 195', lane: 4, role: 'stem' },
+      { d: 'M 69 195 C 69 201.5 27 201.5 27 208', lane: 4, role: 'join' },
+      { d: 'M 27 51 C 27 58 55 58 55 65', lane: 3, role: 'fork' },
+      { d: 'M 55 65 V 195', lane: 3, role: 'stem' },
+      { d: 'M 55 195 C 55 201.5 27 201.5 27 208', lane: 3, role: 'join' },
+      { d: 'M 13 13 C 13 20 27 20 27 27', lane: 1, role: 'fork' },
+      { d: 'M 27 27 V 208', lane: 1, role: 'stem' },
+    ])
     const chainedJoin = settledPaths.find(path => path.role === 'join' && path.lane === 4)
     const extendedLane1Stem = settledPaths.find(path => path.role === 'stem' && path.lane === 1)
     expect(chainedJoin).toBeDefined()

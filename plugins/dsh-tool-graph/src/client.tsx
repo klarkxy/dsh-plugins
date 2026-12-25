@@ -147,7 +147,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
   const [failedRows, setFailedRows] = useState<ReadonlyMap<string, string>>(() => new Map())
   const treeId = nativeTreeId(nativeTree)
   const listRef = useRef<HTMLOListElement>(null)
-  const [measured, setMeasured] = useState<RowBox[] | undefined>(undefined)
+  const [measured, setMeasured] = useState<readonly RowBox[] | undefined>(undefined)
   const renderBurstRef = useRef<BurstTracker>({ windowStart: 0, count: 0, lastWarnAt: -BURST_WARN_COOLDOWN_MS })
   const measureBurstRef = useRef<BurstTracker>({ windowStart: 0, count: 0, lastWarnAt: -BURST_WARN_COOLDOWN_MS })
   useEffect(() => {
