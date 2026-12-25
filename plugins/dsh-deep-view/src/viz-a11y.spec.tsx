@@ -54,21 +54,37 @@ vi.mock('@xyflow/react', async importOriginal => {
 
 const mafsMock = vi.hoisted(() => ({
   viewBox: undefined as { x?: [number, number]; y?: [number, number]; padding?: number } | undefined,
+  curveDomains: [] as ([number, number] | undefined)[],
+  intervalPoints: [] as [number, number][][],
 }))
 vi.mock('mafs', async () => {
   const React = await vi.importActual<typeof import('react')>('react')
   return {
     Mafs: (props: { children?: React.ReactNode; viewBox?: { x?: [number, number]; y?: [number, number]; padding?: number } }) => {
       mafsMock.viewBox = props.viewBox
-      return <div data-testid="mafs"><svg>{props.children}</svg></div>
+      const x = props.viewBox?.x ?? [-10, 10]
+      const y = props.viewBox?.y ?? [-10, 10]
+      const width = 400
+      const height = 320
+      const scaleX = width / (x[1] - x[0])
+      const scaleY = -height / (y[1] - y[0])
+      const vbX = x[0] * scaleX
+      const vbY = y[1] * scaleY
+      return <div data-testid="mafs"><svg width={width} height={height} viewBox={`${vbX} ${vbY} ${width} ${height}`} style={{ '--mafs-view-transform': `matrix(${scaleX}, 0, 0, ${scaleY}, 0, 0)` } as React.CSSProperties}>{props.children}</svg></div>
     },
     Coordinates: { Cartesian: () => <g data-testid="cartesian" /> },
     Plot: {
-      OfX: () => <path data-testid="curve" />,
+      OfX: (props: { domain?: [number, number] }) => {
+        mafsMock.curveDomains.push(props.domain)
+        return <path data-testid="curve" />
+      },
       Parametric: () => <path data-testid="parametric" />,
     },
     Point: () => <circle data-testid="static-point" />,
-    Polygon: () => <polygon data-testid="interval" />,
+    Polygon: (props: { points: [number, number][] }) => {
+      mafsMock.intervalPoints.push(props.points)
+      return <polygon data-testid="interval" />
+    },
     Vector: () => <line data-testid="vector" />,
     Text: (props: { children?: React.ReactNode }) => <text>{props.children}</text>,
     useMovablePoint: (initial: [number, number]) => {
@@ -89,16 +105,24 @@ let WidgetChart: typeof import('./chart.tsx').WidgetChart
 let WidgetCard: typeof import('./widget.tsx').WidgetCard
 let metricTrendSummary: typeof import('./widget.tsx').metricTrendSummary
 let FlowView: typeof import('./flow.tsx').FlowView
+let flowSummaryText: typeof import('./flow.tsx').flowSummaryText
 let MathView: typeof import('./math.tsx').MathView
+let mathSummaryText: typeof import('./math.tsx').mathSummaryText
+let useThrottledValue: typeof import('./viz-a11y.tsx').useThrottledValue
 let viewStyles: typeof import('./styles.ts').viewStyles
+let createViewT: typeof import('./view-keys.ts').createViewT
+let uiZh: typeof import('./copy.ts').uiZh
 
 beforeAll(async () => {
   createRoot = (await import('react-dom/client')).createRoot
   ;({ WidgetChart } = await import('./chart.tsx'))
   ;({ WidgetCard, metricTrendSummary } = await import('./widget.tsx'))
-  ;({ FlowView } = await import('./flow.tsx'))
-  ;({ MathView } = await import('./math.tsx'))
+  ;({ FlowView, flowSummaryText } = await import('./flow.tsx'))
+  ;({ MathView, mathSummaryText } = await import('./math.tsx'))
+  ;({ useThrottledValue } = await import('./viz-a11y.tsx'))
   ;({ viewStyles } = await import('./styles.ts'))
+  ;({ createViewT } = await import('./view-keys.ts'))
+  ;({ uiZh } = await import('./copy.ts'))
 })
 
 beforeEach(() => {
@@ -109,6 +133,8 @@ beforeEach(() => {
   rfMock.zoomOut.mockReset()
   rfMock.fitView.mockReset()
   mafsMock.viewBox = undefined
+  mafsMock.curveDomains.length = 0
+  mafsMock.intervalPoints.length = 0
 })
 
 afterEach(() => {
@@ -133,6 +159,12 @@ describe('shared hover/focus tooltip & chart accessibility', () => {
       series: [{ name: 'Revenue', values: [120, 150] }],
     }
     await act(async () => { root.render(<WidgetChart node={node} lookup={() => undefined} t={t} />) })
+    const live = document.querySelector('.dvui-chart-live')
+    expect(live).not.toBeNull()
+    expect(live?.getAttribute('role')).toBe('status')
+    expect(live?.getAttribute('aria-live')).toBe('polite')
+    expect(live?.textContent).toBe('')
+
     const svg = document.querySelector('.dvui-chart-svg') as SVGSVGElement
     svg.focus()
     await act(async () => {
@@ -140,20 +172,25 @@ describe('shared hover/focus tooltip & chart accessibility', () => {
     })
     const tip = document.querySelector('.dvui-chart-tip')
     expect(tip).not.toBeNull()
-    expect(tip?.getAttribute('role')).toBe('status')
-    expect(tip?.getAttribute('aria-live')).toBe('polite')
+    expect(tip?.getAttribute('role')).toBe('tooltip')
     expect(svg.getAttribute('aria-describedby')).toBe(tip?.id)
+    expect(live?.textContent).toContain('Q1')
+    expect(live?.textContent).toContain('120')
 
     // Escape dismisses tooltip while focus stays on the chart trigger.
     await act(async () => {
       document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(document.querySelector('.dvui-chart-tip')).toBeNull()
+    expect(live?.textContent).toBe('')
     expect(document.activeElement).toBe(svg)
     await act(async () => root.unmount())
   })
 
-  it('renders donut legend items as native buttons updating a role=status live region and supports Escape dismissal', async () => {
+  it('keeps focused chart/donut slice active on pointer leave, clears leave timer on arrow keys, and does not dim inactive donut legends', async () => {
+    vi.useFakeTimers()
+    expect(viewStyles).toContain('.dvui-chart-legend:not(.dvui-chart-legend-list) .dvui-chart-key[aria-pressed=false]')
+
     const root = createRoot(document.getElementById('root')!)
     const node: ViewNode = {
       type: 'chart',
@@ -162,22 +199,30 @@ describe('shared hover/focus tooltip & chart accessibility', () => {
       series: [{ values: [30, 70] }],
     }
     await act(async () => { root.render(<WidgetChart node={node} lookup={() => undefined} t={t} />) })
+    const donut = document.querySelector('.dvui-chart-donut')!
     const buttons = [...document.querySelectorAll<HTMLButtonElement>('.dvui-chart-legend-list button.dvui-chart-key')]
     expect(buttons).toHaveLength(2)
     expect(buttons[0]!.type).toBe('button')
 
-    // Focusing a legend button activates the slice and updates role="status".
+    // Focusing a legend button activates the slice and updates persistent role="status".
     await act(async () => { buttons[0]!.focus() })
-    let tip = document.querySelector('.dvui-chart-tip')
-    expect(tip).not.toBeNull()
-    expect(tip?.getAttribute('role')).toBe('status')
-    expect(tip?.textContent).toContain('Alpha')
-    expect(tip?.textContent).toContain('30%')
+    const live = document.querySelector('.dvui-chart-live')!
+    expect(live.getAttribute('role')).toBe('status')
+    expect(live.textContent).toContain('Alpha')
+    expect(live.textContent).toContain('30%')
+    expect(buttons[0]!.getAttribute('aria-pressed')).toBe('true')
+
+    // Pointer leaving the chart while focus remains on the legend button must NOT clear active state.
+    await act(async () => {
+      donut.dispatchEvent(new dom.window.Event('pointerout', { bubbles: true }))
+      vi.advanceTimersByTime(200)
+    })
+    expect(document.querySelector('.dvui-chart-tip')).not.toBeNull()
     expect(buttons[0]!.getAttribute('aria-pressed')).toBe('true')
 
     // Clicking the second button switches the active slice.
     await act(async () => { buttons[1]!.click() })
-    tip = document.querySelector('.dvui-chart-tip')
+    let tip = document.querySelector('.dvui-chart-tip')
     expect(tip?.textContent).toContain('Beta')
     expect(tip?.textContent).toContain('70%')
     expect(buttons[1]!.getAttribute('aria-pressed')).toBe('true')
@@ -189,6 +234,15 @@ describe('shared hover/focus tooltip & chart accessibility', () => {
     })
     expect(document.querySelector('.dvui-chart-tip')).toBeNull()
     expect(document.activeElement).toBe(buttons[1])
+
+    // Arrow key navigation clears any pending pointer-leave timer.
+    const svg = document.querySelector('.dvui-chart-svg') as SVGSVGElement
+    await act(async () => {
+      donut.dispatchEvent(new dom.window.Event('pointerout', { bubbles: true }))
+      svg.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      vi.advanceTimersByTime(200)
+    })
+    expect(document.querySelector('.dvui-chart-tip')).not.toBeNull()
     await act(async () => root.unmount())
   })
 
@@ -250,6 +304,8 @@ describe('WidgetMetric sparkline text alternative', () => {
     expect(metricTrendSummary([10, 30, 5, 40], '', t)).toBe('Trend: rising, from 10 to 40, range 5 to 40')
     expect(metricTrendSummary([50, 60, 20], 'ms', t)).toBe('Trend: falling, from 50 ms to 20 ms, range 20 ms to 60 ms')
     expect(metricTrendSummary([15, 25, 15], '', t)).toBe('Trend: flat, from 15 to 15, range 15 to 25')
+    // When start and end format to the same rounded display value, direction is flat rather than contradictory.
+    expect(metricTrendSummary([1000.1, 1000.2], '', t)).toBe('Trend: flat, from 1,000 to 1,000, range 1,000 to 1,000')
   })
 })
 
@@ -274,9 +330,11 @@ describe('FlowView accessibility controls and summaries', () => {
       root.render(<FlowView node={flowNode} lookup={() => 'a'} setInput={vi.fn()} t={t} />)
     })
 
-    // Structured summary linked via aria-describedby
+    // Structured summary linked via aria-describedby only on ReactFlow (not duplicated on .dvui-flow-canvas)
     const canvas = document.querySelector('.dvui-flow-canvas')!
-    const summaryId = canvas.getAttribute('aria-describedby')!
+    expect(canvas.getAttribute('aria-describedby')).toBeNull()
+    const rf = document.querySelector('[data-testid="rf"]')!
+    const summaryId = rf.getAttribute('aria-describedby')!
     const summary = document.getElementById(summaryId)!
     expect(summary.classList.contains('dvui-sr-only')).toBe(true)
     expect(summary.textContent).toContain('2 nodes')
@@ -308,6 +366,37 @@ describe('FlowView accessibility controls and summaries', () => {
     const movedNodes = rfMock.props!.nodes as { id: string; position: { x: number; y: number } }[]
     expect(movedNodes.find(item => item.id === 'a')?.position.x).toBe(24)
 
+    await act(async () => root.unmount())
+  })
+
+  it('localizes flowSummaryText in Chinese and shows overflow indicator when > 8 connected edges are selected', async () => {
+    const zhT = createViewT((key, params) => {
+      const raw = uiZh[key as keyof typeof uiZh] ?? key
+      return raw.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+    })
+    const denseNode: ViewNode = {
+      type: 'flow',
+      id: 'dense',
+      nodes: [
+        { id: 'hub', label: '中心', x: 0, y: 0 },
+        ...Array.from({ length: 10 }, (_, i) => ({ id: `n${i}`, label: `节点${i}`, x: 200, y: i * 40 })),
+      ],
+      edges: Array.from({ length: 10 }, (_, i) => ({ id: `e${i}`, source: 'hub', target: `n${i}` })),
+    }
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => {
+      root.render(<FlowView node={denseNode} lookup={() => 'hub'} setInput={vi.fn()} t={zhT} />)
+    })
+    const rf = document.querySelector('[data-testid="rf"]')!
+    const summary = document.getElementById(rf.getAttribute('aria-describedby')!)!
+    expect(summary.textContent).toContain('节点关系图')
+    expect(summary.textContent).toContain('11 个节点')
+    expect(summary.textContent).toContain('其余 3 项')
+    expect(summary.textContent).toContain('10 条连线')
+    expect(summary.textContent).not.toMatch(/\b(nodes|groups|connections|more|to)\b/)
+
+    const selection = document.querySelector('.dvui-flow-selection')!
+    expect(selection.textContent).toContain('其余 2 项')
     await act(async () => root.unmount())
   })
 })
@@ -345,28 +434,46 @@ describe('MathView accessibility controls, named handles, and live readout', () 
     expect(summary.textContent).toContain('v (0, 0) to (3, 4)')
     expect(summary.textContent).toContain('Vertex at (1, 2)')
 
-    // Movable handles receive accessible names from point.label
+    // Movable handles receive accessible names from point.label without overriding role with "group"
     const handles = [...document.querySelectorAll('.mafs-movable-point')]
     expect(handles).toHaveLength(2)
     expect(handles[0]!.getAttribute('aria-label')).toContain('Vertex')
     expect(handles[1]!.getAttribute('aria-label')).toContain('Slider')
+    expect(handles[0]!.getAttribute('role')).toBeNull()
+    expect(handles[0]!.getAttribute('aria-roledescription')).toBe('movable point')
 
     // Readout is a polite status region
     const readout = document.querySelector('.dvui-math-readout')!
     expect(readout.getAttribute('role')).toBe('status')
     expect(readout.getAttribute('aria-live')).toBe('polite')
 
-    // Single-pointer ViewportControls pan, zoom, and reset viewBox
+    // Single-pointer ViewportControls pan, zoom, and reset viewBox + Plot.OfX domain + interval Polygon
     const toolbar = document.querySelector('[role="toolbar"]')!
     expect(toolbar).not.toBeNull()
     await act(async () => { toolbar.querySelector<HTMLButtonElement>('[aria-label="Pan right"]')!.click() })
     expect(mafsMock.viewBox?.x).toEqual([-6, 14])
+    expect(mafsMock.curveDomains.at(-1)).toEqual([-6, 14])
+    await act(async () => { toolbar.querySelector<HTMLButtonElement>('[aria-label="Pan up"]')!.click() })
+    expect(mafsMock.intervalPoints.at(-1)?.[0]?.[1]).toBe(-6)
+    expect(mafsMock.intervalPoints.at(-1)?.[2]?.[1]).toBe(14)
     await act(async () => { toolbar.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click() })
     expect(mafsMock.viewBox?.x?.[1]! - mafsMock.viewBox?.x?.[0]!).toBeCloseTo(16, 4)
     await act(async () => { toolbar.querySelector<HTMLButtonElement>('[aria-label="Reset view"]')!.click() })
     expect(mafsMock.viewBox?.x).toEqual([-10, 10])
 
+    // Mafs gesture pan/zoom updates summary and serves as base for subsequent toolbar clicks
+    const mafsSvg = document.querySelector<SVGSVGElement>('[data-testid="mafs"] > svg')!
+    await act(async () => {
+      // Simulate user dragging view to x ∈ [20, 40], y ∈ [-10, 10] (scaleX = 20, vbX = 400)
+      mafsSvg.setAttribute('viewBox', '400 -160 400 320')
+      await Promise.resolve()
+    })
+    expect(summary.textContent).toContain('x from 20 to 40')
+    await act(async () => { toolbar.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click() })
+    expect(mafsMock.viewBox?.x).toEqual([22, 38])
+
     // Single-pointer coordinate steppers respect constrain and call setInput
+    await act(async () => { toolbar.querySelector<HTMLButtonElement>('[aria-label="Reset view"]')!.click() })
     setInput.mockClear()
     await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Move Vertex right"]')!.click() })
     expect(setInput).toHaveBeenCalledWith('pX', 2)
@@ -375,6 +482,62 @@ describe('MathView accessibility controls, named handles, and live readout', () 
     expect(document.querySelector('[aria-label="Move Slider up"]')).toBeNull()
     expect(document.querySelector('[aria-label="Move Slider right"]')).not.toBeNull()
 
+    await act(async () => root.unmount())
+  })
+
+  it('localizes mathSummaryText and movable point roledescription in Chinese', async () => {
+    const zhT = createViewT((key, params) => {
+      const raw = uiZh[key as keyof typeof uiZh] ?? key
+      return raw.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
+    })
+    const node: ViewNode = {
+      type: 'math',
+      id: 'plane-zh',
+      domain: [-5, 5],
+      range: [-5, 5],
+      curves: [{ expression: 'x' }],
+      mathPoints: [{ id: 'p', label: '顶点', x: 1, y: 2 }],
+    }
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => {
+      root.render(<MathView node={node} lookup={() => undefined} setInput={vi.fn()} t={zhT} />)
+    })
+    const plot = document.querySelector('.dvui-math-plot')!
+    const summary = document.getElementById(plot.getAttribute('aria-describedby')!)!
+    expect(summary.textContent).toContain('交互坐标平面')
+    expect(summary.textContent).toContain('x 范围 -5 到 5')
+    expect(summary.textContent).toContain('1 条曲线')
+    expect(summary.textContent).toContain('顶点 位于 (1, 2)')
+    expect(summary.textContent).not.toMatch(/\b(from|to|curves|points|at)\b/)
+
+    const handle = document.querySelector('.mafs-movable-point')!
+    expect(handle.getAttribute('aria-roledescription')).toBe('可移动点')
+    await act(async () => root.unmount())
+  })
+})
+
+describe('useThrottledValue leading window', () => {
+  it('emits the first value change immediately after mount without waiting for intervalMs', async () => {
+    vi.useFakeTimers()
+    function Probe({ value }: { value: string }) {
+      const throttled = useThrottledValue(value, 250)
+      return <span data-testid="probe">{throttled}</span>
+    }
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => { root.render(<Probe value="0,0" />) })
+    expect(document.querySelector('[data-testid="probe"]')?.textContent).toBe('0,0')
+
+    // First change 20ms after mount must emit immediately (leading edge not consumed by mount).
+    vi.advanceTimersByTime(20)
+    await act(async () => { root.render(<Probe value="1,0" />) })
+    expect(document.querySelector('[data-testid="probe"]')?.textContent).toBe('1,0')
+
+    // Second change 20ms later is throttled until trailing edge.
+    vi.advanceTimersByTime(20)
+    await act(async () => { root.render(<Probe value="2,0" />) })
+    expect(document.querySelector('[data-testid="probe"]')?.textContent).toBe('1,0')
+    await act(async () => { vi.advanceTimersByTime(250) })
+    expect(document.querySelector('[data-testid="probe"]')?.textContent).toBe('2,0')
     await act(async () => root.unmount())
   })
 })

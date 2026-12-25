@@ -278,22 +278,22 @@ export function flowSummaryText(
   const labelById = new Map(nodes.map(item => [item.id, item.data.label || item.id]))
   const parts: string[] = []
   const nodeNames = nodes.slice(0, FLOW_SUMMARY_MAX_NODES).map(item => item.data.label || item.id)
-  const nodeMore = nodes.length > FLOW_SUMMARY_MAX_NODES ? `, +${nodes.length - FLOW_SUMMARY_MAX_NODES} more` : ''
-  parts.push(`${nodes.length} nodes${nodeNames.length > 0 ? ` (${nodeNames.join(', ')}${nodeMore})` : ''}`)
+  const nodeMore = nodes.length > FLOW_SUMMARY_MAX_NODES ? `, ${t('+{n} more', { n: nodes.length - FLOW_SUMMARY_MAX_NODES })}` : ''
+  parts.push(`${t('{n} nodes', { n: nodes.length })}${nodeNames.length > 0 ? ` (${nodeNames.join(', ')}${nodeMore})` : ''}`)
   if (groups.length > 0) {
     const groupNames = groups.slice(0, FLOW_SUMMARY_MAX_GROUPS).map(item => item.data.label || item.id)
-    const groupMore = groups.length > FLOW_SUMMARY_MAX_GROUPS ? `, +${groups.length - FLOW_SUMMARY_MAX_GROUPS} more` : ''
-    parts.push(`${groups.length} groups (${groupNames.join(', ')}${groupMore})`)
+    const groupMore = groups.length > FLOW_SUMMARY_MAX_GROUPS ? `, ${t('+{n} more', { n: groups.length - FLOW_SUMMARY_MAX_GROUPS })}` : ''
+    parts.push(`${t('{n} groups', { n: groups.length })} (${groupNames.join(', ')}${groupMore})`)
   }
   if (edges.length > 0) {
     const edgeNames = edges.slice(0, FLOW_SUMMARY_MAX_EDGES).map(edge => {
       const from = labelById.get(edge.source) ?? edge.source
       const to = labelById.get(edge.target) ?? edge.target
       const tag = typeof edge.label === 'string' && edge.label !== '' ? ` (${edge.label})` : ''
-      return `${from} to ${to}${tag}`
+      return `${t('{from} to {to}', { from, to })}${tag}`
     })
-    const edgeMore = edges.length > FLOW_SUMMARY_MAX_EDGES ? `, +${edges.length - FLOW_SUMMARY_MAX_EDGES} more` : ''
-    parts.push(`${edges.length} connections: ${edgeNames.join('; ')}${edgeMore}`)
+    const edgeMore = edges.length > FLOW_SUMMARY_MAX_EDGES ? `, ${t('+{n} more', { n: edges.length - FLOW_SUMMARY_MAX_EDGES })}` : ''
+    parts.push(t('{n} connections: {items}', { n: edges.length, items: `${edgeNames.join('; ')}${edgeMore}` }))
   }
   return `${t('Node graph')}: ${parts.join('. ')}.`
 }
@@ -402,16 +402,18 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
   const selectedEdges = useMemo(() => {
     if (selected === undefined) return []
     const labelById = new Map(rfNodes.map(item => [item.id, item.data.label || item.id]))
-    return rfEdges
-      .filter(edge => edge.source === selected.id || edge.target === selected.id)
-      .slice(0, 8)
-      .map(edge => {
-        const from = labelById.get(edge.source) ?? edge.source
-        const to = labelById.get(edge.target) ?? edge.target
-        const tag = typeof edge.label === 'string' && edge.label !== '' ? ` (${edge.label})` : ''
-        return `${from} → ${to}${tag}`
-      })
-  }, [selected, rfNodes, rfEdges])
+    const connected = rfEdges.filter(edge => edge.source === selected.id || edge.target === selected.id)
+    const visible = connected.slice(0, 8).map(edge => {
+      const from = labelById.get(edge.source) ?? edge.source
+      const to = labelById.get(edge.target) ?? edge.target
+      const tag = typeof edge.label === 'string' && edge.label !== '' ? ` (${edge.label})` : ''
+      return `${from} → ${to}${tag}`
+    })
+    if (connected.length > 8) {
+      visible.push(t('+{n} more', { n: connected.length - 8 }))
+    }
+    return visible
+  }, [selected, rfNodes, rfEdges, t])
   const onInit = useCallback((instance: ReactFlowInstance<FlowGraphNode, FlowGraphEdge>) => {
     rfInstanceRef.current = instance
   }, [])
@@ -431,7 +433,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
   }, [editable, selected])
   return <FlowAskContext.Provider value={followup}><div className="dvui-flow" data-focus={focusId === '' ? undefined : focusId}>
     <div id={summaryId} className="dvui-sr-only">{summary}</div>
-    <div className="dvui-flow-canvas" style={{ height }} aria-describedby={summaryId}>
+    <div className="dvui-flow-canvas" style={{ height }}>
       <div className="dvui-flow-toolbar">
         <ViewportControls label={t('Viewport controls')} onPan={panFlow} onZoomIn={zoomInFlow} onZoomOut={zoomOutFlow} onReset={resetFlow} t={t} />
       </div>

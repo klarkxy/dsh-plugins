@@ -629,6 +629,7 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
   const data = chartData(node, lookup)
   const { kind, categories, series, unit, scatter } = data
   const box = useRef<HTMLElement>(null)
+  const interactiveRef = useRef<HTMLDivElement>(null)
   const width = useWidth(box as React.RefObject<HTMLDivElement | null>, 520)
   const [active, setActive] = useState<number | null>(null)
   const [hidden, setHidden] = useState<number[]>([])
@@ -650,6 +651,7 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
     clearLeaveTimer()
     leaveTimer.current = setTimeout(() => {
       leaveTimer.current = undefined
+      if (typeof document !== 'undefined' && interactiveRef.current?.contains(document.activeElement)) return
       setActive(null)
     }, 120)
   }
@@ -695,7 +697,7 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
   const move = (event: KeyboardEvent<SVGSVGElement>) => {
     const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
     if (event.key === 'Escape') {
-      if (safeActive !== null) setActive(null)
+      if (safeActive !== null) activate(null)
       else clearSelection()
       return
     }
@@ -706,6 +708,7 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
     }
     if (keys[event.key] === undefined || count === 0) return
     event.preventDefault()
+    clearLeaveTimer()
     setActive(current => current === null || current < 0 || current >= count ? 0 : (current + keys[event.key]! + count) % count)
   }
   const point = safeActive === null ? null : drawn.points[safeActive]
@@ -756,7 +759,10 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
     value: isDonut ? share(at) : tipRows.map(row => `${row.name ? `${row.name} ` : ''}${row.value}`).join(' · '),
   })
   const showTip = point !== null && point !== undefined && !asTable
-  const plot = <div className="dvui-chart-plot" style={isDonut ? { width: svgWidth } : undefined} onPointerEnter={clearLeaveTimer} onPointerLeave={isDonut ? undefined : scheduleLeave} onBlur={isDonut ? undefined : event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) activate(null) }}>
+  const liveTipText = showTip
+    ? `${tipTitle}${tipRows.length > 0 ? `: ${tipRows.map(row => `${row.name ? `${row.name} ` : ''}${row.value}`).join(', ')}` : ''}`
+    : ''
+  const plot = <div ref={isDonut ? undefined : interactiveRef} className="dvui-chart-plot" style={isDonut ? { width: svgWidth } : undefined} onPointerEnter={clearLeaveTimer} onPointerLeave={isDonut ? undefined : scheduleLeave} onBlur={isDonut ? undefined : event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) activate(null) }}>
     <svg className="dvui-chart-svg" width={svgWidth} height={drawn.height} viewBox={`0 0 ${svgWidth} ${drawn.height}`} role="img" aria-labelledby={labelId} aria-describedby={showTip ? tipId : undefined} tabIndex={0} onKeyDown={move} onDoubleClick={isScatter ? clearSelection : undefined}>
       {drawn.parts}
       {isDonut ? (safeActive === null
@@ -765,7 +771,7 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
         : drawn.hits.map((hit, at) => <rect key={`h${at}`} className="dvui-chart-hit" x={hit.x} y={hit.y} width={hit.w} height={hit.h} onPointerEnter={() => activate(at)} />)}
     </svg>
     {showTip ? <div className="dvui-chart-tip-box" style={tipStyle} onPointerEnter={clearLeaveTimer} onPointerLeave={scheduleLeave}>
-      <div id={tipId} className="dvui-chart-tip" role="status" aria-live="polite"><b>{tipTitle}</b>{tipRows.map((row, index) => <span key={index}><i style={{ background: row.color }} />{row.name ? `${row.name}  ` : ''}{row.value}</span>)}</div>
+      <div id={tipId} className="dvui-chart-tip" role="tooltip"><b>{tipTitle}</b>{tipRows.map((row, index) => <span key={index}><i style={{ background: row.color }} />{row.name ? `${row.name}  ` : ''}{row.value}</span>)}</div>
       <AskButton ask={ask} element={askElement(safeActive!)} t={t} className="dvui-chart-ask" />
     </div> : null}
   </div>
@@ -776,7 +782,8 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
     : null
   return <figure ref={box} className="dvui-chart" data-kind={kind}>
     <span id={labelId} hidden>{label}</span>
-    {asTable ? <ChartTable data={data} t={t} ask={ask} /> : isDonut ? <div className={legendBeside ? 'dvui-chart-donut dvui-chart-donut-beside' : 'dvui-chart-donut'} onPointerEnter={clearLeaveTimer} onPointerLeave={scheduleLeave} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) activate(null) }}>{plot}{legend}</div> : <Fragment>{legend}{plot}</Fragment>}
+    <div className="dvui-sr-only dvui-chart-live" role="status" aria-live="polite">{liveTipText}</div>
+    {asTable ? <ChartTable data={data} t={t} ask={ask} /> : isDonut ? <div ref={interactiveRef} className={legendBeside ? 'dvui-chart-donut dvui-chart-donut-beside' : 'dvui-chart-donut'} onPointerEnter={clearLeaveTimer} onPointerLeave={scheduleLeave} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) activate(null) }}>{plot}{legend}</div> : <Fragment>{legend}{plot}</Fragment>}
     {scatterStatus ? <p className="dvui-chart-status" role="status">{scatterStatus}</p> : null}
     {copied ? <span className="dvui-chart-copied" role="status">{t('Copied')}</span> : null}
     {typeof node.caption === 'string' && node.caption !== '' ? <figcaption className="dvui-caption">{node.caption}</figcaption> : null}

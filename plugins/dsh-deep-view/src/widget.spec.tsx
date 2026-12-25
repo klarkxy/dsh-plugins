@@ -524,8 +524,8 @@ describe('element follow-ups', () => {
     await act(async () => { (document.querySelector('.dvui-chart-svg') as SVGSVGElement).dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
     const ask = document.querySelector('.dvui-chart-ask') as HTMLButtonElement
     expect(ask.getAttribute('aria-label')).toBe('Ask about Q1')
-    // The live tip stays a status region; the button sits beside it, not inside it.
-    expect(document.querySelector('.dvui-chart-tip')!.getAttribute('role')).toBe('status')
+    // The persistent live region stays role="status"; the AskButton sits beside the visual tooltip, not inside it.
+    expect(document.querySelector('.dvui-chart-live')!.getAttribute('role')).toBe('status')
     expect(document.querySelector('.dvui-chart-tip .dvui-ask')).toBeNull()
     await act(async () => ask.click())
     expect(onAsk).toHaveBeenLastCalledWith('About Q1 in Sales (Revenue 120 万元):')

@@ -221,11 +221,14 @@ export function ViewportControls({
 export function useThrottledValue<T>(value: T, intervalMs = 250): T {
   const [shown, setShown] = useState(value)
   const lastEmit = useRef(0)
+  const prevValue = useRef(value)
   const latest = useRef(value)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   latest.current = value
 
   useEffect(() => {
+    if (Object.is(value, prevValue.current)) return undefined
+    prevValue.current = value
     const now = Date.now()
     const elapsed = now - lastEmit.current
     if (elapsed >= intervalMs) {

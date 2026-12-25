@@ -217,6 +217,39 @@ function niceStep(raw: number): number {
   return Number((snap * mag).toPrecision(6))
 }
 
+function readMafsSvgBounds(svg: SVGSVGElement): { bounds: { x: [number, number]; y: [number, number] }; size: [number, number] } | null {
+  const vb = svg.getAttribute('viewBox')
+  const transform = svg.style.getPropertyValue('--mafs-view-transform')
+  if (!vb || !transform) return null
+  const parts = vb.trim().split(/[\s,]+/).map(Number)
+  const match = /matrix\(\s*([^,\s]+)\s*,\s*[^,\s]+\s*,\s*[^,\s]+\s*,\s*([^,\s]+)/.exec(transform)
+  if (parts.length < 4 || !match) return null
+  const [vbX, vbY, vbW, vbH] = parts as [number, number, number, number]
+  const scaleX = Number(match[1])
+  const scaleY = Number(match[2])
+  if (!Number.isFinite(vbX) || !Number.isFinite(vbY) || !Number.isFinite(vbW) || !Number.isFinite(vbH) || !(scaleX > 0) || !(scaleY < 0)) {
+    return null
+  }
+  const xMin = vbX / scaleX
+  const xMax = (vbX + vbW) / scaleX
+  const yMax = vbY / scaleY
+  const yMin = (vbY + vbH) / scaleY
+  if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || !Number.isFinite(yMin) || !Number.isFinite(yMax) || xMax <= xMin || yMax <= yMin) {
+    return null
+  }
+  return {
+    bounds: { x: [xMin, xMax], y: [yMin, yMax] },
+    size: [vbW, vbH],
+  }
+}
+
+function sameBounds(a: { x: [number, number]; y: [number, number] }, b: { x: [number, number]; y: [number, number] }, eps = 1e-3): boolean {
+  return Math.abs(a.x[0] - b.x[0]) <= eps
+    && Math.abs(a.x[1] - b.x[1]) <= eps
+    && Math.abs(a.y[0] - b.y[0]) <= eps
+    && Math.abs(a.y[1] - b.y[1]) <= eps
+}
+
 /** Concise structured text summary of a math plane for screen readers (WCAG 1.1.1 ARIA15). */
 export function mathSummaryText({
   bounds,
@@ -234,46 +267,61 @@ export function mathSummaryText({
   t?: ViewT
 }): string {
   const parts: string[] = [
-    `x from ${formatCoordinate(bounds.x[0])} to ${formatCoordinate(bounds.x[1])}, y from ${formatCoordinate(bounds.y[0])} to ${formatCoordinate(bounds.y[1])}`,
+    t('x from {xMin} to {xMax}, y from {yMin} to {yMax}', {
+      xMin: formatCoordinate(bounds.x[0]),
+      xMax: formatCoordinate(bounds.x[1]),
+      yMin: formatCoordinate(bounds.y[0]),
+      yMax: formatCoordinate(bounds.y[1]),
+    }),
   ]
   if (curves.length > 0) {
     const names = curves.slice(0, MATH_SUMMARY_MAX).map(curve =>
-      curve.label || (curve.parametric ? 'parametric curve' : curve.expression))
-    const more = curves.length > MATH_SUMMARY_MAX ? `, +${curves.length - MATH_SUMMARY_MAX} more` : ''
-    parts.push(`${curves.length} curves (${names.join(', ')}${more})`)
+      curve.label || (curve.parametric ? t('parametric curve') : curve.expression))
+    const more = curves.length > MATH_SUMMARY_MAX ? `, ${t('+{n} more', { n: curves.length - MATH_SUMMARY_MAX })}` : ''
+    parts.push(`${t('{n} curves', { n: curves.length })} (${names.join(', ')}${more})`)
   }
   if (intervals.length > 0) {
     const names = intervals.slice(0, MATH_SUMMARY_MAX).map(interval =>
       `${interval.label ? `${interval.label} ` : ''}[${formatCoordinate(interval.from)}, ${formatCoordinate(interval.to)}]`)
-    parts.push(`${intervals.length} intervals (${names.join(', ')})`)
+    const more = intervals.length > MATH_SUMMARY_MAX ? `, ${t('+{n} more', { n: intervals.length - MATH_SUMMARY_MAX })}` : ''
+    parts.push(`${t('{n} intervals', { n: intervals.length })} (${names.join(', ')}${more})`)
   }
   if (vectors.length > 0) {
-    const names = vectors.slice(0, MATH_SUMMARY_MAX).map(vector =>
-      `${vector.label ? `${vector.label} ` : ''}(${formatCoordinate(vector.from[0])}, ${formatCoordinate(vector.from[1])}) to (${formatCoordinate(vector.to[0])}, ${formatCoordinate(vector.to[1])})`)
-    parts.push(`${vectors.length} vectors (${names.join(', ')})`)
+    const names = vectors.slice(0, MATH_SUMMARY_MAX).map(vector => {
+      const from = `(${formatCoordinate(vector.from[0])}, ${formatCoordinate(vector.from[1])})`
+      const to = `(${formatCoordinate(vector.to[0])}, ${formatCoordinate(vector.to[1])})`
+      return `${vector.label ? `${vector.label} ` : ''}${t('{from} to {to}', { from, to })}`
+    })
+    const more = vectors.length > MATH_SUMMARY_MAX ? `, ${t('+{n} more', { n: vectors.length - MATH_SUMMARY_MAX })}` : ''
+    parts.push(`${t('{n} vectors', { n: vectors.length })} (${names.join(', ')}${more})`)
   }
   if (points.length > 0) {
     const names = points.slice(0, MATH_SUMMARY_MAX).map(item =>
-      `${item.spec.label || item.spec.id} at (${formatCoordinate(item.x)}, ${formatCoordinate(item.y)})`)
-    parts.push(`${points.length} points (${names.join(', ')})`)
+      t('{label} at ({x}, {y})', {
+        label: item.spec.label || item.spec.id,
+        x: formatCoordinate(item.x),
+        y: formatCoordinate(item.y),
+      }))
+    const more = points.length > MATH_SUMMARY_MAX ? `, ${t('+{n} more', { n: points.length - MATH_SUMMARY_MAX })}` : ''
+    parts.push(`${t('{n} points', { n: points.length })} (${names.join(', ')}${more})`)
   }
   return `${t('Math plane')}: ${parts.join('. ')}.`
 }
 
-function EditableMathPoint({ point, lookup, setInput }: { point: MathPoint; lookup: (name: string) => unknown; setInput: RichNodeProps['setInput'] }) {
+function EditableMathPoint({ point, lookup, setInput, t = english }: { point: MathPoint; lookup: (name: string) => unknown; setInput: RichNodeProps['setInput']; t?: ViewT }) {
   const bound = useBoundPoint(point, lookup, setInput)
   const wrapRef = useRef<SVGGElement>(null)
   const name = point.label || point.id
   const handleLabel = `${name} (${formatCoordinate(bound.x)}, ${formatCoordinate(bound.y)})`
+  const roleDescription = t('movable point')
   useLayoutEffect(() => {
     const root = wrapRef.current
     if (!root) return
     const handle = root.querySelector('.mafs-movable-point, [tabindex="0"]') ?? root.firstElementChild
     if (!handle) return
     handle.setAttribute('aria-label', handleLabel)
-    handle.setAttribute('role', 'group')
-    handle.setAttribute('aria-roledescription', 'movable point')
-  }, [handleLabel])
+    handle.setAttribute('aria-roledescription', roleDescription)
+  }, [handleLabel, roleDescription])
   return <g ref={wrapRef}>{bound.element}</g>
 }
 
@@ -283,16 +331,66 @@ export type MathViewProps = RichNodeProps & {
 }
 export function MathView({ node, lookup, setInput, t = english, editable = true }: MathViewProps) {
   const summaryId = useId()
+  const plotRef = useRef<HTMLDivElement>(null)
   const safe = safeLookup(lookup)
   const bounds = mathBounds(node.domain, node.range)
   const boundsKey = `${bounds.x[0]}:${bounds.x[1]}:${bounds.y[0]}:${bounds.y[1]}`
   const [viewBounds, setViewBounds] = useState(bounds)
+  const [liveBounds, setLiveBounds] = useState(bounds)
+  const liveBoundsRef = useRef(liveBounds)
+  liveBoundsRef.current = liveBounds
+  const baselineRef = useRef<{ bounds: { x: [number, number]; y: [number, number] }; size: [number, number] } | null>(null)
+  const gestureDirtyRef = useRef(false)
   const [resetKey, setResetKey] = useState(0)
   useEffect(() => {
+    baselineRef.current = null
+    gestureDirtyRef.current = false
     setViewBounds(bounds)
+    setLiveBounds(bounds)
   }, [boundsKey])
+  useEffect(() => {
+    const Observer = typeof MutationObserver !== 'undefined'
+      ? MutationObserver
+      : (typeof window !== 'undefined' ? window.MutationObserver : undefined)
+    if (node.panZoom !== true || !Observer) return undefined
+    const container = plotRef.current
+    if (!container) return undefined
+    const syncFromSvg = () => {
+      const svg = container.querySelector<SVGSVGElement>('.MafsView > svg, [data-testid="mafs"] > svg')
+      if (!svg) return
+      const observed = readMafsSvgBounds(svg)
+      if (!observed) return
+      const baseline = baselineRef.current
+      if (baseline === null) {
+        baselineRef.current = observed
+        return
+      }
+      if (Math.abs(observed.size[0] - baseline.size[0]) > 1 || Math.abs(observed.size[1] - baseline.size[1]) > 1) {
+        baselineRef.current = observed
+        if (gestureDirtyRef.current) setLiveBounds(observed.bounds)
+        return
+      }
+      if (!gestureDirtyRef.current && sameBounds(observed.bounds, baseline.bounds)) return
+      gestureDirtyRef.current = true
+      setLiveBounds(prev => (sameBounds(prev, observed.bounds) ? prev : observed.bounds))
+    }
+    syncFromSvg()
+    const observer = new Observer(syncFromSvg)
+    observer.observe(container, { subtree: true, childList: true, attributes: true, attributeFilter: ['viewBox', 'style'] })
+    return () => observer.disconnect()
+  }, [node.panZoom, viewBounds, resetKey])
+  const commitToolbarBounds = useCallback((compute: (prev: { x: [number, number]; y: [number, number] }) => { x: [number, number]; y: [number, number] }) => {
+    const next = compute(liveBoundsRef.current)
+    baselineRef.current = null
+    setViewBounds(next)
+    setLiveBounds(next)
+    if (gestureDirtyRef.current) {
+      gestureDirtyRef.current = false
+      setResetKey(count => count + 1)
+    }
+  }, [])
   const panMath = useCallback((dx: -1 | 0 | 1, dy: -1 | 0 | 1) => {
-    setViewBounds(prev => {
+    commitToolbarBounds(prev => {
       const xSpan = prev.x[1] - prev.x[0]
       const ySpan = prev.y[1] - prev.y[0]
       const shiftX = dx * xSpan * MATH_PAN_FRACTION
@@ -302,9 +400,9 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
         y: [prev.y[0] + shiftY, prev.y[1] + shiftY],
       }
     })
-  }, [])
+  }, [commitToolbarBounds])
   const zoomMath = useCallback((factor: number) => {
-    setViewBounds(prev => {
+    commitToolbarBounds(prev => {
       const xCenter = (prev.x[0] + prev.x[1]) / 2
       const yCenter = (prev.y[0] + prev.y[1]) / 2
       const nextXHalf = Math.min(MATH_MAX_SPAN / 2, Math.max(MATH_MIN_SPAN / 2, ((prev.x[1] - prev.x[0]) * factor) / 2))
@@ -314,11 +412,14 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
         y: [yCenter - nextYHalf, yCenter + nextYHalf],
       }
     })
-  }, [])
+  }, [commitToolbarBounds])
   const zoomInMath = useCallback(() => zoomMath(MATH_ZOOM_IN_FACTOR), [zoomMath])
   const zoomOutMath = useCallback(() => zoomMath(MATH_ZOOM_OUT_FACTOR), [zoomMath])
   const resetMath = useCallback(() => {
+    baselineRef.current = null
+    gestureDirtyRef.current = false
     setViewBounds(bounds)
+    setLiveBounds(bounds)
     setResetKey(count => count + 1)
   }, [boundsKey])
   const curves = compileCurves(node.curves)
@@ -344,9 +445,9 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
       coords: coords.get(item.spec.id) ?? `${formatCoordinate(item.x)},${formatCoordinate(item.y)}`,
     }))
   }, [throttledSignature, readouts])
-  const summary = mathSummaryText({ bounds: viewBounds, curves: shown, intervals, vectors, points, t })
-  const stepX = niceStep((viewBounds.x[1] - viewBounds.x[0]) / 20)
-  const stepY = niceStep((viewBounds.y[1] - viewBounds.y[0]) / 20)
+  const summary = mathSummaryText({ bounds: liveBounds, curves: shown, intervals, vectors, points, t })
+  const stepX = niceStep((liveBounds.x[1] - liveBounds.x[0]) / 20)
+  const stepY = niceStep((liveBounds.y[1] - liveBounds.y[0]) / 20)
   const stepPoint = (item: { spec: MathPoint; x: number; y: number }, dx: number, dy: number) => {
     const binding = pointBinding(item.spec.id)
     if (dx !== 0 && item.spec.constrain !== 'vertical') {
@@ -359,15 +460,15 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
   const regionLabel = typeof node.caption === 'string' && node.caption !== '' ? node.caption : t('Math plane')
   return <figure className="dvui-math">
     <div id={summaryId} className="dvui-sr-only">{summary}</div>
-    <div className="dvui-math-plot" role="region" aria-label={regionLabel} aria-describedby={summaryId}>
+    <div ref={plotRef} className="dvui-math-plot" role="region" aria-label={regionLabel} aria-describedby={summaryId}>
       {node.panZoom === true ? <div className="dvui-math-toolbar">
         <ViewportControls label={t('Viewport controls')} onPan={panMath} onZoomIn={zoomInMath} onZoomOut={zoomOutMath} onReset={resetMath} t={t} />
       </div> : null}
       <Mafs key={resetKey} height={320} pan={node.panZoom === true} zoom={node.panZoom === true} viewBox={{ x: viewBounds.x, y: viewBounds.y, padding: 0 }}>
         <Coordinates.Cartesian />
         {intervals.map((interval, index) => <g key={`interval-${index}`}>
-          <Polygon points={[[interval.from, bounds.y[0]], [interval.to, bounds.y[0]], [interval.to, bounds.y[1]], [interval.from, bounds.y[1]]]} color={curveColor(index)} fillOpacity={0.16} />
-          {typeof interval.label === 'string' && interval.label !== '' ? <Text x={(interval.from + interval.to) / 2} y={bounds.y[1]} attach="s" attachDistance={8} color={curveColor(index)}>{interval.label}</Text> : null}
+          <Polygon points={[[interval.from, liveBounds.y[0]], [interval.to, liveBounds.y[0]], [interval.to, liveBounds.y[1]], [interval.from, liveBounds.y[1]]]} color={curveColor(index)} fillOpacity={0.16} />
+          {typeof interval.label === 'string' && interval.label !== '' ? <Text x={(interval.from + interval.to) / 2} y={liveBounds.y[1]} attach="s" attachDistance={8} color={curveColor(index)}>{interval.label}</Text> : null}
         </g>)}
         {shown.map((curve, index) => {
           const color = curveColor(index)
@@ -379,9 +480,9 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
               {label ? <Text x={label.at[0]} y={label.at[1]} attach="ne" attachDistance={8} color={color}>{label.text}</Text> : null}
             </g>
           }
-          const label = curveLabelAt(curve, bounds.x, safe)
+          const label = curveLabelAt(curve, liveBounds.x, safe)
           return <g key={`${curve.expression}-${index}`}>
-            <Plot.OfX y={(x: number) => curveAt(curve, x, safe)} domain={bounds.x} color={color} minSamplingDepth={MIN_SAMPLING_DEPTH} maxSamplingDepth={MAX_SAMPLING_DEPTH} />
+            <Plot.OfX y={(x: number) => curveAt(curve, x, safe)} domain={liveBounds.x} color={color} minSamplingDepth={MIN_SAMPLING_DEPTH} maxSamplingDepth={MAX_SAMPLING_DEPTH} />
             {label ? <Text x={label.at[0]} y={label.at[1]} attach="ne" attachDistance={8} color={color}>{label.text}</Text> : null}
           </g>
         })}
@@ -390,7 +491,7 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
           {typeof vector.label === 'string' && vector.label !== '' ? <Text x={(vector.from[0] + vector.to[0]) / 2} y={(vector.from[1] + vector.to[1]) / 2} attach="ne" attachDistance={8} color={curveColor(index)}>{vector.label}</Text> : null}
         </g>)}
         {points.map(item => editable
-          ? <EditableMathPoint key={item.spec.id} point={item.spec} lookup={safe} setInput={setInput} />
+          ? <EditableMathPoint key={item.spec.id} point={item.spec} lookup={safe} setInput={setInput} t={t} />
           : <Point key={item.spec.id} x={item.x} y={item.y} color={POINT_COLOR} />)}
       </Mafs>
     </div>

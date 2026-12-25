@@ -105,6 +105,19 @@ export const VIEW_KEYS: Record<string, UiKey> = {
   'Move {label} down': 'moveDown',
   'Math plane': 'mathPlane',
   'Point controls': 'pointControls',
+  '+{n} more': 'summaryMore',
+  '{n} nodes': 'flowSummaryNodes',
+  '{n} groups': 'flowSummaryGroups',
+  '{n} connections: {items}': 'flowSummaryConnections',
+  '{from} to {to}': 'flowSummaryEdge',
+  'x from {xMin} to {xMax}, y from {yMin} to {yMax}': 'mathSummaryAxes',
+  '{n} curves': 'mathSummaryCurves',
+  'parametric curve': 'mathSummaryParametric',
+  '{n} intervals': 'mathSummaryIntervals',
+  '{n} vectors': 'mathSummaryVectors',
+  '{n} points': 'mathSummaryPoints',
+  '{label} at ({x}, {y})': 'mathSummaryPointAt',
+  'movable point': 'movablePoint',
 }
 
 /** Build a widget-layer translator over the host's scoped `t(localeKey, params)`. */

@@ -449,12 +449,14 @@ export function metricTrendSummary(trend: readonly number[], unit: string, t: Vi
   const end = trend[trend.length - 1]!
   const min = Math.min(...trend)
   const max = Math.max(...trend)
-  const direction = end > start ? t('rising') : end < start ? t('falling') : t('flat')
+  const startNum = formatNumber(start)
+  const endNum = formatNumber(end)
+  const direction = startNum === endNum ? t('flat') : end > start ? t('rising') : t('falling')
   const fmt = (value: number) => unit ? `${formatNumber(value)} ${unit}` : formatNumber(value)
   return t('Trend: {direction}, from {start} to {end}, range {min} to {max}', {
     direction,
-    start: fmt(start),
-    end: fmt(end),
+    start: unit ? `${startNum} ${unit}` : startNum,
+    end: unit ? `${endNum} ${unit}` : endNum,
     min: fmt(min),
     max: fmt(max),
   })
