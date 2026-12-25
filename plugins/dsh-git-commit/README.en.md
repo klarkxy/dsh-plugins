@@ -29,8 +29,7 @@ Replace `web` with your profile name and restart the profile if DSH asks.
 
 ### Model and fallback options
 
-- **Commit planning model**: your pick is saved as the default for future runs. Leaving it empty follows the **Default auxiliary model**; if none is set, it falls back to the current conversation model and then the host default chat model.
-- **Shared default auxiliary model**: set the **Default auxiliary model** once under **Settings → Session Management**, and every feature that follows it uses the same one.
+- **Commit planning model**: your pick is saved as the default for future runs. Leaving it empty follows the current conversation model, or the default chat model when none is set.
 - **Model Picker integration**: with the optional **Model Picker** plugin installed, this menu upgrades to the shared searchable picker with a reasoning-effort slider; without it, the built-in menu keeps working as usual.
 - **Retry catalog loading**: if the model list fails to load or some providers are unavailable, click **Retry** beside the picker; your saved model choice stays selected.
 - **Commit even without a model plan**: off by default (a failed plan cancels the run and leaves the workspace untouched). When enabled, all changes are combined into one commit with a plugin-generated message if the model is unavailable.
@@ -42,7 +41,7 @@ Replace `web` with your profile name and restart the profile if DSH asks.
 - Commit planning uses the selected model's normal output settings without an extra output limit imposed by this plugin.
 - Commits are created locally only; pushing remains manual.
 - If a run stops partway, completed commits stay intact and the panel shows any remaining or uncertain groups for manual follow-up.
-- Each planning call rebuilds its input from the workspace's current changes and never reuses earlier plans. If the shared default auxiliary model cannot be read, the run fails rather than using an unchosen model.
+- Each planning call rebuilds its input from the workspace's current changes and never reuses earlier plans.
 
 ## License
 
