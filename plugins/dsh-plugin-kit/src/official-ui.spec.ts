@@ -256,6 +256,26 @@ describe('official UI contract', () => {
     `, 'comment-scope.css')).toEqual([
       'comment-scope.css: .leaked sets outline: none/0 without a paired :focus-visible ring',
     ])
+
+    expect(findFocusOutlineOffenders(
+      '\n/* focus-outline-ok: restored in sibling sheet, see foo.ts */\n.col0 { outline: none; }\n'
+      + '/* focus-outline-ok: inline */ .inline { outline: none; }\n'
+      + '.unexempt { outline: none; }\n',
+      'comment-col0.css',
+    )).toEqual([
+      'comment-col0.css: .unexempt sets outline: none/0 without a paired :focus-visible ring',
+    ])
+
+    expect(findFocusOutlineOffenders(`
+      .btn:not(.disabled) { outline: none; }
+      .disabled:focus-visible { outline: 2px solid currentColor; }
+      .parent { outline: none; }
+      .parent .child:focus-visible { outline: 2px solid currentColor; }
+      .nested {
+        outline: none;
+        &:hover { color: red; }
+      }
+    `, 'selector-precision.css')).toHaveLength(3)
   })
 })
 
@@ -263,6 +283,86 @@ const OUTLINE_SUPPRESSION_RE = /\boutline(?:-style|-width)?\s*:\s*(?:none|0(?:\.
 const VISIBLE_OUTLINE_RE = /\boutline\s*:(?!\s*(?:none|0(?:\.0+)?(?:[a-z%]+)?)(?![A-Za-z0-9_.-]))/i
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+interface CssRule {
+  prelude: string
+  selector: string
+  body: string
+}
+
+function extractCssRules(text: string): CssRule[] {
+  const rules: CssRule[] = []
+  let preludeStart = 0
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]
+    if (ch === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2)
+      i = end === -1 ? text.length : end + 2
+      continue
+    }
+    if (ch === '$' && text[i + 1] === '{') {
+      const end = text.indexOf('}', i + 2)
+      i = end === -1 ? text.length : end + 1
+      continue
+    }
+    if (ch === ';' || ch === '}' || ch === '`') {
+      preludeStart = i + 1
+      i++
+      continue
+    }
+    if (ch === '{') {
+      const prelude = text.slice(preludeStart, i)
+      const selector = prelude.replace(/\/\*[\s\S]*?\*\//g, '').trim()
+      let j = i + 1
+      let lastSemi = -1
+      let closed = false
+      while (j < text.length) {
+        const c = text[j]
+        if (c === '/' && text[j + 1] === '*') {
+          const end = text.indexOf('*/', j + 2)
+          j = end === -1 ? text.length : end + 2
+          continue
+        }
+        if (c === '$' && text[j + 1] === '{') {
+          const end = text.indexOf('}', j + 2)
+          j = end === -1 ? text.length : end + 1
+          continue
+        }
+        if (c === ';') {
+          lastSemi = j
+          j++
+          continue
+        }
+        if (c === '{') {
+          // Non-leaf block (e.g. @media or native CSS nesting): capture any
+          // outer declarations before the nested rule, then descend inside.
+          if (selector && lastSemi > i) {
+            rules.push({ prelude, selector, body: text.slice(i + 1, lastSemi + 1) })
+          }
+          break
+        }
+        if (c === '}') {
+          if (selector) {
+            rules.push({ prelude, selector, body: text.slice(i + 1, j) })
+          }
+          i = j + 1
+          preludeStart = i
+          closed = true
+          break
+        }
+        j++
+      }
+      if (!closed) {
+        preludeStart = i + 1
+        i++
+      }
+      continue
+    }
+    i++
+  }
+  return rules
+}
 
 function splitTopLevelSelectors(selectorList: string): string[] {
   const parts: string[] = []
@@ -284,7 +384,9 @@ function splitTopLevelSelectors(selectorList: string): string[] {
 }
 
 function extractTarget(selector: string): { className?: string; tagName?: string } {
-  const unwrapped = selector.replace(/:(?:where|is)\(([^()]+)\)/g, ' $1 ')
+  const unwrapped = selector
+    .replace(/:not\([^()]*\)/gi, '')
+    .replace(/:(?:where|is)\(([^()]+)\)/g, ' $1 ')
   const lastCompound = unwrapped.trim().split(/[\s>+~]+/).at(-1) ?? ''
   const classes = [...lastCompound.matchAll(/\.[A-Za-z0-9_-]+/g)].map(m => m[0])
   if (classes.length > 0) return { className: classes.at(-1) }
@@ -308,21 +410,24 @@ function findFocusOutlineOffenders(text: string, label: string): string[] {
   const hasVisibleFocusRing = (body: string) =>
     VISIBLE_OUTLINE_RE.test(body)
     || /\bofficialFocus\s*\(/.test(body)
-    || /--dsw-focus-ring-width\b/.test(body)
+    || /\bbox-shadow\s*:[^;]*--dsw-focus-ring-width\b/i.test(body)
     || /\bstroke-opacity\s*:\s*1\b/.test(body)
 
-  const matchesClass = (selector: string, className: string) =>
-    new RegExp(`${escapeRegExp(className)}(?![A-Za-z0-9_-])`).test(selector)
+  const matchesClass = (selector: string, className: string) => {
+    const unwrapped = selector
+      .replace(/:not\([^()]*\)/gi, '')
+      .replace(/:(?:where|is)\(([^()]+)\)/g, ' $1 ')
+    const classRe = new RegExp(`${escapeRegExp(className)}(?![A-Za-z0-9_-])`)
+    return unwrapped
+      .trim()
+      .split(/[\s>+~]+/)
+      .some(compound => /:focus-visible\b/i.test(compound) && classRe.test(compound))
+  }
 
   const matchesTagFocusVisible = (selector: string, tagName: string) =>
     new RegExp(`(?:^|[\\s>+~(])${escapeRegExp(tagName)}(?![A-Za-z0-9_-])[^\\s>+~]*:focus-visible\\b`, 'i').test(selector)
 
-  const rulePattern = /([^{};/\n][^{}]*?)\{((?:[^{}]|\$\{[^{}]*\})*)\}/g
-  const rules = [...text.matchAll(rulePattern)].map(match => ({
-    selector: match[1]!.trim(),
-    body: match[2]!,
-    index: match.index ?? 0,
-  }))
+  const rules = extractCssRules(text)
   const restoringSelectors = rules
     .filter(rule => rule.selector.includes(':focus-visible') && hasVisibleFocusRing(rule.body))
     .flatMap(rule => splitTopLevelSelectors(rule.selector).filter(sel => sel.includes(':focus-visible')))
@@ -330,20 +435,12 @@ function findFocusOutlineOffenders(text: string, label: string): string[] {
   const offenders: string[] = []
   for (const rule of rules) {
     if (!OUTLINE_SUPPRESSION_RE.test(rule.body)) continue
-    const prevBoundary = Math.max(
-      text.lastIndexOf('}', rule.index - 1),
-      text.lastIndexOf('{', rule.index - 1),
-      text.lastIndexOf(';', rule.index - 1),
-    )
-    const leadingTrivia = text.slice(prevBoundary + 1, rule.index)
     if (
       /\/\*\s*focus-outline-ok:/i.test(rule.body)
-      || /\/\*\s*focus-outline-ok:/i.test(leadingTrivia)
-      || /\/\*\s*focus-outline-ok:/i.test(rule.selector)
+      || /\/\*\s*focus-outline-ok:/i.test(rule.prelude)
     ) continue
 
-    const cleanSelector = rule.selector.replace(/\/\*[\s\S]*?\*\//g, '').trim()
-    for (const sel of splitTopLevelSelectors(cleanSelector)) {
+    for (const sel of splitTopLevelSelectors(rule.selector)) {
       if (sel.includes(':focus-visible')) {
         offenders.push(`${label}: ${sel} suppresses :focus-visible outline`)
         continue
