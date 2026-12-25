@@ -1,15 +1,15 @@
 /** Frameless trajectory. Every rule stays under `.tgr-root` so it cannot restyle the host. */
 export const styles = `
 .tgr-root {
-  --tgr-lane-0-stroke: color-mix(in srgb, var(--dsw-alias-label-tertiary) 52%, transparent);
-  --tgr-lane-0-node: var(--dsw-alias-label-tertiary);
-  --tgr-lane-1: var(--dsw-alias-state-business-primary, #7aaaff);
-  --tgr-lane-2: var(--dsw-alias-chart-tools, #a78bfa);
-  --tgr-lane-3: color-mix(in oklab, var(--dsw-alias-state-business-primary, #7aaaff) 55%, var(--dsw-alias-state-success-secondary, #4ed17e));
-  --tgr-bg: var(--dsw-alias-bg-base, transparent);
+  --_lane-0-stroke: color-mix(in srgb, var(--dsw-alias-label-tertiary) 52%, transparent);
+  --_lane-0-node: var(--dsw-alias-label-tertiary);
+  --_lane-1: var(--dsw-alias-state-business-primary);
+  --_lane-2: color-mix(in oklab, var(--dsw-alias-state-business-primary) 64%, var(--dsw-alias-state-error-primary));
+  --_lane-3: color-mix(in oklab, var(--dsw-alias-state-business-primary) 58%, var(--dsw-alias-state-success-primary));
+  --_bg: var(--dsw-alias-bg-base);
   position: relative;
   color: var(--dsw-alias-label-primary);
-  font-size: var(--dsh-content-font-size-secondary, 13px);
+  font-size: var(--dsh-content-font-size-secondary);
   line-height: 20px;
 }
 .tgr-root .tgr-rail { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
@@ -24,7 +24,7 @@ export const styles = `
   margin: 0;
   padding: 3px 8px;
   border: 0;
-  border-radius: var(--dsw-radius-sm, 6px);
+  border-radius: var(--dsw-radius-sm);
   background: transparent;
   color: var(--dsw-alias-label-tertiary);
   font: inherit;
@@ -33,7 +33,7 @@ export const styles = `
   transition: background-color 120ms ease, color 120ms ease;
 }
 .tgr-root .tgr-row-button:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
-.tgr-root .tgr-row-button:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+.tgr-root .tgr-row-button:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
 .tgr-root .tgr-row[data-open] .tgr-row-button { color: var(--dsw-alias-label-secondary); }
 .tgr-root .tgr-name { flex: none; font-weight: 500; color: var(--dsw-alias-label-secondary); transition: color 120ms ease; }
 .tgr-root .tgr-row-button:hover .tgr-name,
@@ -58,8 +58,8 @@ export const styles = `
   height: 18px;
   padding: 0 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--tgr-lane-1) 12%, transparent);
-  color: var(--tgr-lane-1);
+  background: color-mix(in srgb, var(--_lane-1) 12%, transparent);
+  color: var(--_lane-1);
   font-size: 11px;
   line-height: 16px;
   font-weight: 500;
@@ -69,7 +69,7 @@ export const styles = `
   flex: none;
   font-size: 11.5px;
   line-height: 16px;
-  color: var(--tgr-lane-1);
+  color: var(--_lane-1);
 }
 .tgr-root .tgr-state-queued { color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary)); }
 .tgr-root .tgr-state-error {
@@ -78,7 +78,7 @@ export const styles = `
   height: 18px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--dsw-alias-code-diff-deleted, color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent));
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
   color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary));
   font-size: 11px;
   font-weight: 500;
@@ -97,16 +97,16 @@ export const styles = `
 
 .tgr-root .tgr-detail {
   margin: 4px 0 10px;
-  border: 0.5px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-lg, 10px);
-  background: var(--dsw-alias-markdown-code-block);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: color-mix(in srgb, var(--dsw-alias-bg-module-platform) 60%, var(--dsw-alias-bg-base));
   overflow: hidden;
 }
 .tgr-root .tgr-detail > * + * { border-top: 0.5px solid var(--dsw-alias-border-l1); }
 .tgr-root .tgr-error-line {
   margin: 0;
   padding: 7px 12px;
-  background: var(--dsw-alias-code-diff-deleted, color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent));
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
   color: var(--dsw-alias-state-error-primary);
   font-family: var(--dsw-font-markdown-code-font-family, var(--ds-font-family-code));
   font-size: 12px;
@@ -140,13 +140,13 @@ export const styles = `
 .tgr-root .tgr-line-add {
   padding: 0 6px;
   border-radius: 3px;
-  background: var(--dsw-alias-code-diff-added, color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent));
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);
   color: var(--dsw-alias-state-success-primary);
 }
 .tgr-root .tgr-line-remove {
   padding: 0 6px;
   border-radius: 3px;
-  background: var(--dsw-alias-code-diff-deleted, color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent));
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
   color: var(--dsw-alias-state-error-primary);
 }
 .tgr-root .tgr-line-mute { color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary)); }
@@ -161,7 +161,7 @@ export const styles = `
   cursor: pointer;
 }
 .tgr-root .tgr-more:hover { text-decoration: underline; }
-.tgr-root .tgr-more:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.tgr-root .tgr-more:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 .tgr-root .tgr-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 8px 12px; }
 .tgr-root .tgr-chip {
   display: inline-flex;
@@ -169,8 +169,8 @@ export const styles = `
   max-width: 100%;
   padding: 2px 7px;
   border: 0.5px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-sm, 5px);
-  background: var(--dsw-alias-markdown-tag, var(--dsw-alias-bg-layer-2));
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
   font-family: var(--dsw-font-markdown-code-font-family, var(--ds-font-family-code));
   font-size: 11.5px;
@@ -187,40 +187,40 @@ export const styles = `
 .tgr-root .tgr-kv-row dd { margin: 0; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 
 .tgr-root .tgr-stroke { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.tgr-root .tgr-stroke.tgr-lane-0 { stroke: var(--tgr-lane-0-stroke); }
-.tgr-root .tgr-stroke.tgr-lane-1 { stroke: color-mix(in srgb, var(--tgr-lane-1) 68%, transparent); }
-.tgr-root .tgr-stroke.tgr-lane-2 { stroke: color-mix(in srgb, var(--tgr-lane-2) 68%, transparent); }
-.tgr-root .tgr-stroke.tgr-lane-3 { stroke: color-mix(in srgb, var(--tgr-lane-3) 68%, transparent); }
+.tgr-root .tgr-stroke.tgr-lane-0 { stroke: var(--_lane-0-stroke); }
+.tgr-root .tgr-stroke.tgr-lane-1 { stroke: color-mix(in srgb, var(--_lane-1) 68%, transparent); }
+.tgr-root .tgr-stroke.tgr-lane-2 { stroke: color-mix(in srgb, var(--_lane-2) 68%, transparent); }
+.tgr-root .tgr-stroke.tgr-lane-3 { stroke: color-mix(in srgb, var(--_lane-3) 68%, transparent); }
 
 .tgr-root .tgr-glyph {
-  stroke: var(--tgr-bg);
+  stroke: var(--_bg);
   stroke-width: 2.5;
   stroke-linejoin: round;
   paint-order: stroke fill;
 }
-.tgr-root .tgr-glyph.tgr-lane-0 { fill: var(--tgr-lane-0-node); }
-.tgr-root .tgr-glyph.tgr-lane-1 { fill: var(--tgr-lane-1); }
-.tgr-root .tgr-glyph.tgr-lane-2 { fill: var(--tgr-lane-2); }
-.tgr-root .tgr-glyph.tgr-lane-3 { fill: var(--tgr-lane-3); }
-.tgr-root .tgr-glyph.tgr-glyph-live { fill: var(--tgr-lane-1); }
+.tgr-root .tgr-glyph.tgr-lane-0 { fill: var(--_lane-0-node); }
+.tgr-root .tgr-glyph.tgr-lane-1 { fill: var(--_lane-1); }
+.tgr-root .tgr-glyph.tgr-lane-2 { fill: var(--_lane-2); }
+.tgr-root .tgr-glyph.tgr-lane-3 { fill: var(--_lane-3); }
+.tgr-root .tgr-glyph.tgr-glyph-live { fill: var(--_lane-1); }
 .tgr-root .tgr-glyph.tgr-glyph-error { fill: var(--dsw-alias-state-error-primary); }
-.tgr-root .tgr-glyph-queued { fill: var(--tgr-bg); stroke: var(--tgr-lane-0-node); stroke-width: 1.5; }
+.tgr-root .tgr-glyph-queued { fill: var(--_bg); stroke: var(--_lane-0-node); stroke-width: 1.5; }
 
-.tgr-root .tgr-ring-knockout { fill: var(--tgr-bg); stroke: none; }
-.tgr-root .tgr-ring { fill: var(--tgr-bg); stroke-width: 1.5; }
-.tgr-root .tgr-ring.tgr-lane-0 { stroke: var(--tgr-lane-0-node); }
-.tgr-root .tgr-ring.tgr-lane-1 { stroke: var(--tgr-lane-1); }
-.tgr-root .tgr-ring.tgr-lane-2 { stroke: var(--tgr-lane-2); }
-.tgr-root .tgr-ring.tgr-lane-3 { stroke: var(--tgr-lane-3); }
-.tgr-root .tgr-ring.tgr-glyph-live { stroke: var(--tgr-lane-1); }
+.tgr-root .tgr-ring-knockout { fill: var(--_bg); stroke: none; }
+.tgr-root .tgr-ring { fill: var(--_bg); stroke-width: 1.5; }
+.tgr-root .tgr-ring.tgr-lane-0 { stroke: var(--_lane-0-node); }
+.tgr-root .tgr-ring.tgr-lane-1 { stroke: var(--_lane-1); }
+.tgr-root .tgr-ring.tgr-lane-2 { stroke: var(--_lane-2); }
+.tgr-root .tgr-ring.tgr-lane-3 { stroke: var(--_lane-3); }
+.tgr-root .tgr-ring.tgr-glyph-live { stroke: var(--_lane-1); }
 .tgr-root .tgr-ring.tgr-glyph-error { stroke: var(--dsw-alias-state-error-primary); }
 
 .tgr-root .tgr-glyph-core { stroke: none; }
-.tgr-root .tgr-glyph-core.tgr-lane-0 { fill: var(--tgr-lane-0-node); }
-.tgr-root .tgr-glyph-core.tgr-lane-1 { fill: var(--tgr-lane-1); }
-.tgr-root .tgr-glyph-core.tgr-lane-2 { fill: var(--tgr-lane-2); }
-.tgr-root .tgr-glyph-core.tgr-lane-3 { fill: var(--tgr-lane-3); }
-.tgr-root .tgr-glyph-core.tgr-glyph-live { fill: var(--tgr-lane-1); }
+.tgr-root .tgr-glyph-core.tgr-lane-0 { fill: var(--_lane-0-node); }
+.tgr-root .tgr-glyph-core.tgr-lane-1 { fill: var(--_lane-1); }
+.tgr-root .tgr-glyph-core.tgr-lane-2 { fill: var(--_lane-2); }
+.tgr-root .tgr-glyph-core.tgr-lane-3 { fill: var(--_lane-3); }
+.tgr-root .tgr-glyph-core.tgr-glyph-live { fill: var(--_lane-1); }
 .tgr-root .tgr-glyph-core.tgr-glyph-error { fill: var(--dsw-alias-state-error-primary); }
 
 .tgr-root .tgr-pulse {
@@ -231,10 +231,10 @@ export const styles = `
   animation: tgr-pulse 1.8s ease-out infinite;
 }
 .tgr-root .tgr-pulse.tgr-lane-0,
-.tgr-root .tgr-pulse.tgr-glyph-live { stroke: var(--tgr-lane-1); }
-.tgr-root .tgr-pulse.tgr-lane-1 { stroke: var(--tgr-lane-1); }
-.tgr-root .tgr-pulse.tgr-lane-2 { stroke: var(--tgr-lane-2); }
-.tgr-root .tgr-pulse.tgr-lane-3 { stroke: var(--tgr-lane-3); }
+.tgr-root .tgr-pulse.tgr-glyph-live { stroke: var(--_lane-1); }
+.tgr-root .tgr-pulse.tgr-lane-1 { stroke: var(--_lane-1); }
+.tgr-root .tgr-pulse.tgr-lane-2 { stroke: var(--_lane-2); }
+.tgr-root .tgr-pulse.tgr-lane-3 { stroke: var(--_lane-3); }
 .tgr-root .tgr-pulse.tgr-glyph-error { stroke: var(--dsw-alias-state-error-primary); }
 
 @media (prefers-reduced-motion: reduce) {
