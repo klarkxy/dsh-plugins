@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 0 960 330" role="img" aria-label="独立启用与共享设置页协同示意">
+  <defs>
+    <style>
+      .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }
+      .t-title { font-size: 18px; font-weight: 700; fill: #0f172a; }
+      .t-sub { font-size: 12.5px; fill: #475569; }
+      .t-card { font-size: 14px; font-weight: 600; fill: #0f172a; }
+      .t-desc { font-size: 12px; fill: #475569; }
+      .t-tag { font-size: 11.5px; font-weight: 600; fill: #1d4ed8; }
+      .t-ok { font-size: 12px; font-weight: 600; fill: #0f766e; }
+    </style>
+    <marker id="arr2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+  </defs>
+
+  <rect x="2" y="2" width="956" height="326" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+
+  <text x="36" y="40" class="f t-title">共享设置页 · 单独安装也能自动挂载</text>
+  <text x="36" y="61" class="f t-sub">启用任意一个参与插件即可出现共享「会话管理」设置区，同时装多个也不会出现重复页面</text>
+
+  <!-- Left: Standalone plugins -->
+  <rect x="36" y="86" width="250" height="58" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="56" y="111" class="f t-card">自动标题</text>
+  <text x="56" y="131" class="f t-desc">可单独安装 · 零跨插件依赖</text>
+
+  <rect x="36" y="158" width="250" height="58" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="56" y="183" class="f t-card">会话管理</text>
+  <text x="56" y="203" class="f t-desc">可单独安装 · 复用同一设置页</text>
+
+  <rect x="36" y="230" width="250" height="58" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="56" y="255" class="f t-card">Git 提交 / 其他插件</text>
+  <text x="56" y="275" class="f t-desc">各自按需读取默认辅助模型</text>
+
+  <!-- Arrows merging into center -->
+  <path d="M 286 115 C 330 115, 330 187, 376 187" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr2)"/>
+  <line x1="286" y1="187" x2="376" y2="187" stroke="#2563eb" stroke-width="2" marker-end="url(#arr2)"/>
+  <path d="M 286 259 C 330 259, 330 187, 376 187" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr2)"/>
+
+  <!-- Right: Shared Settings Page Preview -->
+  <rect x="386" y="86" width="538" height="202" rx="14" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <rect x="386" y="86" width="538" height="38" rx="14" fill="#eff6ff"/>
+  <rect x="386" y="108" width="538" height="16" fill="#eff6ff"/>
+  <line x1="386" y1="124" x2="924" y2="124" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="408" y="110" class="f t-tag">DSH 设置 → 会话管理（由 @klarkxy/dsh-plugin-kit 统一挂载）</text>
+
+  <!-- Inner setting row 1 -->
+  <rect x="408" y="142" width="494" height="56" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="426" y="166" class="f t-card">默认辅助模型</text>
+  <text x="426" y="185" class="f t-desc">供标题生成、会话摘要等后台任务统一复用</text>
+  <rect x="720" y="154" width="166" height="32" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="803" y="175" text-anchor="middle" class="f t-desc" fill="#0f172a">选择供应商与模型 ▾</text>
+
+  <!-- Inner guarantees -->
+  <rect x="408" y="214" width="240" height="54" rx="10" fill="#f0fdfa" stroke="#99f6e4"/>
+  <text x="424" y="237" class="f t-ok">单插件即装即用</text>
+  <text x="424" y="256" class="f t-desc">不要求先安装其他功能插件</text>
+
+  <rect x="662" y="214" width="240" height="54" rx="10" fill="#f0fdfa" stroke="#99f6e4"/>
+  <text x="678" y="237" class="f t-ok">多插件自动去重</text>
+  <text x="678" y="256" class="f t-desc">共享同一入口，不重复渲染</text>
+</svg>
