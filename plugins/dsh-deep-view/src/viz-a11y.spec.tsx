@@ -907,15 +907,30 @@ describe('PR #136 follow-up edge cases', () => {
       })
       expect(tip.hidden).toBe(false)
 
-      // 1) Idle host textarea (does not preventDefault): Escape reaches textarea onKeyDown and
-      // sibling document listeners untouched, AND dismisses the hovered tooltip without moving focus (SC 1.4.13)
-      const escInTextarea = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-      await act(async () => { textarea.dispatchEvent(escInTextarea) })
-      expect(hostOnKeyDown).toHaveBeenCalledWith(false)
-      expect(siblingDocEscape).toHaveBeenCalledTimes(1)
-      expect(escInTextarea.defaultPrevented).toBe(false)
-      expect(tip.hidden).toBe(true)
-      expect(document.activeElement).toBe(textarea)
+      // Register sibling document and window listeners *after* the tooltip opens (and
+      // useEscapeDismiss attaches handleUnscopedEscape) so any accidental
+      // stopImmediatePropagation() or stopPropagation() in handleUnscopedEscape is caught.
+      const laterSiblingDocEscape = vi.fn()
+      const windowEscape = vi.fn()
+      document.addEventListener('keydown', laterSiblingDocEscape)
+      dom.window.addEventListener('keydown', windowEscape)
+      try {
+        // 1) Idle host textarea (does not preventDefault): Escape reaches textarea onKeyDown,
+        // earlier/later sibling document listeners, and window untouched, AND dismisses the
+        // hovered tooltip without moving focus (SC 1.4.13)
+        const escInTextarea = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        await act(async () => { textarea.dispatchEvent(escInTextarea) })
+        expect(hostOnKeyDown).toHaveBeenCalledWith(false)
+        expect(siblingDocEscape).toHaveBeenCalledTimes(1)
+        expect(laterSiblingDocEscape).toHaveBeenCalledTimes(1)
+        expect(windowEscape).toHaveBeenCalledTimes(1)
+        expect(escInTextarea.defaultPrevented).toBe(false)
+        expect(tip.hidden).toBe(true)
+        expect(document.activeElement).toBe(textarea)
+      } finally {
+        document.removeEventListener('keydown', laterSiblingDocEscape)
+        dom.window.removeEventListener('keydown', windowEscape)
+      }
 
       // Re-open hovered tooltip via pointer leave + re-enter
       await act(async () => {
@@ -948,13 +963,24 @@ describe('PR #136 follow-up edge cases', () => {
       dialog.remove()
 
       // 4) With nothing focused and no dialog/fullscreen, Escape dismisses the hovered tooltip (SC 1.4.13)
-      // without preventing sibling document listeners from running
+      // without preventing earlier/later sibling document or window listeners from running
       siblingDocEscape.mockClear()
-      const escUnfocused = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-      await act(async () => { document.body.dispatchEvent(escUnfocused) })
-      expect(tip.hidden).toBe(true)
-      expect(escUnfocused.defaultPrevented).toBe(false)
-      expect(siblingDocEscape).toHaveBeenCalledTimes(1)
+      laterSiblingDocEscape.mockClear()
+      windowEscape.mockClear()
+      document.addEventListener('keydown', laterSiblingDocEscape)
+      dom.window.addEventListener('keydown', windowEscape)
+      try {
+        const escUnfocused = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        await act(async () => { document.body.dispatchEvent(escUnfocused) })
+        expect(tip.hidden).toBe(true)
+        expect(escUnfocused.defaultPrevented).toBe(false)
+        expect(siblingDocEscape).toHaveBeenCalledTimes(1)
+        expect(laterSiblingDocEscape).toHaveBeenCalledTimes(1)
+        expect(windowEscape).toHaveBeenCalledTimes(1)
+      } finally {
+        document.removeEventListener('keydown', laterSiblingDocEscape)
+        dom.window.removeEventListener('keydown', windowEscape)
+      }
 
       // 5) Earlier-registered sibling document bubble listener (like model-picker/model-route calling preventDefault)
       // and a listener ignoring defaultPrevented (like git-commit/quick-review) must neither preempt nor double-close
