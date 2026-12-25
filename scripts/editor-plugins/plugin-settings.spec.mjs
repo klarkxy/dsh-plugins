@@ -711,16 +711,15 @@ describe('shared Session Management settings column', () => {
         { id: 'session-manager.composer', order: 60, marker: 'data-testid="session-manager-composer-settings-item"' },
         { id: 'session-manager.auto-continue', order: 62, marker: 'data-testid="session-manager-auto-continue-settings-item"' },
         { id: 'session-manager.return', order: 64, marker: 'data-testid="session-manager-return-settings-item"' },
-        { id: 'session-manager.handoff', order: 66, marker: 'data-testid="session-manager-handoff-settings-item"' },
         { id: 'session-manager.agent-actions', order: 68, marker: 'data-testid="session-manager-agent-actions-settings-item"' },
       ],
-      aux: true,
+      aux: false,
     },
     {
       pkg: '@klarkxy/dsh-current-title',
       apply: currentTitle,
       rows: [{ id: 'current-title', order: 70, marker: 'data-testid="current-title-settings-item"' }],
-      aux: true,
+      aux: false,
     },
   ]
   const rowOrder = Object.fromEntries(participants.flatMap(entry => entry.rows.map(row => [row.id, row.order])))

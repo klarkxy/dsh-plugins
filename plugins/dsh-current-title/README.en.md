@@ -10,7 +10,7 @@ Keeps each DeepSeek Harness session title aligned with your current task while p
 
 ## Settings UI
 
-Open **Settings → Session Management → Auto Title** to regenerate the current title, customize the prompt, pick a dedicated title model, or switch update cadence:
+Open **Settings → Session Management → Auto Title** to switch update timing, edit the full built-in prompt (with reset to default), or regenerate the active session's title:
 
 ![Settings → Session Management → Auto Title](docs/settings.png)
 
@@ -24,16 +24,17 @@ Replace `web` with your profile name and restart if prompted; enabled by default
 
 ## Usage
 
-- **Structured format**: updates titles automatically as `MMDD | Type | Summary` (e.g. `0903 | Fix | Login callback fails`).
-- **Manual lock**: renaming a session by hand marks it **Renamed manually** so later turns never overwrite it; click **Regenerate** in settings whenever you want a fresh title.
-- **Customizable**: configure a custom **Title prompt** (auto-saves on blur), **Title model** (follows shared **Default auxiliary model** or a dedicated model), and **Update cadence** (every message / first message only).
+- **Default format**: updates titles automatically as `MMDD | Type | Summary` (e.g. `0903 | Fix | Login callback fails`) using the active conversation model directly—no separate title model needed.
+- **Update timing**: choose **Every message** or **First message only**; renaming a session by hand marks it **Renamed manually** so later turns never overwrite it.
+- **Editable prompt**: view and edit the full built-in prompt directly—your edits control the actual title output format (e.g. removing dates/types or adding custom prefixes). `{{date}}` expands to today's `MMDD` date at generation time, and **Reset to default** restores the built-in prompt anytime.
+- **Regenerate active session**: when a session is open, a compact footer row displays its current title alongside a **Regenerate** button.
 
 ## Limitations
 
-- Each title update makes one model call at that model's lowest supported reasoning effort; failures keep the existing title.
-- Rebuilds input from current session messages on each call; delegated subagent sessions are skipped.
-- When following the shared Default auxiliary model, an unreadable setting fails explicitly instead of falling back to an unselected model.
-- Disabling or uninstalling hands titling back to DSH's built-in title provider.
+- Each title update makes one call on the active conversation model at its lowest supported reasoning effort; failures keep the existing title.
+- Output keeps the first non-empty line, strips surrounding code fences and outer quotes, and caps titles at 80 UTF-8 bytes.
+- Rebuilds input from recent human messages on each call; delegated subagent sessions are skipped and keep the host fallback title.
+- Cancellation and timeouts wait for the underlying model call to stop; disabling or uninstalling hands titling back to DSH's built-in title provider.
 
 ## Downloads
 
