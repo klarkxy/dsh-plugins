@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom'
 import { Button, IconChevronDownOutlineRegular, IconRefreshOutlineRegular, Tooltip, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useAnchoredPosition } from './anchored-position.ts'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
+import { FormField } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import {
   PLUGIN_NAME, QUICK_REVIEW_CLIENT_SERVICE, RESOURCE_PROTOCOL, REVIEW_TAB_ID, RPC_CHANNEL,
@@ -422,17 +423,19 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
                 onModelChange={setModel}
               />
             ) : null}
-            <div className="dsh-ui-field">
-              <span className="dsh-ui-label">{t('focus')}</span>
-              <textarea
-                className="dsh-ui-textarea"
-                rows={2}
-                value={focus}
-                placeholder={t('focusPlaceholder')}
-                disabled={running}
-                onChange={event => setFocus(event.target.value)}
-              />
-            </div>
+            <FormField label={t('focus')}>
+              {field => (
+                <textarea
+                  {...field.controlProps}
+                  className="dsh-ui-textarea"
+                  rows={2}
+                  value={focus}
+                  placeholder={t('focusPlaceholder')}
+                  disabled={running}
+                  onChange={event => setFocus(event.target.value)}
+                />
+              )}
+            </FormField>
             <Button variant="primary" size="md" disabled={running || loadingScope} onClick={() => void runStart()}>
               {t('reviewAction')}
             </Button>

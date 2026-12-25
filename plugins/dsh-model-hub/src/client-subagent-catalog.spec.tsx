@@ -277,6 +277,28 @@ describe('subagent catalog model readout', () => {
     expect(panel!.querySelectorAll('[role="treeitem"]').length).toBeGreaterThan(0)
   }))
 
+  it('exposes role="status" on loading notice and role="alert" on error notice', async () => mounted(async (dom, root) => {
+    const loadingState = structuredClone(STATE)
+    loadingState.projectionsBySession.child1 = { state: 'loading', values: { subagentCatalog: [] } }
+    await act(async () => root.render(createElement(SubagentCatalogAction, catalogProps({
+      useSessions: selector => selector(loadingState),
+    }))))
+    await openCatalog(dom)
+    const expandButton = dom.window.document.querySelector<HTMLButtonElement>('button.mh-disclosure')!
+    await act(async () => expandButton.click())
+    const loadingNotice = dom.window.document.querySelector('.mh-notice')
+    expect(loadingNotice?.getAttribute('role')).toBe('status')
+
+    const errorState = structuredClone(STATE)
+    errorState.projectionsBySession.child1 = { state: 'error', error: { message: 'Catalog failed' }, values: { subagentCatalog: [] } }
+    await act(async () => root.render(createElement(SubagentCatalogAction, catalogProps({
+      useSessions: selector => selector(errorState),
+    }))))
+    const errorNotice = dom.window.document.querySelector('.mh-error')
+    expect(errorNotice?.getAttribute('role')).toBe('alert')
+    expect(errorNotice?.getAttribute('aria-live')).toBeNull()
+  }))
+
   it('styles the portaled panel itself and keeps catalog tokens on the host list', () => {
     expect(subagentCatalogCss).toContain(':where(.dsh-model-hub-subagent.mh-menu)')
     expect(subagentCatalogCss).toContain(':where(.dsh-model-hub-subagent.mh-root)')

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Checkbox, JsonTree, type JsonTreeLabels } from '@deepseek-ai/dsh-client-ui-primitives'
+import { LiveRegion, StatusBanner } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import { ZHIHU_QUOTA_IDS, normalizeZhihuQuotaId, ZHIHU_RPC_CHANNEL } from './contracts.ts'
 import { createZhihuClientState, type ZhihuClientState } from './client-state.ts'
 import { renderInput, renderSelect, ZhihuButton } from './client-host-ui.tsx'
@@ -267,14 +268,14 @@ export function ZhihuOpenPlatformSection({ rpc, quotaOnly = false, selectedOpera
       {nextOffset !== null && !loading && <ZhihuButton onClick={() => run(nextOffset)}>{t('下一页', 'Next page')}</ZhihuButton>}
     </div>
     {/* The single live region for this section. */}
-    <p className={loading ? 'dsh-ui-loading' : 'dsh-ui-hint'} role="status">{loading ? t('等待响应…', 'Waiting for response…') : ''}</p>
+    <LiveRegion as="p" tone={loading ? 'loading' : 'status'} className={loading ? 'dsh-ui-loading' : 'dsh-ui-hint'}>{loading ? t('等待响应…', 'Waiting for response…') : ''}</LiveRegion>
     {error && <p className="dsh-ui-error" role="alert">{clientText(error, t)}</p>}
     {result && <div className="dsh-ui-stack">
-      {stale && <p className="dsh-ui-banner">{t('参数已变化，结果对应旧参数，请重新请求。', 'Parameters changed; results are from the previous request. Run it again.')}</p>}
+      {stale && <StatusBanner as="p" tone="warning">{t('参数已变化，结果对应旧参数，请重新请求。', 'Parameters changed; results are from the previous request. Run it again.')}</StatusBanner>}
       <h4 className="dsh-ui-heading">{activeOperation === 'quota' ? t('官方原始额度字段', 'Raw quota fields') : t('返回数据', 'Response data')}</h4>
-      {result.paging?.warning && <p className="dsh-ui-banner">{clientText(result.paging.warning, t)}</p>}
-      {!stale && paged && result.paging?.canContinue && nextOffset === null && <p className="dsh-ui-banner">{t('下一页位置缺失或未前进，已停止翻页。', 'The next page position is missing or did not advance; paging stopped.')}</p>}
-      {activeOperation === 'content.detail' && (typeof result.data.Body !== 'string' || !result.data.Body.trim()) && <p className="dsh-ui-banner dsh-ui-banner--danger">{t('响应缺少正文（Body），未取得全文。', 'The response has no body (Body); full text was not retrieved.')}</p>}
+      {result.paging?.warning && <StatusBanner as="p" tone="warning">{clientText(result.paging.warning, t)}</StatusBanner>}
+      {!stale && paged && result.paging?.canContinue && nextOffset === null && <StatusBanner as="p" tone="warning">{t('下一页位置缺失或未前进，已停止翻页。', 'The next page position is missing or did not advance; paging stopped.')}</StatusBanner>}
+      {activeOperation === 'content.detail' && (typeof result.data.Body !== 'string' || !result.data.Body.trim()) && <StatusBanner as="p" tone="danger">{t('响应缺少正文（Body），未取得全文。', 'The response has no body (Body); full text was not retrieved.')}</StatusBanner>}
       <div className="dsh-ui-scroll">
         <JsonTree data={result.data} label={t('返回数据', 'Response data')} copyable expandTopLevel labels={jsonTreeLabels(t)} />
       </div>

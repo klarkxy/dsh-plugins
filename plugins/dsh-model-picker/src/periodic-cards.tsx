@@ -51,6 +51,7 @@ export interface PeriodicCopy {
   readonly swapBadge: string
   readonly cardBodyTitle: string
   readonly shortEditTitle: string
+  readonly shortInputAria: string
   readonly effortCellTitle: string
   readonly filterPlaceholder: string
   readonly filterClear: string
@@ -109,6 +110,7 @@ export function periodicCopy(locale: string | undefined): PeriodicCopy {
         swapBadge: '交换',
         cardBodyTitle: '选择模型，不指定思考强度',
         shortEditTitle: '双击修改简称',
+        shortInputAria: '模型简称',
         effortCellTitle: '再点一次取消',
         filterPlaceholder: '输入以筛选',
         filterClear: '清除筛选',
@@ -139,6 +141,7 @@ export function periodicCopy(locale: string | undefined): PeriodicCopy {
         swapBadge: 'Swap',
         cardBodyTitle: 'Select model without setting reasoning effort',
         shortEditTitle: 'Double-click to rename',
+        shortInputAria: 'Model short name',
         effortCellTitle: 'Click again to clear',
         filterPlaceholder: 'Type to filter',
         filterClear: 'Clear filter',
@@ -928,6 +931,7 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                         <input
                           type="text"
                           className="dsh-model-picker-shortInput"
+                          aria-label={copy.shortInputAria}
                           value={editingDraft}
                           maxLength={12}
                           autoFocus

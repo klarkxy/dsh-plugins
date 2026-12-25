@@ -15,7 +15,7 @@ export default defineConfig([
     platform: 'browser', target: 'es2022', sourcemap: true, hash: false,
     deps: {
       neverBundle: ['react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
-      alwaysBundle: ['@klarkxy/dsh-plugin-kit/client-utils', '@klarkxy/dsh-plugin-kit/official-ui', '@klarkxy/dsh-plugin-kit/contracts'],
+      alwaysBundle: ['@klarkxy/dsh-plugin-kit/client-utils', '@klarkxy/dsh-plugin-kit/official-ui', '@klarkxy/dsh-plugin-kit/ui-helpers', '@klarkxy/dsh-plugin-kit/contracts'],
     },
     outExtensions: () => ({ js: '.cjs' }),
   },

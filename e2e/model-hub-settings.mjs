@@ -47,6 +47,7 @@ try {
     '@klarkxy/dsh-model-route': resolve(root, 'plugins/dsh-model-route/src/index.ts'),
     '@klarkxy/dsh-plugin-kit/model-settings': resolve(root, 'plugins/dsh-plugin-kit/src/model-settings.ts'),
     '@klarkxy/dsh-plugin-kit/official-ui': resolve(root, 'plugins/dsh-plugin-kit/src/official-ui.ts'),
+    '@klarkxy/dsh-plugin-kit/ui-helpers': resolve(root, 'plugins/dsh-plugin-kit/src/ui-helpers.tsx'),
     'react-dom/client': require.resolve('react-dom/client'), 'react-dom': require.resolve('react-dom'),
     'react/jsx-runtime': require.resolve('react/jsx-runtime'), 'react/jsx-dev-runtime': require.resolve('react/jsx-dev-runtime'), react: require.resolve('react'),
   }

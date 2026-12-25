@@ -40,6 +40,7 @@ import {
   IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconRefreshOutlineRegular,
   MenuSurface, StateDot, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
+import { StatusBanner } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 
 /* ------------------------------------------------------------------ *
  * Host contract types
@@ -517,13 +518,13 @@ function CatalogRows({
   }, [catalog, projections, summaries, requestProjection])
 
   return <>
-    {emptyLoading ? <div className={cx(NATIVE_CLASS.notice, 'mh-notice')}>{t('loading.label')}</div> : null}
-    {catalog.state === 'error' ? <div className={cx(NATIVE_CLASS.error, 'mh-error')}>
+    {emptyLoading ? <StatusBanner tone="loading" variant="unstyled" className={cx(NATIVE_CLASS.notice, 'mh-notice')}>{t('loading.label')}</StatusBanner> : null}
+    {catalog.state === 'error' ? <StatusBanner tone="danger" variant="unstyled" className={cx(NATIVE_CLASS.error, 'mh-error')}>
       <span>{catalog.error?.message ?? t('load.error')}</span>
       <button type="button" className={cx(NATIVE_CLASS.refresh, 'mh-refresh')} onClick={() => refreshProjection(parentSessionId)}>
         <IconRefreshOutlineRegular size={14} />{t('retry')}
       </button>
-    </div> : null}
+    </StatusBanner> : null}
     {catalog.entries.map((entry) => {
       const external = entry.mode === 'external'
       const childCatalog = catalogs[entry.id]

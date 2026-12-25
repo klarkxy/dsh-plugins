@@ -231,6 +231,7 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
         const locked = view?.writable === false
         const configured = view?.configured === true
         const draft = drafts[field.ref] ?? ''
+        const hintId = `zhihu-sync-cred-${field.ref}-hint`
         return (
           <div key={field.ref} className="dsh-ui-field">
             <div className="dsh-ui-label-row">
@@ -246,13 +247,13 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
                 </span>
               </span>
             </div>
-            <p className="dsh-ui-hint">{t(field.hintZh, field.hintEn)}</p>
+            <p id={hintId} className="dsh-ui-hint">{t(field.hintZh, field.hintEn)}</p>
             {renderInput({
               type: field.plain ? 'text' : 'password',
               value: draft,
               disabled: locked || pending !== null,
               'aria-label': field.label,
-              'aria-describedby': `zhihu-sync-cred-${field.ref}`,
+              'aria-describedby': hintId,
               placeholder: locked ? t('由环境变量提供', 'Set by an environment variable') : t('粘贴凭据', 'Paste the credential'),
               onChange: value => {
                 const grant = parseZhihuPublisherGrant(value)

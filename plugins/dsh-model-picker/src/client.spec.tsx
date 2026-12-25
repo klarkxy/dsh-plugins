@@ -445,6 +445,7 @@ describe('ModelPicker periodic card grid (default view)', () => {
       const card = [...env.dom.window.document.querySelectorAll('.dsh-model-picker-card')][0]!
       await act(async () => mouse(card.querySelector('.dsh-model-picker-symbolLine')!, 'dblclick'))
       const input = card.querySelector<HTMLInputElement>('.dsh-model-picker-shortInput')!
+      expect(input.getAttribute('aria-label')).toBe('Model short name')
       await act(async () => { changeValue(input, 'NeonAlias') })
       await act(async () => keyDown(input, 'Enter'))
       expect(JSON.parse(env.dom.window.localStorage.getItem(STORAGE_KEY) ?? '{}').aliases)

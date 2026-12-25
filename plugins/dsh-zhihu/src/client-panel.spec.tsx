@@ -26,6 +26,7 @@ function createRpc(options: {
   scope?: ZhihuToolScope
   onScopeSet?: (payload: { scope?: unknown }) => Promise<unknown>
   onQuota?: () => Promise<unknown>
+  onSearch?: () => Promise<unknown>
 } = {}) {
   const calls: Array<{ endpoint: string; payload: unknown }> = []
   const call = vi.fn((channel: string, endpoint: string, payload: unknown) => {
@@ -41,6 +42,9 @@ function createRpc(options: {
       case 'policy.status': return Promise.resolve({ ok: true, value: { allowPaid: false } })
       case 'usage.summary': return Promise.resolve({ ok: true, value: { days: [] } })
       case 'knowledge.bases': return Promise.resolve({ ok: true, value: { bases: [] } })
+      case 'search': return options.onSearch
+        ? options.onSearch()
+        : Promise.resolve({ ok: true, value: { items: [] } })
       default: return Promise.resolve({ ok: true, value: {} })
     }
   })
@@ -468,6 +472,76 @@ describe('zhihu usage tab composition', () => {
         expect(figure.contains(caption)).toBe(false)
         expect(caption.contains(figure)).toBe(false)
       }
+    } finally {
+      await host.unmount()
+    }
+  })
+})
+
+describe('zhihu accessibility wiring', () => {
+  it('links Access Secret input to its hint and draftFailure error via aria-describedby and aria-invalid', async () => {
+    const host = await mountPanel({ configured: false })
+    try {
+      const input = host.container.querySelector<HTMLInputElement>('input[aria-label="Access Secret"]')!
+      expect(input.getAttribute('aria-invalid')).toBeNull()
+      const initialDescribedBy = (input.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean)
+      expect(initialDescribedBy).toHaveLength(1)
+      expect(host.container.querySelector(`#${initialDescribedBy[0]}`)?.className).toContain('dsh-ui-hint')
+
+      await act(async () => changeValue(input, { target: { value: '   ' } }))
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      const invalidDescribedBy = (input.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean)
+      expect(invalidDescribedBy).toHaveLength(2)
+      const errorEl = host.container.querySelector(`#${invalidDescribedBy[1]}`)
+      expect(errorEl?.className).toContain('dsh-ui-error')
+      expect(errorEl?.getAttribute('role')).toBe('alert')
+      expect(errorEl?.textContent).toContain('空白字符')
+    } finally {
+      await host.unmount()
+    }
+  })
+
+  it('adds role="status" to the KnowledgeSection upload confirmation banner', async () => {
+    const host = await mountPanel({ configured: true, scope: 'full' })
+    try {
+      await host.clickTab('知识库')
+      await flush()
+      const fileInput = host.container.querySelector<HTMLInputElement>('#zhihu-kb-file')!
+      const file = new File(['hello'], 'notes.md', { type: 'text/markdown' })
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] })
+      await act(async () => {
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      const banner = host.container.querySelector('.dsh-ui-banner')
+      expect(banner).not.toBeNull()
+      expect(banner?.getAttribute('role')).toBe('status')
+      expect(banner?.textContent).toContain('notes.md')
+    } finally {
+      await host.unmount()
+    }
+  })
+
+  it('announces search completion count in the persistent ZhihuSettings status live region', async () => {
+    const host = await mountPanel({
+      configured: true,
+      rpcOptions: {
+        onSearch: () => Promise.resolve({
+          ok: true,
+          value: { items: [{ title: 'Vitest Guide', url: 'https://www.zhihu.com/question/1' }] },
+        }),
+      },
+    })
+    try {
+      await host.clickTab('测试')
+      const liveBefore = host.container.querySelector('#zhihu-tabpanel-test [role="status"]')
+      expect(liveBefore).not.toBeNull()
+      const queryInput = host.container.querySelector<HTMLInputElement>('[data-testid="zhihu-query"]')!
+      await act(async () => changeValue(queryInput, { target: { value: 'vitest' } }))
+      await act(async () => host.container.querySelector<HTMLButtonElement>('[data-testid="zhihu-search"]')!.click())
+      await flush()
+      const liveAfter = host.container.querySelector('#zhihu-tabpanel-test [role="status"]')
+      expect(liveAfter).toBe(liveBefore)
+      expect(liveAfter?.textContent).toBe('搜索完成，共 1 条结果。')
     } finally {
       await host.unmount()
     }

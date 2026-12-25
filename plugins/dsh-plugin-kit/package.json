@@ -66,6 +66,11 @@
       "import": "./lib/official-ui.js",
       "default": "./lib/official-ui.js"
     },
+    "./ui-helpers": {
+      "types": "./lib/ui-helpers.d.ts",
+      "import": "./lib/ui-helpers.js",
+      "default": "./lib/ui-helpers.js"
+    },
     "./package.json": "./package.json",
     "./model-settings-client": {
       "types": "./lib/model-settings-client.d.ts",

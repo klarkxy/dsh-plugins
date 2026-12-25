@@ -22,6 +22,7 @@ import {
   type SegmentedTab,
 } from '@deepseek-ai/dsh-client-ui-primitives';
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
+import { LiveRegion, StatusBanner, useFieldIds } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import { clientText, translator, useHostLocale, useT, useZhihuLocale, ZhihuLocaleContext, type HostLocaleService, type Translate, type ClientText } from './client-locale.ts'
 import { isZhihuToolScope, ZHIHU_CREDENTIAL_REF, ZHIHU_RPC_CHANNEL, type ZhihuRpcResult, type ZhihuToolScope } from './contracts.ts'
 import { createZhihuClientState, type ZhihuClientState } from './client-state.ts'
@@ -312,6 +313,22 @@ function ReasoningDisclosure(props: { reasoning: string }): ReactNode {
   </div>
 }
 
+function searchCompletionStatus(outcome: SearchOutcome, t: Translate): string {
+  if (outcome.mode === 'ask') {
+    return t('直答已完成。', 'Direct answer ready.')
+  }
+  if (outcome.items.length === 0) {
+    return t('搜索完成，未找到相关结果。', 'Search complete: no results found.')
+  }
+  if (outcome.mode === 'knowledge') {
+    return t(`搜索完成，共 ${outcome.items.length} 条知识库结果。`, `Search complete: ${outcome.items.length} knowledge base results.`)
+  }
+  if (outcome.mode === 'hot') {
+    return t(`获取完成，共 ${outcome.items.length} 条热榜。`, `Loaded ${outcome.items.length} trending items.`)
+  }
+  return t(`搜索完成，共 ${outcome.items.length} 条结果。`, `Search complete: ${outcome.items.length} results.`)
+}
+
 function OutcomeView(props: { outcome: SearchOutcome; stale: boolean }): ReactNode {
   const { outcome, stale } = props
   const t = useT()
@@ -567,6 +584,9 @@ function SettingsSection(props: { credentials: CredentialsApi; rpc: RpcCaller; a
     }
   }, [rpc, alive])
 
+  const draftFailure = keyFailure(keyDraft)
+  const secretField = useFieldIds({ id: 'zhihu-access-secret', hasHint: true, hasError: draftFailure !== undefined })
+
   if (state.status === 'loading') {
     return (
       <SettingsShell>
@@ -595,7 +615,6 @@ function SettingsSection(props: { credentials: CredentialsApi; rpc: RpcCaller; a
   const credential = state.credential
   const keyLocked = credential?.writable === false
   const configured = credential?.configured === true
-  const draftFailure = keyFailure(keyDraft)
   const keyValue = keyDraft.trim()
 
   const statusText = keyLocked
@@ -685,6 +704,7 @@ function SettingsSection(props: { credentials: CredentialsApi; rpc: RpcCaller; a
           </li>
         </ol>}
         {renderInput({
+          ...secretField.controlProps,
           type: 'password',
           className: 'zhihu-input',
           value: keyDraft,
@@ -693,12 +713,12 @@ function SettingsSection(props: { credentials: CredentialsApi; rpc: RpcCaller; a
           'aria-label': 'Access Secret',
           onChange: editDraft,
         })}
-        <p className="dsh-ui-hint">
+        <p id={secretField.hintId} className="dsh-ui-hint">
           {t('密钥只保存在本机凭据库，不会发给模型。', 'The key stays in the local credential store and is never sent to the model.')}
         </p>
         {draftFailure === undefined
           ? null
-          : <p className="dsh-ui-error" role="alert">
+          : <p id={secretField.errorId} className="dsh-ui-error" role="alert">
           {draftFailure === 'blank'
             ? t('密钥不能只包含空白字符。', 'The key cannot be only whitespace.')
             : t('密钥含非法字符（应为可打印 ASCII，且不是 ENV 赋值行）。', 'The key has invalid characters (use printable ASCII, not an ENV assignment line).')}
@@ -1342,12 +1362,12 @@ function KnowledgeSection(props: { rpc: RpcCaller }): ReactNode {
           </span>
         </div>
       </div> : null}
-      {list.status === 'ready' && file ? <div className="dsh-ui-banner">
+      {list.status === 'ready' && file ? <StatusBanner tone="warning">
         {t(
           `将「${file.name}」上传到${baseId ? '所选知识库' : '默认知识库'}？文件进入知乎云端。`,
           `Upload "${file.name}" to the ${baseId ? 'selected' : 'default'} knowledge base? It goes to Zhihu cloud.`,
         )}
-      </div> : null}
+      </StatusBanner> : null}
       {list.status === 'ready' ? <div className="dsh-ui-actions">
         <ZhihuButton
           variant="primary"
@@ -1676,10 +1696,16 @@ function ZhihuSettings(props: { rpc: RpcCaller; credentials: CredentialsApi }) {
         </ZhihuButton>
           : null}
       </div>
-      {/* One live region carries both the idle hint and the loading notice. */}
-      <div className={phase === 'loading' ? 'dsh-ui-loading' : 'dsh-ui-hint'} role="status">
-        {phase === 'loading' ? activityText(t('正在请求知乎…', 'Requesting Zhihu…')) : phase === 'idle' && mode !== 'hot' && !query.trim() ? t('输入关键词后搜索。', 'Enter keywords to search.') : null}
-      </div>
+      {/* One persistent live region carries idle hint, loading notice, and completion count. */}
+      <LiveRegion tone={phase === 'loading' ? 'loading' : 'status'} className={phase === 'loading' ? 'dsh-ui-loading' : 'dsh-ui-hint'}>
+        {phase === 'loading'
+          ? activityText(t('正在请求知乎…', 'Requesting Zhihu…'))
+          : phase === 'done' && outcome
+            ? searchCompletionStatus(outcome, t)
+            : phase === 'idle' && mode !== 'hot' && !query.trim()
+              ? t('输入关键词后搜索。', 'Enter keywords to search.')
+              : null}
+      </LiveRegion>
       {phase === 'error' && failure ? <div className="dsh-ui-error" role="alert">
         {clientText(failure.text, t)}
       </div> : null}

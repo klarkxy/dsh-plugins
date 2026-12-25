@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Checkbox, Input as OfficialInput, Modal, StateDot, TextShimmer, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useFieldIds } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import {
   isSlot,
   secretRefOf,
@@ -252,6 +253,9 @@ export function SecretManagerSettings(props: {
   const entries = list.status === 'ready' ? list.entries : []
   const hasSession = sessionId.length > 0
   const anyGrantedHere = entries.some(entry => entry.envGranted || entry.httpGranted)
+  const hasNameHint = isSlot(name.trim())
+  const nameField = useFieldIds({ id: 'sm-name', hasHint: hasNameHint, hasError: failure === 'name', labelledBy: true })
+  const valueField = useFieldIds({ id: 'sm-value', hasError: failure === 'value', labelledBy: true })
 
   return (
     <section className="sm-root dsh-ui-page" data-testid="sm-settings" aria-label={t('sectionLabel')}>
@@ -260,20 +264,20 @@ export function SecretManagerSettings(props: {
         <p className="dsh-ui-help">{t('addHint')}</p>
         <div className="sm-add-grid">
           <div className="dsh-ui-field">
-            <span className="dsh-ui-label" id="sm-name-label">{t('nameLabel')}</span>
+            <span className="dsh-ui-label" id={nameField.labelId}>{t('nameLabel')}</span>
             <OfficialInput
               type="text"
               className="sm-input"
               value={name}
               placeholder={t('namePlaceholder')}
               disabled={busy !== null}
-              aria-labelledby="sm-name-label"
+              {...nameField.controlProps}
               onChange={event => { setName(event.target.value); setFailure(current => current === 'name' ? null : current) }}
             />
-            {isSlot(name.trim()) ? <span className="dsh-ui-hint sm-mono">{secretRefOf(name.trim())}</span> : null}
+            {hasNameHint ? <span id={nameField.hintId} className="dsh-ui-hint sm-mono">{secretRefOf(name.trim())}</span> : null}
           </div>
           <div className="dsh-ui-field">
-            <span className="dsh-ui-label" id="sm-value-label">{t('valueLabel')}</span>
+            <span className="dsh-ui-label" id={valueField.labelId}>{t('valueLabel')}</span>
             <OfficialInput
               ref={valueRef}
               type="password"
@@ -282,13 +286,13 @@ export function SecretManagerSettings(props: {
               placeholder={t('placeholder')}
               disabled={busy !== null}
               autoComplete="off"
-              aria-labelledby="sm-value-label"
+              {...valueField.controlProps}
               onChange={event => { setValue(event.target.value); setFailure(current => current === 'value' ? null : current) }}
             />
           </div>
         </div>
-        {failure === 'name' ? <p className="dsh-ui-error" role="alert">{t('nameInvalid')}</p> : null}
-        {failure === 'value' ? <p className="dsh-ui-error" role="alert">{t('valueInvalid')}</p> : null}
+        {failure === 'name' ? <p id={nameField.errorId} className="dsh-ui-error" role="alert">{t('nameInvalid')}</p> : null}
+        {failure === 'value' ? <p id={valueField.errorId} className="dsh-ui-error" role="alert">{t('valueInvalid')}</p> : null}
         <div className="dsh-ui-actions">
           <Button variant="primary" disabled={busy !== null || name.trim().length === 0 || value.length === 0}
             onClick={() => void add()}>
