@@ -51,18 +51,18 @@ describe('welcome-back native compaction binding', () => {
 
 describe('presence config confirmation', () => {
   const config = { recapMinutes: 15, compactMinutes: 60, continueText: 'B', continueMode: 'fixed' as const,
-    model: { provider: 'p', model: 'm', reasoningEffort: 'low' }, ghostModel: null, judgeModel: null, handoffModel: null, autoContinueMode: 'off' as const, autoContinueMax: 3 }
+    autoContinueMode: 'off' as const, autoContinueMax: 3, allowSelfFork: false }
 
-  it('requires effort to match before reporting a confirmed save', async () => {
+  it('waits until the re-read view matches the written patch before reporting saved', async () => {
     let reads = 0
     const model = createPresenceConfigModel({ rpc: { call: async (_channel, endpoint) => {
       if (endpoint === CONFIG_WRITE_ENDPOINT) return { ok: true, value: {} }
       reads++
-      return { ok: true, value: reads === 1 ? config : { ...config, model: { ...config.model, reasoningEffort: 'high' } } }
+      return { ok: true, value: reads === 1 ? config : { ...config, autoContinueMax: 5 } }
     } } }, async () => {})
-    await model.save({ model: { ...config.model, reasoningEffort: 'high' } })
+    await model.save({ autoContinueMax: 5 })
     expect(reads).toBe(2)
-    expect(model.getSnapshot()).toMatchObject({ saved: true, values: { model: { reasoningEffort: 'high' } } })
+    expect(model.getSnapshot()).toMatchObject({ saved: true, values: { autoContinueMax: 5 } })
   })
 
   it('ignores a late pre-save config read and late reads after cancellation', async () => {

@@ -20,33 +20,11 @@ function fakeObservation() {
   }
 }
 
-const presenceModelStore = (() => {
-  const row = {
-    revision: 0,
-    model: null as { provider: string; model: string } | null,
-    ghostModel: null as { provider: string; model: string } | null,
-    judgeModel: null as { provider: string; model: string } | null,
-    handoffModel: null as { provider: string; model: string } | null,
-  }
-  const store = {
-    read: () => row,
-    write: async (model: { provider: string; model: string } | null) => store.writeFeature('model', model),
-    writeGhost: async (model: { provider: string; model: string } | null) => store.writeFeature('ghostModel', model),
-    writeFeature: async (field: 'model' | 'ghostModel' | 'judgeModel' | 'handoffModel', model: { provider: string; model: string } | null) => {
-      row[field] = model
-      row.revision += 1
-      return row.revision
-    },
-  }
-  return store
-})()
-
 async function withRpc(
   run: (
     call: (endpoint: string, payload?: unknown) => Promise<{ status: number; body: any }>,
     controls: { profile: string; rejectRequests: (status: number | undefined) => void; stop: () => Promise<void> },
   ) => Promise<void>,
-  modelStore?: () => typeof presenceModelStore | undefined,
   services: Record<string, unknown> = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'session-manager-rpc-test-'))
@@ -64,7 +42,7 @@ async function withRpc(
     get: (key: string) => services[key],
     sessionQuery: { observeSession: async () => fakeObservation() },
   }
-  const stop = registerSessionManagerRpc(rootCtx as never, transport as never, resolveConfig(), () => undefined, modelStore)
+  const stop = registerSessionManagerRpc(rootCtx as never, transport as never, resolveConfig(), () => undefined)
   const server = createServer((req, res) => {
     if (handler === undefined) { res.writeHead(404); res.end(); return }
     void handler(req, res)
@@ -105,7 +83,7 @@ describe('composed plugin channel', () => {
       expect(close).toHaveBeenCalledTimes(1)
       expect((await call('retry.capabilities', {})).body.result.ok).toBe(false)
       expect(open).toHaveBeenCalledTimes(1)
-    }, undefined, { storageDomain: { open }, sessionController: { fork() {}, prompt() {} } })
+    }, { storageDomain: { open }, sessionController: { fork() {}, prompt() {} } })
   })
 
   it('does not treat unreadable retry records as an empty history', async () => {
@@ -116,7 +94,7 @@ describe('composed plugin channel', () => {
     await withRpc(async call => {
       expect((await call('retry.capabilities', {})).body.result.ok).toBe(false)
       expect(close).toHaveBeenCalledTimes(1)
-    }, undefined, { storageDomain: { open }, sessionController: { fork() {}, prompt() {} } })
+    }, { storageDomain: { open }, sessionController: { fork() {}, prompt() {} } })
   })
 
   it('routes every endpoint and rejects unknown ones and extra payload keys', async () => {
@@ -145,17 +123,14 @@ describe('composed plugin channel', () => {
       const read = await call('config.read', {})
       expect(read.body.result).toEqual({
         ok: true,
-        value: { recapMinutes: 15, compactMinutes: 60, continueText: '', continueMode: 'fixed', model: null, ghostModel: null, judgeModel: null, handoffModel: null, autoContinueMode: 'off', autoContinueMax: 3, allowSelfFork: false },
+        value: { recapMinutes: 15, compactMinutes: 60, continueText: '', continueMode: 'fixed', autoContinueMode: 'off', autoContinueMax: 3, allowSelfFork: false },
       })
       const write = await call('config.write', { patch: { recapMinutes: 30 } })
       expect(write.body.result).toMatchObject({ ok: false, error: { code: 'session-manager/unavailable' } })
-      // Without plugin storage a model patch degrades to unavailable too.
-      const modelWrite = await call('config.write', { patch: { model: { provider: 'p', model: 'm' } } })
-      expect(modelWrite.body.result).toMatchObject({ ok: false, error: { code: 'session-manager/unavailable' } })
       const badWrite = await call('config.write', { patch: { recapMinutes: -1 } })
       expect(badWrite.body.result).toMatchObject({ ok: false, error: { code: 'session-manager/invalid-request' } })
-      const badModel = await call('config.write', { patch: { model: { provider: ' ' } } })
-      expect(badModel.body.result).toMatchObject({ ok: false, error: { code: 'session-manager/invalid-request' } })
+      const legacyModel = await call('config.write', { patch: { model: null } })
+      expect(legacyModel.body.result).toMatchObject({ ok: false, error: { code: 'session-manager/invalid-request' } })
       const unknownKey = await call('config.write', { patch: { theme: 'dark' } })
       expect(unknownKey.body.result).toMatchObject({ ok: false, error: { code: 'session-manager/invalid-request' } })
       // The pre-existing temporary allocation endpoint keeps working through the same registration.
@@ -181,17 +156,6 @@ describe('composed plugin channel', () => {
       expect(retired.body.result.ok).toBe(false)
       expect(await readdir(controls.profile)).toEqual([])
     })
-  })
-
-  it('round-trips the model route through plugin storage when provided', async () => {
-    await withRpc(async call => {
-      const write = await call('config.write', { patch: { model: { provider: 'p', model: 'm' } } })
-      expect(write.body.result).toMatchObject({ ok: true, value: { model: { provider: 'p', model: 'm' } } })
-      const read = await call('config.read', {})
-      expect(read.body.result).toMatchObject({ ok: true, value: { model: { provider: 'p', model: 'm' }, recapMinutes: 15 } })
-      const cleared = await call('config.write', { patch: { model: null } })
-      expect(cleared.body.result).toMatchObject({ ok: true, value: { model: null } })
-    }, () => presenceModelStore)
   })
 
   it('requires the payload field', async () => {

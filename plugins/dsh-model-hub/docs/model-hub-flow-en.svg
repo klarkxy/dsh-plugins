@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="350" viewBox="0 0 960 350" role="img" aria-label="Subagent model routing and readout workflow">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="350" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <text x="32" y="38" class="font" font-size="16" font-weight="700" fill="#0f172a">Subagent Model Allowlist &amp; Read-Only Route Inspection</text>
+  <text x="32" y="58" class="font" font-size="12" fill="#64748b">Configure allowed models, reasoning effort, and task tendencies — then inspect each child's actual route in the header popup</text>
+
+  <!-- Left panel -->
+  <rect x="32" y="82" width="286" height="236" rx="12" fill="#ffffff" stroke="#3b82f6" stroke-width="1.5"/>
+  <rect x="32" y="82" width="286" height="34" rx="12" fill="#eff6ff"/>
+  <rect x="32" y="104" width="286" height="12" fill="#eff6ff"/>
+  <text x="48" y="104" class="font" font-size="13" font-weight="700" fill="#1e3a8a">1. Settings → Subagents</text>
+
+  <rect x="48" y="130" width="254" height="58" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="60" y="150" class="font" font-size="12" font-weight="700" fill="#0f172a">Claude Opus 4.6</text>
+  <rect x="242" y="136" width="48" height="20" rx="10" fill="#ede9fe"/>
+  <text x="266" y="150" text-anchor="middle" class="font" font-size="10.5" font-weight="600" fill="#5b21b6">High</text>
+  <text x="60" y="174" class="font" font-size="11" fill="#64748b">Tendency: deep code review &amp; design</text>
+
+  <rect x="48" y="198" width="254" height="58" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="60" y="218" class="font" font-size="12" font-weight="700" fill="#0f172a">DeepSeek-V4.1-Flash</text>
+  <rect x="242" y="204" width="48" height="20" rx="10" fill="#e0f2fe"/>
+  <text x="266" y="218" text-anchor="middle" class="font" font-size="10.5" font-weight="600" fill="#0369a1">Low</text>
+  <text x="60" y="242" class="font" font-size="11" fill="#64748b">Tendency: fast file scan &amp; summaries</text>
+
+  <rect x="48" y="268" width="254" height="36" rx="8" fill="#fefce8" stroke="#fde68a"/>
+  <text x="60" y="284" class="font" font-size="10.5" fill="#854d0e">Slow / high-effort routes guide the main agent</text>
+  <text x="60" y="298" class="font" font-size="10.5" fill="#854d0e">to split work into fewer parallel tracks</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="322" y1="200" x2="356" y2="200" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Middle panel -->
+  <rect x="360" y="114" width="224" height="172" rx="12" fill="#ffffff" stroke="#6366f1" stroke-width="1.5"/>
+  <rect x="360" y="114" width="224" height="34" rx="12" fill="#eef2ff"/>
+  <rect x="360" y="136" width="224" height="12" fill="#eef2ff"/>
+  <text x="376" y="136" class="font" font-size="13" font-weight="700" fill="#312e81">2. Main Agent Delegates</text>
+
+  <text x="376" y="172" class="font" font-size="12" font-weight="600" fill="#1e293b">Guided Model Selection</text>
+  <text x="376" y="196" class="font" font-size="11" fill="#475569">• Allowlist applies to new chats</text>
+  <text x="376" y="218" class="font" font-size="11" fill="#475569">• Effort applies to new children</text>
+  <text x="376" y="240" class="font" font-size="11" fill="#475569">• Omitted model inherits parent</text>
+  <text x="376" y="262" class="font" font-size="11" fill="#475569">• Upgrades menu w/ Model Picker</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="588" y1="200" x2="622" y2="200" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Right panel -->
+  <rect x="626" y="82" width="302" height="236" rx="12" fill="#ffffff" stroke="#10b981" stroke-width="1.5"/>
+  <rect x="626" y="82" width="302" height="34" rx="12" fill="#ecfdf5"/>
+  <rect x="626" y="104" width="302" height="12" fill="#ecfdf5"/>
+  <text x="642" y="104" class="font" font-size="13" font-weight="700" fill="#064e3b">3. Header Subagent Popup</text>
+
+  <rect x="642" y="130" width="270" height="58" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+  <circle cx="656" cy="147" r="4.5" fill="#10b981"/>
+  <text x="668" y="151" class="font" font-size="12" font-weight="600" fill="#0f172a">Audit auth boundaries</text>
+  <text x="898" y="151" text-anchor="end" class="font" font-size="10.5" fill="#64748b">12.4K · 18s</text>
+  <text x="668" y="172" class="mono" font-size="11" fill="#2563eb">claude-opus-4-6 · high</text>
+
+  <rect x="642" y="198" width="270" height="58" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+  <circle cx="656" cy="215" r="4.5" fill="#3b82f6"/>
+  <text x="668" y="219" class="font" font-size="12" font-weight="600" fill="#0f172a">Scan routes &amp; deps</text>
+  <text x="898" y="219" text-anchor="end" class="font" font-size="10.5" fill="#64748b">4.1K · 5s</text>
+  <text x="668" y="240" class="mono" font-size="11" fill="#059669">deepseek-v4.1-flash · low</text>
+
+  <text x="642" y="280" class="font" font-size="11" fill="#64748b">• Shows actual last-used route per child</text>
+  <text x="642" y="298" class="font" font-size="11" fill="#64748b">• Hover reveals full provider / model / effort</text>
+</svg>
