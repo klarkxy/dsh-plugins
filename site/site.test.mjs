@@ -600,6 +600,18 @@ test("site.js queues rapid copy announcements, scopes README headings, respects 
         '{"b":2}',
         "```",
         "",
+        "## Examples",
+        "",
+        "```sh",
+        "echo ex1",
+        "```",
+        "",
+        "## Examples",
+        "",
+        "```sh",
+        "echo ex2",
+        "```",
+        "",
         "| Col A | Col B |",
         "| - | - |",
         "| 1 | 2 |",
@@ -669,6 +681,20 @@ test("site.js queues rapid copy announcements, scopes README headings, respects 
     assert.equal(metaK.defaultPrevented, true);
     assert.equal(window.document.activeElement, filterInput);
 
+    // Non-Latin keyboard layouts (e.g. Russian 'к' on physical KeyK) still trigger Ctrl+K / Meta+K.
+    filterInput.blur();
+    const nonLatinCtrlK = new window.KeyboardEvent("keydown", { key: "к", code: "KeyK", ctrlKey: true, bubbles: true, cancelable: true });
+    window.document.dispatchEvent(nonLatinCtrlK);
+    assert.equal(nonLatinCtrlK.defaultPrevented, true);
+    assert.equal(window.document.activeElement, filterInput);
+
+    // Alternate Latin layouts (e.g. Dvorak Ctrl+T on physical KeyK) must not be hijacked.
+    filterInput.blur();
+    const latinOtherOnKeyK = new window.KeyboardEvent("keydown", { key: "t", code: "KeyK", ctrlKey: true, bubbles: true, cancelable: true });
+    window.document.dispatchEvent(latinOtherOnKeyK);
+    assert.equal(latinOtherOnKeyK.defaultPrevented, false);
+    assert.notEqual(window.document.activeElement, filterInput);
+
     // Ctrl+K inside an editable input is ignored.
     const textarea = window.document.createElement("textarea");
     window.document.body.append(textarea);
@@ -687,7 +713,7 @@ test("site.js queues rapid copy announcements, scopes README headings, respects 
     window.eval(siteJs);
 
     const pres = [...window.document.querySelectorAll(".readme pre")];
-    assert.equal(pres.length, 6);
+    assert.equal(pres.length, 8);
     for (const pre of pres) {
       assert.equal(pre.querySelector("button.copy"), null, "copy button must live outside scrollable <pre>");
       assert.ok(pre.parentElement.classList.contains("code-wrap"));
@@ -700,9 +726,12 @@ test("site.js queues rapid copy announcements, scopes README headings, respects 
       "Copy code block 1 for Setup",
       "Copy code block 2 for Setup",
       "Copy code block for About title",
-      "Copy code block for Config",
-      "Copy code block for Config",
+      "Copy code block for Section A / Config",
+      "Copy code block for Section B / Config",
+      "Copy code block 1 for Examples",
+      "Copy code block 2 for Examples",
     ]);
+    assert.equal(new Set(preButtons).size, preButtons.length, "all README code block copy labels must be unique");
 
     // Simulate horizontal overflow on one <pre> and .table-wrap, then resize back.
     const tableWrap = window.document.querySelector(".table-wrap");
@@ -735,7 +764,7 @@ test("site.js queues rapid copy announcements, scopes README headings, respects 
 
     const live = window.document.querySelector('[role="status"]');
     const fallbackButtons = [...window.document.querySelectorAll('.readme [lang="en"] .code-wrap > button.copy')];
-    assert.equal(fallbackButtons.length, 6);
+    assert.equal(fallbackButtons.length, 8);
     assert.equal(fallbackButtons[1].textContent, "Copy");
     assert.equal(fallbackButtons[1].dataset.done, "Copied");
     assert.equal(fallbackButtons[1].getAttribute("aria-label"), "Copy code block 1 for Setup");
@@ -750,6 +779,53 @@ test("site.js queues rapid copy announcements, scopes README headings, respects 
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(live.lang, "zh-CN");
     assert.equal(live.textContent, "已复制：安装命令：知乎");
+    dom.window.close();
+  }
+
+  // 4. Test out-of-order concurrent copy promises on the same button: stale earlier resolution must not overwrite newer state or announcement.
+  {
+    const dom = new JSDOM(files.get("en/index.html"), { runScripts: "outside-only", url: "https://example.test/en/" });
+    const { window } = dom;
+    let call = 0;
+    let resolveFirst;
+    Object.defineProperty(window.navigator, "clipboard", {
+      value: {
+        writeText: () => {
+          call++;
+          if (call === 1) return new Promise((resolve) => { resolveFirst = resolve; });
+          return Promise.reject(new Error("clipboard denied"));
+        },
+      },
+      configurable: true,
+    });
+    window.document.execCommand = () => false;
+    window.eval(siteJs);
+
+    const live = window.document.querySelector('[role="status"]');
+    const seen = [];
+    const observer = new window.MutationObserver(() => {
+      if (live.textContent) seen.push(live.textContent);
+    });
+    observer.observe(live, { childList: true, characterData: true, subtree: true });
+
+    const btn = window.document.querySelector(".row-meta button.copy");
+    // First click stays pending; second click fails immediately.
+    btn.click();
+    await new Promise((r) => setTimeout(r, 10));
+    btn.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(btn.textContent, "Copy");
+    assert.equal(btn.classList.contains("done"), false);
+    assert.deepEqual(seen, ["Copy failed; select the text manually"]);
+
+    // Now the stale first click resolves: it must NOT flip the button to Copied or enqueue a stale announcement.
+    resolveFirst();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(btn.textContent, "Copy");
+    assert.equal(btn.classList.contains("done"), false);
+    assert.deepEqual(seen, ["Copy failed; select the text manually"]);
+
+    observer.disconnect();
     dom.window.close();
   }
 });

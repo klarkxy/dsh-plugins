@@ -51,9 +51,13 @@
       area.style.opacity = "0";
       document.body.append(area);
       area.select();
-      const ok = document.execCommand("copy");
-      area.remove();
-      return ok;
+      try {
+        return Boolean(document.execCommand?.("copy"));
+      } catch {
+        return false;
+      } finally {
+        area.remove();
+      }
     }
   }
 
@@ -67,13 +71,17 @@
     const doneMessage = subject ? (btnZh ? `${done}：${subject}` : `${done}: ${subject}`) : done;
     const failMessage = btnZh ? "复制失败，请手动选择文本" : "Copy failed; select the text manually";
     let timer;
+    let latestAttempt = 0;
     button.addEventListener("click", async () => {
+      const attempt = ++latestAttempt;
       const ok = await copyText(getText());
+      if (attempt !== latestAttempt) return;
       button.textContent = ok ? done : label;
       button.classList.toggle("done", ok);
       announce(ok ? doneMessage : failMessage, btnLang);
       clearTimeout(timer);
       timer = setTimeout(() => {
+        if (attempt !== latestAttempt) return;
         button.textContent = label;
         button.classList.remove("done");
       }, 1800);
@@ -87,25 +95,53 @@
   if (readme) {
     const aboutTitle = readme.querySelector(":scope > h2#about-title.sr-only");
     const entries = [];
-    const headingTotals = new Map();
-    function walk(node, inheritedHeading) {
-      let currentHeading = inheritedHeading;
+    const leafHeadingEls = new Map();
+    const normalizeHeading = (text) => text.trim().replace(/\s+/g, " ");
+    function walk(node, inheritedStack) {
+      const stack = inheritedStack.slice();
       for (const child of node.children) {
         if (child === aboutTitle) continue;
         if (/^H[2-6]$/.test(child.tagName)) {
-          if (child.textContent.trim()) currentHeading = child;
+          const text = normalizeHeading(child.textContent);
+          if (text) {
+            const level = Number(child.tagName[1]);
+            while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
+            stack.push({ level, el: child, text });
+          }
         } else if (child.tagName === "PRE") {
-          entries.push({ pre: child, headingEl: currentHeading });
-          if (currentHeading) headingTotals.set(currentHeading, (headingTotals.get(currentHeading) ?? 0) + 1);
+          const headingStack = stack.slice();
+          entries.push({ pre: child, headingStack });
+          if (headingStack.length) {
+            const leaf = headingStack[headingStack.length - 1];
+            const key = leaf.text.toLowerCase();
+            if (!leafHeadingEls.has(key)) leafHeadingEls.set(key, new Set());
+            leafHeadingEls.get(key).add(leaf.el);
+          }
         } else {
-          walk(child, currentHeading);
+          walk(child, stack);
         }
       }
     }
-    walk(readme, null);
+    walk(readme, []);
 
-    const headingSeen = new Map();
-    for (const [index, { pre, headingEl }] of entries.entries()) {
+    const labelTotals = new Map();
+    for (const entry of entries) {
+      if (!entry.headingStack.length) {
+        entry.headingLabel = "";
+        entry.headingKey = "";
+        continue;
+      }
+      const leaf = entry.headingStack[entry.headingStack.length - 1];
+      const duplicatedLeaf = (leafHeadingEls.get(leaf.text.toLowerCase())?.size ?? 0) > 1;
+      entry.headingLabel = duplicatedLeaf
+        ? entry.headingStack.map((h) => h.text).join(" / ")
+        : leaf.text;
+      entry.headingKey = entry.headingLabel.toLowerCase();
+      labelTotals.set(entry.headingKey, (labelTotals.get(entry.headingKey) ?? 0) + 1);
+    }
+
+    const labelSeen = new Map();
+    for (const [index, { pre, headingLabel, headingKey }] of entries.entries()) {
       const preLang = pre.closest("[lang]")?.getAttribute("lang") || document.documentElement.lang;
       const preZh = preLang.startsWith("zh");
       const button = document.createElement("button");
@@ -114,14 +150,13 @@
       button.textContent = preZh ? "复制" : "Copy";
       button.dataset.done = preZh ? "已复制" : "Copied";
       let ariaLabel;
-      if (headingEl) {
-        const heading = headingEl.textContent.trim();
-        const count = (headingSeen.get(headingEl) ?? 0) + 1;
-        headingSeen.set(headingEl, count);
-        const multi = headingTotals.get(headingEl) > 1;
+      if (headingLabel) {
+        const count = (labelSeen.get(headingKey) ?? 0) + 1;
+        labelSeen.set(headingKey, count);
+        const multi = labelTotals.get(headingKey) > 1;
         ariaLabel = preZh
-          ? multi ? `复制「${heading}」第 ${count} 个代码块` : `复制「${heading}」代码块`
-          : multi ? `Copy code block ${count} for ${heading}` : `Copy code block for ${heading}`;
+          ? multi ? `复制「${headingLabel}」第 ${count} 个代码块` : `复制「${headingLabel}」代码块`
+          : multi ? `Copy code block ${count} for ${headingLabel}` : `Copy code block for ${headingLabel}`;
       } else {
         ariaLabel = preZh ? `复制第 ${index + 1} 个代码块` : `Copy code block ${index + 1}`;
       }
@@ -202,7 +237,9 @@
   // Ctrl+K / Cmd+K focuses the filter without intercepting bare character keys.
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented) return;
-    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
+    const key = typeof event.key === "string" ? event.key : "";
+    const isK = /^[a-z]$/i.test(key) ? key.toLowerCase() === "k" : event.code === "KeyK";
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || !isK) return;
     const target = event.target;
     if (
       target instanceof HTMLInputElement ||
