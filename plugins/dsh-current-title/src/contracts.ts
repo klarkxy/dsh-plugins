@@ -10,13 +10,38 @@ export const PROVIDER_ID = '@klarkxy/dsh-current-title'
 export const PURPOSE_ID = 'current-title.generate'
 export const RPC_CHANNEL = '/dsh-current-title'
 export const TITLE_CLIENT_SERVICE = 'dshCurrentTitleClient'
-export const PROMPT_VERSION = 'current-title.v2'
+export const PROMPT_VERSION = 'current-title.v3'
 /** Feature id stamped on the auxiliary-context envelope for this call. */
 export const TITLE_CALL_FEATURE = 'session-title'
 export const SCHEMA_VERSION = 'title-json.v1'
 export const CONTRACT_VERSION = 1
 export const SETTINGS_KEY = 'current'
 export const MAX_PROMPT_CHARS = 4000
+
+export const DEFAULT_TITLE_PROMPTS = {
+  zh: [
+    '为当前 AI 编程会话生成一个简洁的标题。',
+    '重点反映最新用户消息对应的当前任务，较早消息仅作背景参考。',
+    '请直接输出一行纯文本标题，格式为：{{date}} | 类型 | 简短摘要',
+    '- 可选类型：功能、修复、优化、重构、测试、文档、发布、配置、探索、讨论',
+    '- 使用与近期消息一致的语言；若消息为英文，请使用对应的英文类型（Feature/Fix/Optimize/Refactor/Test/Docs/Release/Config/Explore/Discussion）',
+    '- 摘要控制在 10 个汉字或 5 个英文词以内',
+    '- 只输出标题本身，不要加引号、Markdown 或任何解释',
+  ].join('\n'),
+  en: [
+    'Write a concise title for the current AI coding-assistant session.',
+    'Focus on the newest human messages so the title reflects the active task, using older messages only for background context.',
+    'Output a single plain-text line in this format: {{date}} | Type | Short summary',
+    '- Allowed types: Feature, Fix, Optimize, Refactor, Test, Docs, Release, Config, Explore, Discussion',
+    '- Match the language of the recent messages (for Chinese messages, use: 功能/修复/优化/重构/测试/文档/发布/配置/探索/讨论)',
+    '- Keep the summary within 5 English words or 10 CJK characters',
+    '- Output only the title line with no quotes, Markdown, or extra explanation',
+  ].join('\n'),
+} as const
+
+export function defaultTitlePrompt(locale: 'zh' | 'en'): string {
+  return DEFAULT_TITLE_PROMPTS[locale]
+}
 
 export const DEFAULT_MAX_RECENT_MESSAGES = 8
 export const DEFAULT_TARGET_WORDS = 5
@@ -103,7 +128,14 @@ export function normalizeCadence(value: unknown): TitleCadence {
 
 export function normalizePrompt(value: unknown): string {
   if (typeof value !== 'string') return ''
-  return value.replace(/\u0000/gu, '').trim().slice(0, MAX_PROMPT_CHARS)
+  return value.replace(/\u0000/gu, '').replace(/\r\n?/gu, '\n').trim().slice(0, MAX_PROMPT_CHARS)
+}
+
+export function isDefaultTitlePrompt(value: string, locale?: 'zh' | 'en'): boolean {
+  const normalized = normalizePrompt(value)
+  if (normalized === '') return true
+  if (locale !== undefined) return normalized === DEFAULT_TITLE_PROMPTS[locale]
+  return normalized === DEFAULT_TITLE_PROMPTS.zh || normalized === DEFAULT_TITLE_PROMPTS.en
 }
 
 export function defaultGenerateConfig(locale: TitleLocaleMode = 'auto'): GenerateConfig {

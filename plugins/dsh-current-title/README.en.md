@@ -4,11 +4,15 @@
 
 [简体中文](README.md) / English
 
-Keeps each DeepSeek Harness session title aligned with the task you are working on, while leaving titles you rename by hand untouched.
+Keeps each DeepSeek Harness session title aligned with your current task while protecting titles you rename manually.
 
-## Downloads
+![Auto-track current task vs. manual rename lock](docs/flow-en.svg)
 
-[![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-current-title.svg)](https://www.npmjs.com/package/@klarkxy/dsh-current-title)
+## Settings UI
+
+Open **Settings → Session Management → Auto Title** to switch update timing, edit the full built-in prompt (with reset to default), or regenerate the active session's title:
+
+![Settings → Session Management → Auto Title](docs/settings.png)
 
 ## Install
 
@@ -16,32 +20,25 @@ Keeps each DeepSeek Harness session title aligned with the task you are working 
 dsh plugin --profile web add @klarkxy/dsh-current-title
 ```
 
-Replace `web` with your profile name and restart the profile if DSH prompts you. Auto Title is enabled after installation and can be turned off in the plugin list.
+Replace `web` with your profile name and restart if prompted; enabled by default and toggleable in the plugin list.
 
 ## Usage
 
-Session titles update automatically as your task evolves, formatted as `MMDD | Type | Summary`:
-
-```text
-0903 | Fix | Login callback fails
-```
-
-Expand **Settings → Session Management → Auto Title** to inspect or adjust:
-
-- **Current session**: view the current title (manual renames are marked **Renamed manually**), click **Regenerate** to refresh the open session's title, or **Reload (discard draft)** to refetch settings. When the title slot is inactive, a status note and **Retry** button appear.
-- **Title prompt**: add custom title instructions (saves when the field loses focus). Leaving it empty uses the built-in instruction while still returning a type and summary.
-- **Title model**: choose a dedicated model or follow **Default auxiliary model**. If loading the model list fails or some providers are unavailable, click **Retry** beside the picker without losing your saved model or prompt draft.
-- **Update cadence**: choose **Track the current task (every message)** or **First message only**.
-
-When **Title model** is left on **Default auxiliary model** and no global default is set, it falls back to the current session model and then the host default chat model. The global **Default auxiliary model** under **Settings → Session Management** is shared across every feature that follows it. With the optional **Model Picker** plugin installed, model menus upgrade to the shared searchable picker with a reasoning-effort slider; without it, the built-in menu continues to work.
+- **Default format**: updates titles automatically as `MMDD | Type | Summary` (e.g. `0903 | Fix | Login callback fails`) using the active conversation model directly—no separate title model needed.
+- **Update timing**: choose **Every message** or **First message only**; renaming a session by hand marks it **Renamed manually** so later turns never overwrite it.
+- **Editable prompt**: view and edit the full built-in prompt directly—your edits control the actual title output format (e.g. removing dates/types or adding custom prefixes). `{{date}}` expands to today's `MMDD` date at generation time, and **Reset to default** restores the built-in prompt anytime.
+- **Regenerate active session**: when a session is open, a compact footer row displays its current title alongside a **Regenerate** button.
 
 ## Limitations
 
-- Each title generation makes one model call using that model's lowest supported reasoning effort; if generation fails, the existing title is kept.
-- Every call rebuilds input from the session's current messages and never feeds earlier title outputs back in; delegated subagent sessions are skipped and keep the host fallback title.
-- If the shared default auxiliary model cannot be read while following it, generation fails rather than falling back to a model you did not select.
-- Cancellation and timeouts wait for the underlying model call to stop; a provider that ignores cancellation can delay completion.
-- Turning off or uninstalling the plugin hands titling back to DSH's built-in title provider.
+- Each title update makes one call on the active conversation model at its lowest supported reasoning effort; failures keep the existing title.
+- Output keeps the first non-empty line, strips surrounding code fences and outer quotes, and caps titles at 80 UTF-8 bytes.
+- Rebuilds input from recent human messages on each call; delegated subagent sessions are skipped and keep the host fallback title.
+- Cancellation and timeouts wait for the underlying model call to stop; disabling or uninstalling hands titling back to DSH's built-in title provider.
+
+## Downloads
+
+[![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-current-title.svg)](https://www.npmjs.com/package/@klarkxy/dsh-current-title)
 
 ## License
 

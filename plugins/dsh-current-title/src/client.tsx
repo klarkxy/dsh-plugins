@@ -1,68 +1,58 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { NativeSurfaceClient } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { createPluginReadGate, registerSessionSettingsItem, useFeatureRefresh, useNativeSeat } from '@klarkxy/dsh-plugin-kit/client-utils'
-import { Button, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { modelSettingsChangesIdentity } from '@klarkxy/dsh-plugin-kit/contracts'
 import { createModelSettingsSubscriber, mountModelSettingsChanges } from '@klarkxy/dsh-plugin-kit/model-settings-client'
-import { registerAuxiliaryModelSettings } from '@klarkxy/dsh-plugin-kit/auxiliary-model-client'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { RPC_CHANNEL, TITLE_CLIENT_SERVICE, type RpcResult, type TitleCadence, type TitleStatus } from './contracts.ts'
 import {
-  modelCatalogInject, type ModelCatalogClient, readModelCatalog, modelMenuEffortLabel, modelMenuEffortOptions, parseModelMenuChoices,
-} from '@klarkxy/dsh-model-route'
-import { ModelCatalogStatus, ModelMenu, modelMenuCss, useModelCatalog } from '@klarkxy/dsh-model-route/ui'
-import { renderModelPicker, useModelMenuAnchor, type RenderFactorySlot } from '@klarkxy/dsh-plugin-kit/model-picker'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { RPC_CHANNEL, TITLE_CLIENT_SERVICE, type RpcResult, type TitleCadence, type TitleModelRoute, type TitleStatus } from './contracts.ts'
-import {
-  createTitleClientWork, promptFieldValue, promptToSave, runTitleRegenerateFlow, runTitleSettingsSave, runTitleStatusLoad,
+  createTitleClientWork, isPromptCustomized, promptFieldValue, promptToSave, runTitleRegenerateFlow, runTitleSettingsSave, runTitleStatusLoad,
   shouldSkipTitleRefresh, titleCopy, titleMessage, type TitleClientCall, type TitleClientWork,
 } from './client-work.ts'
 import { applyMarkerFromStatus, createTitleClientMarker, disposeTitleClientMarker } from './marker.ts'
 
 export const name = 'dsh-current-title-client'
-export const inject = modelCatalogInject('slots', 'connection', 'sessions', 'locale', 'uiWorkspace', 'uiSession')
+export const inject = ['slots', 'connection', 'sessions', 'locale', 'uiWorkspace', 'uiSession', 'remote'] as const
 export { createTitleClientMarker, disposeTitleClientMarker, applyMarkerFromStatus }
 
 type Client = NativeSurfaceClient & {
   connection: NonNullable<NativeSurfaceClient['connection']> & {
     rpc: { call(channel: string, endpoint: string, payload: unknown): Promise<unknown> }
   }
-  remote?: ModelCatalogClient['remote']
 }
 
 export function TitleSettings(props: {
   client: Client
   marker: { active: boolean }
   subscribeSettings?: (change: () => void, error?: (message: string) => void) => () => void
-  /** Framework-composed factory renderer; absent under direct test renders. */
-  renderFactorySlot?: RenderFactorySlot
 }) {
   const seat = useNativeSeat(props.client)
   const sessionId = seat.sessionId
   const text = titleCopy[seat.locale]
   // Async work stores canonical defaults; translation belongs to the current render.
   const messages = titleCopy.en
+  const controlId = useId()
   const [status, setStatus] = useState<TitleStatus>()
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
-  // undefined = not edited; '' is a deliberate clear (built-in instruction).
+  // undefined = not edited; string = live draft in the textarea.
   const [prompt, setPrompt] = useState<string | undefined>(undefined)
-  const loadCatalog = useCallback(() => readModelCatalog(props.client), [props.client])
-  const subscribeCatalog = useCallback((change: () => void) => props.client.connection.generation?.subscribe(change), [props.client])
-  const catalogState = useModelCatalog(loadCatalog, { subscribe: subscribeCatalog })
-  const { refresh: refreshCatalog } = catalogState
-  const choices = parseModelMenuChoices(catalogState.catalog, status?.settings?.model)
-  const [menuOpen, setMenuOpen] = useState(false)
   const [externalChange, setExternalChange] = useState(false)
   const [syncError, setSyncError] = useState('')
   const [loadingSettings, setLoadingSettings] = useState(true)
   const dirty = useRef(false)
   const external = useRef(false)
   const reading = useRef(false)
+  const saving = useRef(false)
+  const saveSeq = useRef(0)
+  const queuedCadence = useRef<TitleCadence | undefined>(undefined)
   const pending = useRef(false)
   const syncRef = useRef<() => void>(() => {})
+  const flushCadenceRef = useRef<() => void>(() => {})
   const workRef = useRef<TitleClientWork>(undefined)
   if (!workRef.current) workRef.current = createTitleClientWork()
   const work = workRef.current
@@ -73,7 +63,10 @@ export function TitleSettings(props: {
   busyRef.current = busy
   const changeBusy = (value: boolean) => {
     busyRef.current = value; setBusy(value)
-    if (!value && pending.current) syncRef.current()
+    if (!value) {
+      if (queuedCadence.current !== undefined) flushCadenceRef.current()
+      else if (pending.current) syncRef.current()
+    }
   }
 
   const call: TitleClientCall = (endpoint, payload = {}) => (
@@ -85,14 +78,16 @@ export function TitleSettings(props: {
     applyMarkerFromStatus(props.marker, next, true)
   }
 
-  useEffect(() => () => { readGate.reset(); work.dispose() }, [work, readGate])
+  useEffect(() => () => { saveSeq.current += 1; readGate.reset(); work.dispose() }, [work, readGate])
   useEffect(() => props.client.connection.generation?.subscribe(() => {
     readGate.reset()
     work.beginLoad()
     reading.current = false
     setLoadingSettings(false)
-    busyRef.current = false
-    setBusy(false)
+    if (!saving.current) {
+      busyRef.current = false
+      setBusy(false)
+    }
   }), [props.client, work, readGate])
 
   useEffect(() => {
@@ -101,7 +96,13 @@ export function TitleSettings(props: {
     setLoadingSettings(true)
     readGate.reset()
     const isCurrent = () => work.isLoad(generation)
-    setBusy(false)
+    // Clear stale session info immediately so switching sessions never flashes
+    // the previous session's title/pinned badge while loading the new one.
+    setStatus(current => current ? { ...current, session: undefined } : current)
+    if (!saving.current) {
+      busyRef.current = false
+      setBusy(false)
+    }
     setError('')
     setNote('')
     void runTitleStatusLoad({
@@ -109,14 +110,18 @@ export function TitleSettings(props: {
       sessionId: sessionId || undefined,
       isCurrent,
       failedMessage: messages.failed,
-      onStatus: next => { if (!pending.current) setStatus(current => current && external.current ? { ...next, settings: current.settings } : next) },
+      onStatus: next => {
+        if (pending.current) return
+        setStatus(current => current && (external.current || saving.current) ? { ...next, settings: current.settings } : next)
+      },
       onError: message => { if (!pending.current) setError(message) },
       onMarker: commitMarker,
     }).finally(() => {
       if (!work.isLoad(generation)) return
       reading.current = false
       setLoadingSettings(false)
-      if (pending.current) syncRef.current()
+      if (queuedCadence.current !== undefined && !busyRef.current) flushCadenceRef.current()
+      else if (pending.current) syncRef.current()
     })
     return () => { if (work.isLoad(generation)) work.beginLoad() }
   }, [props.client, props.marker, sessionId, work])
@@ -135,7 +140,7 @@ export function TitleSettings(props: {
       failedMessage: messages.failed,
       onStatus: next => {
         if (pending.current || shouldSkipTitleRefresh({ busy: busyRef.current })) return
-        setStatus(current => current && external.current ? { ...next, settings: current.settings } : next)
+        setStatus(current => current && (external.current || saving.current) ? { ...next, settings: current.settings } : next)
         setError('')
       },
       onError: message => { if (!pending.current) setError(message) },
@@ -147,7 +152,8 @@ export function TitleSettings(props: {
       if (!work.isRequest(token)) return
       reading.current = false
       setLoadingSettings(false)
-      if (pending.current) syncRef.current()
+      if (queuedCadence.current !== undefined && !busyRef.current) flushCadenceRef.current()
+      else if (pending.current) syncRef.current()
     })
   }, [props.client, props.marker, sessionId, work])
 
@@ -155,7 +161,7 @@ export function TitleSettings(props: {
     props.client,
     sessionId,
     refreshStatus,
-    status?.session?.generating === true && !busy,
+    status?.session?.sessionId === sessionId && status?.session?.generating === true && !busy,
     Boolean(sessionId),
   )
   syncRef.current = () => {
@@ -171,211 +177,286 @@ export function TitleSettings(props: {
     const stop = props.subscribeSettings?.(() => {
       if (!live) return
       setSyncError('')
-      refreshCatalog()
       if (dirty.current && !busyRef.current) { external.current = true; setExternalChange(true) }
       syncRef.current()
     }, message => { if (live) setSyncError(message) })
     return () => { live = false; stop?.() }
-  }, [props.subscribeSettings, props.client, refreshCatalog])
+  }, [props.subscribeSettings, props.client])
 
   const savedPrompt = status?.settings?.prompt ?? ''
-  const savedModel = status?.settings?.model ?? { provider: '', model: '' }
-  const follow = !savedModel.provider || !savedModel.model
-  const selectedModel = follow ? undefined : choices.find(choice => choice.provider === savedModel.provider && choice.model === savedModel.model)
-  const efforts = follow ? [] : modelMenuEffortOptions(selectedModel, savedModel.reasoningEffort)
-  const currentLabel = follow ? text.modelDefault : selectedModel?.label ?? `${savedModel.provider} / ${savedModel.model}`
-  const selectedEffort = efforts.find(item => item.id === (savedModel.reasoningEffort || ''))
-  const effortName = selectedEffort ? modelMenuEffortLabel(selectedEffort, seat.locale) : undefined
-  const anchor = useModelMenuAnchor(`${text.model}: ${currentLabel}`, undefined, () => setMenuOpen(false))
-  const title = status?.session?.title
-  const pinned = status?.session?.pinned === true
+  const cadence: TitleCadence = status?.settings?.cadence === 'first-prompt' ? 'first-prompt' : 'all-prompts'
+  const displayedPrompt = status ? promptFieldValue(prompt, savedPrompt, seat.locale) : ''
+  const customized = status ? isPromptCustomized(prompt, savedPrompt, seat.locale) : false
+  const sessionMatches = Boolean(sessionId) && status?.session?.sessionId === sessionId
+  const title = sessionMatches ? status?.session?.title : undefined
+  const pinned = sessionMatches && status?.session?.pinned === true
+  const generating = sessionMatches && status?.session?.generating === true
   const weOwn = status?.support?.weOwn === true
-  const canRegenerate = Boolean(sessionId) && weOwn && !busy && !loadingSettings
+  const canRegenerate = sessionMatches && weOwn && !busy && !loadingSettings && !externalChange
+  const promptId = `${controlId}-prompt`
+  const allTabId = `${controlId}-all`
+  const firstTabId = `${controlId}-first`
+  const allPanelId = `${controlId}-all-panel`
+  const firstPanelId = `${controlId}-first-panel`
+  const cadenceHintId = `${controlId}-cadence-hint`
 
-  function saveSettings(patch: { model?: TitleModelRoute; cadence?: TitleCadence }) {
+  function commitSettingsSave(patch: { prompt?: string; cadence?: TitleCadence }, clearPrompt: boolean) {
     if (!status || busyRef.current || reading.current || external.current) return
     readGate.reset()
-    const token = work.beginRequest()
+    const token = ++saveSeq.current
+    saving.current = true
     setError('')
     setNote('')
     void runTitleSettingsSave({
       call,
       ...patch,
       expectedRevision: status.settings.revision,
-      isCurrent: () => work.isRequest(token),
+      isCurrent: () => !work.disposed && saveSeq.current === token,
       savedMessage: messages.saved,
       failedMessage: messages.failed,
-      onBusy: changeBusy,
-      onSettings: settings => setStatus(current => current ? { ...current, settings } : current),
+      onBusy: value => {
+        saving.current = value
+        changeBusy(value)
+      },
+      onSettings: settings => {
+        setStatus(current => current ? { ...current, settings } : current)
+        if (clearPrompt) {
+          dirty.current = false
+          setPrompt(undefined)
+        }
+      },
       onNote: setNote,
       onError: setError,
     })
   }
 
-  return <section className="current-title-settings ct-root" lang={seat.locale} data-testid="current-title-settings">
+  function saveCadence(next: TitleCadence) {
+    if (!status || external.current) return
+    if (busyRef.current || reading.current) {
+      queuedCadence.current = next
+      return
+    }
+    queuedCadence.current = undefined
+    const pendingPrompt = promptToSave(prompt, savedPrompt, seat.locale)
+    if (next === cadence && pendingPrompt === undefined) return
+    commitSettingsSave(
+      {
+        cadence: next,
+        ...(pendingPrompt !== undefined ? { prompt: pendingPrompt } : {}),
+      },
+      pendingPrompt !== undefined,
+    )
+  }
+
+  flushCadenceRef.current = () => {
+    const next = queuedCadence.current
+    queuedCadence.current = undefined
+    if (next !== undefined) saveCadence(next)
+  }
+
+  function savePrompt(next: string) {
+    commitSettingsSave({ prompt: next }, true)
+  }
+
+  function resetPrompt() {
+    if (!status || busyRef.current || reading.current || external.current) return
+    setNote('')
+    setError('')
+    if (savedPrompt === '') {
+      dirty.current = false
+      setPrompt(undefined)
+      return
+    }
+    savePrompt('')
+  }
+
+  function refreshKeepingDraft() {
+    readGate.reset()
+    refreshStatus()
+  }
+
+  function reloadFromConflict() {
+    queuedCadence.current = undefined
+    setPrompt(undefined)
+    dirty.current = false
+    external.current = false
+    setExternalChange(false)
+    readGate.reset()
+    syncRef.current()
+  }
+
+  async function handleRegenerate() {
+    if (!sessionId || !status || busyRef.current || reading.current || external.current) return
+    readGate.reset()
+    const pendingPrompt = promptToSave(prompt, savedPrompt, seat.locale)
+    setError('')
+    setNote('')
+    if (pendingPrompt !== undefined) {
+      const saveToken = ++saveSeq.current
+      let saved = false
+      saving.current = true
+      await runTitleSettingsSave({
+        call,
+        prompt: pendingPrompt,
+        expectedRevision: status.settings.revision,
+        isCurrent: () => !work.disposed && saveSeq.current === saveToken,
+        savedMessage: messages.saved,
+        failedMessage: messages.failed,
+        onBusy: value => {
+          saving.current = value
+          changeBusy(value)
+        },
+        onSettings: settings => {
+          saved = true
+          setStatus(current => current ? { ...current, settings } : current)
+          dirty.current = false
+          setPrompt(undefined)
+        },
+        onNote: setNote,
+        onError: setError,
+      })
+      if (!saved || work.disposed || saveSeq.current !== saveToken) return
+    }
+    const token = work.beginRequest()
+    await runTitleRegenerateFlow({
+      call,
+      sessionId,
+      isCurrent: () => work.isRequest(token),
+      failedMessage: messages.failed,
+      onBusy: changeBusy,
+      onStatus: next => setStatus(current => current && external.current ? { ...next, settings: current.settings } : next),
+      onError: setError,
+      onMarker: commitMarker,
+    })
+  }
+
+  return <section className="current-title-settings ct-root ct-body" lang={seat.locale} data-testid="current-title-settings">
     {!status && !error ? <p role="status" className="dsh-ui-hint">{text.loading}</p> : null}
-    <article className="dsh-ui-card" data-testid="current-title-session">
-      <h3 className="dsh-ui-heading">{text.session}</h3>
-      {title
-        ? <p translate="no" className="dsh-ui-title dsh-ui-wrap">{title}</p>
-        : <p className="dsh-ui-hint">{text.noSession}</p>}
-      {pinned ? <p className="dsh-ui-meta">{text.pinned}</p> : null}
-      {status?.session?.generating ? <p role="status" className="dsh-ui-hint">{text.generating}</p> : null}
-      {status && !weOwn ? <p role="status" className="dsh-ui-hint">{text.inactive}{status.support?.limitation ? ` ${titleMessage(status.support.limitation, seat.locale)}` : ''}</p> : null}
-      {error ? <>
-        <p role="alert" className="dsh-ui-error dsh-ui-wrap">{titleMessage(error, seat.locale)}</p>
-        <Button variant="outline" size="sm" disabled={busy} onClick={() => { readGate.reset(); refreshStatus() }}>
-          {text.retry}
-        </Button>
-      </> : null}
-      {note ? <p role="status" className="dsh-ui-notice">{titleMessage(note, seat.locale)}</p> : null}
-      {externalChange ? <p role="alert" className="dsh-ui-error">{text.externalChange}</p> : null}
-      {syncError ? <p role="status" className="dsh-ui-hint">{text.syncUnavailable}</p> : null}
-      <div className="dsh-ui-actions">
-        <Button variant="ghost" size="sm" disabled={busy || loadingSettings} onClick={() => {
-          setPrompt(undefined); dirty.current = false; external.current = false; setExternalChange(false)
-          readGate.reset(); syncRef.current()
-        }}>{text.reload}</Button>
-        {sessionId ? <Button variant="outline" size="md" disabled={!canRegenerate}
-          onClick={() => {
-            if (!sessionId) return
-            readGate.reset()
-            const token = work.beginRequest()
-            setError('')
-            setNote('')
-            void runTitleRegenerateFlow({
-              call,
-              sessionId,
-              isCurrent: () => work.isRequest(token),
-              failedMessage: messages.failed,
-              onBusy: changeBusy,
-              onStatus: setStatus,
-              onError: setError,
-              onMarker: commitMarker,
-            })
-          }}>{text.regenerate}</Button> : null}
+    {status && !weOwn ? (
+      <p role="status" className="dsh-ui-hint">
+        {text.inactive}{status.support?.limitation ? ` ${titleMessage(status.support.limitation, seat.locale)}` : ''}
+      </p>
+    ) : null}
+
+    <div className="dsh-ui-field" data-testid="current-title-cadence">
+      <span className="dsh-ui-label">{text.cadence}</span>
+      <div
+        aria-describedby={cadenceHintId}
+        onMouseDown={event => { if (dirty.current && !external.current) event.preventDefault() }}
+      >
+        <SegmentedTabs<'all-prompts' | 'first-prompt'>
+          size="sm"
+          label={text.cadence}
+          items={[
+            { id: allTabId, panelId: allPanelId, value: 'all-prompts', label: text.cadenceAll },
+            { id: firstTabId, panelId: firstPanelId, value: 'first-prompt', label: text.cadenceFirst },
+          ]}
+          value={cadence}
+          onChange={saveCadence}
+        />
       </div>
-    </article>
-    <section className="dsh-ui-section" data-testid="current-title-defaults">
-      <h3 className="dsh-ui-heading">{text.defaults}</h3>
-      <label className="dsh-ui-field">
-      <span className="dsh-ui-label">{text.prompt}</span>
+      <div role="tabpanel" id={allPanelId} aria-labelledby={allTabId} hidden={cadence !== 'all-prompts'} />
+      <div role="tabpanel" id={firstPanelId} aria-labelledby={firstTabId} hidden={cadence !== 'first-prompt'} />
+      <p className="dsh-ui-help" id={cadenceHintId}>{text.cadenceHint}</p>
+    </div>
+
+    <div className="dsh-ui-field" data-testid="current-title-prompt">
+      <div className="ct-prompt-head">
+        <label className="dsh-ui-label" htmlFor={promptId}>{text.prompt}</label>
+        {customized ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ct-reset"
+            disabled={busy || loadingSettings || !status || externalChange}
+            onMouseDown={event => event.preventDefault()}
+            onClick={resetPrompt}
+          >
+            {text.resetPrompt}
+          </Button>
+        ) : null}
+      </div>
       <textarea
+        id={promptId}
         className="dsh-ui-textarea ct-prompt"
-        value={status ? promptFieldValue(prompt, savedPrompt) : ''}
+        value={displayedPrompt}
         maxLength={4000}
-        rows={5}
+        rows={9}
         disabled={busy || loadingSettings || !status}
         onChange={event => { dirty.current = true; setPrompt(event.target.value); setNote('') }}
         onBlur={() => {
           if (!status || busyRef.current || reading.current || external.current) return
-          const next = promptToSave(prompt, savedPrompt)
+          const next = promptToSave(prompt, savedPrompt, seat.locale)
           if (next === undefined) { dirty.current = false; setPrompt(undefined); return }
-          readGate.reset()
-          const token = work.beginRequest()
-          setError('')
-          void runTitleSettingsSave({
-            call,
-            prompt: next,
-            expectedRevision: status.settings.revision,
-            isCurrent: () => work.isRequest(token),
-            savedMessage: messages.saved,
-            failedMessage: messages.failed,
-            onBusy: changeBusy,
-            onSettings: settings => { setStatus(current => current ? { ...current, settings } : current); dirty.current = false; setPrompt(undefined) },
-            onNote: setNote,
-            onError: setError,
-          })
+          savePrompt(next)
         }}
       />
-      <span className="dsh-ui-help">{text.promptHint}</span>
-    </label>
-    <div className="dsh-ui-field">
-      <span className="dsh-ui-label">{text.model}</span>
-      <ModelCatalogStatus state={catalogState} locale={seat.locale} />
-      {renderModelPicker(props.renderFactorySlot, {
-        locale: seat.locale,
-        disabled: busy || loadingSettings || !status,
-        busy: busy || loadingSettings,
-        onOpenChange: next => setMenuOpen(next && Boolean(status) && !busy && !loadingSettings),
-        listClassName: 'ct-root',
-        choices,
-        selected: follow ? undefined : { provider: savedModel.provider, model: savedModel.model },
-        onPick: picked => saveSettings({ model: { provider: picked.provider, model: picked.model } }),
-        // One atomic save for "model + effort": a pick followed by a separate
-        // effort write loses the effort to the save lock while settling.
-        onPickWithEffort: (picked, effort) => saveSettings({ model: { provider: picked.provider, model: picked.model, ...(effort ? { reasoningEffort: effort } : {}) } }),
-        leading: [{ id: 'default', label: text.modelDefault, selected: follow }],
-        onPickLeading: () => saveSettings({ model: { provider: '', model: '' } }),
-        efforts,
-        selectedEffort: savedModel.reasoningEffort || '',
-        onPickEffort: effort => saveSettings({ model: follow
-          ? { provider: '', model: '' }
-          : { provider: savedModel.provider, model: savedModel.model, ...(effort ? { reasoningEffort: effort } : {}) } }),
-        triggerLabel: currentLabel,
-        triggerEffortLabel: !follow && efforts.length ? (effortName ?? text.modelDefault) : undefined,
-        modelLabel: text.model,
-        modelValue: currentLabel,
-        defaultEffortLabel: text.modelDefault,
-      }, {
-        anchor,
-        fallback: <ModelMenu
-          locale={seat.locale}
-          open={menuOpen && Boolean(status) && !busy && !loadingSettings}
-          onOpenChange={next => setMenuOpen(next && Boolean(status) && !busy && !loadingSettings)}
-          listClassName="ct-root"
-          anchor={<button type="button" className="dsh-model-menu-trigger" disabled={busy || loadingSettings || !status} aria-label={`${text.model}: ${currentLabel}`} aria-haspopup="menu" aria-expanded={menuOpen && Boolean(status) && !busy && !loadingSettings}>
-            <span className="dsh-model-menu-triggerLabel">{currentLabel}</span>
-            {!follow && efforts.length ? <span className="dsh-model-menu-triggerEffort">{effortName ?? text.modelDefault}</span> : null}
-            <IconChevronDownOutlineRegular className={`dsh-model-menu-chevron${menuOpen ? ' dsh-model-menu-chevronOpen' : ''}`} />
-          </button>}
-          choices={choices}
-          selected={follow ? undefined : { provider: savedModel.provider, model: savedModel.model }}
-          onPick={picked => saveSettings({ model: { provider: picked.provider, model: picked.model } })}
-          leading={[{ id: 'default', label: text.modelDefault, selected: follow }]}
-          onPickLeading={() => saveSettings({ model: { provider: '', model: '' } })}
-          efforts={efforts}
-          selectedEffort={savedModel.reasoningEffort || ''}
-          onPickEffort={effort => saveSettings({ model: follow
-            ? { provider: '', model: '' }
-            : { provider: savedModel.provider, model: savedModel.model, ...(effort ? { reasoningEffort: effort } : {}) } })}
-          modelLabel={text.model}
-          modelValue={currentLabel}
-          defaultEffortLabel={text.modelDefault}
-        />,
-      })}
-      <p className="dsh-ui-meta">{text.modelHint}</p>
+      <p className="dsh-ui-help">{text.promptHint}</p>
     </div>
-    <label className="dsh-ui-field">
-      <span className="dsh-ui-label">{text.cadence}</span>
-      <select
-        className="dsh-ui-select"
-        value={status?.settings?.cadence ?? 'all-prompts'}
-        disabled={busy || loadingSettings || !status}
-        onChange={event => {
-          saveSettings({ cadence: event.target.value === 'first-prompt' ? 'first-prompt' : 'all-prompts' })
-        }}
-      >
-        <option value="all-prompts">{text.cadenceAll}</option>
-        <option value="first-prompt">{text.cadenceFirst}</option>
-      </select>
-      </label>
-    </section>
+
+    {note ? <p role="status" className="dsh-ui-notice">{titleMessage(note, seat.locale)}</p> : null}
+    {error ? (
+      <div className="dsh-ui-row ct-feedback">
+        <p role="alert" className="dsh-ui-error dsh-ui-wrap">{titleMessage(error, seat.locale)}</p>
+        <Button variant="outline" size="sm" disabled={busy} onClick={refreshKeepingDraft}>
+          {text.retry}
+        </Button>
+      </div>
+    ) : null}
+    {externalChange ? (
+      <div className="dsh-ui-row ct-feedback" data-testid="current-title-conflict">
+        <p role="alert" className="dsh-ui-error dsh-ui-wrap">{text.externalChange}</p>
+        <Button variant="outline" size="sm" disabled={busy || loadingSettings} onClick={reloadFromConflict}>
+          {text.discardAndReload}
+        </Button>
+      </div>
+    ) : null}
+    {syncError ? (
+      <div className="dsh-ui-row ct-feedback">
+        <p role="status" className="dsh-ui-hint dsh-ui-wrap">{text.syncUnavailable}</p>
+        <Button variant="ghost" size="sm" disabled={busy || loadingSettings} onClick={refreshKeepingDraft}>
+          {text.reload}
+        </Button>
+      </div>
+    ) : null}
+
+    {sessionId ? (
+      <footer className="ct-session-footer" data-testid="current-title-session">
+        <div className="ct-session-info">
+          <span
+            translate="no"
+            className={`ct-session-title dsh-ui-truncate${title ? '' : ' dsh-ui-muted'}`}
+            title={title || undefined}
+          >
+            {sessionMatches ? (title || text.untitled) : text.loading}
+          </span>
+          {pinned ? <Tag tone="quiet">{text.pinned}</Tag> : null}
+          {generating ? <span role="status" className="dsh-ui-hint">{text.generating}</span> : null}
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!canRegenerate}
+          onMouseDown={event => { if (dirty.current && !external.current) event.preventDefault() }}
+          onClick={() => { void handleRegenerate() }}
+        >
+          {text.regenerate}
+        </Button>
+      </footer>
+    ) : null}
   </section>
 }
 
 /**
  * The settings row: a named native details group. The content mounts
  * on the first expand only — the shared page must not fire every plugin's
- * model/status requests — and stays mounted afterwards so a collapsed group
+ * status requests — and stays mounted afterwards so a collapsed group
  * never drops an unsaved prompt draft or an in-flight write.
  */
 export function TitleSettingsItem(props: {
   client: Client
   marker: { active: boolean }
   subscribeSettings?: (change: () => void, error?: (message: string) => void) => () => void
-  /** Framework-composed factory renderer; absent under direct test renders. */
-  renderFactorySlot?: RenderFactorySlot
 }) {
   const seat = useNativeSeat(props.client)
   const text = titleCopy[seat.locale]
@@ -396,21 +477,27 @@ export function TitleSettingsItem(props: {
       </summary>
       {visited ? (
         <div className="ct-item-body">
-          <TitleSettings client={props.client} marker={props.marker} subscribeSettings={props.subscribeSettings}
-            renderFactorySlot={props.renderFactorySlot} />
+          <TitleSettings client={props.client} marker={props.marker} subscribeSettings={props.subscribeSettings} />
         </div>
       ) : null}
     </details>
   )
 }
 
-/* The contract owns every type tier, the field rhythm, the focus ring, the
- * select shell and the textarea shell. The only geometry left here is this
- * panel's own: its reading width, a taller prompt box, and the settings
- * group's row geometry (mirroring the native item rows: 16px padding, a 0.5px
- * l2 rule the shell drops on the last item, 24px label-control gutter). */
+/* The contract owns every type tier, the field rhythm, the focus ring, and the
+ * textarea shell. The only geometry left here is this panel's own: vertical
+ * spacing, prompt box height, prompt header alignment, compact active-session
+ * footer row, and the settings group's row geometry (mirroring the native item
+ * rows: 16px padding, a 0.5px l2 rule, 24px label-control gutter). */
 export const currentTitleOwnCss = `
-.ct-root .ct-prompt { min-height: 96px; }
+.ct-root.ct-body { display: flex; flex-direction: column; gap: 12px; }
+.ct-root .ct-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.ct-root .ct-prompt { min-height: 186px; line-height: 1.55; }
+.ct-root .ct-reset { flex-shrink: 0; }
+.ct-root .ct-feedback { justify-content: space-between; flex-wrap: wrap; }
+.ct-root .ct-session-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 0.5px solid var(--dsw-alias-border-l2); min-width: 0; }
+.ct-root .ct-session-info { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.ct-root .ct-session-title { font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }
 .ct-root.ct-item { padding: 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
 .ct-root .ct-item-summary { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px 0; list-style: none; cursor: pointer; }
 .ct-root .ct-item-summary::-webkit-details-marker { display: none; }
@@ -421,7 +508,7 @@ export const currentTitleOwnCss = `
 .ct-root.ct-item[open] > .ct-item-summary .ct-item-chevron { transform: rotate(180deg); }
 .ct-root .ct-item-body { padding: 0 0 16px; }
 `
-export const currentTitleStyles = `${officialUiCss('ct-root')}${modelMenuCss}${currentTitleOwnCss}`
+export const currentTitleStyles = `${officialUiCss('ct-root')}${currentTitleOwnCss}`
 const styles = currentTitleStyles
 
 declare module '@deepseek-ai/cordis' {
@@ -458,13 +545,8 @@ export function apply(ctx: Context): void {
     // Cordis context throws on any undeclared property read (so feeding one back
     // through `useNativeSeat` crashed the entry and abdicated its keyed cell).
     // The client and marker stay in the apply closure instead.
-    slotProps => <TitleSettingsItem client={client} marker={marker} subscribeSettings={subscribeSettings}
-      renderFactorySlot={(slotProps as { renderFactorySlot?: RenderFactorySlot } | undefined)?.renderFactorySlot} />,
+    () => <TitleSettingsItem client={client} marker={marker} subscribeSettings={subscribeSettings} />,
   ), 'current-title.settings')
-  // The shared "default auxiliary model" card is root-owned infrastructure:
-  // this plugin retains one share while enabled and the card unloads with the
-  // last participant, never depending on another plugin.
-  ctx.effect(() => registerAuxiliaryModelSettings(ctx), 'current-title.auxiliary-model')
   ctx.effect(() => {
     let live = true
     void client.connection.rpc.call(RPC_CHANNEL, 'status', {}).then(result => {
