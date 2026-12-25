@@ -152,7 +152,6 @@ export class CurrentTitleService {
         revision: next.revision,
         cadence: next.cadence,
         hasCustomPrompt: Boolean(next.prompt.trim()),
-        hasCustomModel: Boolean(next.model.provider && next.model.model),
       })
       return {
         revision: next.revision,
@@ -228,6 +227,7 @@ export class CurrentTitleService {
   private async runNativeGenerate(request: {
     session: { id: string; snapshotEvents(): readonly unknown[] }
     messages: ReadonlyArray<{ seq: number; text: string }>
+    route?: { provider: string; model: string }
     signal: AbortSignal
   }) {
     const llm = this.options.llm
@@ -268,7 +268,7 @@ export class CurrentTitleService {
         sessionId: request.session.id,
         messages: messages.length > 0 ? messages : [...request.messages],
         prompt: this.settings.prompt,
-        model: this.settings.model,
+        route: request.route,
         localePreference: this.options.localePreference?.(),
         signal: combined,
         isCurrent: () => this.generation === generation && this.support.weOwn

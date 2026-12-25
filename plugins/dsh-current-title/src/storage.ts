@@ -1,7 +1,7 @@
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
 import {
-  SETTINGS_KEY, defaultModelRoute, isTitleLocaleMode, normalizeCadence, normalizeModelRoute, normalizePrompt,
+  SETTINGS_KEY, defaultModelRoute, isDefaultTitlePrompt, isTitleLocaleMode, normalizeCadence, normalizeModelRoute, normalizePrompt,
   type TitleSettings,
 } from './contracts.ts'
 
@@ -25,27 +25,31 @@ export const titleSettingsSchema = z.object({
   revision: z.number().int().nonnegative(),
   locale: localeSchema,
   prompt: z.string(),
-  model: modelRouteSchema,
+  /** Optional/nullable for backward-compatible reading of existing stored rows. */
+  model: modelRouteSchema.nullable().optional(),
   /** Defaulted so rows stored before the cadence switch existed still parse. */
   cadence: z.enum(['all-prompts', 'first-prompt']).default('all-prompts'),
 }).strict()
+
+type StoredTitleSettingsRow = z.infer<typeof titleSettingsSchema>
 
 export const titleDomain = defineDomain({
   name: 'dsh_editor_current_title',
   version: 2,
   tables: {
-    settings: domainTable<string, TitleSettings>(titleSettingsSchema),
+    settings: domainTable<string, StoredTitleSettingsRow>(titleSettingsSchema),
   },
 })
 
 export function parseTitleSettings(value: unknown): TitleSettings | undefined {
   const current = titleSettingsSchema.safeParse(value)
   if (current.success) {
+    const prompt = normalizePrompt(current.data.prompt)
     return {
       revision: current.data.revision,
       locale: isTitleLocaleMode(current.data.locale) ? current.data.locale : 'auto',
-      prompt: normalizePrompt(current.data.prompt),
-      model: normalizeModelRoute(current.data.model),
+      prompt: isDefaultTitlePrompt(prompt) ? '' : prompt,
+      model: normalizeModelRoute(current.data.model ?? undefined),
       cadence: normalizeCadence(current.data.cadence),
     }
   }
@@ -76,9 +80,10 @@ export function settingsPatch(current: TitleSettings, patch: {
   model?: unknown
   cadence?: unknown
 }): Pick<TitleSettings, 'prompt' | 'model' | 'cadence'> & { locale: 'auto' } {
+  const nextPrompt = patch.prompt === undefined ? current.prompt : normalizePrompt(patch.prompt)
   return {
     locale: 'auto',
-    prompt: patch.prompt === undefined ? current.prompt : normalizePrompt(patch.prompt),
+    prompt: isDefaultTitlePrompt(nextPrompt) ? '' : nextPrompt,
     model: patch.model === undefined ? current.model : normalizeModelRoute(patch.model),
     cadence: patch.cadence === undefined ? current.cadence : normalizeCadence(patch.cadence),
   }

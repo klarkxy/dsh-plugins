@@ -20,26 +20,24 @@ Replace `web` with your profile name and restart the profile if DSH prompts you.
 
 ## Usage
 
-Session titles update automatically as your task evolves, formatted as `MMDD | Type | Summary`:
+Session titles update automatically as your task evolves, defaulting to `MMDD | Type | Summary`:
 
 ```text
 0903 | Fix | Login callback fails
 ```
 
-Expand **Settings → Session Management → Auto Title** to inspect or adjust:
+Expand **Settings → Session Management → Auto Title** to adjust:
 
-- **Current session**: view the current title (manual renames are marked **Renamed manually**), click **Regenerate** to refresh the open session's title, or **Reload (discard draft)** to refetch settings. When the title slot is inactive, a status note and **Retry** button appear.
-- **Title prompt**: add custom title instructions (saves when the field loses focus). Leaving it empty uses the built-in instruction while still returning a type and summary.
-- **Title model**: choose a dedicated model or follow **Default auxiliary model**. If loading the model list fails or some providers are unavailable, click **Retry** beside the picker without losing your saved model or prompt draft.
-- **Update cadence**: choose **Track the current task (every message)** or **First message only**.
+- **Update timing**: choose **Every message** or **First message only**. Titles you rename by hand are never overwritten.
+- **Title prompt**: view and edit the full built-in prompt directly—your edits control the actual title output format (for example removing dates/types or adding custom prefixes). `{{date}}` expands to today's `MMDD` date at generation time. Click **Reset to default** whenever you want to restore the built-in prompt.
+- **Regenerate active session**: when a session is open, a compact footer row displays its current title (marking manual renames as **Renamed manually**) alongside a **Regenerate** button.
 
-When **Title model** is left on **Default auxiliary model** and no global default is set, it falls back to the current session model and then the host default chat model. The global **Default auxiliary model** under **Settings → Session Management** is shared across every feature that follows it. With the optional **Model Picker** plugin installed, model menus upgrade to the shared searchable picker with a reasoning-effort slider; without it, the built-in menu continues to work.
+Title generation uses the active conversation model directly—no separate title model configuration is needed.
 
 ## Limitations
 
-- Each title generation makes one model call using that model's lowest supported reasoning effort; if generation fails, the existing title is kept.
-- Every call rebuilds input from the session's current messages and never feeds earlier title outputs back in; delegated subagent sessions are skipped and keep the host fallback title.
-- If the shared default auxiliary model cannot be read while following it, generation fails rather than falling back to a model you did not select.
+- Each title generation makes one call on the active conversation model using its lowest supported reasoning effort; if generation fails, the existing title is kept.
+- Every call rebuilds input from the session's recent human messages and never feeds earlier title outputs back in; delegated subagent sessions are skipped and keep the host fallback title.
 - Cancellation and timeouts wait for the underlying model call to stop; a provider that ignores cancellation can delay completion.
 - Turning off or uninstalling the plugin hands titling back to DSH's built-in title provider.
 

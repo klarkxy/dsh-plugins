@@ -169,3 +169,50 @@ export function localMonthDay(now: Date): string {
 export function formatTitle(parsed: ParsedTitle, locale: TitleLocale, now = new Date()): string {
   return `${localMonthDay(now)} | ${TITLE_TYPE_LABELS[locale][parsed.type]} | ${parsed.summary}`
 }
+
+const FENCED_BLOCK = /^```[^\n]*\n([\s\S]*?)\n?```$/u
+const INLINE_FENCE = /^```([\s\S]*?)```$/u
+
+function stripOuterQuotes(value: string): string {
+  let result = value.trim()
+  while (result.length >= 2) {
+    const first = result[0]
+    const last = result[result.length - 1]
+    const matchingPair =
+      (first === '"' && last === '"') ||
+      (first === '\'' && last === '\'') ||
+      (first === '`' && last === '`') ||
+      (first === '“' && last === '”') ||
+      (first === '‘' && last === '’')
+    if (!matchingPair) break
+    result = result.slice(1, -1).trim()
+  }
+  return result
+}
+
+/**
+ * Sanitize plain-text model output for a session title without forcing any
+ * fixed format: strip outer code fences, take the first non-empty line,
+ * remove matching outer quotes/backticks, clean control characters, and cap
+ * to `maxBytes` UTF-8 bytes.
+ */
+export function sanitizeModelTitle(raw: string, maxBytes: number): string {
+  const normalized = raw.replace(/\r\n?/gu, '\n').trim()
+  const unwrapped = (
+    FENCED_BLOCK.exec(normalized)?.[1]
+    ?? INLINE_FENCE.exec(normalized)?.[1]
+    ?? normalized
+  )
+  let firstLine = ''
+  for (const line of unwrapped.split('\n')) {
+    const cleaned = cleanTitleText(line)
+    if (!cleaned || /^```/u.test(cleaned)) continue
+    firstLine = cleaned
+    break
+  }
+  const title = normalizeSessionTitle(stripOuterQuotes(firstLine), maxBytes)
+  if (!title) {
+    throw new Error('dsh-current-title: title model returned an empty title')
+  }
+  return title
+}

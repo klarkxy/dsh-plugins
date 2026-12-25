@@ -1,23 +1,33 @@
 import { describe, expect, it } from 'vitest'
-import { TITLE_CLIENT_SERVICE, type RpcResult, type TitleStatus } from './contracts.ts'
+import { DEFAULT_TITLE_PROMPTS, TITLE_CLIENT_SERVICE, type RpcResult, type TitleStatus } from './contracts.ts'
 import { inject } from './client.tsx'
 import { applyMarkerFromStatus, createTitleClientMarker, disposeTitleClientMarker } from './marker.ts'
 import {
-  createTitleClientWork, promptFieldValue, promptToSave, runTitleRegenerateFlow, runTitleSettingsSave, runTitleStatusLoad,
+  createTitleClientWork, isPromptCustomized, promptFieldValue, promptToSave, runTitleRegenerateFlow, runTitleSettingsSave, runTitleStatusLoad,
   titleCopy, shouldSkipTitleRefresh,
 } from './client-work.ts'
 
 describe('title prompt draft', () => {
-  it('lets the user clear a saved prompt', () => {
-    expect(promptFieldValue(undefined, 'custom')).toBe('custom')
-    expect(promptFieldValue('', 'custom')).toBe('')
-    expect(promptToSave('', 'custom')).toBe('')
-    expect(promptToSave('  ', 'custom')).toBe('')
+  it('displays the built-in native default prompt when savedPrompt is empty', () => {
+    expect(promptFieldValue(undefined, '', 'zh')).toBe(DEFAULT_TITLE_PROMPTS.zh)
+    expect(promptFieldValue(undefined, '', 'en')).toBe(DEFAULT_TITLE_PROMPTS.en)
+    expect(promptFieldValue(undefined, 'custom', 'zh')).toBe('custom')
+    expect(promptFieldValue('', 'custom', 'zh')).toBe('')
   })
 
-  it('skips saving when untouched or unchanged', () => {
+  it('tracks customization and saves empty string when reset or edited back to default', () => {
+    expect(isPromptCustomized(undefined, '', 'zh')).toBe(false)
+    expect(isPromptCustomized(DEFAULT_TITLE_PROMPTS.zh, '', 'zh')).toBe(false)
+    expect(isPromptCustomized('custom draft', '', 'zh')).toBe(true)
+    expect(isPromptCustomized(undefined, 'custom', 'zh')).toBe(true)
+
     expect(promptToSave(undefined, 'custom')).toBeUndefined()
     expect(promptToSave(' custom ', 'custom')).toBeUndefined()
+    expect(promptToSave(DEFAULT_TITLE_PROMPTS.zh, '')).toBeUndefined()
+    expect(promptToSave(DEFAULT_TITLE_PROMPTS.zh, 'custom')).toBe('')
+    expect(promptToSave(DEFAULT_TITLE_PROMPTS.en, 'custom')).toBe('')
+    expect(promptToSave('', 'custom')).toBe('')
+    expect(promptToSave('  ', 'custom')).toBe('')
     expect(promptToSave('next', 'custom')).toBe('next')
   })
 
@@ -40,7 +50,7 @@ function ok<T>(value: T): RpcResult<T> {
 
 function titleStatus(sessionId: string, title: string): TitleStatus {
   return {
-    settings: { revision: 1, locale: 'zh', prompt: '', model: { provider: '', model: '' } },
+    settings: { revision: 1, locale: 'zh', prompt: '', model: { provider: '', model: '' }, cadence: 'all-prompts' },
     support: { weOwn: true, nativeOwner: '@klarkxy/dsh-current-title' },
     session: { sessionId, title, generating: false, pinned: false },
   }
@@ -52,10 +62,12 @@ describe('current title UI', () => {
     expect(titleCopy.zh.regenerate).toBe('重新生成')
     expect(titleCopy.en.regenerate).toBe('Regenerate')
     expect(titleCopy.zh.label).toBe('自动标题')
-    expect(titleCopy.zh.session).toBe('当前会话')
-    expect(titleCopy.en.session).toBe('Current session')
-    expect(titleCopy.zh.defaults).toBe('默认设置')
-    expect(titleCopy.en.noSession).toContain('No session is open')
+    expect(titleCopy.zh.cadence).toBe('更新时机')
+    expect(titleCopy.en.cadence).toBe('Update timing')
+    expect(titleCopy.zh.cadenceAll).toBe('每次对话更新')
+    expect(titleCopy.zh.cadenceFirst).toBe('仅首条消息')
+    expect(titleCopy.zh.resetPrompt).toBe('恢复默认')
+    expect(titleCopy.en.resetPrompt).toBe('Reset to default')
     expect(shouldSkipTitleRefresh({ busy: true })).toBe(true)
     expect(shouldSkipTitleRefresh({ busy: false })).toBe(false)
   })

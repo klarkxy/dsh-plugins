@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { LlmTextCaller } from '@klarkxy/dsh-plugin-kit'
-import { PLUGIN_NAME, PROVIDER_ID, type TitleSettings } from './contracts.ts'
+import { DEFAULT_TITLE_PROMPTS, PLUGIN_NAME, PROVIDER_ID, type TitleSettings } from './contracts.ts'
 import { CurrentTitleService } from './service.ts'
 import type { LoaderEntry, LoaderFace, SessionTitleServiceLike } from './native-slot.ts'
+import { parseTitleSettings } from './storage.ts'
 
 function llm(): LlmTextCaller {
   return {
@@ -305,5 +306,63 @@ describe('CurrentTitleService', () => {
     const snapshot = await service.regenerate('s1', new AbortController().signal)
     expect(snapshot?.title).toBe('0903 | 修复 | 登录')
     await service.dispose()
+  })
+
+  it('canonicalizes exact built-in default prompts to empty string and reads legacy/nullable model rows', async () => {
+    expect(parseTitleSettings({ revision: 2, locale: 'auto', prompt: 'Custom', model: null, cadence: 'first-prompt' }))
+      .toEqual({ revision: 2, locale: 'auto', prompt: 'Custom', model: { provider: '', model: '' }, cadence: 'first-prompt' })
+    expect(parseTitleSettings({ revision: 2, locale: 'auto', prompt: 'Custom', cadence: 'all-prompts' }))
+      .toEqual({ revision: 2, locale: 'auto', prompt: 'Custom', model: { provider: '', model: '' }, cadence: 'all-prompts' })
+    expect(parseTitleSettings({ revision: 2, locale: 'auto', prompt: 'Custom', model: { provider: 'p', model: 'm' }, cadence: 'all-prompts' }))
+      .toEqual({ revision: 2, locale: 'auto', prompt: 'Custom', model: { provider: 'p', model: 'm' }, cadence: 'all-prompts' })
+
+    const persisted = store()
+    const service = new CurrentTitleService({
+      plugin: PLUGIN_NAME,
+      llm: llm(),
+      sessionTitle: nativeExclusive(),
+      sessions: { get: () => undefined },
+      loader: loader([]),
+      store: persisted,
+    })
+    await service.start()
+    await service.updateSettings({ prompt: 'Custom prompt', expectedRevision: 0 })
+    expect(service.status().settings.prompt).toBe('Custom prompt')
+    await service.updateSettings({ prompt: DEFAULT_TITLE_PROMPTS.zh, expectedRevision: 1 })
+    expect(service.status().settings.prompt).toBe('')
+    expect(persisted.value()?.prompt).toBe('')
+    await service.dispose()
+  })
+
+  it('forwards request.route from native sessionTitle provider calls', async () => {
+    let generate!: Parameters<SessionTitleServiceLike['register']>[0]['generate']
+    const kit = await import('@klarkxy/dsh-plugin-kit')
+    const routes: Array<{ provider: string; model: string }> = []
+    const spy = vi.spyOn(kit, 'callLlmText').mockImplementation(async (_llm, request) => {
+      routes.push(request.route)
+      return { text: '1225 | Fix | Route check', provider: request.route.provider, model: request.route.model }
+    })
+    const service = new CurrentTitleService({
+      plugin: PLUGIN_NAME,
+      llm: llm(),
+      host: {},
+      sessionTitle: { register(provider) { generate = provider.generate; return async () => {} } } as SessionTitleServiceLike,
+      sessions: { get: () => undefined },
+      loader: loader([]),
+    })
+    try {
+      await service.start()
+      const res = await generate({
+        session: { id: 's1', snapshotEvents: () => [] },
+        messages: [{ seq: 1, text: 'Check route' }],
+        route: { provider: 'anthropic', model: 'claude' },
+        signal: new AbortController().signal,
+      })
+      expect(routes).toEqual([{ provider: 'anthropic', model: 'claude' }])
+      expect(res.title).toBe('1225 | Fix | Route check')
+    } finally {
+      spy.mockRestore()
+      await service.dispose()
+    }
   })
 })
