@@ -20,33 +20,72 @@ interface OverlayStackEntry {
   readonly id: symbol
   readonly doc: Document
   readonly container: HTMLElement
-  readonly trapFocus: TrapFocusMode
+  readonly getTrapFocus: () => TrapFocusMode
   readonly getAdditionalContainers: () => readonly (HTMLElement | null | undefined)[]
   readonly onEscape?: (event: KeyboardEvent) => boolean | void
+  readonly onTemporaryTabIndex?: () => void
+}
+
+interface InertRecord {
+  count: number
+  hadAttr: boolean
+  prevAttr: string | null
+  prevProp: boolean | undefined
 }
 
 interface OverlayStackStore {
   entries: OverlayStackEntry[]
   listeners: WeakMap<Document, (event: KeyboardEvent) => void>
+  inertRecords?: WeakMap<HTMLElement, InertRecord>
 }
 
 function getOverlayStackStore(): OverlayStackStore {
   const host = globalThis as Record<PropertyKey, unknown>
   let store = host[OVERLAY_STACK_KEY] as OverlayStackStore | undefined
   if (!store) {
-    store = { entries: [], listeners: new WeakMap() }
+    store = { entries: [], listeners: new WeakMap(), inertRecords: new WeakMap() }
     host[OVERLAY_STACK_KEY] = store
+  } else if (!store.inertRecords) {
+    store.inertRecords = new WeakMap()
   }
   return store
 }
 
+function isFirstDirectSummary(details: HTMLElement, child: HTMLElement): boolean {
+  if (child.tagName !== 'SUMMARY' || child.parentElement !== details) return false
+  for (let i = 0; i < details.children.length; i += 1) {
+    const candidate = details.children[i]
+    if (candidate?.tagName === 'SUMMARY') return candidate === child
+  }
+  return false
+}
+
 function isElementHidden(el: HTMLElement): boolean {
   if (el.hidden || el.closest('[hidden], [inert]') !== null) return true
-  if ((el as HTMLElement & { inert?: boolean }).inert === true) return true
   const view = el.ownerDocument?.defaultView
-  if (view && typeof view.getComputedStyle === 'function') {
-    const style = view.getComputedStyle(el)
-    if (style.display === 'none' || style.visibility === 'hidden') return true
+  const getStyle = view && typeof view.getComputedStyle === 'function'
+    ? view.getComputedStyle.bind(view)
+    : null
+  let current: HTMLElement | null = el
+  let prev: HTMLElement | null = null
+  while (current) {
+    if (current.hidden || (current as HTMLElement & { inert?: boolean }).inert === true) {
+      return true
+    }
+    if (current.tagName === 'DETAILS' && !current.hasAttribute('open')) {
+      if (prev && !isFirstDirectSummary(current, prev)) {
+        return true
+      }
+    }
+    if (getStyle) {
+      const style = getStyle(current)
+      if (style.display === 'none') return true
+      if (current === el && (style.visibility === 'hidden' || style.visibility === 'collapse')) {
+        return true
+      }
+    }
+    prev = current
+    current = current.parentElement
   }
   return false
 }
@@ -87,36 +126,50 @@ export function focusElement(el: HTMLElement | null | undefined): boolean {
  * restores every element's previous state.
  */
 export function applyInert(elements: readonly (HTMLElement | null | undefined)[]): () => void {
-  const saved: Array<{
-    el: HTMLElement
-    hadAttr: boolean
-    prevAttr: string | null
-    prevProp: boolean | undefined
-  }> = []
+  const store = getOverlayStackStore()
+  const records = store.inertRecords!
+  const applied: HTMLElement[] = []
   const seen = new Set<HTMLElement>()
+  let released = false
+
   for (const el of elements) {
     if (!el || seen.has(el)) continue
     seen.add(el)
     const inertEl = el as HTMLElement & { inert?: boolean }
-    saved.push({
-      el,
-      hadAttr: el.hasAttribute('inert'),
-      prevAttr: el.getAttribute('inert'),
-      prevProp: inertEl.inert,
-    })
+    const existing = records.get(el)
+    if (existing) {
+      existing.count += 1
+    } else {
+      records.set(el, {
+        count: 1,
+        hadAttr: el.hasAttribute('inert'),
+        prevAttr: el.getAttribute('inert'),
+        prevProp: inertEl.inert,
+      })
+    }
     inertEl.inert = true
     el.setAttribute('inert', '')
+    applied.push(el)
   }
+
   return () => {
-    for (let i = saved.length - 1; i >= 0; i -= 1) {
-      const record = saved[i]!
-      const inertEl = record.el as HTMLElement & { inert?: boolean }
-      if (record.hadAttr) {
-        record.el.setAttribute('inert', record.prevAttr ?? '')
-      } else {
-        record.el.removeAttribute('inert')
+    if (released) return
+    released = true
+    for (let i = applied.length - 1; i >= 0; i -= 1) {
+      const el = applied[i]!
+      const record = records.get(el)
+      if (!record) continue
+      record.count -= 1
+      if (record.count <= 0) {
+        records.delete(el)
+        const inertEl = el as HTMLElement & { inert?: boolean }
+        if (record.hadAttr) {
+          el.setAttribute('inert', record.prevAttr ?? '')
+        } else {
+          el.removeAttribute('inert')
+        }
+        inertEl.inert = Boolean(record.prevProp)
       }
-      inertEl.inert = Boolean(record.prevProp)
     }
   }
 }
@@ -144,8 +197,11 @@ function handleDocumentKeyDown(doc: Document, event: KeyboardEvent): void {
   }
 
   if (event.key === 'Tab') {
+    if (event.defaultPrevented) return
     const top = topmostEntryForDoc(store, doc)
-    if (!top || !top.trapFocus) return
+    if (!top) return
+    const trapFocus = top.getTrapFocus()
+    if (!trapFocus) return
     const active = doc.activeElement as HTMLElement | null
     const validExtras: HTMLElement[] = []
     for (const extra of top.getAdditionalContainers()) {
@@ -159,7 +215,7 @@ function handleDocumentKeyDown(doc: Document, event: KeyboardEvent): void {
 
     // In `'contain'` mode, only trap Tab while focus is inside the overlay (or
     // on document.body / null) so non-inert external regions remain reachable.
-    if (top.trapFocus === 'contain' && !inOverlay && active !== null && active !== doc.body) {
+    if (trapFocus === 'contain' && !inOverlay && active !== null && active !== doc.body) {
       return
     }
 
@@ -178,7 +234,7 @@ function handleDocumentKeyDown(doc: Document, event: KeyboardEvent): void {
 
     if (focusables.length === 0) {
       event.preventDefault()
-      focusElement(top.container)
+      focusContainer(top.container, top.onTemporaryTabIndex)
       return
     }
     if (focusables.length === 1) {
@@ -252,7 +308,7 @@ export interface ActivateOverlayOptions {
    * topmost (default `true`). Pass `'contain'` to wrap only when focus is inside
    * the overlay without pulling focus away from non-inert external controls.
    */
-  trapFocus?: TrapFocusMode
+  trapFocus?: TrapFocusMode | (() => TrapFocusMode)
   /** Additional portaled containers that belong to this overlay (included in Tab wrapping). */
   additionalContainers?: () => readonly (HTMLElement | null | undefined)[]
   /** Background elements to mark `inert` while active. */
@@ -260,7 +316,7 @@ export interface ActivateOverlayOptions {
   /** Called when `Escape` is pressed while this overlay is topmost. Return `false` to pass. */
   onEscape?: (event: KeyboardEvent) => boolean | void
   /** Restore focus to `returnFocusTo` on cleanup (default `true`). */
-  restoreFocus?: boolean
+  restoreFocus?: boolean | (() => boolean)
 }
 
 function resolveReturnTarget(
@@ -272,29 +328,42 @@ function resolveReturnTarget(
   return fallback
 }
 
-function placeInitialFocus(container: HTMLElement, target: InitialFocusTarget): void {
+function focusContainer(container: HTMLElement, onTemporaryTabIndex?: () => void): boolean {
+  if (focusElement(container)) return true
+  if (!container.hasAttribute('tabindex')) {
+    container.setAttribute('tabindex', '-1')
+    onTemporaryTabIndex?.()
+    return focusElement(container)
+  }
+  return false
+}
+
+function placeInitialFocus(
+  container: HTMLElement,
+  target: InitialFocusTarget,
+  onTemporaryTabIndex?: () => void,
+): void {
   if (target === 'none') return
   if (target === 'container') {
-    focusElement(container)
+    focusContainer(container, onTemporaryTabIndex)
     return
   }
   if (typeof target === 'function') {
     const resolved = target()
     if (focusElement(resolved)) return
-    focusElement(container)
+    focusContainer(container, onTemporaryTabIndex)
     return
   }
   if (target !== 'first') {
     if (focusElement(target)) return
-    focusElement(container)
+    focusContainer(container, onTemporaryTabIndex)
     return
   }
   const focusables = getFocusableElements(container)
-  if (focusables.length > 0 && focusElement(focusables[0])) return
-  if (container.tabIndex < 0 && !container.hasAttribute('tabindex')) {
-    container.setAttribute('tabindex', '-1')
+  for (const item of focusables) {
+    if (focusElement(item)) return
   }
-  focusElement(container)
+  focusContainer(container, onTemporaryTabIndex)
 }
 
 /**
@@ -314,22 +383,32 @@ export function activateOverlay(options: ActivateOverlayOptions): () => void {
       : null)
   const id = Symbol('overlay')
   let cleanedUp = false
+  let addedContainerTabIndex = false
+  const markTemporaryTabIndex = () => {
+    addedContainerTabIndex = true
+  }
 
   const cleanupInert = options.inertElements?.length ? applyInert(options.inertElements) : () => {}
+
+  const trapFocusOption = options.trapFocus
+  const getTrapFocus: () => TrapFocusMode = typeof trapFocusOption === 'function'
+    ? trapFocusOption
+    : () => trapFocusOption ?? true
 
   const entry: OverlayStackEntry = {
     id,
     doc,
     container,
-    trapFocus: options.trapFocus ?? true,
+    getTrapFocus,
     getAdditionalContainers: options.additionalContainers ?? (() => []),
     onEscape: options.onEscape,
+    onTemporaryTabIndex: markTemporaryTabIndex,
   }
 
   store.entries.push(entry)
   ensureDocumentListener(store, doc)
 
-  placeInitialFocus(container, options.initialFocus ?? 'first')
+  placeInitialFocus(container, options.initialFocus ?? 'first', markTemporaryTabIndex)
 
   return () => {
     if (cleanedUp) return
@@ -338,8 +417,14 @@ export function activateOverlay(options: ActivateOverlayOptions): () => void {
     if (index >= 0) store.entries.splice(index, 1)
     maybeRemoveDocumentListener(store, doc)
     cleanupInert()
+    if (addedContainerTabIndex && container.getAttribute('tabindex') === '-1') {
+      container.removeAttribute('tabindex')
+    }
 
-    if (options.restoreFocus !== false) {
+    const shouldRestore = typeof options.restoreFocus === 'function'
+      ? options.restoreFocus()
+      : options.restoreFocus !== false
+    if (shouldRestore) {
       const active = doc.activeElement as HTMLElement | null
       const extras = entry.getAdditionalContainers()
       const focusInsideOrLost = active === null
@@ -395,32 +480,55 @@ export function useOverlayA11y(options: UseOverlayA11yOptions): void {
   } = options
 
   const onEscapeRef = useRef(options.onEscape)
+  const returnFocusRefRef = useRef(returnFocusRef)
   const returnFocusToRef = useRef(options.returnFocusTo)
   const additionalContainersRef = useRef(options.additionalContainers)
   const inertElementsRef = useRef(options.inertElements)
   const initialFocusRef = useRef(initialFocus)
+  const trapFocusRef = useRef(trapFocus)
+  const restoreFocusRef = useRef(restoreFocus)
+  const cleanupRef = useRef<(() => void) | null>(null)
+  const activeContainerRef = useRef<HTMLElement | null>(null)
 
   onEscapeRef.current = options.onEscape
+  returnFocusRefRef.current = returnFocusRef
   returnFocusToRef.current = options.returnFocusTo
   additionalContainersRef.current = options.additionalContainers
   inertElementsRef.current = options.inertElements
   initialFocusRef.current = initialFocus
+  trapFocusRef.current = trapFocus
+  restoreFocusRef.current = restoreFocus
 
   useEffect(() => {
-    if (!open || !ready) return
+    if (!open) {
+      cleanupRef.current?.()
+      cleanupRef.current = null
+      activeContainerRef.current = null
+      return
+    }
+    if (!ready) return
     const container = containerRef.current
     if (!container) return
-    return activateOverlay({
+    if (cleanupRef.current && activeContainerRef.current === container) return
+    cleanupRef.current?.()
+    activeContainerRef.current = container
+    cleanupRef.current = activateOverlay({
       container,
-      returnFocusTo: () => returnFocusToRef.current?.() ?? returnFocusRef?.current ?? null,
+      returnFocusTo: () => returnFocusToRef.current?.() ?? returnFocusRefRef.current?.current ?? null,
       initialFocus: initialFocusRef.current,
-      trapFocus,
-      restoreFocus,
+      trapFocus: () => trapFocusRef.current,
+      restoreFocus: () => restoreFocusRef.current,
       additionalContainers: () => additionalContainersRef.current?.() ?? [],
       inertElements: inertElementsRef.current?.(),
       onEscape: event => (onEscapeRef.current ? onEscapeRef.current(event) : false),
     })
-  }, [open, ready, containerRef, returnFocusRef, trapFocus, restoreFocus])
+  }, [open, ready, containerRef])
+
+  useEffect(() => () => {
+    cleanupRef.current?.()
+    cleanupRef.current = null
+    activeContainerRef.current = null
+  }, [])
 }
 
 export interface RovingFocusOptions {

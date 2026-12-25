@@ -171,6 +171,7 @@ const TEXT = {
     'route.effortDefault': '默认',
     'route.loading': '读取中…',
     'route.failed': '模型信息读取失败，点击重试',
+    'route.failed.aria': '{label}：模型信息读取失败，点击重试',
     'route.notApplicable': '不适用',
     'route.noRequest': '尚未发起模型请求',
   },
@@ -179,6 +180,7 @@ const TEXT = {
     'route.effortDefault': 'Default',
     'route.loading': 'Loading…',
     'route.failed': 'Could not load model information. Click to retry.',
+    'route.failed.aria': '{label}: Could not load model information. Click to retry.',
     'route.notApplicable': 'Not applicable',
     'route.noRequest': 'No model request yet',
   },
@@ -628,7 +630,7 @@ function CatalogRows({
             </Tooltip>}
         </div>
         {route.kind === 'failed'
-          ? <button type="button" className="mh-route mh-route-retry" onClick={(event) => { event.stopPropagation(); requestProjection(entry.id, true) }}>{routeLine}</button>
+          ? <button type="button" className="mh-route mh-route-retry" aria-label={routeT('route.failed.aria', { label })} onClick={(event) => { event.stopPropagation(); requestProjection(entry.id, true) }}>{routeLine}</button>
           : null}
         {isExpanded ? <div role="group" className={cx(NATIVE_CLASS.children, 'mh-children')} aria-busy={childLoading || undefined}>
           {childCatalog === undefined ? <div className={cx(NATIVE_CLASS.notice, 'mh-notice')}>{t('loading.label')}</div>
@@ -866,7 +868,8 @@ function CatalogDropdown({
   }
   const navigate = (event: KeyboardEvent<HTMLDivElement>): void => {
     const items = treeItems(menuRef.current)
-    const index = items.indexOf(document.activeElement as HTMLElement)
+    const active = document.activeElement as HTMLElement | null
+    const index = active ? items.indexOf(active) : -1
     if (event.key === 'Escape') {
       event.preventDefault()
       changeOpen(false, true)
@@ -876,12 +879,26 @@ function CatalogDropdown({
     } else if (event.key === 'End') {
       event.preventDefault()
       focusAt(items.length - 1)
-    } else if (event.key === 'ArrowDown') {
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
-      focusAt(index + 1)
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault()
-      focusAt(index < 0 ? items.length - 1 : index - 1)
+      if (index >= 0) {
+        focusAt(event.key === 'ArrowDown' ? index + 1 : index - 1)
+        return
+      }
+      const node = active?.closest('.mh-node') ?? null
+      const rowItem = node?.querySelector<HTMLElement>('[role="treeitem"]') ?? null
+      const rowIndex = rowItem ? items.indexOf(rowItem) : -1
+      if (rowIndex >= 0) {
+        if (event.key === 'ArrowDown') {
+          focusAt(rowIndex + 1)
+        } else {
+          // Retry sits below `.mh-row`, so ArrowUp returns to its own row's treeitem;
+          // inline row controls (sidebar/disclosure) move to the preceding treeitem.
+          focusAt(active?.closest('.mh-route-retry') ? rowIndex : rowIndex - 1)
+        }
+        return
+      }
+      focusAt(event.key === 'ArrowDown' ? 0 : items.length - 1)
     }
   }
   return <div className={cx('dsh-model-hub-subagent', NATIVE_CLASS.root, 'mh-root', variant === 'switcher' ? NATIVE_CLASS.switcherRoot : '', variant === 'switcher' ? 'mh-switcher-root' : '')}

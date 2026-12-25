@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { MenuGroup, MenuItemButton } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
-import { activateOverlay } from '@klarkxy/dsh-plugin-kit/overlay-a11y'
+import { activateOverlay, applyInert, getFocusableElements } from '@klarkxy/dsh-plugin-kit/overlay-a11y'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { useId } from 'react'
 import {
@@ -253,8 +253,8 @@ export function SidebarLayoutMenu(props: InjectedProps & {
           key={id}
           current={id === mode}
           onSelect={() => {
-            props.selectMode?.(id)
             props.dismiss?.()
+            props.selectMode?.(id)
           }}
         >
           {t(`mode.${id}`)}
@@ -332,7 +332,9 @@ export function apply(ctx: Context): void {
     let rightbar: Element | null = null
     let observer: MutationObserver | undefined
     let frameObserver: MutationObserver | undefined
+    let centreObserver: MutationObserver | undefined
     let drawerCleanup: (() => void) | undefined
+    const centreInertCleanups = new Map<HTMLElement, () => void>()
     let raf: number | undefined
     let disposed = false
     const schedule = (callback: () => void) => {
@@ -343,6 +345,60 @@ export function apply(ctx: Context): void {
       const release = globalThis.cancelAnimationFrame ?? clearTimeout
       release(handle)
     }
+    const clearCentreInert = () => {
+      centreObserver?.disconnect()
+      centreObserver = undefined
+      for (const release of [...centreInertCleanups.values()].reverse()) {
+        release()
+      }
+      centreInertCleanups.clear()
+    }
+    const syncCentreInert = () => {
+      if (centre === null) return
+      // Mark centre's content children inert rather than `centre` itself so the
+      // `centre::after` backdrop mask still receives clicks to dismiss the drawer.
+      const currentChildren = new Set<HTMLElement>(
+        Array.from(centre.children).filter(
+          (child): child is HTMLElement => typeof (child as HTMLElement).setAttribute === 'function',
+        ),
+      )
+      for (const [child, release] of centreInertCleanups) {
+        if (!currentChildren.has(child)) {
+          release()
+          centreInertCleanups.delete(child)
+        }
+      }
+      for (const child of currentChildren) {
+        if (!centreInertCleanups.has(child)) {
+          centreInertCleanups.set(child, applyInert([child]))
+        }
+      }
+    }
+    const resolveExternalReturnTarget = (captured: HTMLElement | null): HTMLElement | null => {
+      if (
+        captured
+        && captured.isConnected
+        && !captured.hasAttribute('disabled')
+        && (rightbar === null || !rightbar.contains(captured))
+      ) {
+        return captured
+      }
+      if (frame !== null) {
+        const toggleBtn = frame.querySelector<HTMLElement>('[data-rightbar-toggle], [data-sidebar-right-toggle]')
+        if (toggleBtn && toggleBtn.isConnected && !toggleBtn.hasAttribute('disabled') && (rightbar === null || !rightbar.contains(toggleBtn))) {
+          return toggleBtn
+        }
+      }
+      if (centre !== null) {
+        const centreFocusable = getFocusableElements(centre)[0]
+        if (centreFocusable) return centreFocusable
+      }
+      if (frame !== null) {
+        const external = getFocusableElements(frame).find(el => rightbar === null || !rightbar.contains(el))
+        if (external) return external
+      }
+      return null
+    }
     const syncDrawerOverlay = () => {
       if (
         frame === null
@@ -352,20 +408,23 @@ export function apply(ctx: Context): void {
         || frame.hasAttribute('data-rightbar-collapsed')
         || frame.hasAttribute('data-rightbar-fullscreen')
       ) {
+        clearCentreInert()
         drawerCleanup?.()
         drawerCleanup = undefined
         return
       }
       if (drawerCleanup !== undefined) return
       const container = rightbar.querySelector<HTMLElement>('[data-sidebar-right-panel]') ?? (rightbar as HTMLElement)
-      // Mark centre's content children inert rather than `centre` itself so the
-      // `centre::after` backdrop mask still receives clicks to dismiss the drawer.
-      const inertTargets = Array.from(centre.children).filter(
-        (child): child is HTMLElement => typeof (child as HTMLElement).setAttribute === 'function',
-      )
+      const active = document.activeElement as HTMLElement | null
+      const capturedExternal = active && active !== document.body && active.isConnected && !rightbar.contains(active)
+        ? active
+        : null
+      syncCentreInert()
+      centreObserver = new MutationObserver(() => syncCentreInert())
+      centreObserver.observe(centre, { childList: true })
       drawerCleanup = activateOverlay({
         container,
-        inertElements: inertTargets,
+        returnFocusTo: () => resolveExternalReturnTarget(capturedExternal),
         initialFocus: 'first',
         trapFocus: 'contain',
         restoreFocus: true,
@@ -400,6 +459,7 @@ export function apply(ctx: Context): void {
       }
     }
     const untag = () => {
+      clearCentreInert()
       drawerCleanup?.()
       drawerCleanup = undefined
       frameObserver?.disconnect()

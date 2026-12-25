@@ -308,9 +308,36 @@ describe('subagent catalog model readout', () => {
     // Retry button sits below .mh-row inside .mh-node so it never squeezes .mh-clickarea.
     expect(initialRetry.closest('.mh-row')).toBeNull()
     expect(initialRetry.closest('.mh-node')).not.toBeNull()
-    // The failed row's treeitem retains the failure text in its accessible name.
+    // The failed row's treeitem retains the failure text in its accessible name,
+    // and the retry button includes the subagent label in its accessible name.
     const failedTreeItem = initialRetry.closest('.mh-node')!.querySelector<HTMLElement>('[role="treeitem"]')!
     expect(failedTreeItem.getAttribute('aria-label')).toContain(subagentCatalogCopy.en['route.failed'])
+    expect(initialRetry.getAttribute('aria-label')).toContain('Cold')
+    expect(initialRetry.getAttribute('aria-label')).toContain(subagentCatalogCopy.en['route.failed'])
+
+    // ArrowUp from .mh-route-retry returns focus to its own row's treeitem (not the last treeitem).
+    const enabledTreeItems = [...document.querySelectorAll<HTMLElement>('[role="treeitem"]:not([aria-disabled="true"])')]
+    const failedIndex = enabledTreeItems.indexOf(failedTreeItem)
+    expect(failedIndex).toBeGreaterThan(0)
+    initialRetry.focus()
+    await act(async () => {
+      initialRetry.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(failedTreeItem)
+
+    // ArrowUp / ArrowDown from a row's .mh-sidebar-button moves relative to that row (not jumping to tree ends).
+    const secondRowNode = enabledTreeItems[1]!.closest('.mh-node')!
+    const secondSidebarBtn = secondRowNode.querySelector<HTMLButtonElement>('.mh-sidebar-button')!
+    secondSidebarBtn.focus()
+    await act(async () => {
+      secondSidebarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(enabledTreeItems[0])
+    secondSidebarBtn.focus()
+    await act(async () => {
+      secondSidebarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(enabledTreeItems[2])
 
     // 2. Escape from a treeitem closes the dropdown and restores focus to trigger.
     const firstTreeItem = document.querySelector<HTMLElement>('[role="treeitem"]')!

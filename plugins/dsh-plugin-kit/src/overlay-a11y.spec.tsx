@@ -369,4 +369,143 @@ describe('overlay-a11y', () => {
       await act(async () => { root.unmount() })
     }
   })
+
+  it('excludes elements inside display:none ancestors and closed details from focusables', () => {
+    const dom = setupDom(`
+      <div id="box">
+        <div style="display: none"><button id="hidden-ancestor">Hidden</button></div>
+        <details id="closed-details">
+          <summary id="closed-summary">Toggle</summary>
+          <button id="inside-closed">Inside Closed</button>
+        </details>
+        <details id="open-details" open>
+          <summary id="open-summary">Open</summary>
+          <button id="inside-open">Inside Open</button>
+        </details>
+        <button id="v1">V1</button>
+        <button id="v2">V2</button>
+      </div>
+    `)
+    const doc = dom.window.document
+    const box = doc.getElementById('box')!
+    const ids = getFocusableElements(box).map(el => el.id)
+    expect(ids).toEqual(['inside-open', 'v1', 'v2'])
+
+    const cleanup = activateOverlay({ container: box })
+    expect(doc.activeElement?.id).toBe('inside-open')
+    cleanup()
+  })
+
+  it('reference-counts overlapping applyInert calls closed out of order', () => {
+    const dom = setupDom('<div id="bg"></div><div id="pre" inert></div>')
+    const bg = dom.window.document.getElementById('bg') as HTMLElement & { inert?: boolean }
+    const pre = dom.window.document.getElementById('pre') as HTMLElement & { inert?: boolean }
+    pre.inert = true
+
+    const cleanupA = applyInert([bg, pre])
+    const cleanupB = applyInert([bg, pre])
+
+    // Closing A while B is still active must keep bg inert.
+    cleanupA()
+    expect(bg.inert).toBe(true)
+    expect(bg.hasAttribute('inert')).toBe(true)
+
+    // Calling cleanupA again must be a no-op (not decrement B's hold).
+    cleanupA()
+    expect(bg.inert).toBe(true)
+    expect(bg.hasAttribute('inert')).toBe(true)
+
+    // Closing B releases the last hold and restores baseline states.
+    cleanupB()
+    expect(bg.inert).toBe(false)
+    expect(bg.hasAttribute('inert')).toBe(false)
+    expect(pre.inert).toBe(true)
+    expect(pre.hasAttribute('inert')).toBe(true)
+  })
+
+  it('respects event.defaultPrevented on Tab keydown', () => {
+    const dom = setupDom(`
+      <div id="dialog" role="dialog">
+        <button id="d1">D1</button>
+        <button id="d2">D2</button>
+      </div>
+    `)
+    const doc = dom.window.document
+    const dialog = doc.getElementById('dialog')!
+    const d1 = doc.getElementById('d1') as HTMLButtonElement
+    const d2 = doc.getElementById('d2') as HTMLButtonElement
+
+    const cleanup = activateOverlay({ container: dialog })
+    d2.focus()
+    const tab = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    tab.preventDefault()
+    d2.dispatchEvent(tab)
+    // Because Tab was already prevented by an inner handler, overlay-a11y must not override focus.
+    expect(doc.activeElement).toBe(d2)
+    expect(doc.activeElement).not.toBe(d1)
+    cleanup()
+  })
+
+  it('adds temporary tabindex="-1" for initialFocus="container" and custom fallback on plain divs and restores it on cleanup', () => {
+    const dom = setupDom(`
+      <button id="trigger">Open</button>
+      <div id="plain-dialog" role="dialog"><button id="btn">Btn</button></div>
+    `)
+    const doc = dom.window.document
+    const trigger = doc.getElementById('trigger') as HTMLButtonElement
+    const dialog = doc.getElementById('plain-dialog') as HTMLElement
+
+    trigger.focus()
+    const cleanup1 = activateOverlay({ container: dialog, initialFocus: 'container' })
+    expect(dialog.getAttribute('tabindex')).toBe('-1')
+    expect(doc.activeElement).toBe(dialog)
+    cleanup1()
+    expect(dialog.hasAttribute('tabindex')).toBe(false)
+    expect(doc.activeElement).toBe(trigger)
+
+    // Custom target that cannot be focused falls back to container with temporary tabindex="-1".
+    const cleanup2 = activateOverlay({ container: dialog, initialFocus: () => null })
+    expect(dialog.getAttribute('tabindex')).toBe('-1')
+    expect(doc.activeElement).toBe(dialog)
+    cleanup2()
+    expect(dialog.hasAttribute('tabindex')).toBe(false)
+  })
+
+  it('keeps LIFO stack order and current focus stable when trapFocus, restoreFocus, or ready change while open', async () => {
+    const dom = setupDom('<div id="app"></div>')
+    const doc = dom.window.document
+    const root = createRoot(doc.getElementById('app')!)
+    const onEscA = vi.fn()
+    const onEscB = vi.fn()
+
+    function Demo({ trapA, readyA, openB }: { trapA: boolean; readyA: boolean; openB: boolean }) {
+      const refA = useRef<HTMLDivElement>(null)
+      const refB = useRef<HTMLDivElement>(null)
+      useOverlayA11y({ open: true, ready: readyA, containerRef: refA, trapFocus: trapA, onEscape: onEscA })
+      useOverlayA11y({ open: openB, containerRef: refB, onEscape: onEscB })
+      return (
+        <div>
+          <div ref={refA} role="dialog" tabIndex={-1}><button id="a1" type="button">A1</button></div>
+          {openB ? <div ref={refB} role="dialog" tabIndex={-1}><button id="b1" type="button">B1</button></div> : null}
+        </div>
+      )
+    }
+
+    try {
+      await act(async () => { root.render(<Demo trapA={true} readyA={true} openB={false} />) })
+      await act(async () => { root.render(<Demo trapA={true} readyA={true} openB={true} />) })
+      expect(doc.activeElement?.id).toBe('b1')
+
+      // Changing trapFocus and toggling ready on A while open must NOT push A above B or steal focus.
+      await act(async () => { root.render(<Demo trapA={false} readyA={false} openB={true} />) })
+      await act(async () => { root.render(<Demo trapA={false} readyA={true} openB={true} />) })
+      expect(doc.activeElement?.id).toBe('b1')
+
+      doc.activeElement!.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      expect(onEscB).toHaveBeenCalledTimes(1)
+      expect(onEscA).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => { root.unmount() })
+    }
+  })
 })

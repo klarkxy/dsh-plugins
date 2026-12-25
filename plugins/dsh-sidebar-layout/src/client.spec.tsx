@@ -497,4 +497,43 @@ describe('drawer overlay accessibility', () => {
     expect(toggle).not.toHaveBeenCalled()
     mounted.disposeAll()
   })
+
+  it('restores focus outside the drawer when activated from an unmounted menu item or inside the drawer, and marks dynamically added centre children inert', async () => {
+    let expanded = true
+    const toggle = vi.fn(() => {
+      expanded = false
+      mounted.dom.window.document.getElementById('frame')!.setAttribute('data-rightbar-collapsed', '')
+    })
+    const mounted = mountClient({
+      html: DRAWER_HTML,
+      sidebarRight: { isExpanded: () => expanded, toggleExpanded: toggle },
+    })
+    const { document, KeyboardEvent } = mounted.dom.window
+    const centre = document.querySelector<HTMLElement>('.centre')!
+    const centreBtn = document.getElementById('centre-btn') as HTMLButtonElement
+
+    // Simulate switching to drawer from a transient menu item that unmounts right after selection.
+    const transientMenuItem = document.createElement('button')
+    transientMenuItem.textContent = 'Drawer'
+    document.body.appendChild(transientMenuItem)
+    transientMenuItem.focus()
+    mounted.selectMode('drawer')
+    transientMenuItem.remove()
+
+    // Dynamically mounted child inside centre while drawer is open is also marked inert.
+    const dynamicChild = document.createElement('div')
+    dynamicChild.id = 'dynamic-child'
+    centre.appendChild(dynamicChild)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect((dynamicChild as HTMLElement & { inert?: boolean }).inert).toBe(true)
+    expect(dynamicChild.hasAttribute('inert')).toBe(true)
+
+    // Press Escape to collapse drawer: dynamic child loses inert and focus falls back outside the drawer.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect((dynamicChild as HTMLElement & { inert?: boolean }).inert).toBe(false)
+    expect(dynamicChild.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(centreBtn)
+    mounted.disposeAll()
+  })
 })
