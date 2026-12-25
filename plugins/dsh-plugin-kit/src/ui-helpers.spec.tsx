@@ -112,6 +112,44 @@ describe('useFieldIds and FormField', () => {
       expect(input.getAttribute('aria-invalid')).toBe('true')
     })
   })
+
+  it('ignores empty arrays, whitespace-only strings, and empty fragments for hint, error, and labelTrailing', async () => {
+    await mounted(async (dom, render) => {
+      await render(
+        <FormField
+          label="Context window"
+          labelTrailing={[]}
+          hint="   "
+          error={[null, false, '  ', <></>]}
+        >
+          {field => <input type="text" {...field.controlProps} />}
+        </FormField>,
+      )
+      const input = dom.window.document.querySelector('input')!
+      expect(dom.window.document.querySelector('.dsh-ui-label-row')).toBeNull()
+      expect(dom.window.document.querySelector('.dsh-ui-hint')).toBeNull()
+      expect(dom.window.document.querySelector('.dsh-ui-error')).toBeNull()
+      expect(input.getAttribute('aria-invalid')).toBeNull()
+      expect(input.getAttribute('aria-describedby')).toBeNull()
+
+      await render(
+        <FormField
+          label="Context window"
+          labelTrailing={<span className="trailing">Optional</span>}
+          hint={[null, 'Positive integer']}
+          error={[<span key="e">Required</span>]}
+        >
+          {field => <input type="text" {...field.controlProps} />}
+        </FormField>,
+      )
+      const updatedInput = dom.window.document.querySelector('input')!
+      const hint = dom.window.document.querySelector('.dsh-ui-hint')!
+      const error = dom.window.document.querySelector('.dsh-ui-error')!
+      expect(dom.window.document.querySelector('.dsh-ui-label-row .trailing')?.textContent).toBe('Optional')
+      expect(updatedInput.getAttribute('aria-invalid')).toBe('true')
+      expect(updatedInput.getAttribute('aria-describedby')).toBe(`${hint.id} ${error.id}`)
+    })
+  })
 })
 
 describe('StatusBanner and LiveRegion', () => {
@@ -151,7 +189,47 @@ describe('StatusBanner and LiveRegion', () => {
     })
   })
 
-  it('keeps LiveRegion mounted across empty and populated updates', async () => {
+  it('supports variant="notice" for success/danger tones, omits empty titles, and honors explicit role overrides', async () => {
+    await mounted(async (dom, render) => {
+      await render(
+        <div>
+          <StatusBanner variant="notice" data-testid="notice-default">Saved</StatusBanner>
+          <StatusBanner variant="notice" tone="danger" data-testid="notice-err">Save failed</StatusBanner>
+          <StatusBanner tone="warning" role="alert" title="   " data-testid="banner-override">Urgent warning</StatusBanner>
+          <StatusBanner tone="danger" role="status" data-testid="banner-downgrade">Polite error</StatusBanner>
+        </div>,
+      )
+      const noticeDefault = dom.window.document.querySelector('[data-testid="notice-default"]')!
+      const noticeErr = dom.window.document.querySelector('[data-testid="notice-err"]')!
+      const bannerOverride = dom.window.document.querySelector('[data-testid="banner-override"]')!
+      const bannerDowngrade = dom.window.document.querySelector('[data-testid="banner-downgrade"]')!
+
+      expect(noticeDefault.className).toBe('dsh-ui-notice')
+      expect(noticeDefault.getAttribute('role')).toBe('status')
+
+      expect(noticeErr.className).toBe('dsh-ui-notice dsh-ui-notice--error')
+      expect(noticeErr.getAttribute('role')).toBe('alert')
+
+      expect(bannerOverride.getAttribute('role')).toBe('alert')
+      expect(bannerOverride.querySelector('.dsh-ui-banner-title')).toBeNull()
+
+      expect(bannerDowngrade.getAttribute('role')).toBe('status')
+    })
+
+    // Type-level guards ensuring notice variant only accepts success/danger and FormField requires a render function.
+    const invalidNotice: ReactNode = (
+      // @ts-expect-error variant="notice" only supports success and danger tones
+      <StatusBanner variant="notice" tone="warning">Not allowed</StatusBanner>
+    )
+    const invalidField: ReactNode = (
+      // @ts-expect-error FormField children must be a render function to wire controlProps
+      <FormField label="Plain"><input type="text" /></FormField>
+    )
+    expect(invalidNotice).toBeDefined()
+    expect(invalidField).toBeDefined()
+  })
+
+  it('keeps LiveRegion mounted across empty and populated updates and respects explicit role override', async () => {
     await mounted(async (dom, render) => {
       await render(<LiveRegion data-testid="live" className="dsh-ui-hint" />)
       const region = dom.window.document.querySelector('[data-testid="live"]')!
@@ -162,6 +240,12 @@ describe('StatusBanner and LiveRegion', () => {
       await render(<LiveRegion data-testid="live" className="dsh-ui-hint">3 results</LiveRegion>)
       expect(dom.window.document.querySelector('[data-testid="live"]')).toBe(region)
       expect(region.textContent).toBe('3 results')
+
+      await render(<LiveRegion data-testid="live-override" tone="status" role="alert">Immediate</LiveRegion>)
+      expect(dom.window.document.querySelector('[data-testid="live-override"]')?.getAttribute('role')).toBe('alert')
+
+      await render(<LiveRegion data-testid="live-log" tone="danger" role="log">Stream entry</LiveRegion>)
+      expect(dom.window.document.querySelector('[data-testid="live-log"]')?.getAttribute('role')).toBe('log')
     })
   })
 })

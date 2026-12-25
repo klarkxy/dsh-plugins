@@ -6,11 +6,21 @@
  * classes from `@klarkxy/dsh-plugin-kit/official-ui` so host theme tokens and
  * visual layout stay unchanged while WCAG 2.2 ARIA wiring is consistent.
  */
-import { useId, type HTMLAttributes, type ReactNode } from 'react'
+import { Children, Fragment, isValidElement, useId, type HTMLAttributes, type ReactNode } from 'react'
 
 function cx(...parts: Array<string | undefined | null | false>): string | undefined {
   const joined = parts.filter(Boolean).join(' ')
   return joined.length > 0 ? joined : undefined
+}
+
+function hasRenderableContent(node: ReactNode): boolean {
+  if (node === null || node === undefined || typeof node === 'boolean') return false
+  if (typeof node === 'string') return node.trim().length > 0
+  if (Array.isArray(node)) return node.some(hasRenderableContent)
+  if (isValidElement<{ children?: ReactNode }>(node) && node.type === Fragment) {
+    return hasRenderableContent(node.props.children)
+  }
+  return Children.count(node) > 0
 }
 
 function normalizeDescribedBy(
@@ -115,7 +125,11 @@ export interface FormFieldProps {
   className?: string
   testId?: string
   extraDescribedBy?: string | readonly (string | undefined | null | false)[]
-  children: ReactNode | ((field: FormFieldRenderProps) => ReactNode)
+  /**
+   * Render function receiving generated IDs and `controlProps` so the control
+   * is always wired to the rendered label, hint, and error elements.
+   */
+  children: (field: FormFieldRenderProps) => ReactNode
 }
 
 /**
@@ -136,8 +150,9 @@ export function FormField(props: FormFieldProps): ReactNode {
     extraDescribedBy,
     children,
   } = props
-  const hasHint = hint !== undefined && hint !== null && hint !== false && hint !== ''
-  const hasError = error !== undefined && error !== null && error !== false && error !== ''
+  const hasHint = hasRenderableContent(hint)
+  const hasError = hasRenderableContent(error)
+  const hasLabelTrailing = hasRenderableContent(labelTrailing)
   const field = useFieldIds({
     id,
     hasHint,
@@ -159,10 +174,10 @@ export function FormField(props: FormFieldProps): ReactNode {
   }
   return (
     <div className={cx('dsh-ui-field', className)} data-testid={testId}>
-      {labelTrailing !== undefined && labelTrailing !== null && labelTrailing !== false
+      {hasLabelTrailing
         ? <div className="dsh-ui-label-row">{labelNode}{labelTrailing}</div>
         : labelNode}
-      {typeof children === 'function' ? children(renderProps) : children}
+      {children(renderProps)}
       {hasHint ? <p id={field.hintId} className="dsh-ui-hint">{hint}</p> : null}
       {hasError ? (
         <p id={field.errorId} className="dsh-ui-error" role={errorRole || undefined}>
@@ -174,17 +189,27 @@ export function FormField(props: FormFieldProps): ReactNode {
 }
 
 export type StatusBannerTone = 'warning' | 'info' | 'danger' | 'success' | 'loading'
+export type StatusBannerNoticeTone = 'success' | 'danger'
 export type StatusBannerVariant = 'banner' | 'notice' | 'loading' | 'unstyled'
 
-export interface StatusBannerProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
-  tone?: StatusBannerTone
-  variant?: StatusBannerVariant
+interface StatusBannerBaseProps extends Omit<HTMLAttributes<HTMLElement>, 'title' | 'role'> {
   title?: ReactNode
   as?: 'div' | 'p'
   role?: 'status' | 'alert'
   className?: string
   children?: ReactNode
 }
+
+export type StatusBannerProps =
+  | (StatusBannerBaseProps & {
+      variant: 'notice'
+      /** Inline `.dsh-ui-notice` only ships success and danger styles; defaults to `'success'`. */
+      tone?: StatusBannerNoticeTone
+    })
+  | (StatusBannerBaseProps & {
+      variant?: Exclude<StatusBannerVariant, 'notice'>
+      tone?: StatusBannerTone
+    })
 
 function bannerClassName(tone: StatusBannerTone, variant: StatusBannerVariant): string | undefined {
   if (variant === 'unstyled') return undefined
@@ -203,8 +228,8 @@ function bannerClassName(tone: StatusBannerTone, variant: StatusBannerVariant): 
  */
 export function StatusBanner(props: StatusBannerProps): ReactNode {
   const {
-    tone = 'warning',
-    variant = tone === 'loading' ? 'loading' : 'banner',
+    tone: toneProp,
+    variant: variantProp,
     title,
     as = 'div',
     role,
@@ -212,13 +237,14 @@ export function StatusBanner(props: StatusBannerProps): ReactNode {
     children,
     ...rest
   } = props
+  const variant: StatusBannerVariant = variantProp ?? (toneProp === 'loading' ? 'loading' : 'banner')
+  const tone: StatusBannerTone = toneProp ?? (variant === 'notice' ? 'success' : 'warning')
   const resolvedRole = role ?? (tone === 'danger' ? 'alert' : 'status')
   const classes = cx(bannerClassName(tone, variant), className)
+  const hasTitle = hasRenderableContent(title)
   const content = (
     <>
-      {title !== undefined && title !== null && title !== false
-        ? <strong className="dsh-ui-banner-title">{title}</strong>
-        : null}
+      {hasTitle ? <strong className="dsh-ui-banner-title">{title}</strong> : null}
       {children}
     </>
   )
@@ -230,9 +256,10 @@ export function StatusBanner(props: StatusBannerProps): ReactNode {
 
 export type LiveRegionTone = 'status' | 'alert' | StatusBannerTone
 
-export interface LiveRegionProps extends HTMLAttributes<HTMLElement> {
+export interface LiveRegionProps extends Omit<HTMLAttributes<HTMLElement>, 'role'> {
   tone?: LiveRegionTone
   as?: 'div' | 'p' | 'span'
+  role?: 'status' | 'alert' | 'log'
   className?: string
   children?: ReactNode
 }
@@ -246,16 +273,17 @@ export function LiveRegion(props: LiveRegionProps): ReactNode {
   const {
     tone = 'status',
     as = 'div',
+    role,
     className,
     children,
     ...rest
   } = props
-  const role = tone === 'alert' || tone === 'danger' ? 'alert' : 'status'
+  const resolvedRole = role ?? (tone === 'alert' || tone === 'danger' ? 'alert' : 'status')
   if (as === 'p') {
-    return <p {...rest} className={className} role={role}>{children}</p>
+    return <p {...rest} className={className} role={resolvedRole}>{children}</p>
   }
   if (as === 'span') {
-    return <span {...rest} className={className} role={role}>{children}</span>
+    return <span {...rest} className={className} role={resolvedRole}>{children}</span>
   }
-  return <div {...rest} className={className} role={role}>{children}</div>
+  return <div {...rest} className={className} role={resolvedRole}>{children}</div>
 }
