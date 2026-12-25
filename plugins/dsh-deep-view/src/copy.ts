@@ -46,6 +46,12 @@ export const uiZh = {
   legacyCard: '旧版组件卡片',
   legacyNotice: '该卡片包含已精简的旧版组件，仅以只读摘要展示。',
   legacySource: '查看原始内容',
+  trendRising: '上升', trendFalling: '下降', trendFlat: '持平',
+  trendSummary: '趋势：{direction}，从 {start} 到 {end}，范围 {min} 到 {max}',
+  viewportControls: '视图控制', panLeft: '向左平移', panRight: '向右平移', panUp: '向上平移', panDown: '向下平移', resetView: '重置视图',
+  connectedEdges: '相连连线',
+  moveLeft: '向左移动 {label}', moveRight: '向右移动 {label}', moveUp: '向上移动 {label}', moveDown: '向下移动 {label}',
+  mathPlane: '交互坐标平面', pointControls: '坐标点控制',
 }
 
 export const uiEn: Record<keyof typeof uiZh, string> = {
@@ -96,4 +102,10 @@ export const uiEn: Record<keyof typeof uiZh, string> = {
   legacyCard: 'Legacy component card',
   legacyNotice: 'This card uses a retired component and is shown as a read-only summary.',
   legacySource: 'View original source',
+  trendRising: 'rising', trendFalling: 'falling', trendFlat: 'flat',
+  trendSummary: 'Trend: {direction}, from {start} to {end}, range {min} to {max}',
+  viewportControls: 'Viewport controls', panLeft: 'Pan left', panRight: 'Pan right', panUp: 'Pan up', panDown: 'Pan down', resetView: 'Reset view',
+  connectedEdges: 'Connected edges',
+  moveLeft: 'Move {label} left', moveRight: 'Move {label} right', moveUp: 'Move {label} up', moveDown: 'Move {label} down',
+  mathPlane: 'Math plane', pointControls: 'Point controls',
 }

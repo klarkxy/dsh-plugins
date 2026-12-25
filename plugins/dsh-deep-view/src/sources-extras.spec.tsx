@@ -41,7 +41,11 @@ describe('sources upgrades', () => {
     expect(links.map(link => link.id)).toEqual(['dvui-source-refs-1', 'dvui-source-refs-2'])
     expect(links.map(link => link.querySelector('.dvui-source-number')!.textContent)).toEqual(['1', '2'])
     expect(links.map(link => link.querySelector('.dvui-source-domain')!.textContent)).toEqual(['openai.com', 'example.org'])
-    const preview = links[0]!.querySelector('.dvui-source-preview')!
+    const tipId = links[0]!.getAttribute('aria-describedby')!
+    expect(tipId).toBeTruthy()
+    expect(links[0]!.querySelector('.dvui-source-preview')).toBeNull()
+    const preview = document.getElementById(tipId)!
+    expect(preview.classList.contains('dvui-source-preview')).toBe(true)
     expect(preview.getAttribute('role')).toBe('tooltip')
     expect(preview.textContent).toContain('OpenAI docs')
     expect(preview.textContent).toContain('openai.com')

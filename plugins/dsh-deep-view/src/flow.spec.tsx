@@ -184,12 +184,12 @@ describe('FlowView selection', () => {
     await act(async () => root.unmount())
   })
 
-  it('always renders Controls for fit-view but hides zoom buttons under six nodes, and shows the automatic legend only for multiple tones', async () => {
+  it('always renders Controls with zoom enabled for every graph size, and shows the automatic legend only for multiple tones', async () => {
     const root = createRoot(document.getElementById('root')!)
     await act(async () => root.render(<FlowView node={view} lookup={lookup} setInput={vi.fn()} t={t} />))
     const controls = document.querySelector('[data-testid="controls"]')
     expect(controls).not.toBeNull()
-    expect(controls?.getAttribute('data-show-zoom')).toBe('false')
+    expect(controls?.getAttribute('data-show-zoom')).toBe('true')
     expect(controls?.getAttribute('data-show-interactive')).toBe('false')
     expect(document.querySelector('.dvui-flow-legend')).not.toBeNull()
     const oneTone: ViewNode = { type: 'flow', nodes: [{ id: 'a', label: 'A', x: 0, y: 0 }, { id: 'b', label: 'B', x: 100, y: 0 }], edges: [] }

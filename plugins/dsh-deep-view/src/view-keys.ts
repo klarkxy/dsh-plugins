@@ -88,6 +88,23 @@ export const VIEW_KEYS: Record<string, UiKey> = {
   'Legacy component card': 'legacyCard',
   'This card uses a retired component and is shown as a read-only summary.': 'legacyNotice',
   'View original source': 'legacySource',
+  rising: 'trendRising',
+  falling: 'trendFalling',
+  flat: 'trendFlat',
+  'Trend: {direction}, from {start} to {end}, range {min} to {max}': 'trendSummary',
+  'Viewport controls': 'viewportControls',
+  'Pan left': 'panLeft',
+  'Pan right': 'panRight',
+  'Pan up': 'panUp',
+  'Pan down': 'panDown',
+  'Reset view': 'resetView',
+  'Connected edges': 'connectedEdges',
+  'Move {label} left': 'moveLeft',
+  'Move {label} right': 'moveRight',
+  'Move {label} up': 'moveUp',
+  'Move {label} down': 'moveDown',
+  'Math plane': 'mathPlane',
+  'Point controls': 'pointControls',
 }
 
 /** Build a widget-layer translator over the host's scoped `t(localeKey, params)`. */

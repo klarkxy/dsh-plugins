@@ -4,13 +4,14 @@
 // of truth. Curve expressions run through the shared bounded formula
 // interpreter (compileFormula + evaluate): x is the running variable, every
 // other name reads the host's lookup. No eval, no Function.
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Coordinates, Mafs, Plot, Point, Polygon, Text, Vector, useMovablePoint } from 'mafs'
 import { compileFormula, evaluate, isName } from './core/index.js'
 import type { FormulaTree } from './core/index.js'
 import { isRecord, type MathCurve, type MathInterval, type MathPoint, type MathVector, type ViewNode } from './contracts.ts'
 import type { RichNodeProps } from './rich-types.ts'
-import { english } from './ui.tsx'
+import { english, type ViewT } from './ui.tsx'
+import { ViewportControls, useThrottledValue } from './viz-a11y.tsx'
 
 export const DEFAULT_DOMAIN: [number, number] = [-10, 10]
 export const DEFAULT_RANGE: [number, number] = [-10, 10]
@@ -201,8 +202,79 @@ function useBoundPoint(point: MathPoint, lookup: (name: string) => unknown, setI
   }, [externalX, externalY, setPoint])
   return { spec: point, x, y, element: movable.element }
 }
+const MATH_SUMMARY_MAX = 8
+const MATH_PAN_FRACTION = 0.2
+const MATH_ZOOM_IN_FACTOR = 0.8
+const MATH_ZOOM_OUT_FACTOR = 1.25
+const MATH_MIN_SPAN = 0.05
+const MATH_MAX_SPAN = 1e6
+
+function niceStep(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 0.5
+  const mag = 10 ** Math.floor(Math.log10(raw))
+  const norm = raw / mag
+  const snap = norm <= 1.5 ? 1 : norm <= 3.5 ? 2 : norm <= 7.5 ? 5 : 10
+  return Number((snap * mag).toPrecision(6))
+}
+
+/** Concise structured text summary of a math plane for screen readers (WCAG 1.1.1 ARIA15). */
+export function mathSummaryText({
+  bounds,
+  curves,
+  intervals,
+  vectors,
+  points,
+  t = english,
+}: {
+  bounds: { x: [number, number]; y: [number, number] }
+  curves: readonly CompiledCurve[]
+  intervals: readonly MathInterval[]
+  vectors: readonly MathVector[]
+  points: readonly { spec: MathPoint; x: number; y: number }[]
+  t?: ViewT
+}): string {
+  const parts: string[] = [
+    `x from ${formatCoordinate(bounds.x[0])} to ${formatCoordinate(bounds.x[1])}, y from ${formatCoordinate(bounds.y[0])} to ${formatCoordinate(bounds.y[1])}`,
+  ]
+  if (curves.length > 0) {
+    const names = curves.slice(0, MATH_SUMMARY_MAX).map(curve =>
+      curve.label || (curve.parametric ? 'parametric curve' : curve.expression))
+    const more = curves.length > MATH_SUMMARY_MAX ? `, +${curves.length - MATH_SUMMARY_MAX} more` : ''
+    parts.push(`${curves.length} curves (${names.join(', ')}${more})`)
+  }
+  if (intervals.length > 0) {
+    const names = intervals.slice(0, MATH_SUMMARY_MAX).map(interval =>
+      `${interval.label ? `${interval.label} ` : ''}[${formatCoordinate(interval.from)}, ${formatCoordinate(interval.to)}]`)
+    parts.push(`${intervals.length} intervals (${names.join(', ')})`)
+  }
+  if (vectors.length > 0) {
+    const names = vectors.slice(0, MATH_SUMMARY_MAX).map(vector =>
+      `${vector.label ? `${vector.label} ` : ''}(${formatCoordinate(vector.from[0])}, ${formatCoordinate(vector.from[1])}) to (${formatCoordinate(vector.to[0])}, ${formatCoordinate(vector.to[1])})`)
+    parts.push(`${vectors.length} vectors (${names.join(', ')})`)
+  }
+  if (points.length > 0) {
+    const names = points.slice(0, MATH_SUMMARY_MAX).map(item =>
+      `${item.spec.label || item.spec.id} at (${formatCoordinate(item.x)}, ${formatCoordinate(item.y)})`)
+    parts.push(`${points.length} points (${names.join(', ')})`)
+  }
+  return `${t('Math plane')}: ${parts.join('. ')}.`
+}
+
 function EditableMathPoint({ point, lookup, setInput }: { point: MathPoint; lookup: (name: string) => unknown; setInput: RichNodeProps['setInput'] }) {
-  return useBoundPoint(point, lookup, setInput).element
+  const bound = useBoundPoint(point, lookup, setInput)
+  const wrapRef = useRef<SVGGElement>(null)
+  const name = point.label || point.id
+  const handleLabel = `${name} (${formatCoordinate(bound.x)}, ${formatCoordinate(bound.y)})`
+  useLayoutEffect(() => {
+    const root = wrapRef.current
+    if (!root) return
+    const handle = root.querySelector('.mafs-movable-point, [tabindex="0"]') ?? root.firstElementChild
+    if (!handle) return
+    handle.setAttribute('aria-label', handleLabel)
+    handle.setAttribute('role', 'group')
+    handle.setAttribute('aria-roledescription', 'movable point')
+  }, [handleLabel])
+  return <g ref={wrapRef}>{bound.element}</g>
 }
 
 export type MathViewProps = RichNodeProps & {
@@ -210,8 +282,45 @@ export type MathViewProps = RichNodeProps & {
   editable?: boolean
 }
 export function MathView({ node, lookup, setInput, t = english, editable = true }: MathViewProps) {
+  const summaryId = useId()
   const safe = safeLookup(lookup)
   const bounds = mathBounds(node.domain, node.range)
+  const boundsKey = `${bounds.x[0]}:${bounds.x[1]}:${bounds.y[0]}:${bounds.y[1]}`
+  const [viewBounds, setViewBounds] = useState(bounds)
+  const [resetKey, setResetKey] = useState(0)
+  useEffect(() => {
+    setViewBounds(bounds)
+  }, [boundsKey])
+  const panMath = useCallback((dx: -1 | 0 | 1, dy: -1 | 0 | 1) => {
+    setViewBounds(prev => {
+      const xSpan = prev.x[1] - prev.x[0]
+      const ySpan = prev.y[1] - prev.y[0]
+      const shiftX = dx * xSpan * MATH_PAN_FRACTION
+      const shiftY = -dy * ySpan * MATH_PAN_FRACTION
+      return {
+        x: [prev.x[0] + shiftX, prev.x[1] + shiftX],
+        y: [prev.y[0] + shiftY, prev.y[1] + shiftY],
+      }
+    })
+  }, [])
+  const zoomMath = useCallback((factor: number) => {
+    setViewBounds(prev => {
+      const xCenter = (prev.x[0] + prev.x[1]) / 2
+      const yCenter = (prev.y[0] + prev.y[1]) / 2
+      const nextXHalf = Math.min(MATH_MAX_SPAN / 2, Math.max(MATH_MIN_SPAN / 2, ((prev.x[1] - prev.x[0]) * factor) / 2))
+      const nextYHalf = Math.min(MATH_MAX_SPAN / 2, Math.max(MATH_MIN_SPAN / 2, ((prev.y[1] - prev.y[0]) * factor) / 2))
+      return {
+        x: [xCenter - nextXHalf, xCenter + nextXHalf],
+        y: [yCenter - nextYHalf, yCenter + nextYHalf],
+      }
+    })
+  }, [])
+  const zoomInMath = useCallback(() => zoomMath(MATH_ZOOM_IN_FACTOR), [zoomMath])
+  const zoomOutMath = useCallback(() => zoomMath(MATH_ZOOM_OUT_FACTOR), [zoomMath])
+  const resetMath = useCallback(() => {
+    setViewBounds(bounds)
+    setResetKey(count => count + 1)
+  }, [boundsKey])
   const curves = compileCurves(node.curves)
   const declared = (Array.isArray(node.mathPoints) ? node.mathPoints : []).filter(point => isRecord(point) && isName(point.id))
   const points = declared.map(spec => ({ spec,
@@ -222,9 +331,39 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
   const vectors = mathVectors(node)
   const intervals = mathIntervals(node)
   const readouts = points.filter(item => typeof item.spec.label === 'string' && item.spec.label !== '')
+  const readoutSignature = readouts.map(item => `${item.spec.id}:${formatCoordinate(item.x)},${formatCoordinate(item.y)}`).join('|')
+  const throttledSignature = useThrottledValue(readoutSignature, 250)
+  const throttledReadouts = useMemo(() => {
+    const coords = new Map(throttledSignature.split('|').filter(Boolean).map(entry => {
+      const [id, pair] = entry.split(':')
+      return [id, pair ?? ''] as const
+    }))
+    return readouts.map(item => ({
+      id: item.spec.id,
+      label: item.spec.label,
+      coords: coords.get(item.spec.id) ?? `${formatCoordinate(item.x)},${formatCoordinate(item.y)}`,
+    }))
+  }, [throttledSignature, readouts])
+  const summary = mathSummaryText({ bounds: viewBounds, curves: shown, intervals, vectors, points, t })
+  const stepX = niceStep((viewBounds.x[1] - viewBounds.x[0]) / 20)
+  const stepY = niceStep((viewBounds.y[1] - viewBounds.y[0]) / 20)
+  const stepPoint = (item: { spec: MathPoint; x: number; y: number }, dx: number, dy: number) => {
+    const binding = pointBinding(item.spec.id)
+    if (dx !== 0 && item.spec.constrain !== 'vertical') {
+      setInput(binding.x, Number((item.x + dx * stepX).toPrecision(6)))
+    }
+    if (dy !== 0 && item.spec.constrain !== 'horizontal') {
+      setInput(binding.y, Number((item.y + dy * stepY).toPrecision(6)))
+    }
+  }
+  const regionLabel = typeof node.caption === 'string' && node.caption !== '' ? node.caption : t('Math plane')
   return <figure className="dvui-math">
-    <div className="dvui-math-plot">
-      <Mafs height={320} pan={node.panZoom === true} zoom={node.panZoom === true} viewBox={{ x: bounds.x, y: bounds.y, padding: 0 }}>
+    <div id={summaryId} className="dvui-sr-only">{summary}</div>
+    <div className="dvui-math-plot" role="region" aria-label={regionLabel} aria-describedby={summaryId}>
+      {node.panZoom === true ? <div className="dvui-math-toolbar">
+        <ViewportControls label={t('Viewport controls')} onPan={panMath} onZoomIn={zoomInMath} onZoomOut={zoomOutMath} onReset={resetMath} t={t} />
+      </div> : null}
+      <Mafs key={resetKey} height={320} pan={node.panZoom === true} zoom={node.panZoom === true} viewBox={{ x: viewBounds.x, y: viewBounds.y, padding: 0 }}>
         <Coordinates.Cartesian />
         {intervals.map((interval, index) => <g key={`interval-${index}`}>
           <Polygon points={[[interval.from, bounds.y[0]], [interval.to, bounds.y[0]], [interval.to, bounds.y[1]], [interval.from, bounds.y[1]]]} color={curveColor(index)} fillOpacity={0.16} />
@@ -255,8 +394,27 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
           : <Point key={item.spec.id} x={item.x} y={item.y} color={POINT_COLOR} />)}
       </Mafs>
     </div>
-    {readouts.length > 0 ? <div className="dvui-math-readout" aria-label={t('Point values')}>
-      {readouts.map(item => <span key={item.spec.id}><i style={{ background: POINT_COLOR }} />{item.spec.label} ({formatCoordinate(item.x)}, {formatCoordinate(item.y)})</span>)}
+    {readouts.length > 0 ? <div className="dvui-math-readout" role="status" aria-live="polite" aria-label={t('Point values')}>
+      {throttledReadouts.map(item => {
+        const [xText, yText] = item.coords.split(',')
+        return <span key={item.id}><i style={{ background: POINT_COLOR }} />{item.label} ({xText}, {yText})</span>
+      })}
+    </div> : null}
+    {editable && points.length > 0 ? <div className="dvui-math-steppers" role="group" aria-label={t('Point controls')}>
+      {points.map(item => {
+        const label = item.spec.label || item.spec.id
+        return <div key={item.spec.id} className="dvui-math-stepper">
+          <span className="dvui-math-stepper-label">{label}</span>
+          {item.spec.constrain !== 'vertical' ? <>
+            <button type="button" className="dvui-viewport-btn" aria-label={t('Move {label} left', { label })} onClick={() => stepPoint(item, -1, 0)}>←</button>
+            <button type="button" className="dvui-viewport-btn" aria-label={t('Move {label} right', { label })} onClick={() => stepPoint(item, 1, 0)}>→</button>
+          </> : null}
+          {item.spec.constrain !== 'horizontal' ? <>
+            <button type="button" className="dvui-viewport-btn" aria-label={t('Move {label} down', { label })} onClick={() => stepPoint(item, 0, -1)}>↓</button>
+            <button type="button" className="dvui-viewport-btn" aria-label={t('Move {label} up', { label })} onClick={() => stepPoint(item, 0, 1)}>↑</button>
+          </> : null}
+        </div>
+      })}
     </div> : null}
     {typeof node.caption === 'string' && node.caption !== '' ? <figcaption className="dvui-caption">{node.caption}</figcaption> : null}
   </figure>

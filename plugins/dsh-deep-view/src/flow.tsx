@@ -2,14 +2,14 @@
 // drag nodes into a layout and select one node; models cannot connect, delete
 // or bring their own node components, so every control that could mutate the
 // model-supplied topology stays disabled or filtered out below.
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow, Background, Controls, MiniMap, Handle, Position, MarkerType,
   BaseEdge, EdgeLabelRenderer, getSmoothStepPath,
   applyEdgeChanges, applyNodeChanges,
 } from '@xyflow/react'
 import type {
-  Edge, EdgeChange, EdgeProps, Node, NodeChange, NodeProps, OnSelectionChangeFunc,
+  Edge, EdgeChange, EdgeProps, Node, NodeChange, NodeProps, OnSelectionChangeFunc, ReactFlowInstance,
 } from '@xyflow/react'
 import { asText } from './core/index.js'
 import type { FlowGroup, ViewNode } from './contracts.ts'
@@ -17,6 +17,7 @@ import type { RichNodeProps } from './rich-types.ts'
 import { AskButton } from './ask.tsx'
 import type { AskHandler } from './followup.ts'
 import { english, type ViewT } from './ui.tsx'
+import { ViewportControls } from './viz-a11y.tsx'
 
 export type FlowTone = 'neutral' | 'accent' | 'success' | 'warn' | 'bad'
 export type FlowNodeData = { label: string; detail: string; tone: FlowTone; emphasis: boolean; entrance: number }
@@ -261,7 +262,45 @@ function flowCanvasHeight(nodes: readonly FlowGraphNode[]): number {
   return Math.min(420, Math.max(236, Math.round(span + 150)))
 }
 
+const FLOW_SUMMARY_MAX_NODES = 8
+const FLOW_SUMMARY_MAX_EDGES = 12
+const FLOW_SUMMARY_MAX_GROUPS = 6
+const FLOW_PAN_STEP = 80
+const FLOW_NUDGE_STEP = 24
+
+/** Concise structured text summary of a flow graph for screen readers (WCAG 1.1.1 ARIA15). */
+export function flowSummaryText(
+  nodes: readonly FlowGraphNode[],
+  edges: readonly FlowGraphEdge[],
+  groups: readonly FlowGroupNode[],
+  t: ViewT = english,
+): string {
+  const labelById = new Map(nodes.map(item => [item.id, item.data.label || item.id]))
+  const parts: string[] = []
+  const nodeNames = nodes.slice(0, FLOW_SUMMARY_MAX_NODES).map(item => item.data.label || item.id)
+  const nodeMore = nodes.length > FLOW_SUMMARY_MAX_NODES ? `, +${nodes.length - FLOW_SUMMARY_MAX_NODES} more` : ''
+  parts.push(`${nodes.length} nodes${nodeNames.length > 0 ? ` (${nodeNames.join(', ')}${nodeMore})` : ''}`)
+  if (groups.length > 0) {
+    const groupNames = groups.slice(0, FLOW_SUMMARY_MAX_GROUPS).map(item => item.data.label || item.id)
+    const groupMore = groups.length > FLOW_SUMMARY_MAX_GROUPS ? `, +${groups.length - FLOW_SUMMARY_MAX_GROUPS} more` : ''
+    parts.push(`${groups.length} groups (${groupNames.join(', ')}${groupMore})`)
+  }
+  if (edges.length > 0) {
+    const edgeNames = edges.slice(0, FLOW_SUMMARY_MAX_EDGES).map(edge => {
+      const from = labelById.get(edge.source) ?? edge.source
+      const to = labelById.get(edge.target) ?? edge.target
+      const tag = typeof edge.label === 'string' && edge.label !== '' ? ` (${edge.label})` : ''
+      return `${from} to ${to}${tag}`
+    })
+    const edgeMore = edges.length > FLOW_SUMMARY_MAX_EDGES ? `, +${edges.length - FLOW_SUMMARY_MAX_EDGES} more` : ''
+    parts.push(`${edges.length} connections: ${edgeNames.join('; ')}${edgeMore}`)
+  }
+  return `${t('Node graph')}: ${parts.join('. ')}.`
+}
+
 export function FlowView({ node, lookup, setInput, t = english, editable = true, ask }: RichNodeProps & { editable?: boolean }) {
+  const summaryId = useId()
+  const rfInstanceRef = useRef<ReactFlowInstance<FlowGraphNode, FlowGraphEdge> | null>(null)
   const rawSelected = (() => { try { return node.id ? lookup(node.id) : '' } catch { return '' } })()
   const selectedId = typeof rawSelected === 'string' ? rawSelected : ''
   const selectedIdRef = useRef(selectedId)
@@ -359,11 +398,47 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
     for (let i = 0; i < graph.edges.length; i++) tones.add(graph.edges[i]!.data?.tone ?? 'neutral')
     return [...tones]
   }, [graph])
+  const summary = useMemo(() => flowSummaryText(rfNodes, rfEdges, graph.groups, t), [rfNodes, rfEdges, graph.groups, t])
+  const selectedEdges = useMemo(() => {
+    if (selected === undefined) return []
+    const labelById = new Map(rfNodes.map(item => [item.id, item.data.label || item.id]))
+    return rfEdges
+      .filter(edge => edge.source === selected.id || edge.target === selected.id)
+      .slice(0, 8)
+      .map(edge => {
+        const from = labelById.get(edge.source) ?? edge.source
+        const to = labelById.get(edge.target) ?? edge.target
+        const tag = typeof edge.label === 'string' && edge.label !== '' ? ` (${edge.label})` : ''
+        return `${from} → ${to}${tag}`
+      })
+  }, [selected, rfNodes, rfEdges])
+  const onInit = useCallback((instance: ReactFlowInstance<FlowGraphNode, FlowGraphEdge>) => {
+    rfInstanceRef.current = instance
+  }, [])
+  const panFlow = useCallback((dx: -1 | 0 | 1, dy: -1 | 0 | 1) => {
+    const instance = rfInstanceRef.current
+    if (!instance) return
+    const vp = instance.getViewport()
+    void instance.setViewport({ x: vp.x - dx * FLOW_PAN_STEP, y: vp.y - dy * FLOW_PAN_STEP, zoom: vp.zoom })
+  }, [])
+  const zoomInFlow = useCallback(() => { void rfInstanceRef.current?.zoomIn() }, [])
+  const zoomOutFlow = useCallback(() => { void rfInstanceRef.current?.zoomOut() }, [])
+  const resetFlow = useCallback(() => { void rfInstanceRef.current?.fitView(FIT_VIEW_OPTIONS) }, [])
+  const nudgeSelected = useCallback((dx: -1 | 0 | 1, dy: -1 | 0 | 1) => {
+    if (!editable || selected === undefined) return
+    const nextPos = { x: selected.position.x + dx * FLOW_NUDGE_STEP, y: selected.position.y + dy * FLOW_NUDGE_STEP }
+    setRfNodes(before => applyFlowNodeChanges(before, [{ id: selected.id, type: 'position', position: nextPos }]))
+  }, [editable, selected])
   return <FlowAskContext.Provider value={followup}><div className="dvui-flow" data-focus={focusId === '' ? undefined : focusId}>
-    <div className="dvui-flow-canvas" style={{ height }}>
+    <div id={summaryId} className="dvui-sr-only">{summary}</div>
+    <div className="dvui-flow-canvas" style={{ height }} aria-describedby={summaryId}>
+      <div className="dvui-flow-toolbar">
+        <ViewportControls label={t('Viewport controls')} onPan={panFlow} onZoomIn={zoomInFlow} onZoomOut={zoomOutFlow} onReset={resetFlow} t={t} />
+      </div>
       <ReactFlow
         nodes={allNodes}
         edges={shownEdges}
+        onInit={onInit}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onSelectionChange={onSelectionChange}
@@ -385,9 +460,10 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
         multiSelectionKeyCode={null}
         panActivationKeyCode={null}
         aria-label={typeof node.label === 'string' && node.label !== '' ? node.label : t('Node graph')}
+        aria-describedby={summaryId}
       >
         <Background gap={20} className="dvui-flow-background" />
-        <Controls showInteractive={false} showZoom={rfNodes.length >= 6} position="top-left" />
+        <Controls showInteractive={false} showZoom={true} position="top-left" />
         {rfNodes.length >= 8 ? <MiniMap pannable zoomable position="bottom-left" /> : null}
       </ReactFlow>
     </div>
@@ -395,8 +471,18 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
       <span aria-live="polite">
         {selected === undefined
           ? <span className="dvui-flow-hint">{t('Select a node')}</span>
-          : <span className="dvui-flow-detail" data-tone={selected.data.tone}><strong className="dvui-flow-detail-label">{selected.data.label}</strong>{selected.data.detail !== '' ? <span className="dvui-flow-detail-text">{selected.data.detail}</span> : null}</span>}
+          : <span className="dvui-flow-detail" data-tone={selected.data.tone}>
+            <strong className="dvui-flow-detail-label">{selected.data.label}</strong>
+            {selected.data.detail !== '' ? <span className="dvui-flow-detail-text">{selected.data.detail}</span> : null}
+            {selectedEdges.length > 0 ? <span className="dvui-flow-detail-edges">{t('Connected edges')}: {selectedEdges.join('; ')}</span> : null}
+          </span>}
       </span>
+      {editable && selected !== undefined ? <div className="dvui-flow-nudge" role="group" aria-label={selected.data.label}>
+        <button type="button" className="dvui-viewport-btn" aria-label={t('Move {label} left', { label: selected.data.label })} onClick={() => nudgeSelected(-1, 0)}>←</button>
+        <button type="button" className="dvui-viewport-btn" aria-label={t('Move {label} up', { label: selected.data.label })} onClick={() => nudgeSelected(0, -1)}>↑</button>
+        <button type="button" className="dvui-viewport-btn" aria-label={t('Move {label} down', { label: selected.data.label })} onClick={() => nudgeSelected(0, 1)}>↓</button>
+        <button type="button" className="dvui-viewport-btn" aria-label={t('Move {label} right', { label: selected.data.label })} onClick={() => nudgeSelected(1, 0)}>→</button>
+      </div> : null}
       {selected === undefined ? null : <AskButton ask={ask} element={{ label: selected.data.label, detail: selected.data.detail }} t={t} />}
     </div>
     {legendTones.length >= 2 ? <div className="dvui-flow-legend">{legendTones.map(tone => <span key={tone} className={`dvui-flow-legend-item dvui-flow-edge-${tone}`}><i />{t(`tone.${tone}`)}</span>)}</div> : null}

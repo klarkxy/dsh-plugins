@@ -7,6 +7,7 @@ import { isRecord, type Scalar, type ViewNode } from './contracts.ts'
 import { AskButton } from './ask.tsx'
 import type { AskHandler, FollowupElement } from './followup.ts'
 import { english, type ViewT } from './ui.tsx'
+import { useEscapeDismiss } from './viz-a11y.tsx'
 
 export const PALETTE_FALLBACKS = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#06b6d4', '#ec4899', '#84cc16', '#d946ef'] as const
 export const PALETTE = PALETTE_FALLBACKS.map((hex, index) => `var(--dvui-chart-${index + 1}, ${hex})`)
@@ -634,8 +635,30 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
   const [asTable, setAsTable] = useState(false)
   const [copied, setCopied] = useState(false)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => { if (copyTimer.current !== undefined) clearTimeout(copyTimer.current) }, [])
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const clearLeaveTimer = () => {
+    if (leaveTimer.current !== undefined) {
+      clearTimeout(leaveTimer.current)
+      leaveTimer.current = undefined
+    }
+  }
+  const activate = (at: number | null) => {
+    clearLeaveTimer()
+    setActive(at)
+  }
+  const scheduleLeave = () => {
+    clearLeaveTimer()
+    leaveTimer.current = setTimeout(() => {
+      leaveTimer.current = undefined
+      setActive(null)
+    }, 120)
+  }
+  useEffect(() => () => {
+    if (copyTimer.current !== undefined) clearTimeout(copyTimer.current)
+    clearLeaveTimer()
+  }, [])
   const labelId = useId()
+  const tipId = useId()
   const gradientId = useId().replace(/:/g, '')
   const menuKey = useId()
   const table = useRef(asTable)
@@ -661,8 +684,9 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
   const legendBeside = isDonut && width >= 360
   const count = isScatter ? scatter.points.length : categories.length
   const safeActive = active !== null && active >= 0 && active < count ? active : null
-  const drawn = isScatter ? scatterPlot(scatter, width, safeActive, selectedList, editable, setActive, toggleCategory)
-    : isDonut ? donut(data, legendBeside ? width - 200 : width, safeActive, setActive)
+  useEscapeDismiss(safeActive !== null, () => activate(null))
+  const drawn = isScatter ? scatterPlot(scatter, width, safeActive, selectedList, editable, activate, toggleCategory)
+    : isDonut ? donut(data, legendBeside ? width - 200 : width, safeActive, activate)
       : kind === 'sparkline' ? sparkline(data, width)
         : kind === 'hbar' ? rows(data, width, safeActive, shown)
           : kind === 'waterfall' ? waterfall(data, width, safeActive)
@@ -687,12 +711,13 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
   const point = safeActive === null ? null : drawn.points[safeActive]
   const scatterPoint = isScatter && safeActive !== null ? scatter.points[safeActive] : undefined
   const share = (at: number) => unit === '%' ? withUnit(drawn.values![at]!, unit) : `${withUnit(drawn.values![at]!, unit)} · ${drawn.total! > 0 ? Math.round((drawn.values![at]! / drawn.total!) * 100) : 0}%`
-  const tipRows = safeActive === null || isDonut ? []
-    : isScatter && scatterPoint ? [
-      { color: scatterPoint.color, name: scatter.xKey, value: formatNumber(scatterPoint.x) },
-      { color: scatterPoint.color, name: scatter.yKey, value: formatNumber(scatterPoint.y) },
-    ]
-      : series.filter((_, index) => shown[index]).map(item => ({ color: item.color, name: item.name, value: withUnit(item.values[safeActive]!, unit) }))
+  const tipRows = safeActive === null ? []
+    : isDonut ? [{ color: colorAt(safeActive), name: '', value: share(safeActive) }]
+      : isScatter && scatterPoint ? [
+        { color: scatterPoint.color, name: scatter.xKey, value: formatNumber(scatterPoint.x) },
+        { color: scatterPoint.color, name: scatter.yKey, value: formatNumber(scatterPoint.y) },
+      ]
+        : series.filter((_, index) => shown[index]).map(item => ({ color: item.color, name: item.name, value: withUnit(item.values[safeActive]!, unit) }))
   const tipTitle = safeActive === null ? ''
     : isScatter && scatterPoint ? (scatter.colorKey ? `${scatter.colorKey}: ${scatterPoint.category}` : scatterPoint.category)
       : categories[safeActive] ?? ''
@@ -724,22 +749,23 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
         : <span key={`${index}-${group.label}`} className="dvui-chart-key"><i style={{ background: group.color }} />{group.label}</span>
     })}</div> : null)
     : isDonut
-      ? <div className="dvui-chart-legend dvui-chart-legend-list">{categories.map((name, at) => <div key={`${at}-${name}`} className="dvui-chart-key" data-dim={safeActive !== null && safeActive !== at ? '' : undefined} onPointerEnter={() => setActive(at)} onPointerLeave={() => setActive(null)}><i style={{ background: colorAt(at) }} /><span className="dvui-chart-key-name">{name}</span><span className="dvui-chart-key-value">{share(at)}</span></div>)}</div>
+      ? <div className="dvui-chart-legend dvui-chart-legend-list">{categories.map((name, at) => <button key={`${at}-${name}`} type="button" className="dvui-chart-key" aria-pressed={safeActive === at} data-dim={safeActive !== null && safeActive !== at ? '' : undefined} onPointerEnter={() => activate(at)} onFocus={() => activate(at)} onClick={() => activate(at)}><i style={{ background: colorAt(at) }} /><span className="dvui-chart-key-name">{name}</span><span className="dvui-chart-key-value">{share(at)}</span></button>)}</div>
       : series.length > 1 ? <div className="dvui-chart-legend">{series.map((item, index) => <button key={`${index}-${item.name}`} type="button" className="dvui-chart-key" aria-pressed={shown[index]} onClick={() => setHidden(before => { const clean = before.filter(i => i < series.length); return clean.includes(index) ? clean.filter(i => i !== index) : shown.filter(Boolean).length > 1 ? [...clean, index] : clean })}><i style={{ background: item.color }} />{item.name || `${t('Series')} ${index + 1}`}</button>)}</div> : null
   const askElement = (at: number): FollowupElement => ({
     label: isDonut ? categories[at] ?? '' : tipTitle,
     value: isDonut ? share(at) : tipRows.map(row => `${row.name ? `${row.name} ` : ''}${row.value}`).join(' · '),
   })
-  const plot = <div className="dvui-chart-plot" style={isDonut ? { width: svgWidth } : undefined} onPointerLeave={() => setActive(null)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setActive(null) }}>
-    <svg className="dvui-chart-svg" width={svgWidth} height={drawn.height} viewBox={`0 0 ${svgWidth} ${drawn.height}`} role="img" aria-labelledby={labelId} tabIndex={0} onKeyDown={move} onDoubleClick={isScatter ? clearSelection : undefined}>
+  const showTip = point !== null && point !== undefined && !asTable
+  const plot = <div className="dvui-chart-plot" style={isDonut ? { width: svgWidth } : undefined} onPointerEnter={clearLeaveTimer} onPointerLeave={isDonut ? undefined : scheduleLeave} onBlur={isDonut ? undefined : event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) activate(null) }}>
+    <svg className="dvui-chart-svg" width={svgWidth} height={drawn.height} viewBox={`0 0 ${svgWidth} ${drawn.height}`} role="img" aria-labelledby={labelId} aria-describedby={showTip ? tipId : undefined} tabIndex={0} onKeyDown={move} onDoubleClick={isScatter ? clearSelection : undefined}>
       {drawn.parts}
       {isDonut ? (safeActive === null
         ? <text className="dvui-chart-center" x={svgWidth / 2} y={drawn.height / 2 + 5} textAnchor="middle">{unit === '%' ? '' : withUnit(drawn.total!, unit)}</text>
         : <Fragment><text className="dvui-chart-center-name" x={svgWidth / 2} y={drawn.height / 2 - 4} textAnchor="middle">{fit(categories[safeActive] ?? '', drawn.size! * 0.56, LABEL)}</text><text className="dvui-chart-center" x={svgWidth / 2} y={drawn.height / 2 + 14} textAnchor="middle">{share(safeActive)}</text></Fragment>)
-        : drawn.hits.map((hit, at) => <rect key={`h${at}`} className="dvui-chart-hit" x={hit.x} y={hit.y} width={hit.w} height={hit.h} onPointerEnter={() => setActive(at)} />)}
+        : drawn.hits.map((hit, at) => <rect key={`h${at}`} className="dvui-chart-hit" x={hit.x} y={hit.y} width={hit.w} height={hit.h} onPointerEnter={() => activate(at)} />)}
     </svg>
-    {point && !asTable && (!isDonut || ask !== undefined) ? <div className="dvui-chart-tip-box" style={tipStyle}>
-      {!isDonut ? <div className="dvui-chart-tip" role="status"><b>{tipTitle}</b>{tipRows.map((row, index) => <span key={index}><i style={{ background: row.color }} />{row.name ? `${row.name}  ` : ''}{row.value}</span>)}</div> : null}
+    {showTip ? <div className="dvui-chart-tip-box" style={tipStyle} onPointerEnter={clearLeaveTimer} onPointerLeave={scheduleLeave}>
+      <div id={tipId} className="dvui-chart-tip" role="status" aria-live="polite"><b>{tipTitle}</b>{tipRows.map((row, index) => <span key={index}><i style={{ background: row.color }} />{row.name ? `${row.name}  ` : ''}{row.value}</span>)}</div>
       <AskButton ask={ask} element={askElement(safeActive!)} t={t} className="dvui-chart-ask" />
     </div> : null}
   </div>
@@ -750,7 +776,7 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
     : null
   return <figure ref={box} className="dvui-chart" data-kind={kind}>
     <span id={labelId} hidden>{label}</span>
-    {asTable ? <ChartTable data={data} t={t} ask={ask} /> : isDonut ? <div className={legendBeside ? 'dvui-chart-donut dvui-chart-donut-beside' : 'dvui-chart-donut'} onPointerLeave={() => setActive(null)}>{plot}{legend}</div> : <Fragment>{legend}{plot}</Fragment>}
+    {asTable ? <ChartTable data={data} t={t} ask={ask} /> : isDonut ? <div className={legendBeside ? 'dvui-chart-donut dvui-chart-donut-beside' : 'dvui-chart-donut'} onPointerEnter={clearLeaveTimer} onPointerLeave={scheduleLeave} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) activate(null) }}>{plot}{legend}</div> : <Fragment>{legend}{plot}</Fragment>}
     {scatterStatus ? <p className="dvui-chart-status" role="status">{scatterStatus}</p> : null}
     {copied ? <span className="dvui-chart-copied" role="status">{t('Copied')}</span> : null}
     {typeof node.caption === 'string' && node.caption !== '' ? <figcaption className="dvui-caption">{node.caption}</figcaption> : null}

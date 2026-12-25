@@ -51,7 +51,7 @@ describe('metric upgrades', () => {
   it('draws the trend as a mini sparkline', async () => {
     const root = await render({ type: 'metric', label: 'Signups', value: 40, trend: [10, 30, 20, 40] })
     const trend = document.querySelector('.dvui-metric-trend')!
-    expect(trend.querySelector('svg')?.getAttribute('aria-label')).toBe('Trend')
+    expect(trend.querySelector('svg')?.getAttribute('aria-label')).toBe('Trend: rising, from 10 to 40, range 10 to 40')
     expect(trend.querySelectorAll('.dvui-chart-line')).toHaveLength(1)
     expect(trend.querySelectorAll('.dvui-chart-dot')).toHaveLength(1)
     await act(async () => root.unmount())

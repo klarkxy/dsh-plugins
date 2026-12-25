@@ -12,6 +12,7 @@ import { cardMarkdown, hasTabular } from './export.ts'
 import { RichNode } from './rich-lazy.tsx'
 import { AskButton } from './ask.tsx'
 import { followupText, type AskHandler, type FollowupElement } from './followup.ts'
+import { HoverFocusTooltip } from './viz-a11y.tsx'
 import { SKELETON_BARS, SKELETON_MIN_HEIGHT, type LangSkeleton, type SkeletonShape } from './lang/skeleton.ts'
 import type { LegacyViewSummary } from './legacy.ts'
 
@@ -442,6 +443,23 @@ function useMetricCountUp(value: number, enabled: boolean) {
   }, [value, canAnimate])
   return shown
 }
+export function metricTrendSummary(trend: readonly number[], unit: string, t: ViewT = english): string {
+  if (trend.length < 2) return t('Trend')
+  const start = trend[0]!
+  const end = trend[trend.length - 1]!
+  const min = Math.min(...trend)
+  const max = Math.max(...trend)
+  const direction = end > start ? t('rising') : end < start ? t('falling') : t('flat')
+  const fmt = (value: number) => unit ? `${formatNumber(value)} ${unit}` : formatNumber(value)
+  return t('Trend: {direction}, from {start} to {end}, range {min} to {max}', {
+    direction,
+    start: fmt(start),
+    end: fmt(end),
+    min: fmt(min),
+    max: fmt(max),
+  })
+}
+
 function WidgetMetric({ node, lookup, t = english, noMotion = false }: { node: ViewNode; lookup: (name: string) => unknown; t?: ViewT; noMotion?: boolean }) {
   const tone = resolve(node.tone, lookup)
   const caption = node.caption === undefined ? '' : asText(resolve(node.caption, lookup, ''))
@@ -472,7 +490,7 @@ function WidgetMetric({ node, lookup, t = english, noMotion = false }: { node: V
     <span className="dvui-metric-label">{node.label}</span>
     <span className="dvui-metric-value">{display}</span>
     {delta !== undefined ? <span className="dvui-metric-delta" data-tone={deltaTone}><span aria-hidden="true">{delta > 0 ? '▲' : delta < 0 ? '▼' : '■'}</span>{formatNumber(Math.abs(delta))}{deltaLabel !== '' ? ` ${deltaLabel}` : ''}</span> : null}
-    {trendParts !== null ? <span className="dvui-metric-trend"><svg viewBox="0 0 120 44" role="img" aria-label={t('Trend')}>{trendParts}</svg></span> : null}
+    {trendParts !== null ? <span className="dvui-metric-trend"><svg viewBox="0 0 120 44" role="img" aria-label={metricTrendSummary(trend, unit, t)}>{trendParts}</svg></span> : null}
     {target !== undefined ? <span className="dvui-metric-target">
       <span className="dvui-metric-target-bar"><i style={{ width: `${Math.max(0, Math.min(100, attainment ?? 0))}%` }} /></span>
       <span>{attainment === undefined ? `${formatNumber(target)}${unit ? ` ${unit}` : ''}` : t('{percent}% of {target}', { percent: attainment, target: `${formatNumber(target)}${unit ? ` ${unit}` : ''}` })}</span>
@@ -498,12 +516,28 @@ function WidgetSources({ node, t }: { node: ViewNode; t: ViewT }) {
   const anchor = typeof node.id === 'string' ? node.id.replace(/[\s#]/g, '') : ''
   return <div className="dvui-sources dvui-sources-numbered" role="list" aria-label={t('Sources')}>{items.map((item, index) => {
     const host = sourceHost(item.url)
-    return <a key={`${item.url}-${index}`} id={anchor !== '' ? `dvui-source-${anchor}-${index + 1}` : undefined} role="listitem" className="dvui-source" href={item.url} target="_blank" rel="noopener noreferrer">
-      <span className="dvui-source-number">{index + 1}</span>
-      <span className="dvui-source-label">{item.label}</span>
-      {host !== '' ? <span className="dvui-source-domain">{host}</span> : null}
-      <span className="dvui-source-preview" role="tooltip"><b>{item.label}</b>{host !== '' ? <span>{host}</span> : null}<span>{item.url}</span></span>
-    </a>
+    return <HoverFocusTooltip
+      key={`${item.url}-${index}`}
+      className="dvui-source-item"
+      role="listitem"
+      tooltipClassName="dvui-source-preview"
+      content={<><b>{item.label}</b>{host !== '' ? <span>{host}</span> : null}<span>{item.url}</span></>}
+    >
+      {triggerProps => (
+        <a
+          id={anchor !== '' ? `dvui-source-${anchor}-${index + 1}` : undefined}
+          className="dvui-source"
+          href={item.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          {...triggerProps}
+        >
+          <span className="dvui-source-number">{index + 1}</span>
+          <span className="dvui-source-label">{item.label}</span>
+          {host !== '' ? <span className="dvui-source-domain">{host}</span> : null}
+        </a>
+      )}
+    </HoverFocusTooltip>
   })}</div>
 }
 
