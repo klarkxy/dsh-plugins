@@ -406,12 +406,10 @@ export function ModelMenu(props: ModelMenuProps) {
     if (!open) return
     if (pane === 'model' && showSearch) {
       if (event.target !== searchRef.current) return
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         if (searchableOptions.length === 0) return
         event.preventDefault()
-        const next = event.key === 'Home' ? 0
-          : event.key === 'End' ? searchableOptions.length - 1
-          : (activeOptionIndex + (event.key === 'ArrowDown' ? 1 : -1) + searchableOptions.length) % searchableOptions.length
+        const next = (activeOptionIndex + (event.key === 'ArrowDown' ? 1 : -1) + searchableOptions.length) % searchableOptions.length
         setHighlightedIndex(next)
         setKeyNav(n => n + 1)
         return
@@ -509,7 +507,7 @@ export function ModelMenu(props: ModelMenuProps) {
               className={`dsh-model-menu-search${query !== '' ? ' dsh-model-menu-searchWithQuery' : ''}`}
               type="text"
               role="combobox"
-              aria-expanded={true}
+              aria-expanded={filteredGroups.length > 0}
               aria-autocomplete="list"
               aria-label={searchPlaceholder}
               aria-controls={`${id}-models`}

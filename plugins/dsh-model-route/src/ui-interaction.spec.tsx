@@ -769,13 +769,18 @@ describe('mounted ModelMenu interaction', () => {
     expect(options.map(o => o.getAttribute('aria-selected'))).toEqual(['false', 'false', 'true', 'false'])
     // Initial aria-activedescendant points to the selected option (A2).
     expect(combobox.getAttribute('aria-activedescendant')).toBe(options[2]!.id)
-    // Clearing all matches clears aria-activedescendant.
+    // Clearing all matches clears aria-activedescendant and collapses aria-expanded.
     await act(async () => changeValue(combobox, { target: { value: 'zzzz-no-match' } } as never))
     expect(combobox.getAttribute('aria-activedescendant')).toBeNull()
+    expect(combobox.getAttribute('aria-expanded')).toBe('false')
     expect(listbox.hidden).toBe(true)
+    // Restoring a matching query re-expands the listbox.
+    await act(async () => changeValue(combobox, { target: { value: '' } } as never))
+    expect(combobox.getAttribute('aria-expanded')).toBe('true')
+    expect(listbox.hidden).toBe(false)
   }))
 
-  it('navigates across leading and model options with ArrowDown, ArrowUp, Home, End, and activates with Enter', async () => mounted(async (dom, root) => {
+  it('navigates across leading and model options with ArrowDown/ArrowUp, preserves native Home/End editing, and activates with Enter', async () => mounted(async (dom, root) => {
     const picks = vi.fn(), leadPicks = vi.fn(), changes = vi.fn()
     const catalog = parseModelMenuChoices({
       groups: [{ id: 'p', name: 'P', models: [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }] }],
@@ -798,13 +803,20 @@ describe('mounted ModelMenu interaction', () => {
     expect(dom.window.document.activeElement).toBe(combobox)
     // Initially highlights selected model 'One' (index 1).
     expect(combobox.getAttribute('aria-activedescendant')).toBe(options()[1]!.id)
+    // Home and End are NOT intercepted so native text cursor navigation stays intact.
+    for (const key of ['Home', 'End']) {
+      const ev = new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      await act(async () => { combobox.dispatchEvent(ev) })
+      expect(ev.defaultPrevented).toBe(false)
+      expect(combobox.getAttribute('aria-activedescendant')).toBe(options()[1]!.id)
+    }
     // ArrowUp moves to leading option 'Follow' (index 0).
     await act(async () => combobox.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })))
     expect(combobox.getAttribute('aria-activedescendant')).toBe(options()[0]!.id)
     expect(options()[0]!.hasAttribute('data-highlighted')).toBe(true)
     expect(dom.window.document.activeElement).toBe(combobox)
-    // End jumps to last option 'Two' (index 2).
-    await act(async () => combobox.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })))
+    // ArrowUp wraps around to last option 'Two' (index 2).
+    await act(async () => combobox.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })))
     expect(combobox.getAttribute('aria-activedescendant')).toBe(options()[2]!.id)
     // ArrowDown wraps around to leading option 'Follow' (index 0).
     await act(async () => combobox.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
@@ -815,13 +827,12 @@ describe('mounted ModelMenu interaction', () => {
     expect(picks).not.toHaveBeenCalled()
     expect(dom.window.document.querySelector('.dsh-model-menu-menu')).toBeNull()
     expect(dom.window.document.activeElement).toBe(trigger)
-    // Reopen, Home jumps to 'Follow', ArrowDown moves to 'One', ArrowDown moves to 'Two', Enter picks 'Two'.
+    // Reopen (initially at 'One' index 1), ArrowDown moves to 'Two' (index 2), Enter picks 'Two'.
     await act(async () => trigger.click())
     const combobox2 = dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')!
-    await act(async () => combobox2.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })))
-    expect(combobox2.getAttribute('aria-activedescendant')).toBe(options()[0]!.id)
+    expect(combobox2.getAttribute('aria-activedescendant')).toBe(options()[1]!.id)
     await act(async () => combobox2.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
-    await act(async () => combobox2.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+    expect(combobox2.getAttribute('aria-activedescendant')).toBe(options()[2]!.id)
     await act(async () => combobox2.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
     expect(picks.mock.calls).toEqual([[{ provider: 'p', model: 'two' }]])
     expect(dom.window.document.activeElement).toBe(trigger)
