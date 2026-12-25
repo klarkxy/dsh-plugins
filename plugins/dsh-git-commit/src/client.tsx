@@ -11,7 +11,6 @@ import { useAnchoredPosition } from './anchored-position.ts'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { createModelSettingsSubscriber, mountModelSettingsChanges } from '@klarkxy/dsh-plugin-kit/model-settings-client'
-import { registerAuxiliaryModelSettings } from '@klarkxy/dsh-plugin-kit/auxiliary-model-client'
 import {
   GIT_COMMIT_CLIENT_SERVICE, PLUGIN_NAME, RPC_CHANNEL, type CommitModelRoute, type CommitRunResult,
   type GitCommitSettings, type GitCommitStatus, type PartialCommitResult, type RpcResult,
@@ -536,8 +535,9 @@ function useHostLocale(client: Client): string {
 
 const settingsZh = {
   model: '提交规划模型',
-  modelDefault: '默认辅助模型',
-  modelHint: '留空使用全局默认辅助模型；未设置时跟随当前会话模型，再回落到宿主默认对话模型。',
+  modelDefault: '跟随当前会话模型',
+  effortDefault: '跟随模型默认',
+  modelHint: '留空时自动跟随当前对话正在使用的模型；若当前对话未指定，则使用默认对话模型。',
   fallback: '模型不可用时仍然提交',
   fallbackHint: '默认关闭：模型规划失败会取消本次提交，工作区不变。开启后全部改动会合并成一个提交，由插件代写提交信息。',
   loading: '正在读取设置…',
@@ -552,8 +552,9 @@ const settingsZh = {
 
 const settingsEn: Record<keyof typeof settingsZh, string> = {
   model: 'Commit planning model',
-  modelDefault: 'Default auxiliary model',
-  modelHint: 'Leave empty to use the global default auxiliary model; when none is set, the current conversation model, then the host default chat model.',
+  modelDefault: 'Follow current conversation model',
+  effortDefault: 'Follow model default',
+  modelHint: 'Leave empty to follow the current conversation model, or the default chat model when none is set.',
   fallback: 'Commit even without a model plan',
   fallbackHint: 'Off by default: a failed plan cancels the run and leaves the workspace untouched. When on, every change lands in one commit with a plugin-written message.',
   loading: 'Loading settings…',
@@ -744,10 +745,10 @@ export function GitCommitSettingsPanel(props: {
             ? { provider: '', model: '' }
             : { provider: current.provider, model: current.model, ...(effort ? { reasoningEffort: effort } : {}) } }),
           triggerLabel: currentLabel,
-          triggerEffortLabel: !follow && efforts.length ? (effortName ?? text.modelDefault) : undefined,
+          triggerEffortLabel: !follow && efforts.length ? (effortName ?? text.effortDefault) : undefined,
           modelLabel: text.model,
           modelValue: currentLabel,
-          defaultEffortLabel: text.modelDefault,
+          defaultEffortLabel: text.effortDefault,
         }, {
           anchor,
           fallback: <ModelMenu
@@ -757,7 +758,7 @@ export function GitCommitSettingsPanel(props: {
             listClassName="gcm-root gcm-menu-portal"
             anchor={<button type="button" className="dsh-model-menu-trigger" disabled={locked} aria-label={`${text.model}: ${currentLabel}`}>
               <span className="dsh-model-menu-triggerLabel">{currentLabel}</span>
-              {!follow && efforts.length ? <span className="dsh-model-menu-triggerEffort">{effortName ?? text.modelDefault}</span> : null}
+              {!follow && efforts.length ? <span className="dsh-model-menu-triggerEffort">{effortName ?? text.effortDefault}</span> : null}
               <IconChevronDownOutlineRegular className={`dsh-model-menu-chevron${menuOpen && !locked ? ' dsh-model-menu-chevronOpen' : ''}`} />
             </button>}
             choices={choices}
@@ -772,7 +773,7 @@ export function GitCommitSettingsPanel(props: {
               : { provider: current.provider, model: current.model, ...(effort ? { reasoningEffort: effort } : {}) } })}
             modelLabel={text.model}
             modelValue={currentLabel}
-            defaultEffortLabel={text.modelDefault}
+            defaultEffortLabel={text.effortDefault}
           />,
         })}
       </div>
@@ -813,10 +814,6 @@ export function apply(ctx: Context): void {
     error?.(message)
   })
   ctx.provide(GIT_COMMIT_CLIENT_SERVICE, { active: true })
-  // The shared "default auxiliary model" card is root-owned infrastructure:
-  // this plugin retains one share while enabled and the card unloads with
-  // the last participant, never depending on another plugin.
-  ctx.effect(() => registerAuxiliaryModelSettings(ctx), 'git-commit.auxiliary-model')
   ctx.effect(() => client.locale.register(NS, { zh: { ...zh }, en: { ...en } }), 'git-commit.locale')
   // One stylesheet serves the header popover, whose settings block lives in the
   // same portaled surface.

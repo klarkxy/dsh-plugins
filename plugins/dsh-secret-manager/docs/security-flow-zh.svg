@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 540" width="980" height="540" role="img" aria-label="密钥管理器安全边界与三层纵深防护示意图">
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Opaque card background for light & dark themes -->
+  <rect x="2" y="2" width="976" height="536" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="42" class="sans" font-size="20" font-weight="700" fill="#0f172a">密钥管理器 · 安全边界与授权链路</text>
+  <text x="32" y="64" class="sans" font-size="13" fill="#475569">明文密钥直达本机宿主、永不进入对话；模型仅见 secret://&lt;slot&gt; 引用，权限按当前顶层会话严格限定</text>
+
+  <!-- Top Lane Container -->
+  <rect x="28" y="84" width="924" height="256" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="44" y="98" width="152" height="24" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="120" y="114" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#1d4ed8">① 密钥录入与按会话授权</text>
+
+  <!-- Step 1: Model requests -->
+  <rect x="44" y="140" width="176" height="114" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="60" y="166" class="sans" font-size="13" font-weight="700" fill="#0f172a">1. 智能体发起请求</text>
+  <rect x="60" y="178" width="128" height="24" rx="6" fill="#eef2ff"/>
+  <text x="124" y="194" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#4338ca">request_secret</text>
+  <text x="60" y="220" class="sans" font-size="12" fill="#475569">声明名称、用途与</text>
+  <text x="60" y="238" class="sans" font-size="12" fill="#475569">shell / HTTPS 权限申请</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="220" y1="197" x2="254" y2="197" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+  <!-- Step 2: Dedicated Masked Modal -->
+  <rect x="262" y="140" width="212" height="114" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.8"/>
+  <text x="278" y="166" class="sans" font-size="13" font-weight="700" fill="#1e3a8a">2. 专用掩码弹窗确认</text>
+  <text x="278" y="188" class="sans" font-size="12" fill="#1e40af">• 掩码输入或留空复用旧值</text>
+  <text x="278" y="207" class="sans" font-size="12" fill="#1e40af">• 独立勾选 shell / HTTPS 授权</text>
+  <rect x="278" y="220" width="180" height="24" rx="6" fill="#dcfce7" stroke="#86efac" stroke-width="1"/>
+  <text x="368" y="236" text-anchor="middle" class="sans" font-size="11.5" font-weight="600" fill="#166534">直达本机宿主 · 不进入对话</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="474" y1="197" x2="508" y2="197" stroke="#059669" stroke-width="2" marker-end="url(#arrow-green)"/>
+
+  <!-- Step 3: Local Host Credential Store -->
+  <rect x="516" y="140" width="186" height="114" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
+  <text x="532" y="166" class="sans" font-size="13" font-weight="700" fill="#065f46">3. 本机宿主凭据存储</text>
+  <text x="532" y="188" class="sans" font-size="12" fill="#047857">保存槽位值（本机落盘）</text>
+  <rect x="532" y="199" width="154" height="22" rx="6" fill="#ffffff" stroke="#a7f3d0" stroke-width="1"/>
+  <text x="609" y="214" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#065f46">secret://github-token</text>
+  <text x="532" y="241" class="sans" font-size="11.5" fill="#047857">仅向模型返回引用与授权态</text>
+
+  <!-- Branch arrows 3 -> 4A & 4B -->
+  <path d="M 702 174 L 724 174 L 724 150 L 740 150" fill="none" stroke="#059669" stroke-width="1.8" marker-end="url(#arrow-green)"/>
+  <path d="M 702 220 L 724 220 L 724 238 L 740 238" fill="none" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow-blue)"/>
+
+  <!-- Step 4A: Shell Env -->
+  <rect x="748" y="116" width="186" height="68" rx="10" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+  <text x="762" y="138" class="sans" font-size="12.5" font-weight="700" fill="#166534">非持久 Shell 注入</text>
+  <text x="762" y="157" class="mono" font-size="11" fill="#15803d">DSH_SECRET_GITHUB_TOKEN</text>
+  <text x="762" y="174" class="sans" font-size="11" fill="#475569">仅限本顶层会话</text>
+
+  <!-- Step 4B: Exact HTTPS -->
+  <rect x="748" y="198" width="186" height="76" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+  <text x="762" y="220" class="sans" font-size="12.5" font-weight="700" fill="#1d4ed8">secret_http 精确发送</text>
+  <text x="762" y="239" class="mono" font-size="11" fill="#1e40af">https://api.github.com</text>
+  <text x="762" y="258" class="sans" font-size="11" fill="#475569">拒绝跨域、HTTP 与重定向</text>
+
+  <!-- Session Boundary Banner inside Top Lane -->
+  <rect x="44" y="286" width="890" height="38" rx="8" fill="#fef2f2" stroke="#fecaca" stroke-width="1.2"/>
+  <text x="60" y="310" class="sans" font-size="12.5" font-weight="600" fill="#991b1b">会话与生命周期硬边界：</text>
+  <text x="206" y="310" class="sans" font-size="12.5" fill="#7f1d1d">不继承给子代理 · 约 1 小时自动过期 · 替换/删除密钥或重启宿主立即撤销 · 可在设置页一键收回授权</text>
+
+  <!-- Bottom Lane: 3-Layer Defense -->
+  <rect x="28" y="356" width="924" height="158" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="44" y="370" width="184" height="24" rx="12" fill="#f5f3ff" stroke="#ddd6fe" stroke-width="1"/>
+  <text x="136" y="386" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#6d28d9">② 宿主默认三层防泄漏守卫</text>
+
+  <!-- Card 1 -->
+  <rect x="44" y="406" width="286" height="92" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="60" y="429" class="sans" font-size="13" font-weight="700" fill="#0f172a">本机凭据文件遮蔽</text>
+  <text x="60" y="451" class="sans" font-size="12" fill="#475569">在沙箱与文件/检索工具中遮蔽本机</text>
+  <text x="60" y="469" class="sans" font-size="12" fill="#475569">DSH、云厂商与包仓库凭据（可配置）</text>
+  <text x="60" y="487" class="mono" font-size="11" fill="#64748b">dsh · cloud · registry</text>
+
+  <!-- Card 2 -->
+  <rect x="347" y="406" width="286" height="92" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="363" y="429" class="sans" font-size="13" font-weight="700" fill="#0f172a">索密与明文参数拦截</text>
+  <text x="363" y="451" class="sans" font-size="12" fill="#475569">拦截向对话索要粘贴密钥、shell 提取</text>
+  <text x="363" y="469" class="sans" font-size="12" fill="#475569">令牌，以及工具参数硬编码常见令牌</text>
+  <text x="363" y="487" class="mono" font-size="11" fill="#64748b">github_pat_* · ghp_* · sk-*</text>
+
+  <!-- Card 3 -->
+  <rect x="650" y="406" width="284" height="92" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="666" y="429" class="sans" font-size="13" font-weight="700" fill="#0f172a">工具结果兜底脱敏</text>
+  <text x="666" y="451" class="sans" font-size="12" fill="#475569">工具返回值写入会话历史前，自动</text>
+  <text x="666" y="469" class="sans" font-size="12" fill="#475569">抹除已授权值与常见令牌格式</text>
+  <text x="666" y="487" class="mono" font-size="11" fill="#059669">[REDACTED:...]</text>
+</svg>

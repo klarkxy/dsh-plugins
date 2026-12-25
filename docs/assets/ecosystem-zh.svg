@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" role="img" aria-label="klarkxy DeepSeek Harness 插件生态总览">
+  <defs>
+    <style>
+      .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }
+      .t-eyebrow { font-size: 11.5px; font-weight: 700; fill: #2563eb; letter-spacing: 0.8px; }
+      .t-title { font-size: 24px; font-weight: 800; fill: #0f172a; }
+      .t-sub { font-size: 13px; fill: #475569; }
+      .t-cat { font-size: 14px; font-weight: 700; fill: #0f172a; }
+      .t-cat-sub { font-size: 11.5px; fill: #64748b; }
+      .t-pill { font-size: 12px; font-weight: 600; fill: #1e293b; }
+      .t-foot { font-size: 12px; font-weight: 600; fill: #f8fafc; }
+      .t-foot-dim { font-size: 11.5px; fill: #cbd5e1; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="956" height="426" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="36" y="34" class="f t-eyebrow">DEEPSEEK HARNESS · PLUGIN ECOSYSTEM</text>
+  <text x="36" y="64" class="f t-title">klarkxy 的 DSH 插件集合</text>
+  <text x="36" y="86" class="f t-sub">涵盖界面增强、模型接入、会话记忆与插件开发四大方向，按需独立安装，共享库自动协同</text>
+
+  <!-- 2x2 Category Grid -->
+  <!-- Card 1: 工作方式 -->
+  <rect x="36" y="106" width="434" height="128" rx="14" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.6"/>
+  <rect x="36" y="106" width="6" height="128" rx="3" fill="#2563eb"/>
+  <text x="56" y="132" class="f t-cat">工作方式与界面增强</text>
+  <text x="56" y="150" class="f t-cat-sub">重塑界面排版、可视化交互、Git 工作流与密钥边界</text>
+  <g class="f t-pill" text-anchor="middle">
+    <rect x="56" y="162" width="94" height="26" rx="6" fill="#eff6ff" stroke="#bfdbfe"/><text x="103" y="179">Deep View</text>
+    <rect x="158" y="162" width="84" height="26" rx="6" fill="#eff6ff" stroke="#bfdbfe"/><text x="200" y="179">工具轨迹</text>
+    <rect x="250" y="162" width="84" height="26" rx="6" fill="#eff6ff" stroke="#bfdbfe"/><text x="292" y="179">侧栏布局</text>
+    <rect x="342" y="162" width="64" height="26" rx="6" fill="#eff6ff" stroke="#bfdbfe"/><text x="374" y="179">字体</text>
+
+    <rect x="56" y="196" width="96" height="26" rx="6" fill="#eff6ff" stroke="#bfdbfe"/><text x="104" y="213">密钥管理器</text>
+    <rect x="160" y="196" width="84" height="26" rx="6" fill="#eff6ff" stroke="#bfdbfe"/><text x="202" y="213">Git 提交</text>
+    <rect x="252" y="196" width="94" height="26" rx="6" fill="#eff6ff" stroke="#bfdbfe"/><text x="299" y="213">提示词优化</text>
+    <rect x="354" y="196" width="64" height="26" rx="6" fill="#fef3c7" stroke="#fcd34d"/><text x="386" y="213" fill="#92400e">破限</text>
+  </g>
+
+  <!-- Card 2: 会话与记忆 -->
+  <rect x="490" y="106" width="434" height="128" rx="14" fill="#ffffff" stroke="#99f6e4" stroke-width="1.6"/>
+  <rect x="490" y="106" width="6" height="128" rx="3" fill="#0d9488"/>
+  <text x="510" y="132" class="f t-cat">会话与工作区管理</text>
+  <text x="510" y="150" class="f t-cat-sub">跨目录检索、多文件夹协作、自动标题与只读评审</text>
+  <g class="f t-pill" text-anchor="middle">
+    <rect x="510" y="162" width="96" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="558" y="179">会话管理</text>
+    <rect x="614" y="162" width="110" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="669" y="179">工作区文件夹</text>
+    <rect x="732" y="162" width="92" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="778" y="179">自动标题</text>
+
+    <rect x="510" y="196" width="124" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="572" y="213">上下文面板清理</text>
+    <rect x="642" y="196" width="118" height="26" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/><text x="701" y="213">快速评审 (测试)</text>
+  </g>
+
+  <!-- Card 3: 模型与联网 -->
+  <rect x="36" y="248" width="434" height="94" rx="14" fill="#ffffff" stroke="#c7d2fe" stroke-width="1.6"/>
+  <rect x="36" y="248" width="6" height="94" rx="3" fill="#4f46e5"/>
+  <text x="56" y="274" class="f t-cat">模型与外部知识</text>
+  <text x="56" y="292" class="f t-cat-sub">元素周期表选模、New API 网关、子代理路由与知乎研究</text>
+  <g class="f t-pill" text-anchor="middle">
+    <rect x="56" y="304" width="96" height="26" rx="6" fill="#eef2ff" stroke="#c7d2fe"/><text x="104" y="321">模型选择器</text>
+    <rect x="160" y="304" width="116" height="26" rx="6" fill="#eef2ff" stroke="#c7d2fe"/><text x="218" y="321">New API 网关</text>
+    <rect x="284" y="304" width="76" height="26" rx="6" fill="#eef2ff" stroke="#c7d2fe"/><text x="322" y="321">子代理</text>
+    <rect x="368" y="304" width="70" height="26" rx="6" fill="#eef2ff" stroke="#c7d2fe"/><text x="403" y="321">知乎</text>
+  </g>
+
+  <!-- Card 4: 插件开发 -->
+  <rect x="490" y="248" width="434" height="94" rx="14" fill="#ffffff" stroke="#bae6fd" stroke-width="1.6"/>
+  <rect x="490" y="248" width="6" height="94" rx="3" fill="#0284c7"/>
+  <text x="510" y="274" class="f t-cat">插件开发与文档检索</text>
+  <text x="510" y="292" class="f t-cat-sub">内嵌官方文档浏览器 + Creator 模式只读文档与插件核对工具</text>
+  <g class="f t-pill" text-anchor="middle">
+    <rect x="510" y="304" width="96" height="26" rx="6" fill="#f0f9ff" stroke="#bae6fd"/><text x="558" y="321">DSH 文档</text>
+    <rect x="614" y="304" width="136" height="26" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/><text x="682" y="321">dsh_docs (只读)</text>
+    <rect x="758" y="304" width="146" height="26" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/><text x="831" y="321">dsh_plugins (只读)</text>
+  </g>
+
+  <!-- Bottom Shared Foundation Bar -->
+  <rect x="36" y="358" width="888" height="48" rx="12" fill="#0f172a"/>
+  <text x="56" y="387" class="f t-foot">自动安装的共享底座：</text>
+  <rect x="200" y="369" width="196" height="26" rx="6" fill="#1e293b" stroke="#334155"/>
+  <text x="298" y="386" text-anchor="middle" class="f t-foot" font-size="11.5">@klarkxy/dsh-plugin-kit</text>
+  <rect x="406" y="369" width="210" height="26" rx="6" fill="#1e293b" stroke="#334155"/>
+  <text x="511" y="386" text-anchor="middle" class="f t-foot" font-size="11.5">@klarkxy/dsh-model-route</text>
+  <text x="634" y="386" class="f t-foot-dim">统一辅助模型 · 选模菜单 · 样式与日志</text>
+</svg>

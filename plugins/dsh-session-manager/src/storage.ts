@@ -1,7 +1,11 @@
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
-import { normalizeModelRoute, type ModelRoute } from '@klarkxy/dsh-model-route'
 import { z } from 'zod'
-import { MAX_AUTO_CONTINUE_MAX, MIN_AUTO_CONTINUE_MAX, type AutoContinueMode } from './contracts.ts'
+import {
+  MAX_AUTO_CONTINUE_MAX,
+  MIN_AUTO_CONTINUE_MAX,
+  type AutoContinueMode,
+  type RecapPayload,
+} from './contracts.ts'
 
 export const SETTINGS_KEY = 'current'
 
@@ -23,43 +27,52 @@ const suggestionSchema = z.object({
   key: z.string().optional(),
 }).strict()
 
+const recapPayloadSchema = z.object({
+  summary: z.string(),
+  progress: z.string(),
+  nextStep: z.string(),
+}).strict()
+
+const storedRecapSchema = z.object({
+  seq: z.number().int().nonnegative(),
+  recap: recapPayloadSchema.nullable(),
+}).strict()
+
+/**
+ * Legacy per-feature model route columns (`model`, `ghostModel`, `judgeModel`,
+ * `handoffModel`) remain optional and nullable so existing user storage domains
+ * open cleanly without schema validation errors after model pickers are removed.
+ */
 export const presenceSettingsSchema = z.object({
   revision: z.number().int().nonnegative(),
-  model: modelRouteSchema.nullable(),
+  model: modelRouteSchema.nullable().optional(),
   ghostModel: modelRouteSchema.nullable().optional(),
   judgeModel: modelRouteSchema.nullable().optional(),
   handoffModel: modelRouteSchema.nullable().optional(),
   suggestions: z.record(z.string(), suggestionSchema).optional(),
+  recaps: z.record(z.string(), storedRecapSchema).optional(),
 }).strict()
 
 export interface GhostSuggestion {
   readonly seq: number
-  /** Null is a settled failure: do not call the model again for this cut. */
+  /** Null is a settled failure or empty result for this cut. */
   readonly text: string | null
-  /** Generation-input fingerprint this line belongs to. */
+  /** Optional legacy fingerprint retained for backwards compatibility. */
   readonly key?: string
+}
+
+export interface StoredRecap {
+  readonly seq: number
+  /** Null is a settled empty/failed recap for this cut. */
+  readonly recap: RecapPayload | null
 }
 
 export interface PresenceSettings {
   readonly revision: number
-  /** Null resumes following the feature default chain for the welcome-back recap. */
-  readonly model: ModelRoute | null
-  /** Null resumes following the feature default chain for the ghost. */
-  readonly ghostModel: ModelRoute | null
-  /** Null resumes following the feature default chain for the auto-continue judge. */
-  readonly judgeModel: ModelRoute | null
-  /** Null resumes following the feature default chain for read_session handoff summaries. */
-  readonly handoffModel: ModelRoute | null
   /** One generated ghost line per human session, keyed by session id. */
   readonly suggestions: Readonly<Record<string, GhostSuggestion>>
-  /**
-   * One-time migration semantics: before judgeModel existed the judge ran on
-   * ghostModel, so an explicit legacy ghost choice is copied once into
-   * judgeModel on store open and persisted with the next revision. The user's
-   * explicit judge model is preserved rather than silently falling back to
-   * the shared auxiliary default.
-   */
-  readonly migratedJudge?: boolean
+  /** One post-turn welcome-back recap per human session, keyed by session id. */
+  readonly recaps: Readonly<Record<string, StoredRecap>>
 }
 
 const autoContinueSchema = z.object({
@@ -98,11 +111,12 @@ export const presenceDomain = defineDomain({
   tables: {
     settings: domainTable<string, {
       revision: number
-      model: { provider: string; model: string; reasoningEffort?: string } | null
+      model?: { provider: string; model: string; reasoningEffort?: string } | null
       ghostModel?: { provider: string; model: string; reasoningEffort?: string } | null
       judgeModel?: { provider: string; model: string; reasoningEffort?: string } | null
       handoffModel?: { provider: string; model: string; reasoningEffort?: string } | null
       suggestions?: Record<string, { seq: number; text: string | null; key?: string }>
+      recaps?: Record<string, { seq: number; recap: { summary: string; progress: string; nextStep: string } | null }>
     }>(presenceSettingsSchema),
     auto_continue: domainTable<string, SessionAutoContinue>(autoContinueSchema),
     auto_continue_recent: domainTable<string, AutoContinueRecent>(autoContinueRecentSchema),
@@ -126,10 +140,6 @@ export function parseAutoContinueRecent(value: unknown): AutoContinueRecent | un
 export function parsePresenceSettings(value: unknown): PresenceSettings | undefined {
   const parsed = presenceSettingsSchema.safeParse(value)
   if (!parsed.success) return undefined
-  const route = parsed.data.model === null ? null : normalizeModelRoute(parsed.data.model)
-  const ghost = parsed.data.ghostModel == null ? null : normalizeModelRoute(parsed.data.ghostModel)
-  const judge = parsed.data.judgeModel == null ? null : normalizeModelRoute(parsed.data.judgeModel)
-  const handoff = parsed.data.handoffModel == null ? null : normalizeModelRoute(parsed.data.handoffModel)
   const suggestions: Record<string, GhostSuggestion> = {}
   for (const [sessionId, suggestion] of Object.entries(parsed.data.suggestions ?? {})) {
     if (sessionId.trim() === '') continue
@@ -139,15 +149,21 @@ export function parsePresenceSettings(value: unknown): PresenceSettings | undefi
       ...suggestion.key === undefined ? {} : { key: suggestion.key },
     }
   }
-  const ghostValid = ghost && ghost.provider && ghost.model ? ghost : null
-  const migratedJudge = parsed.data.judgeModel === undefined && ghostValid !== null
+  const recaps: Record<string, StoredRecap> = {}
+  for (const [sessionId, stored] of Object.entries(parsed.data.recaps ?? {})) {
+    if (sessionId.trim() === '') continue
+    recaps[sessionId] = {
+      seq: stored.seq,
+      recap: stored.recap === null ? null : {
+        summary: stored.recap.summary,
+        progress: stored.recap.progress,
+        nextStep: stored.recap.nextStep,
+      },
+    }
+  }
   return {
     revision: parsed.data.revision,
-    model: route && route.provider && route.model ? route : null,
-    ghostModel: ghostValid,
-    judgeModel: judge && judge.provider && judge.model ? judge : migratedJudge ? ghostValid : null,
-    handoffModel: handoff && handoff.provider && handoff.model ? handoff : null,
     suggestions,
-    ...migratedJudge ? { migratedJudge: true } : {},
+    recaps,
   }
 }

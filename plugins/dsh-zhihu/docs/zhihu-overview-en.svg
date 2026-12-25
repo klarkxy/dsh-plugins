@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="410" viewBox="0 0 960 410" role="img" aria-label="Zhihu plugin scopes, study pipeline, and quota protection">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="410" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <text x="32" y="38" class="font" font-size="16" font-weight="700" fill="#0f172a">3-Tier Tool Scopes · Budgeted Study Reports · Free-Quota Shield</text>
+  <text x="32" y="58" class="font" font-size="12" fill="#64748b">Switch model-visible tools live in Settings → Zhihu · Search Access Secret and publisher draft credentials stay separate</text>
+
+  <!-- Tier 1: Search -->
+  <rect x="32" y="80" width="284" height="148" rx="12" fill="#ffffff" stroke="#3b82f6" stroke-width="1.5"/>
+  <rect x="32" y="80" width="284" height="34" rx="12" fill="#eff6ff"/>
+  <rect x="32" y="102" width="284" height="12" fill="#eff6ff"/>
+  <text x="48" y="102" class="font" font-size="13" font-weight="700" fill="#1e3a8a">Search (Default)</text>
+  <rect x="242" y="87" width="60" height="20" rx="10" fill="#2563eb"/>
+  <text x="272" y="101" text-anchor="middle" class="font" font-size="10.5" font-weight="600" fill="#ffffff">Tier 1</text>
+
+  <text x="48" y="136" class="mono" font-size="11.5" font-weight="700" fill="#1d4ed8">zhihu_research</text>
+  <text x="48" y="158" class="font" font-size="11.5" fill="#334155">• Zhihu search (sort &amp; range filters)</text>
+  <text x="48" y="178" class="font" font-size="11.5" fill="#334155">• Web search (host &amp; time filters)</text>
+  <text x="48" y="198" class="font" font-size="11.5" fill="#334155">• Hot list &amp; Zhida direct answers</text>
+  <text x="48" y="216" class="font" font-size="10.5" fill="#64748b">Uses Access Secret only</text>
+
+  <!-- Tier 2: Research -->
+  <rect x="338" y="80" width="284" height="148" rx="12" fill="#ffffff" stroke="#6366f1" stroke-width="1.5"/>
+  <rect x="338" y="80" width="284" height="34" rx="12" fill="#eef2ff"/>
+  <rect x="338" y="102" width="284" height="12" fill="#eef2ff"/>
+  <text x="354" y="102" class="font" font-size="13" font-weight="700" fill="#312e81">Research (+ Search)</text>
+  <rect x="548" y="87" width="60" height="20" rx="10" fill="#4f46e5"/>
+  <text x="578" y="101" text-anchor="middle" class="font" font-size="10.5" font-weight="600" fill="#ffffff">Tier 2</text>
+
+  <text x="354" y="136" class="mono" font-size="11.5" font-weight="700" fill="#4338ca">zhihu_study + zhihu_study_report</text>
+  <text x="354" y="158" class="font" font-size="11.5" fill="#334155">• Deep research (sub-question passes)</text>
+  <text x="354" y="178" class="font" font-size="11.5" fill="#334155">• Observation (viewpoints + answers)</text>
+  <text x="354" y="198" class="font" font-size="11.5" fill="#334155">• Briefing (up to 30-day window)</text>
+  <text x="354" y="216" class="font" font-size="10.5" fill="#64748b">Max 6 upstream calls · 3 skill routes</text>
+
+  <!-- Tier 3: All -->
+  <rect x="644" y="80" width="284" height="148" rx="12" fill="#ffffff" stroke="#10b981" stroke-width="1.5"/>
+  <rect x="644" y="80" width="284" height="34" rx="12" fill="#ecfdf5"/>
+  <rect x="644" y="102" width="284" height="12" fill="#ecfdf5"/>
+  <text x="660" y="102" class="font" font-size="13" font-weight="700" fill="#064e3b">All (+ Research)</text>
+  <rect x="854" y="87" width="60" height="20" rx="10" fill="#059669"/>
+  <text x="884" y="101" text-anchor="middle" class="font" font-size="10.5" font-weight="600" fill="#ffffff">Tier 3</text>
+
+  <text x="660" y="136" class="mono" font-size="11.5" font-weight="700" fill="#047857">knowledge + account + sync</text>
+  <text x="660" y="158" class="font" font-size="11.5" fill="#334155">• Knowledge base search &amp; upload (≤20 MB)</text>
+  <text x="660" y="178" class="font" font-size="11.5" fill="#334155">• Questions, posts &amp; creator analytics</text>
+  <text x="660" y="198" class="font" font-size="11.5" fill="#334155">• Local draft validation &amp; image upload</text>
+  <text x="660" y="216" class="font" font-size="10.5" fill="#64748b">Drafts use publisher creds (no auto-publish)</text>
+
+  <!-- Bottom Left: Study Pipeline -->
+  <rect x="32" y="248" width="590" height="134" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="48" y="274" class="font" font-size="13" font-weight="700" fill="#0f172a">Bounded Evidence-to-Report Pipeline</text>
+
+  <rect x="48" y="290" width="156" height="74" rx="10" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="126" y="314" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#3730a3">zhihu_study</text>
+  <text x="126" y="334" text-anchor="middle" class="font" font-size="11" fill="#475569">Gather evidence pack</text>
+  <text x="126" y="352" text-anchor="middle" class="font" font-size="10.5" fill="#64748b">excerpts + limits</text>
+
+  <line x1="208" y1="327" x2="236" y2="327" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="240" y="290" width="144" height="74" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="312" y="314" text-anchor="middle" class="font" font-size="12" font-weight="700" fill="#0f172a">Model Synthesis</text>
+  <text x="312" y="334" text-anchor="middle" class="font" font-size="11" fill="#475569">Compare viewpoints</text>
+  <text x="312" y="352" text-anchor="middle" class="font" font-size="10.5" fill="#64748b">note sample bounds</text>
+
+  <line x1="388" y1="327" x2="416" y2="327" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="420" y="290" width="186" height="74" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/>
+  <text x="513" y="314" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#065f46">zhihu_study_report</text>
+  <text x="513" y="334" text-anchor="middle" class="font" font-size="11" fill="#334155">Write local report</text>
+  <text x="513" y="352" text-anchor="middle" class="mono" font-size="10" fill="#047857">report.html / .md / .json</text>
+
+  <!-- Bottom Right: Cost Protection -->
+  <rect x="644" y="248" width="284" height="134" rx="12" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="660" y="274" class="font" font-size="13" font-weight="700" fill="#92400e">Cost Protection (On by Default)</text>
+  <text x="660" y="298" class="font" font-size="11.5" fill="#78350f">• Free quota only (allowPaid: false)</text>
+  <text x="660" y="320" class="font" font-size="11.5" fill="#78350f">• Pre-flight check when allowance is low</text>
+  <text x="660" y="342" class="font" font-size="11.5" fill="#78350f">• Short-term cache avoids repeat spend</text>
+  <text x="660" y="364" class="font" font-size="11.5" fill="#78350f">• Single-shot calls, no hidden retries</text>
+</svg>

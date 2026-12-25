@@ -6,7 +6,6 @@ import { createPresenceConfigModel, type PresenceHost } from './presence-model.t
 import {
   AutoContinueSettings,
   ComposerSettings,
-  HandoffSettings,
   ReturnSettings,
 } from './settings-panel.tsx'
 import { CONFIG_READ_ENDPOINT, CONFIG_WRITE_ENDPOINT, type ConfigView } from './contracts.ts'
@@ -43,7 +42,7 @@ async function useDom(run: (dom: JSDOM) => Promise<void>): Promise<void> {
 }
 
 const initial: ConfigView = {
-  recapMinutes: 15, compactMinutes: 60, continueText: '', continueMode: 'fixed', model: null, ghostModel: null, judgeModel: null, handoffModel: null, autoContinueMode: 'off', autoContinueMax: 3,
+  recapMinutes: 15, compactMinutes: 60, continueText: '', continueMode: 'fixed', autoContinueMode: 'off', autoContinueMax: 3,
   allowSelfFork: false,
 }
 
@@ -78,14 +77,6 @@ function switchRow(dom: JSDOM, label: string): HTMLElement {
   return found
 }
 
-/** Each feature's ModelMenu trigger carries its row label in the aria-label. */
-function modelTrigger(dom: JSDOM, label: string): HTMLButtonElement {
-  const trigger = [...dom.window.document.querySelectorAll<HTMLButtonElement>('.dsh-model-menu-trigger')]
-    .find(item => item.getAttribute('aria-label')?.startsWith(`${label}: `))
-  if (!trigger) throw new Error(`missing model trigger for ${label}`)
-  return trigger
-}
-
 function change(dom: JSDOM, element: HTMLElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement?.prototype ?? Object.getPrototypeOf(element), 'value')?.set
   if (element instanceof dom.window.HTMLInputElement && setter) setter.call(element, value)
@@ -104,88 +95,29 @@ function press(dom: JSDOM, element: HTMLElement, key: string): void {
 }
 
 describe('session manager settings rows', () => {
-  it('saves only the touched key when a model route is picked, and never rewrites an untouched effort route', async () => {
+  it('renders no model pickers in composer, auto-continue, or return settings', async () => {
     await useDom(async dom => {
-      const high = { provider: 'p', model: 'old', reasoningEffort: 'high' }
-      let current: ConfigView = { ...initial, model: high, ghostModel: high }
-      const { model, patches } = configModel({
+      let current: ConfigView = { ...initial, continueMode: 'auto', recapMinutes: 15 }
+      const { model } = configModel({
         read: () => current,
         apply: patch => { current = { ...current, ...patch } },
       })
-      let root: Root | undefined
-      const catalog = async () => ({ groups: [{ id: 'p', name: 'Provider', models: [
-        { id: 'old', name: 'Old' }, { id: 'next', name: 'Next' },
-      ] }] })
-      try {
-        await act(async () => {
-          root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<ReturnSettings model={model} locale="en" modelCatalog={catalog} />)
-        })
-        // Re-picking the same route writes nothing: the effort stays on storage.
-        await act(async () => { modelTrigger(dom, 'Recap model').click() })
-        await act(async () => { dom.window.document.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click() })
-        await act(async () => {
-          const old = [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
-            .find(item => item.textContent?.includes('Old'))!
-          old.click()
-        })
-        expect(patches).toEqual([])
-        expect(current.model).toEqual(high)
-
-        // A different model is a one-key patch: a fresh route starts without
-        // the old model's effort, and every other field is untouched.
-        await act(async () => { modelTrigger(dom, 'Recap model').click() })
-        await act(async () => { dom.window.document.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click() })
-        await act(async () => {
-          const next = [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
-            .find(item => item.textContent?.includes('Next'))!
-          next.click()
-        })
-        expect(patches).toEqual([{ model: { provider: 'p', model: 'next' } }])
-        expect(current.model).toEqual({ provider: 'p', model: 'next' })
-        expect(current.ghostModel).toEqual(high)
-        expect(dom.window.document.body.textContent).toContain('Saved')
-      } finally {
-        await act(async () => root?.unmount())
-      }
-    })
-  })
-
-  it('keeps each feature model inside its own row', async () => {
-    await useDom(async dom => {
-      let current: ConfigView = { ...initial, continueMode: 'auto', recapMinutes: 0 }
-      const { model, patches } = configModel({
-        read: () => current,
-        apply: patch => { current = { ...current, ...patch } },
-      })
-      const catalog = async () => ({ groups: [] })
       let root: Root | undefined
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
           root.render(<>
-            <div id="composer"><ComposerSettings model={model} locale="zh" modelCatalog={catalog} /></div>
-            <div id="auto"><AutoContinueSettings model={model} locale="zh" modelCatalog={catalog} /></div>
-            <div id="return"><ReturnSettings model={model} locale="zh" modelCatalog={catalog} /></div>
-            <div id="handoff"><HandoffSettings model={model} locale="zh" modelCatalog={catalog} /></div>
+            <div id="composer"><ComposerSettings model={model} locale="zh" /></div>
+            <div id="auto"><AutoContinueSettings model={model} locale="zh" /></div>
+            <div id="return"><ReturnSettings model={model} locale="zh" /></div>
           </>)
         })
-        const triggerIn = (id: string) => [...dom.window.document.getElementById(id)!.querySelectorAll<HTMLButtonElement>('.dsh-model-menu-trigger')]
-          .map(item => item.getAttribute('aria-label'))
-        expect(triggerIn('composer')).toEqual(['生成模型: 默认辅助模型'])
-        expect(triggerIn('auto')).toEqual(['判断模型: 默认辅助模型'])
-        expect(triggerIn('return')).toEqual(['摘要模型: 默认辅助模型'])
-        expect(triggerIn('handoff')).toEqual(['摘要模型: 默认辅助模型'])
-        // The recap model follows its switch: disabled while recap is off.
-        const recapTrigger = dom.window.document.getElementById('return')!.querySelector<HTMLButtonElement>('.dsh-model-menu-trigger')!
-        expect(recapTrigger.disabled).toBe(true)
-        await act(async () => { switchRow(dom, '显示会话摘要').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
-        expect(recapTrigger.disabled).toBe(false)
-        // The composer picker only exists in model-generated mode.
-        await act(async () => { button(dom, '固定文本').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
-        expect(triggerIn('composer')).toEqual([])
-        expect(patches).toEqual([{ recapMinutes: 15 }, { continueMode: 'fixed' }])
-        expect(dom.window.document.body.textContent).not.toContain('功能模型')
+        expect(dom.window.document.querySelectorAll('.dsh-model-menu-trigger')).toHaveLength(0)
+        expect(dom.window.document.body.textContent).not.toContain('默认辅助模型')
+        expect(dom.window.document.body.textContent).not.toContain('摘要模型')
+        expect(dom.window.document.body.textContent).not.toContain('判断模型')
+        expect(dom.window.document.body.textContent).not.toContain('生成模型')
+        expect(dom.window.document.getElementById('composer')!.textContent).toContain('复用当前会话模型')
       } finally {
         await act(async () => { root?.unmount() })
       }
@@ -205,7 +137,6 @@ describe('session manager settings rows', () => {
           root = createRoot(dom.window.document.getElementById('root')!)
           root.render(<ComposerSettings model={model} locale="zh" />)
         })
-        // Fixed mode: the text field shows; the auto panel only carries a hint.
         expect(dom.window.document.body.textContent).toContain('固定文本内容')
         const fixed = dom.window.document.querySelector<HTMLInputElement>('input')!
         await act(async () => { change(dom, fixed, 'please continue') })
@@ -213,13 +144,11 @@ describe('session manager settings rows', () => {
         await act(async () => { fixed.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true })) })
         expect(patches).toEqual([{ continueText: 'please continue' }])
         expect(dom.window.document.body.textContent).toContain('已保存')
-        // Blurring an unchanged draft writes nothing more.
         await act(async () => { fixed.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true })) })
         expect(patches).toHaveLength(1)
-        // Switching the source saves at once — no Save button anywhere.
         await act(async () => { button(dom, '模型生成').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
         expect(patches[1]).toEqual({ continueMode: 'auto' })
-        expect(modelTrigger(dom, '生成模型').getAttribute('aria-label')).toBe('生成模型: 默认辅助模型')
+        expect(dom.window.document.body.textContent).toContain('复用当前会话模型')
         expect(dom.window.document.body.textContent).toContain('按 Tab 填入建议')
       } finally {
         await act(async () => { root?.unmount() })
@@ -244,7 +173,6 @@ describe('session manager settings rows', () => {
         expect(dom.window.document.body.textContent).toContain('from 1 to 10')
         await act(async () => { input.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true })) })
         expect(patches).toEqual([])
-        // Enter commits a valid change.
         await act(async () => { change(dom, input, '5') })
         await act(async () => { press(dom, input, 'Enter') })
         expect(patches).toEqual([{ autoContinueMax: 5 }])
@@ -266,7 +194,6 @@ describe('session manager settings rows', () => {
         })
         const input = dom.window.document.querySelector<HTMLInputElement>('input')!
         await act(async () => { change(dom, input, 'my draft') })
-        // Another page writes the config while the input holds an uncommitted draft.
         current = { ...current, continueText: 'external' }
         await act(async () => { await model.load() })
         expect(input.value).toBe('my draft')
@@ -316,19 +243,15 @@ describe('session manager settings rows', () => {
         expect(switchRow(dom, '建议压缩上下文').getAttribute('aria-checked')).toBe('false')
         const inputs = [...dom.window.document.querySelectorAll<HTMLInputElement>('input')]
         expect(inputs).toHaveLength(2)
-        // Stored 0 shows the threshold prefilled with its default, disabled.
         const compactInput = inputs[1]!
         expect(compactInput.value).toBe('60')
         expect(compactInput.disabled).toBe(true)
-        // Two identical blocks: label + hint, the minutes field indented beneath.
         expect(dom.window.document.querySelectorAll('.dsm-feature')).toHaveLength(2)
         expect(dom.window.document.querySelectorAll('.dsm-minutes-control')).toHaveLength(2)
-        // Off -> on writes the shown minutes; on -> off writes 0.
         await act(async () => { switchRow(dom, '建议压缩上下文').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
         expect(patches).toEqual([{ compactMinutes: 60 }])
         await act(async () => { switchRow(dom, '显示会话摘要').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
         expect(patches[1]).toEqual({ recapMinutes: 0 })
-        // Minutes still save on blur while enabled.
         await act(async () => { change(dom, compactInput, '90') })
         await act(async () => { compactInput.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true })) })
         expect(patches[2]).toEqual({ compactMinutes: 90 })
@@ -348,7 +271,6 @@ describe('session manager settings rows', () => {
           if (endpoint === CONFIG_READ_ENDPOINT) return { ok: true, value: current }
           const patch = (payload as { patch: Partial<ConfigView> }).patch
           patches.push(patch)
-          // Hold the first write open so the second row's edit lands mid-save.
           if (patches.length === 1) await new Promise<void>(resolve => { release = resolve })
           current = { ...current, ...patch }
           return { ok: true, value: current }
@@ -373,32 +295,6 @@ describe('session manager settings rows', () => {
         expect(current).toMatchObject({ continueMode: 'auto', compactMinutes: 60 })
         expect(dom.window.document.getElementById('return')!.textContent).toContain('已保存')
         expect(dom.window.document.getElementById('composer')!.textContent).not.toContain('Saved')
-      } finally {
-        await act(async () => { root?.unmount() })
-      }
-    })
-  })
-
-  it('shows catalog failures and retries next to the feature picker', async () => {
-    await useDom(async dom => {
-      const { model } = configModel({ read: () => initial })
-      const load = vi.fn()
-        .mockResolvedValueOnce({ ok: false, error: { message: 'catalog offline' } })
-        .mockResolvedValue({ groups: [{ id: 'p', models: [{ id: 'm', name: 'Recovered' }] }] })
-      let root: Root | undefined
-      try {
-        await act(async () => {
-          root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<ReturnSettings model={model} locale="en" modelCatalog={load} />)
-        })
-        expect(dom.window.document.body.textContent).toContain('catalog offline')
-        const retry = [...dom.window.document.querySelectorAll<HTMLButtonElement>('button')].find(item => /retry/i.test(item.textContent ?? ''))!
-        await act(async () => { retry.click() })
-        expect(load).toHaveBeenCalledTimes(2)
-        expect(dom.window.document.body.textContent).not.toContain('catalog offline')
-        await act(async () => { modelTrigger(dom, 'Recap model').click() })
-        await act(async () => { dom.window.document.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click() })
-        expect(dom.window.document.body.textContent).toContain('Recovered')
       } finally {
         await act(async () => { root?.unmount() })
       }
