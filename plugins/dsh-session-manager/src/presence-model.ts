@@ -264,21 +264,9 @@ export function createPresenceConfigModel(host: PresenceHost, delay: (ms: number
     snapshot = build()
     events.emit()
   }
-  function sameRoute(
-    current: ConfigView['model'] | undefined,
-    value: unknown,
-  ): boolean {
-    const route = value as ConfigView['model'] | undefined
-    if (current === null || current === undefined) return route === null || route === undefined
-    return route !== null && route !== undefined && current.provider === route.provider && current.model === route.model
-      && current.reasoningEffort === route.reasoningEffort
-  }
   function same(view: ConfigView | undefined, patch: ConfigPatch): boolean {
     if (view === undefined) return false
-    return Object.entries(patch).every(([key, value]) => {
-      if (key === 'model' || key === 'ghostModel' || key === 'judgeModel' || key === 'handoffModel') return sameRoute(view[key], value)
-      return view[key as keyof ConfigView] === value
-    })
+    return Object.entries(patch).every(([key, value]) => view[key as keyof ConfigView] === value)
   }
 
   async function doLoad() {

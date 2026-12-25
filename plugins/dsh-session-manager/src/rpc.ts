@@ -26,7 +26,7 @@ import {
   type ConfigWriteRequest,
 } from './contracts.ts'
 import { AutoContinueError, type AutoContinueService } from './auto-continue.ts'
-import { readPresenceConfig, writePresenceConfig, type PresenceModelStore } from './config-editor.ts'
+import { readPresenceConfig, writePresenceConfig } from './config-editor.ts'
 import { runTemporaryAllocate } from './temporary-directory.ts'
 import { prepareEdit } from './edit-prepare.ts'
 import { retryDomain, RetryJournal, RetryJournalError, type RetryDomainHandle } from './retry-journal.ts'
@@ -46,14 +46,12 @@ import {
 } from './retry-contracts.ts'
 import {
   compactSession,
-  createSuggestionCache,
   prepareWelcomeBack,
   presenceServices,
   suggestContinuation,
   PresenceError,
   type PresenceModelHost,
 } from './welcome-back.ts'
-import { createSharedCalls } from './shared-call.ts'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { PluginLogger } from '@klarkxy/dsh-plugin-kit/log-shared'
 
@@ -94,7 +92,6 @@ export function registerSessionManagerRpc(
   transport: Context & HostRpcContext,
   config: ResolvedConfig,
   models: () => PresenceModelHost | undefined,
-  modelStore?: () => PresenceModelStore | undefined,
   autoContinue?: () => AutoContinueService | undefined,
   logger?: PluginLogger,
 ): () => Promise<void> {
@@ -103,10 +100,6 @@ export function registerSessionManagerRpc(
   const sessionQuery = (root as { sessionQuery?: SessionQueryEngine }).sessionQuery
   if (sessionQuery === undefined) throw new Error('Session Manager requires the sessionQuery service')
   const profileDir = profile.dir
-  const suggestions = createSuggestionCache()
-  // Server-side same-material merge for ghost generations; lives with the RPC
-  // registration so unload releases every waiter.
-  const sharedCalls = createSharedCalls()
   const lifetime = new AbortController()
   let journal: Promise<RetryJournal> | undefined
   const retryJournal = async (): Promise<RetryJournal | undefined> => {
@@ -146,7 +139,7 @@ export function registerSessionManagerRpc(
       }
       if (endpoint === CONTINUE_SUGGEST_ENDPOINT) {
         if (!payloadKeys(payload, ['sessionId', 'knownSeq'])) throw new PresenceError('session-manager/invalid-request', 'invalid continuation request')
-        const value = await suggestContinuation(services, config, models(), suggestions, sharedCalls, payload as unknown as ContinueSuggestRequest, merged)
+        const value = await suggestContinuation(services, config, models(), payload as unknown as ContinueSuggestRequest, merged)
         return { ok: true, value }
       }
       if (endpoint === EDIT_PREPARE_ENDPOINT) {
@@ -184,11 +177,11 @@ export function registerSessionManagerRpc(
       }
       if (endpoint === CONFIG_READ_ENDPOINT) {
         if (!payloadKeys(payload, [])) throw new PresenceError('session-manager/invalid-request', 'invalid config request')
-        return { ok: true, value: readPresenceConfig(config, modelStore?.()) }
+        return { ok: true, value: readPresenceConfig(config) }
       }
       if (endpoint === CONFIG_WRITE_ENDPOINT) {
         if (!payloadKeys(payload, ['patch'])) throw new PresenceError('session-manager/invalid-request', 'invalid config write request')
-        const value = await writePresenceConfig(root, config, (payload as unknown as ConfigWriteRequest).patch, modelStore?.(), merged)
+        const value = await writePresenceConfig(root, config, (payload as unknown as ConfigWriteRequest).patch, merged)
         return { ok: true, value }
       }
       if (endpoint === AUTO_CONTINUE_STATUS_ENDPOINT) {
@@ -220,7 +213,6 @@ export function registerSessionManagerRpc(
   }, { requirePayload: true, ...(logger ? { logger } : {}) })
   return async () => {
     lifetime.abort()
-    suggestions.clear()
     unregister()
     await journal?.then(value => value.close(), () => {})
   }

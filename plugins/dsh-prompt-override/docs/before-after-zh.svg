@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 480" width="980" height="480" role="img" aria-label="提示词优化前后对比示意图">
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Opaque card background -->
+  <rect x="2" y="2" width="976" height="476" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="42" class="sans" font-size="20" font-weight="700" fill="#0f172a">提示词优化 · 原生系统提示词 vs 增强提示词</text>
+  <text x="32" y="64" class="sans" font-size="13" fill="#475569">不改动工具、权限与沙箱，在系统提示词层补齐通用工程规范、升级内置工具指引并自动精简无关开发说明</text>
+
+  <!-- Left Panel: Native DSH Prompt -->
+  <rect x="28" y="88" width="388" height="364" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <rect x="44" y="104" width="136" height="24" rx="12" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="112" y="120" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#475569">优化前 · DSH 原生</text>
+
+  <rect x="44" y="142" width="356" height="50" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="58" y="164" class="sans" font-size="13" font-weight="700" fill="#334155">简短身份说明</text>
+  <text x="58" y="182" class="sans" font-size="11.5" fill="#64748b">仅一句基础人设，缺少工程工作约定</text>
+
+  <rect x="44" y="204" width="356" height="68" rx="10" fill="#fffbeb" stroke="#fde68a"/>
+  <text x="58" y="226" class="sans" font-size="13" font-weight="700" fill="#92400e">缺失通用工作规范</text>
+  <text x="58" y="246" class="sans" font-size="11.5" fill="#78350f">无先理解再改、最小改动、改完验证、</text>
+  <text x="58" y="263" class="sans" font-size="11.5" fill="#78350f">危险操作确认与并行调用等统一要求</text>
+
+  <rect x="44" y="284" width="356" height="68" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="58" y="306" class="sans" font-size="13" font-weight="700" fill="#334155">零散且简略的工具规则</text>
+  <text x="58" y="326" class="sans" font-size="11.5" fill="#64748b">read / edit / grep 等提示较短，缺少</text>
+  <text x="58" y="343" class="sans" font-size="11.5" fill="#64748b">行号前缀处理、唯一匹配与 shell 纪律</text>
+
+  <rect x="44" y="364" width="356" height="68" rx="10" fill="#fef2f2" stroke="#fecaca"/>
+  <text x="58" y="386" class="sans" font-size="13" font-weight="700" fill="#991b1b">每轮附带 DSH 自身开发说明</text>
+  <text x="58" y="406" class="sans" font-size="11.5" fill="#7f1d1d">普通项目对话也会携带源码与 Web GUI</text>
+  <text x="58" y="423" class="sans" font-size="11.5" fill="#7f1d1d">开发上下文，占用注意力与提示词开销</text>
+
+  <!-- Center Transform Arrow -->
+  <line x1="424" y1="270" x2="500" y2="270" stroke="#2563eb" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
+  <rect x="424" y="224" width="76" height="34" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="462" y="239" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#1d4ed8">安装即生效</text>
+  <text x="462" y="253" text-anchor="middle" class="sans" font-size="10" fill="#3b82f6">全会话覆盖</text>
+
+  <!-- Right Panel: Enhanced Prompt -->
+  <rect x="510" y="88" width="442" height="364" rx="14" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.8"/>
+  <rect x="526" y="104" width="174" height="24" rx="12" fill="#dbeafe" stroke="#93c5fd"/>
+  <text x="613" y="120" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#1d4ed8">优化后 · Prompt Override</text>
+
+  <rect x="526" y="142" width="410" height="84" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+  <text x="542" y="164" class="sans" font-size="13" font-weight="700" fill="#1e3a8a">+ 插入通用工作规范</text>
+  <text x="542" y="184" class="sans" font-size="11.5" fill="#334155">先理解再改 · 还原真实意图 · 最小改动 · 改完实测验证</text>
+  <text x="542" y="202" class="sans" font-size="11.5" fill="#334155">不虚报结果 · 危险操作前确认 · 并行调用 · 用用户语言简洁回复</text>
+  <text x="542" y="218" class="sans" font-size="11" font-weight="600" fill="#059669">✓ 宿主计划模式、权限与 Preset 规则始终优先</text>
+
+  <rect x="526" y="236" width="410" height="84" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+  <text x="542" y="258" class="sans" font-size="13" font-weight="700" fill="#1e3a8a">✎ 升级内置工具指引</text>
+  <text x="542" y="278" class="sans" font-size="11.5" fill="#334155">改写 read / write / edit / glob / grep：行号剥离、唯一匹配、并行检索</text>
+  <text x="542" y="296" class="sans" font-size="11.5" fill="#334155">bash / pwsh 保留宿主原文并追加 shell 纪律；未启用工具照常隐藏</text>
+  <text x="542" y="312" class="sans" font-size="11" font-weight="600" fill="#059669">✓ 工具定义与参数描述保持原生 · 其他插件提示词原样保留</text>
+
+  <rect x="526" y="330" width="410" height="102" rx="10" fill="#ecfdf5" stroke="#86efac" stroke-width="1.3"/>
+  <text x="542" y="352" class="sans" font-size="13" font-weight="700" fill="#065f46">✂ 智能裁剪 DSH 自身开发说明</text>
+  <text x="542" y="373" class="sans" font-size="11.5" fill="#047857">• 普通业务/代码会话：自动移除冗余的 DSH 源码与 Web GUI 说明</text>
+  <text x="542" y="392" class="sans" font-size="11.5" fill="#047857">• 定制 DSH 会话（如 cordis Preset）：自动识别并完整保留</text>
+  <text x="542" y="411" class="sans" font-size="11.5" fill="#047857">• 拿不到 Preset 信息时保守回退保留，绝不误删必要上下文</text>
+</svg>

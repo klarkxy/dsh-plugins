@@ -2,7 +2,23 @@
 
 简体中文 / [English](README.en.md)
 
-klarkxy 的 DeepSeek Harness（DSH）插件集合。可前往[插件站点](https://klarkxy.github.io/dsh-plugins/)浏览安装命令、版本动态与完整说明。
+klarkxy 的 DeepSeek Harness（DSH）插件集合，可前往[插件站点](https://klarkxy.github.io/dsh-plugins/)浏览安装命令、版本动态与完整说明。
+
+![klarkxy DeepSeek Harness 插件生态总览](docs/assets/ecosystem-zh.svg)
+
+## 精选演示
+
+| [**Deep View 智能界面**](plugins/dsh-deep-view/README.md) · 正文内流式卡片与交互图表 | [**工具轨迹**](plugins/dsh-tool-graph/README.md) · Git 式并行工具调用轨迹图 |
+| --- | --- |
+| ![Deep View 智能界面演示](plugins/dsh-deep-view/docs/streaming-skeleton.gif) | ![工具轨迹演示](plugins/dsh-tool-graph/docs/demo.gif) |
+| [**模型选择器**](plugins/dsh-model-picker/README.md) · 元素周期表式选模卡片与思考强度 | [**New API 网关**](plugins/dsh-newapi/README.md) · 余额、分组倍率同步与原生提供商 |
+| ![模型选择器演示](plugins/dsh-model-picker/docs/model-picker-demo.gif) | ![New API 网关演示](plugins/dsh-newapi/docs/newapi-demo.gif) |
+| [**侧栏布局**](plugins/dsh-sidebar-layout/README.md) · 常规 / 抽屉 / 正文三模式切换 | [**字体**](plugins/dsh-font/README.md) · 自定义界面、对话、代码与终端字体 |
+| ![侧栏布局演示](plugins/dsh-sidebar-layout/docs/demo.gif) | ![字体设置演示](plugins/dsh-font/docs/demo.gif) |
+| [**密钥管理器**](plugins/dsh-secret-manager/README.md) · 对话外安全收集密钥与会话隔离 | [**会话管理**](plugins/dsh-session-manager/README.md) · 跨目录会话检索、临时工作区与续写 |
+| ![密钥管理器演示](plugins/dsh-secret-manager/docs/demo.gif) | ![会话管理演示](plugins/dsh-session-manager/docs/workspace-picker.gif) |
+| [**工作区文件夹**](plugins/dsh-workspace-folders/README.md) · 单工作区挂载多目录协作 | [**DSH 文档**](plugins/dsh-dev-index/README.md) · 插件页内嵌中英官方文档与只读工具 |
+| ![工作区文件夹演示](plugins/dsh-workspace-folders/docs/demo.gif) | ![DSH 文档演示](plugins/dsh-dev-index/docs/demo-zh.gif) |
 
 ## 安装
 
@@ -10,9 +26,7 @@ klarkxy 的 DeepSeek Harness（DSH）插件集合。可前往[插件站点](http
 dsh plugin --profile web add @klarkxy/dsh-current-title
 ```
 
-把 `web` 换成你的 profile 名，安装后重启该 profile；依赖的共享库会自动随插件安装。
-
-要在 DSH 中浏览插件列表，先启用实验性的「自定义插件市场」组合包，再选择「插件 → 发现 → 添加索引源」，输入：
+将 `web` 替换为你的 profile 名并在安装后重启；依赖的共享库会自动随插件安装。也可启用实验性「自定义插件市场」组合包后，在「插件 → 发现 → 添加索引源」中输入：
 
 ```text
 https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
@@ -54,8 +68,6 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 
 ## 下载量
 
-全部插件的 npm 每日下载量趋势（来自 npm 官方统计，每天自动更新；数字含 CI 与镜像下载，只作相对参考）：
-
 [![全部插件 npm 每日下载量](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-all.svg)](https://www.npmjs.com/~klarkxy)
 
 ## 开发
@@ -67,7 +79,7 @@ pnpm install
 pnpm check
 ```
 
-代码即开发文档。贡献要求见[参与贡献](CONTRIBUTING.md)，发布流程见[发布指南](RELEASING.zh-CN.md)。
+贡献要求见[参与贡献](CONTRIBUTING.md)，发布流程见[发布指南](RELEASING.zh-CN.md)。
 
 ## 许可证
 

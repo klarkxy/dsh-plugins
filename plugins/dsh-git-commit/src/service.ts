@@ -1,11 +1,10 @@
-import { callLlmText, resolveFeatureModel, type LlmTextCaller } from '@klarkxy/dsh-plugin-kit'
+import { callLlmText, type FeatureModelRoute, type LlmTextCaller } from '@klarkxy/dsh-plugin-kit'
 import { buildAuxiliaryUserText } from '@klarkxy/dsh-plugin-kit/auxiliary-context'
-import { getAuxiliaryModel } from '@klarkxy/dsh-plugin-kit/contracts'
 import type { PluginLogger } from '@klarkxy/dsh-plugin-kit/log-shared'
 import { modelRouteOverride } from '@klarkxy/dsh-model-route'
 import {
   COMMIT_PLAN_FEATURE, MAX_MANIFEST_CHARS, RECENT_LOG_COUNT,
-  defaultSettings, normalizeFallback, type CommitGroupResult, type CommitModelInfo, type CommitRunResult,
+  defaultSettings, normalizeFallback, type CommitGroupResult, type CommitModelInfo, type CommitModelRoute, type CommitRunResult,
   type GitCommitSettings, type GitCommitStatus, type PartialCommitResult,
 } from './contracts.ts'
 import {
@@ -38,7 +37,7 @@ export interface GitCommitServiceDeps {
   readonly agents?: AgentStoreLike
   readonly run?: GitRunner
   readonly preview?: (root: string, path: string) => Promise<UntrackedPreview>
-  /** Plugin-page settings row; absent keeps the shared purpose route. */
+  /** Plugin-page settings row; absent follows the current conversation or default chat model. */
   readonly settings?: {
     load(): Promise<GitCommitSettings>
     save(settings: GitCommitSettings): Promise<void>
@@ -60,6 +59,50 @@ export class CommitRunError extends Error {
 function modelInfo(route: { provider: string; model: string } | undefined, source: CommitModelInfo['source']): CommitModelInfo | undefined {
   if (!route?.provider || !route.model) return undefined
   return { provider: route.provider, model: route.model, source }
+}
+
+type SessionModelsHost = {
+  agents?: { get(sessionId: string): { session?: { requestHeader?: () => { config?: CommitModelRoute; adapterDefaults?: { reasoningEffort?: unknown } } | undefined } } | undefined }
+  sessionProjections?: { stateOf(session: unknown, key: string): { pending?: CommitModelRoute | null } | undefined }
+  agentDefaultModel?: { currentSelection(): CommitModelRoute | undefined }
+}
+
+function routeOf(value: { provider?: unknown; model?: unknown; reasoningEffort?: unknown } | undefined): FeatureModelRoute | undefined {
+  if (typeof value?.provider !== 'string' || !value.provider.trim()) return undefined
+  if (typeof value.model !== 'string' || !value.model.trim()) return undefined
+  const effort = typeof value.reasoningEffort === 'string' ? value.reasoningEffort.trim() : ''
+  return effort
+    ? { provider: value.provider.trim(), model: value.model.trim(), reasoningEffort: effort }
+    : { provider: value.provider.trim(), model: value.model.trim() }
+}
+
+/**
+ * Resolves the current conversation model (pending selection, then recorded
+ * request header) and falls back to the host default chat model without
+ * consulting the shared auxiliary model store.
+ */
+function resolveSessionOrDefaultModel(host: unknown, sessionId?: string): FeatureModelRoute | undefined {
+  const face = host as SessionModelsHost | undefined
+  if (sessionId && face?.agents && face.sessionProjections) {
+    const session = face.agents.get(sessionId)?.session
+    if (session) {
+      try {
+        const pending = face.sessionProjections.stateOf(session, 'modelSelection')?.pending
+        const selected = routeOf(pending ?? undefined)
+        if (selected) return selected
+      } catch { /* fall through to the recorded route */ }
+      const header = session.requestHeader?.()
+      const recorded = header?.config
+      if (recorded) {
+        const selected = header?.adapterDefaults?.reasoningEffort === true
+          ? { provider: recorded.provider, model: recorded.model }
+          : recorded
+        const route = routeOf(selected)
+        if (route) return route
+      }
+    }
+  }
+  return routeOf(face?.agentDefaultModel?.currentSelection())
 }
 
 function looksChinese(subjects: readonly string[]): boolean {
@@ -157,15 +200,8 @@ export class GitCommitService {
   private selectedModel(sessionId: string) {
     const page = modelRouteOverride(this.settings.model)
     if (page) return { route: page, source: 'page' as const }
-    const resolved = resolveFeatureModel(this.deps.host, undefined, sessionId)
-    // The shared auxiliary default sits inside resolveFeatureModel's chain;
-    // label it so commit results name the tier the user actually paid for.
-    const auxiliary = getAuxiliaryModel(this.deps.host)
-    const source: CommitModelInfo['source'] = auxiliary && resolved
-      && resolved.provider === auxiliary.provider && resolved.model === auxiliary.model
-      && (resolved.reasoningEffort ?? '') === (auxiliary.reasoningEffort ?? '')
-      ? 'aux' : 'default'
-    return { route: resolved, source }
+    const resolved = resolveSessionOrDefaultModel(this.deps.host, sessionId)
+    return { route: resolved, source: 'default' as const }
   }
 
   async updateSettings(patch: Omit<GitCommitSettings, 'revision'>, expectedRevision: number): Promise<GitCommitSettings> {

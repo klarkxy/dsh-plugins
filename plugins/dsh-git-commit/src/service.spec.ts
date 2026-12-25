@@ -279,13 +279,13 @@ describe('GitCommitService.status', () => {
 })
 
 describe('GitCommitService model selection', () => {
-  it('labels a resolved shared auxiliary default as aux and lets the page win', async () => {
+  it('ignores the shared auxiliary model service and follows the conversation model or explicit selection', async () => {
     const auxRoute = { provider: 'aux-provider', model: 'aux-model', reasoningEffort: 'low' }
-    // The shared store lives on the cordis root; resolveFeatureModel reads it
-    // through the same getAuxiliaryModel helper this service compares with.
+    // Even if another plugin retains the shared auxiliary-model singleton on
+    // the cordis root, Git Commit never consults it.
     const hostWithAux = {
       ...modelHost(liveRoute),
-      root: { get: (name: string, strict?: boolean) => name === AUXILIARY_MODEL_SERVICE
+      root: { get: (name: string) => name === AUXILIARY_MODEL_SERVICE
         ? { ready: Promise.resolve(), snapshot: () => ({ revision: 1, model: auxRoute }) }
         : undefined },
     }
@@ -304,14 +304,14 @@ describe('GitCommitService model selection', () => {
     })
     // Status only resolves and labels the route; the model is never called
     // until a commit run needs a plan.
-    expect((await service.status('s1')).model).toEqual({ provider: 'aux-provider', model: 'aux-model', source: 'aux' })
+    expect((await service.status('s1')).model).toEqual({ provider: liveRoute.provider, model: liveRoute.model, source: 'default' })
     expect(call).not.toHaveBeenCalled()
     const result = await service.commit('s1')
     expect(call).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      feature: COMMIT_PLAN_FEATURE, route: auxRoute, sessionId: 's1',
+      feature: COMMIT_PLAN_FEATURE, route: liveRoute, sessionId: 's1',
       context: [expect.stringContaining('feat: earlier')],
     }))
-    expect(result.model).toEqual({ provider: 'aux-provider', model: 'aux-model', source: 'aux' })
+    expect(result.model).toEqual({ provider: liveRoute.provider, model: liveRoute.model, source: 'default' })
     await service.dispose()
 
     const explicit = new GitCommitService({
@@ -321,6 +321,31 @@ describe('GitCommitService model selection', () => {
     })
     expect((await explicit.status('s1')).model).toEqual({ provider: pageRoute.provider, model: pageRoute.model, source: 'page' })
     await explicit.dispose()
+  })
+
+  it('drops adapter-default reasoningEffort from the recorded session header', async () => {
+    const hostWithAdapterDefault = {
+      ...host,
+      agents: {
+        get: (id: string) => id === 's1'
+          ? { session: { requestHeader: () => ({ config: liveRoute, adapterDefaults: { reasoningEffort: true } }) } }
+          : undefined,
+      },
+      sessionProjections: { stateOf: () => ({ pending: undefined }) },
+    }
+    const plan = JSON.stringify({ groups: [{ message: 'fix', files: ['src/a.ts', 'src/b.ts', 'docs/c.md'] }] })
+    const call = vi.spyOn(kit, 'callLlmText').mockImplementation(async (_llm, request) => ({ text: plan, ...request.route }))
+    const service = new GitCommitService({
+      plugin: 'test', workingDirectory: { get: session => session.header?.cwd ?? 'D:/repo' },
+      llm: makeLlm(), host: hostWithAdapterDefault, sessions: makeSessions(), run: repoRunner(),
+      preview: async (_root, path) => ({ path, preview: '', binary: false }),
+    })
+    await service.commit('s1')
+    expect(call).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      route: { provider: liveRoute.provider, model: liveRoute.model },
+      sessionId: 's1',
+    }))
+    await service.dispose()
   })
 
   it.each([
