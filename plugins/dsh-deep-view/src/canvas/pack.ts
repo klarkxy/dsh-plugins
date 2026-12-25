@@ -65,54 +65,78 @@ export async function packCanvasHtml(
   if (source.hasBaseHref || source.assets.length === 0) return { data, assets: [] }
   if (source.assets.length > MAX_ASSETS) throw new Error('HTML package exceeds its asset count limit')
 
-  const childController = new AbortController()
+  const dispatchController = new AbortController()
   const siblingAbortReason = new Error('Canvas asset packing aborted by sibling failure')
-  const onParentAbort = () => { childController.abort(signal.reason) }
+  const inFlightControllers = new Map<number, AbortController>()
+  const inFlightTasks = new Map<number, Promise<void>>()
+
+  const abortControllers = (reason: unknown, minIndex = -1) => {
+    for (const [idx, controller] of inFlightControllers) {
+      if (idx > minIndex && !controller.signal.aborted) {
+        controller.abort(reason)
+      }
+    }
+  }
+
+  const onParentAbort = () => {
+    if (!dispatchController.signal.aborted) {
+      dispatchController.abort(signal.reason)
+    }
+    abortControllers(signal.reason)
+  }
   signal.addEventListener('abort', onParentAbort, { once: true })
 
   let firstError: unknown
   let firstErrorIndex = Number.POSITIVE_INFINITY
-  const inFlightTasks = new Map<number, Promise<void>>()
 
-  const isSiblingAbortError = (error: unknown): boolean =>
+  const isSiblingAbortError = (error: unknown, taskSignal: AbortSignal): boolean =>
     error === siblingAbortReason
-    || (childController.signal.aborted && !signal.aborted && error instanceof Error && error.name === 'AbortError')
+    || (taskSignal.aborted && !signal.aborted && error instanceof Error && error.name === 'AbortError')
 
   try {
     const assets = await mapWithConcurrency(
       source.assets,
       async (candidate, index): Promise<HtmlAsset> => {
-        childController.signal.throwIfAborted()
+        dispatchController.signal.throwIfAborted()
+        const taskController = new AbortController()
+        if (signal.aborted) {
+          taskController.abort(signal.reason)
+        }
+        inFlightControllers.set(index, taskController)
         let resolveTask!: () => void
         const taskDone = new Promise<void>(resolve => { resolveTask = resolve })
         inFlightTasks.set(index, taskDone)
         try {
-          const asset = await readRelative(candidate.reference, childController.signal)
+          const asset = await readRelative(candidate.reference, taskController.signal)
           signal.throwIfAborted()
           const size = asset.data.byteLength
           if (size > MAX_ASSET_BYTES) throw new Error('HTML asset exceeds its byte limit')
-          if (!childController.signal.aborted) {
+          if (!dispatchController.signal.aborted) {
             total += size
             if (total > MAX_TOTAL_BYTES) throw new Error('HTML package exceeds its total byte limit')
           }
           if (candidate.kind !== 'image') decodeText(asset.data)
-          childController.signal.throwIfAborted()
+          dispatchController.signal.throwIfAborted()
           return { kind: candidate.kind, reference: candidate.reference, ranges: candidate.ranges, data: asset.data }
         } catch (error) {
-          if (!signal.aborted && !isSiblingAbortError(error) && index < firstErrorIndex) {
+          if (!signal.aborted && !isSiblingAbortError(error, taskController.signal) && index < firstErrorIndex) {
             firstErrorIndex = index
             firstError = error
           }
-          if (!childController.signal.aborted) {
-            childController.abort(siblingAbortReason)
+          if (!dispatchController.signal.aborted) {
+            dispatchController.abort(siblingAbortReason)
+          }
+          if (!signal.aborted && firstErrorIndex !== Number.POSITIVE_INFINITY) {
+            abortControllers(siblingAbortReason, firstErrorIndex)
           }
           throw error
         } finally {
+          inFlightControllers.delete(index)
           inFlightTasks.delete(index)
           resolveTask()
         }
       },
-      { concurrency: DEFAULT_ASSET_CONCURRENCY, signal: childController.signal },
+      { concurrency: DEFAULT_ASSET_CONCURRENCY, signal: dispatchController.signal },
     )
     signal.throwIfAborted()
     return { data, assets }
@@ -127,6 +151,7 @@ export async function packCanvasHtml(
         await waitForEarlierInFlight(earlierTasks, signal, SIBLING_ERROR_GRACE_MS)
       }
     }
+    abortControllers(signal.aborted ? signal.reason : siblingAbortReason)
     if (signal.aborted) signal.throwIfAborted()
     if (firstErrorIndex !== Number.POSITIVE_INFINITY) throw firstError
     throw error

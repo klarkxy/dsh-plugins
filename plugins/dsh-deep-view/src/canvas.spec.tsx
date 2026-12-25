@@ -756,6 +756,94 @@ describe('canvas HTML packing and bootstrap', () => {
     await expect(related('./hung.js', ac.signal)).rejects.toThrow('tab-closed')
     expect(Date.now() - startedAbort).toBeLessThan(200)
   })
+  it('preserves document-order errors through createReadCanvasRelative without hanging on slow earlier reads', async () => {
+    const lifetime = new AbortController().signal
+    const rootAddress = 'dsh-resource://file/session/s1/index.html'
+
+    // Index 0 resolves 10ms later with byte-limit violation while index 1 fails immediately via createReadCanvasRelative.
+    const hugeVsGone = createReadCanvasRelative(
+      async (_address, path) => {
+        if (path === './gone.js') return { ok: false as const, error: { message: 'ENOENT: gone.js' } }
+        await new Promise<void>(resolve => setTimeout(resolve, 10))
+        return { ok: true as const, value: { data: new Uint8Array(4 * 1024 * 1024 + 1), absolutePath: '/work/huge.js' } }
+      },
+      rootAddress,
+      lifetime,
+      () => {},
+    )
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./huge.js"></script><script src="./gone.js"></script>'),
+        hugeVsGone,
+        signal(),
+      ),
+    ).rejects.toThrow('HTML asset exceeds its byte limit')
+
+    // Index 1 read fails before index 0 read fails via createReadCanvasRelative: index 0 error wins.
+    const outOfOrderFailures = createReadCanvasRelative(
+      async (_address, path) => {
+        if (path === './second-missing.js') return { ok: false as const, error: { message: 'missing second-missing.js' } }
+        await new Promise<void>(resolve => setTimeout(resolve, 10))
+        return { ok: false as const, error: { message: 'missing first-missing.js' } }
+      },
+      rootAddress,
+      lifetime,
+      () => {},
+    )
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./first-missing.js"></script><script src="./second-missing.js"></script>'),
+        outOfOrderFailures,
+        signal(),
+      ),
+    ).rejects.toThrow('missing first-missing.js')
+
+    // Earlier index 0 never settles while index 1 fails via createReadCanvasRelative: bounded grace window rejects and aborts index 0.
+    let earlierSignal: AbortSignal | undefined
+    const hungEarlier = createReadCanvasRelative(
+      async (_address, path, s) => {
+        if (path === './fail.js') return { ok: false as const, error: { message: 'fail.js broken' } }
+        earlierSignal = s
+        return new Promise(() => { /* never settles */ })
+      },
+      rootAddress,
+      lifetime,
+      () => {},
+    )
+    const startedBounded = Date.now()
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./slow.js"></script><script src="./fail.js"></script>'),
+        hungEarlier,
+        signal(),
+      ),
+    ).rejects.toThrow('fail.js broken')
+    expect(Date.now() - startedBounded).toBeLessThan(300)
+    expect(earlierSignal?.aborted).toBe(true)
+
+    // Later index 1 is aborted immediately when index 0 fails via createReadCanvasRelative.
+    let laterSignal: AbortSignal | undefined
+    const hungLater = createReadCanvasRelative(
+      async (_address, path, s) => {
+        if (path === './fail.js') return { ok: false as const, error: { message: 'first failed' } }
+        laterSignal = s
+        return new Promise(() => { /* never settles */ })
+      },
+      rootAddress,
+      lifetime,
+      () => {},
+    )
+    const startedImmediate = Date.now()
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./fail.js"></script><script src="./later.js"></script>'),
+        hungLater,
+        signal(),
+      ),
+    ).rejects.toThrow('first failed')
+    expect(Date.now() - startedImmediate).toBeLessThan(200)
+    expect(laterSignal?.aborted).toBe(true)
+  })
   it('rejects non-relative and backslash dependency paths', async () => {
     const related = createReadCanvasRelative(async () => ({ ok: true as const, value: { data: bytes('x'), absolutePath: '/work/x' } }), 'dsh-resource://file/session/s1/a.html', new AbortController().signal, () => {})
     // `..` is a relative reference: it reaches the Host, which resolves it against the base file's directory.
