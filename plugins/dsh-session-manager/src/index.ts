@@ -13,10 +13,11 @@ import {
 } from './contracts.ts'
 import { installRuntimeTuning } from './runtime-tuning.ts'
 import {
-  AutoContinueError, AutoContinueService,
-  type AutoContinueRecentTableLike, type AutoContinueTableLike,
+  AutoContinueService,
+  type AutoContinueRecentTableLike,
+  type AutoContinueTableLike,
 } from './auto-continue.ts'
-import { AutoContinueRunner } from './auto-runner.ts'
+import { PostTurnRunner, type PostTurnLlmLike } from './post-turn.ts'
 import { CreationDefaultsMirror, type CreationDefaultsDeps } from './creation-defaults.ts'
 import { createCursorKey } from './cursor.ts'
 import { registerSessionTools } from './tools.ts'
@@ -25,15 +26,6 @@ import type { PresenceModelHost } from './welcome-back.ts'
 import type { HostRpcContext } from '@klarkxy/dsh-plugin-kit/host-rpc'
 import { openCompatibleDomain } from '@klarkxy/dsh-plugin-kit/domain'
 import { installPluginLogger } from '@klarkxy/dsh-plugin-kit/logger'
-import { modelSettingsChangesIdentity } from '@klarkxy/dsh-plugin-kit/contracts'
-import { retainAuxiliaryModel } from '@klarkxy/dsh-plugin-kit/auxiliary-model'
-import { createModelSettingsChanges } from '@klarkxy/dsh-plugin-kit/model-settings-changes'
-import {
-  notifyModelSettingsChanged,
-  registerModelSettings,
-  type ModelSettingsEvents,
-} from '@klarkxy/dsh-plugin-kit/model-settings'
-import { modelRouteOverride, type ModelRoute } from '@klarkxy/dsh-model-route'
 import { presenceDomain } from './storage.ts'
 import { PresenceSettingsStore, type PresenceDomainHandle } from './presence-settings.ts'
 
@@ -84,7 +76,7 @@ export const Config: Schema<Config> = Schema.object({
     recapMinutes: '距离上次响应超过该分钟数后，回到会话时在对话末尾（最后一轮回复之后）显示“欢迎回来”摘要卡片；0 为关闭',
     compactMinutes: '距离上次响应超过该分钟数后，“欢迎回来”卡片附带缓存失效提示及压缩上下文、在新会话中继续两个可选操作；0 为关闭',
     continueText: '输入框为空时灰影补全使用的固定文本；留空使用默认“继续”',
-    continueMode: 'fixed 使用固定文本；auto 在上一轮结束后用模型生成一次灰影文本，并缓存在这个会话中',
+    continueMode: 'fixed 使用固定文本；auto 在上一轮结束后复用当前会话模型生成一次灰影文本，并缓存在这个会话中',
     autoContinueMode: '新会话默认的自动继续形态：off 关闭；cautious 仅在回复有明确未完成依据时自动发送继续；bold 没完成就继续，低风险选择按推荐方案走。会话开始后锁定',
     autoContinueMax: '自动继续会话中，你每发一条消息之后最多自动继续的次数（1–10）',
     allowSelfFork: '向 agent 开放 fork_session 工具：可由 agent 自行决定分叉当前会话为新会话分支，不再逐次确认',
@@ -102,7 +94,7 @@ export const Config: Schema<Config> = Schema.object({
     recapMinutes: 'Show the welcome-back recap card at the end of the conversation, after the last turn, when the last response is older than this many minutes; 0 disables it',
     compactMinutes: 'Add the cache-expiry note and optional compact-context / continue-in-new-session actions past this many idle minutes; 0 disables it',
     continueText: 'Fixed ghost-completion text for an empty composer; empty uses the localized default ("Continue")',
-    continueMode: 'fixed sends the configured text; auto generates the ghost once after the previous turn ends and caches it in the session',
+    continueMode: 'fixed sends the configured text; auto generates the ghost once after the previous turn ends using the current conversation model and caches it in the session',
     autoContinueMode: 'Default Auto-continue mode for new sessions: off disables it; cautious continues only on clear evidence; bold continues unless done, taking the recommended option on low-risk choices. Locked once a session starts',
     autoContinueMax: 'How many times it may continue automatically after each message you send (1-10)',
     allowSelfFork: 'Expose the fork_session tool: the agent may fork this session into a new branch at its own discretion, without per-call confirmation',
@@ -117,45 +109,25 @@ export const Config: Schema<Config> = Schema.object({
 
 export function apply(ctx: Context, config: PluginConfig = {}): void {
   const logger = installPluginLogger(ctx, PLUGIN_NAME, { forwardHostWarnError: false })
-  createModelSettingsChanges(ctx, modelSettingsChangesIdentity(PLUGIN_NAME), PLUGIN_NAME)
   const resolved = resolveConfig(config)
   const cursors = createCursorKey()
-  // Shared auxiliary-model store: root-owned, one for every participant.
-  // Declaring only the services it needs keeps a legitimately absent service
-  // (a CLI host without connection/webServer) a clean skip, while a real
-  // initialization failure — a corrupt domain or a rejected RPC mount —
-  // flips auxBroken so features without an explicit model degrade instead of
-  // silently billing the conversation model.
-  let auxBroken = false
-  ctx.inject(['storageDomain', 'webServer', 'connection'], inner => {
-    let mounted = true
-    void retainAuxiliaryModel(inner as Context).then(release => {
-      if (!mounted) { void release(); return }
-      logger.debug('auxiliary.retained', 'Shared auxiliary model store retained.')
-      inner.effect(() => release)
-    }).catch(error => {
-      auxBroken = true
-      logger.warn('auxiliary.unavailable', 'Shared auxiliary model store unavailable.', error)
-      ctx.logger?.warn?.('dsh-session-manager: auxiliary model store unavailable; feature models without an explicit override are disabled: %s',
-        error instanceof Error ? error.message : String(error))
-    })
-    inner.effect(() => () => { mounted = false })
-  })
-  // Plugin-owned settings live in a dedicated storage domain; without
-  // storageDomain the model selector stays hidden and writes fail soft.
+
+  // Plugin-owned state (post-turn suggestions/recaps and per-session auto-continue)
+  // lives in a dedicated storage domain; without storageDomain it degrades to in-memory state.
   let settings: PresenceSettingsStore | undefined
   let autoContinueTable: AutoContinueTableLike | undefined
   let autoContinueRecentTable: AutoContinueRecentTableLike | undefined
   let autoContinueService: AutoContinueService | undefined
+  let postTurnRunner: PostTurnRunner | undefined
   let storageGeneration: object | undefined
   let storageReady: Promise<void> = Promise.resolve()
+
   ctx.inject(['storageDomain'], injected => {
     const generation = {}
     storageGeneration = generation
     const host = injected as { storageDomain: { open: (spec: typeof presenceDomain) => Promise<PresenceDomainHandle> } }
     let disposed = false
     let store: PresenceSettingsStore | undefined
-    let unregister: (() => void) | undefined
     const opening = (async () => {
       const domain = await openCompatibleDomain(
         spec => host.storageDomain.open(spec),
@@ -169,55 +141,11 @@ export function apply(ctx: Context, config: PluginConfig = {}): void {
       try {
         const opened = new PresenceSettingsStore(domain)
         store = opened
-        // The Model Hub collect event may fire before the domain resolves; the
-        // provider only appears once storage is mounted.
-        unregister = registerModelSettings(ctx as unknown as ModelSettingsEvents, {
-          ns: PLUGIN_NAME,
-          title: { zh: '会话', en: 'Sessions' },
-          read(signal) {
-            signal.throwIfAborted()
-            const current = opened.read()
-            const field = (
-              path: 'model' | 'ghostModel' | 'judgeModel' | 'handoffModel',
-              label: { zh: string; en: string },
-            ) => ({
-              path: [path],
-              label,
-              current: current[path] ?? undefined,
-              allowFollow: true,
-              followLabel: { zh: '辅助模型 / 会话 / 宿主默认', en: 'Auxiliary / conversation / host default' },
-            })
-            return {
-              revision: current.revision,
-              fields: [
-                field('model', { zh: '欢迎回来摘要模型', en: 'Welcome-back recap model' }),
-                field('ghostModel', { zh: '继续灰影生成模型', en: 'Continue ghost model' }),
-                field('judgeModel', { zh: '自动继续判定模型', en: 'Auto-continue judge model' }),
-                field('handoffModel', { zh: '交接摘要模型', en: 'Handoff summary model' }),
-              ],
-            }
-          },
-          async write(path, route, expectedRevision, signal) {
-            signal.throwIfAborted()
-            const key = path.length === 1 ? path[0] : undefined
-            if (key !== 'model' && key !== 'ghostModel' && key !== 'judgeModel' && key !== 'handoffModel') {
-              throw new Error('Unknown Session Manager model setting')
-            }
-            const model = modelRouteOverride(route as ModelRoute) ?? null
-            const revision = await opened.writeFeature(key, model, { expectedRevision, signal })
-            logger.info('settings.model-updated', 'Updated Session Manager feature model.', {
-              feature: key, revision, provider: model?.provider ?? null, model: model?.model ?? null,
-            })
-            notifyModelSettingsChanged(ctx, PLUGIN_NAME, revision)
-            return revision
-          },
-        })
         settings = opened
         autoContinueTable = domain.table('auto_continue') as AutoContinueTableLike
         autoContinueRecentTable = domain.table('auto_continue_recent') as AutoContinueRecentTableLike
         logger.info('storage.mounted', 'Session Manager storage domain mounted.')
       } catch (error) {
-        unregister?.()
         if (store !== undefined) await store.close()
         else await domain.close()
         throw error
@@ -228,7 +156,6 @@ export function apply(ctx: Context, config: PluginConfig = {}): void {
     storageReady = opening
     injected.effect(() => async () => {
       disposed = true
-      unregister?.()
       if (storageGeneration === generation) {
         autoContinueTable = undefined
         autoContinueRecentTable = undefined
@@ -239,43 +166,25 @@ export function apply(ctx: Context, config: PluginConfig = {}): void {
       await opening
     })
   })
-  // Optional model capability: without it, recaps and auto suggestions silently degrade.
-  let models: PresenceModelHost | undefined
-  ctx.inject(['llm', 'agents', 'sessionProjections', 'agentDefaultModel'], inner => {
+
+  // Optional LLM capability for warm-cache post-turn side-calls.
+  let liveLlm: { readonly service: PostTurnLlmLike; readonly signal: AbortSignal } | undefined
+  ctx.inject(['llm'], inner => {
     const lifetime = new AbortController()
-    models = {
-      host: inner,
-      signal: lifetime.signal,
+    const llm = (inner as unknown as { llm?: PostTurnLlmLike }).llm
+    if (typeof llm?.stream === 'function') {
+      const bound = { service: llm, signal: lifetime.signal }
+      liveLlm = bound
+      inner.effect(() => () => {
+        lifetime.abort()
+        if (liveLlm === bound) liveLlm = undefined
+      })
     }
-    inner.effect(() => () => {
-      lifetime.abort()
-      if (models?.host === inner) models = undefined
-    })
   })
-  const captureModels = (): PresenceModelHost | undefined => {
-    if (models === undefined) return undefined
-    // Each request owns its original store, even if storage remounts while the
-    // model is running. Closing that store aborts generation and queued writes.
-    const owned = settings
-    return {
-      ...models,
-      auxBroken,
-      signal: owned === undefined ? models.signal : AbortSignal.any([models.signal, owned.signal]),
-      saved: () => owned?.read().model ?? null,
-      savedGhost: () => owned?.read().ghostModel ?? null,
-      savedJudge: () => owned?.read().judgeModel ?? null,
-      savedHandoff: () => owned?.read().handoffModel ?? null,
-      suggestion: sessionId => owned?.suggestion(sessionId),
-      rememberSuggestion: (sessionId, seq, text, key, signal) =>
-        owned?.rememberSuggestion(sessionId, seq, text, key, signal) ?? Promise.resolve(),
-    }
-  }
-  // Registered after captureModels exists: the read_session tool builds the
-  // handoff summarizer from the same captured model state as the presence endpoints.
-  ctx.effect(() => registerSessionTools(ctx, resolved, cursors, captureModels))
-  // Per-session auto-continue: the record table is only available while the
-  // presence domain is mounted; seeding and the runner share the injected
-  // agent/session services and degrade cleanly when they unload.
+
+  ctx.effect(() => registerSessionTools(ctx, resolved, cursors))
+
+  // Per-session auto-continue & unified post-turn warm-cache fan-out.
   ctx.inject(['agents', 'sessions', 'sessionProjections'], inner => {
     const scoped = inner as unknown as {
       agents: { get(id: string): { id: string; session?: unknown } | undefined }
@@ -295,25 +204,27 @@ export function apply(ctx: Context, config: PluginConfig = {}): void {
       config: () => resolved,
     })
     autoContinueService = service
-    const runner = new AutoContinueRunner({
+    const runner = new PostTurnRunner({
       service: () => autoContinueService,
       config: () => resolved,
-      models: captureModels,
+      llm: () => liveLlm,
+      storage: () => settings,
       agents: scoped.agents as never,
       sessions: scoped.sessions as never,
       sessionQuery: ctx.sessionQuery as never,
       logger,
       log: {
         debug: message => {
-          logger.debug('auto-continue.trace', message)
+          logger.debug('post-turn.trace', message)
           ;(ctx as { logger?: { debug?(m: string): void } }).logger?.debug?.(message)
         },
         warn: message => {
-          logger.warn('auto-continue.warn', message)
+          logger.warn('post-turn.warn', message)
           ;(ctx as { logger?: { warn?(m: string): void } }).logger?.warn?.(message)
         },
       },
     })
+    postTurnRunner = runner
     // Seeding listens on agent/created: serial and awaited before the agent's
     // queued work, so the row exists before the first prompt assembly. A throw
     // here would fail agent creation, so the listener never propagates one.
@@ -339,10 +250,35 @@ export function apply(ctx: Context, config: PluginConfig = {}): void {
       return async () => {
         offEvent()
         offDisposed()
+        if (postTurnRunner === runner) postTurnRunner = undefined
         await runner.dispose()
       }
-    }, 'session-manager.autocontinue.runner')
+    }, 'session-manager.post-turn.runner')
   })
+
+  const captureModels = (): PresenceModelHost | undefined => {
+    const owned = settings
+    const runner = postTurnRunner
+    const llm = liveLlm
+    if (owned === undefined && runner === undefined) return undefined
+    const signals: AbortSignal[] = []
+    if (owned !== undefined) signals.push(owned.signal)
+    if (runner !== undefined) signals.push(runner.signal)
+    if (llm !== undefined) signals.push(llm.signal)
+    const signal = signals.length === 1 ? signals[0]! : AbortSignal.any(signals)
+    return {
+      signal,
+      recap: sessionId => owned?.recap(sessionId) ?? runner?.cachedRecap(sessionId),
+      suggestion: sessionId => owned?.suggestion(sessionId) ?? runner?.cachedSuggestion(sessionId),
+      awaitPending: runner === undefined
+        ? undefined
+        : (sessionId, seq, reqSignal) => runner.awaitPending(sessionId, seq, reqSignal),
+      ensureSuggestion: runner === undefined
+        ? undefined
+        : (sessionId, seq, reqSignal) => runner.ensureSuggestion(sessionId, seq, reqSignal),
+    }
+  }
+
   // Native creation chips keep using the host's own defaults and refresh
   // notifications. This optional bridge remembers only pre-first-turn picks.
   ctx.inject(['settings', 'sessions', 'sessionProjections', 'permissionPresets', 'agentPresets'], inner => {
@@ -360,7 +296,9 @@ export function apply(ctx: Context, config: PluginConfig = {}): void {
       return () => { off(); mirror.dispose() }
     }, 'session-manager.creation-defaults')
   })
+
   installRuntimeTuning(ctx, resolved, logger)
+
   // CLI-only hosts still load the query tools; the browser RPC follows its own services.
   ctx.inject(['connection', 'webServer'], inner => {
     inner.effect(() => registerSessionManagerRpc(
@@ -368,7 +306,6 @@ export function apply(ctx: Context, config: PluginConfig = {}): void {
       inner as Context & HostRpcContext,
       resolved,
       captureModels,
-      () => settings,
       () => autoContinueService,
       logger,
     ))

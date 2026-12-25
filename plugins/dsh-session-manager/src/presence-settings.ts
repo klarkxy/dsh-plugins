@@ -1,6 +1,11 @@
-import type { ModelRoute } from '@klarkxy/dsh-model-route'
-import type { PresenceModelStore, PresenceWriteOptions } from './config-editor.ts'
-import { SETTINGS_KEY, parsePresenceSettings, type PresenceSettings } from './storage.ts'
+import type { RecapPayload } from './contracts.ts'
+import {
+  SETTINGS_KEY,
+  parsePresenceSettings,
+  type GhostSuggestion,
+  type PresenceSettings,
+  type StoredRecap,
+} from './storage.ts'
 
 export interface PresenceDomainHandle {
   table(name: 'settings' | 'auto_continue' | 'auto_continue_recent'): {
@@ -11,10 +16,33 @@ export interface PresenceDomainHandle {
   close(): Promise<void>
 }
 
-const MAX_GHOST_SUGGESTIONS = 200
+export interface PresenceWriteOptions {
+  readonly signal?: AbortSignal
+  readonly expectedRevision?: number
+}
+
+const MAX_STORED_SESSIONS = 200
+
+function putBounded<T>(
+  map: Readonly<Record<string, T>>,
+  sessionId: string,
+  value: T,
+  maxEntries = MAX_STORED_SESSIONS,
+): Record<string, T> {
+  const next: Record<string, T> = { ...map }
+  // Delete before re-inserting so updating an existing session refreshes its LRU position.
+  delete next[sessionId]
+  next[sessionId] = value
+  const ids = Object.keys(next)
+  while (ids.length > maxEntries) {
+    const oldest = ids.shift()!
+    delete next[oldest]
+  }
+  return next
+}
 
 /** Serialize transforms, rather than snapshots, over the durable whole-row put. */
-export class PresenceSettingsStore implements PresenceModelStore {
+export class PresenceSettingsStore {
   private row: PresenceSettings
   private tail: Promise<unknown> = Promise.resolve()
   private closing: Promise<void> | undefined
@@ -23,44 +51,43 @@ export class PresenceSettingsStore implements PresenceModelStore {
 
   constructor(private readonly domain: PresenceDomainHandle) {
     this.row = parsePresenceSettings(domain.table('settings').get(SETTINGS_KEY))
-      ?? { revision: 0, model: null, ghostModel: null, judgeModel: null, handoffModel: null, suggestions: {} }
-    if (this.row.migratedJudge) {
-      // Persist the one-time judgeModel migration (revision bump is part of
-      // the migration semantics): the copied route must survive a reload,
-      // otherwise every open would redo the copy. A failed migration write is
-      // lost work only — reads already see the migrated value.
-      this.commit(row => row).catch(() => {})
-    }
+      ?? { revision: 0, suggestions: {}, recaps: {} }
   }
 
   read(): PresenceSettings { return this.row }
 
-  write(model: ModelRoute | null, options?: PresenceWriteOptions): Promise<number> {
-    return this.commit(row => ({ ...row, model }), options)
+  suggestion(sessionId: string): GhostSuggestion | undefined { return this.row.suggestions[sessionId] }
+
+  recap(sessionId: string): StoredRecap | undefined { return this.row.recaps[sessionId] }
+
+  async rememberSuggestion(sessionId: string, seq: number, text: string | null, signal?: AbortSignal): Promise<void> {
+    await this.rememberPostTurn(sessionId, seq, { suggestion: text }, signal)
   }
 
-  writeGhost(ghostModel: ModelRoute | null, options?: PresenceWriteOptions): Promise<number> {
-    return this.writeFeature('ghostModel', ghostModel, options)
+  async rememberRecap(sessionId: string, seq: number, recap: RecapPayload | null, signal?: AbortSignal): Promise<void> {
+    await this.rememberPostTurn(sessionId, seq, { recap }, signal)
   }
 
-  /** Per-feature override write shared by every configurable model field. */
-  writeFeature(
-    field: 'model' | 'ghostModel' | 'judgeModel' | 'handoffModel',
-    route: ModelRoute | null,
-    options?: PresenceWriteOptions,
-  ): Promise<number> {
-    return this.commit(row => ({ ...row, [field]: route }), options)
-  }
-
-  suggestion(sessionId: string) { return this.row.suggestions[sessionId] }
-
-  async rememberSuggestion(sessionId: string, seq: number, text: string | null, key: string, signal?: AbortSignal): Promise<void> {
-    await this.commit(row => {
-      const suggestions = { ...row.suggestions, [sessionId]: { seq, text, key } }
-      const ids = Object.keys(suggestions)
-      if (ids.length > MAX_GHOST_SUGGESTIONS) delete suggestions[ids[0]!]
-      return { ...row, suggestions }
-    }, { signal })
+  /** Persist any combination of suggestion and recap produced for one ended turn in a single write. */
+  async rememberPostTurn(
+    sessionId: string,
+    seq: number,
+    payload: {
+      readonly suggestion?: string | null
+      readonly recap?: RecapPayload | null
+    },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (payload.suggestion === undefined && payload.recap === undefined) return
+    await this.commit(row => ({
+      ...row,
+      ...(payload.suggestion === undefined ? {} : {
+        suggestions: putBounded(row.suggestions, sessionId, { seq, text: payload.suggestion }),
+      }),
+      ...(payload.recap === undefined ? {} : {
+        recaps: putBounded(row.recaps, sessionId, { seq, recap: payload.recap }),
+      }),
+    }), { signal })
   }
 
   private commit(transform: (row: PresenceSettings) => PresenceSettings, options?: PresenceWriteOptions): Promise<number> {
@@ -72,11 +99,14 @@ export class PresenceSettingsStore implements PresenceModelStore {
         throw new Error('Session Manager settings changed; refresh and retry')
       }
       const next = { ...transform(this.row), revision: this.row.revision + 1 }
-      // `migratedJudge` is transient parse-time state, not durable data: the
-      // strict schema rejects unknown keys, so writing it would poison the row
-      // on the next open. Strip it before put; the migration replays at most
-      // once because the copied judgeModel is what actually persists.
-      const { migratedJudge: _transient, ...durable } = next
+      // Keep `model: null` on durable writes so older readers validating the
+      // v1 schema remain compatible alongside the optional `recaps` map.
+      const durable = {
+        revision: next.revision,
+        model: null,
+        suggestions: next.suggestions,
+        recaps: next.recaps,
+      }
       // No await between the live-row transform/CAS and put admission. Once
       // admitted, cancellation cannot roll back the durable write.
       await this.domain.table('settings').put(SETTINGS_KEY, durable)
