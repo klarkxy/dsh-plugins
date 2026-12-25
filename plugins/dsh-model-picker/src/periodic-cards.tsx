@@ -26,7 +26,7 @@
  */
 import {
   cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
-  type CSSProperties, type ReactNode,
+  type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, Input, MenuItemButton, MenuSurface } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -87,6 +87,12 @@ function hasNextPaneTabStop(panel: HTMLElement, focused: Node, backwards: boolea
  * waits out this window; the rename cancels it. Exported for tests to shrink.
  */
 export const SYMBOL_PICK_DELAY_MS = 240
+
+const HOST_MENU_CLASS = 'dsh-model-picker-hostMenu'
+const HOST_SCROLL_CLASS = 'dsh-model-picker-hostScroll'
+const HOST_MAX_HEIGHT_VAR = '--dsh-model-picker-host-max-h'
+const HOST_MIN_HEIGHT_PX = 220
+const HOST_TRIGGER_GAP_PX = 8
 
 export function periodicCopy(locale: string | undefined): PeriodicCopy {
   const zh = locale?.toLowerCase().startsWith('zh') === true
@@ -409,6 +415,52 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
     }
   }, [open, cards.length, prefs.cardWidth, inline])
 
+  // DSH 0.3's native model menu locks detail panes to a 240px `.settingsMenu`
+  // width and scrolls an outer `.groups` wrapper at 360px height. While the
+  // inline card grid is mounted inside `[data-model-menu]`, tag the host menu
+  // and intermediate wrappers so the cards get their intended width and a
+  // single scrollbar, clamp height to the space above the trigger so the card
+  // never covers the composer on centered welcome screens, and restore native
+  // geometry on unmount or close.
+  useLayoutEffect(() => {
+    if (!inline || !open) return
+    const root = rootRef.current
+    const hostMenu = root?.closest<HTMLElement>('[data-model-menu]')
+    if (!root || !hostMenu) return
+    const wrappers: HTMLElement[] = []
+    for (let el = root.parentElement; el && el !== hostMenu; el = el.parentElement) wrappers.push(el)
+    hostMenu.classList.add(HOST_MENU_CLASS)
+    for (const wrapper of wrappers) wrapper.classList.add(HOST_SCROLL_CLASS)
+
+    const syncMaxHeight = (): void => {
+      const trigger = hostMenu.id
+        ? Array.from(document.querySelectorAll<HTMLElement>('[aria-controls]'))
+            .find(el => el.getAttribute('aria-controls') === hostMenu.id)
+        : undefined
+      if (!trigger) {
+        hostMenu.style.removeProperty(HOST_MAX_HEIGHT_VAR)
+        return
+      }
+      const triggerRect = trigger.getBoundingClientRect()
+      if (triggerRect.height <= 0 || triggerRect.top <= 0) {
+        hostMenu.style.removeProperty(HOST_MAX_HEIGHT_VAR)
+        return
+      }
+      const topInset = Number.parseFloat(window.getComputedStyle(hostMenu).top)
+      const safeTop = Number.isFinite(topInset) && topInset > 0 ? topInset : 12
+      const available = Math.floor(triggerRect.top - HOST_TRIGGER_GAP_PX - safeTop)
+      hostMenu.style.setProperty(HOST_MAX_HEIGHT_VAR, `${Math.max(HOST_MIN_HEIGHT_PX, available)}px`)
+    }
+    syncMaxHeight()
+    window.addEventListener('resize', syncMaxHeight)
+    return () => {
+      window.removeEventListener('resize', syncMaxHeight)
+      hostMenu.style.removeProperty(HOST_MAX_HEIGHT_VAR)
+      hostMenu.classList.remove(HOST_MENU_CLASS)
+      for (const wrapper of wrappers) wrapper.classList.remove(HOST_SCROLL_CLASS)
+    }
+  }, [inline, open])
+
   // Measure the freshly mounted context menu, clamp it inside the panel, and
   // hand focus to its first enabled item for keyboard users.
   useLayoutEffect(() => {
@@ -517,38 +569,40 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
 
   const hasCustomOrder = prefs.order.length > 0 || Object.keys(prefs.aliases).length > 0
 
-  const panel = open
+  const panelProps = {
+    ref: panelRef,
+    id: `${id}-periodic`,
+    role: inline ? 'group' : 'menu',
+    'aria-label': modelLabel,
+    className: `dsh-model-picker dsh-model-picker-periodicSurface${inline ? ' dsh-model-picker-periodicInline' : ''}${listClassName ? ` ${listClassName}` : ''}`,
+    style: {
+      left: inline ? undefined : panelPos?.left,
+      top: inline ? undefined : panelPos?.top,
+      '--_card-w': `${prefs.cardWidth}px`,
+    } as CSSProperties,
+    'data-placement': panelPos?.placement,
+    onClick: () => { if (openMenuKey !== null) setOpenMenuKey(null) },
+    onKeyDown: inline ? (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      const target = event.target as Node
+      if (!event.currentTarget.contains(target) || event.defaultPrevented || event.nativeEvent.isComposing) return
+      if (event.key === 'Tab') {
+        if (hasNextPaneTabStop(event.currentTarget, target, event.shiftKey)) event.stopPropagation()
+        return
+      }
+      if (event.key === 'Escape') {
+        if (!dismissCardState()) return
+        event.preventDefault()
+        event.stopPropagation()
+        filterInputRef.current?.focus({ preventScroll: true })
+      } else {
+        onTypeKey(event.nativeEvent)
+      }
+    } : undefined,
+  }
+
+  const panelBody = open
     ? (
-        <MenuSurface
-          ref={panelRef}
-          id={`${id}-periodic`}
-          role={inline ? "group" : "menu"}
-          aria-label={modelLabel}
-          className={`dsh-model-picker dsh-model-picker-periodicSurface${inline ? " dsh-model-picker-periodicInline" : ""}${listClassName ? ` ${listClassName}` : ''}`}
-          style={{
-            left: inline ? undefined : panelPos?.left,
-            top: inline ? undefined : panelPos?.top,
-            '--_card-w': `${prefs.cardWidth}px`,
-          } as CSSProperties}
-          data-placement={panelPos?.placement}
-          onClick={() => { if (openMenuKey !== null) setOpenMenuKey(null) }}
-          onKeyDown={inline ? event => {
-            const target = event.target as Node
-            if (!event.currentTarget.contains(target) || event.defaultPrevented || event.nativeEvent.isComposing) return
-            if (event.key === 'Tab') {
-              if (hasNextPaneTabStop(event.currentTarget, target, event.shiftKey)) event.stopPropagation()
-              return
-            }
-            if (event.key === 'Escape') {
-              if (!dismissCardState()) return
-              event.preventDefault()
-              event.stopPropagation()
-              filterInputRef.current?.focus({ preventScroll: true })
-            } else {
-              onTypeKey(event.nativeEvent)
-            }
-          } : undefined}
-        >
+        <>
           <div className="dsh-model-picker-toolbar">
             {!inline && <div className="dsh-model-picker-viewSwitch" role="group" aria-label={modelLabel}>
               <button
@@ -1075,11 +1129,17 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
           <div className="dsh-model-picker-foot">
             <span>{copy.hint}</span>
           </div>
-        </MenuSurface>
+        </>
       )
     : null
 
-  if (inline) return <div ref={node => { rootRef.current = node }} className="dsh-model-picker">{panel}</div>
+  const panel = open
+    ? (inline
+        ? <div {...panelProps}>{panelBody}</div>
+        : <MenuSurface {...panelProps}>{panelBody}</MenuSurface>)
+    : null
+
+  if (inline) return <div ref={node => { rootRef.current = node }} className="dsh-model-picker dsh-model-picker-periodicInlineWrap">{panel}</div>
   return (
     <span
       ref={node => { rootRef.current = node }}

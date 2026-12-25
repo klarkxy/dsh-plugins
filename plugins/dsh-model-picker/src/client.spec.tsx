@@ -1375,6 +1375,62 @@ describe('native model pane compatibility', () => {
     }
   })
 
+  it('expands the enclosing native [data-model-menu] while inline cards are mounted, avoids nested MenuSurface, and cleans up on unmount', async () => {
+    const env = jsdomEnv()
+    const root = mount(env.dom)
+    const { document } = env.dom.window
+    const { directory } = makeDirectory({ groups: periodicGroups })
+    const props = {
+      directory: directory as never,
+      select: vi.fn(async () => ({ ok: true as const, value: undefined })),
+      available: true,
+      load: () => {},
+      t: pickerCopy('en'),
+      reportFailure: vi.fn(),
+    }
+    try {
+      await act(async () => root.render(
+        <div>
+          <button type="button" id="host-trigger" aria-controls="host-menu-1">Model</button>
+          <div id="host-menu-1" data-model-menu="" style={{ top: '12px' }}>
+            <div className="groups scrollable">
+              <NativeModelCardsPane {...props} locked={false} />
+            </div>
+          </div>
+        </div>,
+      ))
+      const trigger = document.getElementById('host-trigger')!
+      trigger.getBoundingClientRect = () => ({
+        left: 900, right: 1180, top: 520, bottom: 552, width: 280, height: 32, x: 900, y: 520, toJSON: () => ({}),
+      })
+      await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('resize')) })
+      const hostMenu = document.querySelector<HTMLElement>('[data-model-menu]')!
+      const hostScroll = hostMenu.querySelector<HTMLElement>('.groups')!
+      const panel = hostMenu.querySelector<HTMLElement>('.dsh-model-picker-periodicInline')!
+      expect(hostMenu.classList.contains('dsh-model-picker-hostMenu')).toBe(true)
+      expect(hostScroll.classList.contains('dsh-model-picker-hostScroll')).toBe(true)
+      expect(hostMenu.style.getPropertyValue('--dsh-model-picker-host-max-h')).toBe('500px')
+      expect(panel.hasAttribute('data-menu-material')).toBe(false)
+      expect(document.querySelector('[data-menu-backing]')).toBeNull()
+      expect(modelPickerCss).toContain('.dsh-model-picker-hostMenu[data-model-menu]')
+      expect(modelPickerCss).toContain('.dsh-model-picker-hostScroll')
+
+      await act(async () => root.render(
+        <div>
+          <button type="button" id="host-trigger" aria-controls="host-menu-1">Model</button>
+          <div id="host-menu-1" data-model-menu="" style={{ top: '12px' }}>
+            <div className="groups scrollable" />
+          </div>
+        </div>,
+      ))
+      expect(hostMenu.classList.contains('dsh-model-picker-hostMenu')).toBe(false)
+      expect(hostScroll.classList.contains('dsh-model-picker-hostScroll')).toBe(false)
+      expect(hostMenu.style.getPropertyValue('--dsh-model-picker-host-max-h')).toBe('')
+    } finally {
+      await env.done(root)
+    }
+  })
+
   it('dismisses local card state before letting Escape reach the host, and only filters inside the pane', async () => {
     const env = jsdomEnv()
     const root = mount(env.dom)
