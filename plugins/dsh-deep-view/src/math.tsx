@@ -369,6 +369,7 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
   useEffect(() => {
     baselineRef.current = null
     gestureDirtyRef.current = false
+    liveBoundsRef.current = bounds
     setViewBounds(bounds)
     setLiveBounds(bounds)
     setViewportStatus('')
@@ -392,12 +393,19 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
       }
       if (Math.abs(observed.size[0] - baseline.size[0]) > 1 || Math.abs(observed.size[1] - baseline.size[1]) > 1) {
         baselineRef.current = observed
-        if (gestureDirtyRef.current) setLiveBounds(observed.bounds)
+        if (gestureDirtyRef.current) {
+          liveBoundsRef.current = observed.bounds
+          setLiveBounds(observed.bounds)
+        }
         return
       }
       if (!gestureDirtyRef.current && sameBounds(observed.bounds, baseline.bounds)) return
       gestureDirtyRef.current = true
-      setLiveBounds(prev => (sameBounds(prev, observed.bounds) ? prev : observed.bounds))
+      setLiveBounds(prev => {
+        const next = sameBounds(prev, observed.bounds) ? prev : observed.bounds
+        liveBoundsRef.current = next
+        return next
+      })
     }
     syncFromSvg()
     const observer = new Observer(syncFromSvg)
@@ -406,6 +414,7 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
   }, [node.panZoom, viewBounds, resetKey])
   const commitToolbarBounds = useCallback((compute: (prev: { x: [number, number]; y: [number, number] }) => { x: [number, number]; y: [number, number] }) => {
     const next = compute(liveBoundsRef.current)
+    liveBoundsRef.current = next
     baselineRef.current = null
     setViewBounds(next)
     setLiveBounds(next)
@@ -444,6 +453,7 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
   const resetMath = useCallback(() => {
     baselineRef.current = null
     gestureDirtyRef.current = false
+    liveBoundsRef.current = bounds
     setViewBounds(bounds)
     setLiveBounds(bounds)
     setViewportStatus(formatBoundsRange(bounds, t))
@@ -473,15 +483,24 @@ export function MathView({ node, lookup, setInput, t = english, editable = true 
     }))
   }, [throttledSignature, readouts])
   const summary = mathSummaryText({ bounds: liveBounds, curves: shown, intervals, vectors, points, t })
-  const stepX = niceStep((liveBounds.x[1] - liveBounds.x[0]) / 20)
-  const stepY = niceStep((liveBounds.y[1] - liveBounds.y[0]) / 20)
+  const pointCoordsRef = useRef(new Map<string, { x: number; y: number }>())
+  pointCoordsRef.current = new Map(points.map(item => [item.spec.id, { x: item.x, y: item.y }]))
   const stepPoint = (item: { spec: MathPoint; x: number; y: number }, dx: number, dy: number) => {
     const binding = pointBinding(item.spec.id)
+    const current = pointCoordsRef.current.get(item.spec.id) ?? { x: item.x, y: item.y }
+    let nextX = current.x
+    let nextY = current.y
+    const stepX = niceStep((liveBoundsRef.current.x[1] - liveBoundsRef.current.x[0]) / 20)
+    const stepY = niceStep((liveBoundsRef.current.y[1] - liveBoundsRef.current.y[0]) / 20)
     if (dx !== 0 && item.spec.constrain !== 'vertical') {
-      setInput(binding.x, stepCoordinate(item.x, dx * stepX))
+      nextX = stepCoordinate(current.x, dx * stepX)
+      pointCoordsRef.current.set(item.spec.id, { x: nextX, y: nextY })
+      setInput(binding.x, nextX)
     }
     if (dy !== 0 && item.spec.constrain !== 'horizontal') {
-      setInput(binding.y, stepCoordinate(item.y, dy * stepY))
+      nextY = stepCoordinate(current.y, dy * stepY)
+      pointCoordsRef.current.set(item.spec.id, { x: nextX, y: nextY })
+      setInput(binding.y, nextY)
     }
   }
   const regionLabel = typeof node.caption === 'string' && node.caption !== '' ? node.caption : t('Math plane')

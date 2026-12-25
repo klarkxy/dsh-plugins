@@ -679,4 +679,177 @@ describe('PR #136 follow-up edge cases', () => {
     expect(summary).toBe('Trend: flat, from 0 to 0, range 0 to 0')
     expect(summary).not.toContain('-0')
   })
+
+  it('accumulates batched MathView pan/zoom toolbar clicks and coordinate stepper clicks in the same render batch', async () => {
+    const store = new Map<string, number>([['pX', 0], ['pY', 0]])
+    const setInput = vi.fn((name: string, value: unknown) => {
+      if (typeof value !== 'number') return
+      if (Object.is(store.get(name), value)) return
+      store.set(name, value)
+    })
+    const node: ViewNode = {
+      type: 'math',
+      id: 'batch-math',
+      panZoom: true,
+      domain: [-10, 10],
+      range: [-10, 10],
+      mathPoints: [{ id: 'p', label: 'P', x: 0, y: 0 }],
+    }
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => {
+      root.render(<MathView node={node} lookup={name => store.get(name)} setInput={setInput} />)
+    })
+    const toolbar = document.querySelector('[role="toolbar"]')!
+    const panRight = toolbar.querySelector<HTMLButtonElement>('[aria-label="Pan right"]')!
+    // Two consecutive Pan right clicks in the same batch: [-10, 10] -> [-6, 14] -> [-2, 18]
+    await act(async () => {
+      panRight.click()
+      panRight.click()
+    })
+    expect(mafsMock.viewBox?.x).toEqual([-2, 18])
+    expect(document.querySelector('.dvui-math-viewport-status')?.textContent).toBe('x from -2 to 18, y from -10 to 10')
+
+    // Two consecutive stepper clicks in the same batch must advance twice (0 -> 1 -> 2, since span=20 -> step=1)
+    setInput.mockClear()
+    const moveRight = document.querySelector<HTMLButtonElement>('[aria-label="Move P right"]')!
+    await act(async () => {
+      moveRight.click()
+      moveRight.click()
+    })
+    expect(setInput).toHaveBeenNthCalledWith(1, 'pX', 1)
+    expect(setInput).toHaveBeenNthCalledWith(2, 'pX', 2)
+    expect(store.get('pX')).toBe(2)
+    await act(async () => root.unmount())
+  })
+
+  it('consumes Escape once across focused chart SVG, source tooltips, scatter selection, and ViewMenu', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view: ViewNode = {
+      type: 'stack',
+      children: [
+        {
+          type: 'chart',
+          id: 'bar1',
+          kind: 'bar',
+          caption: 'Revenue',
+          categories: ['Q1', 'Q2'],
+          series: [{ name: 'Sales', values: [10, 20] }],
+        },
+        {
+          type: 'sources',
+          id: 'refs1',
+          numbered: true,
+          items: [
+            { label: 'Source A', url: 'https://a.example.com/doc' },
+          ],
+        },
+      ],
+    }
+    await act(async () => {
+      root.render(<WidgetCard view={view} t={key => key} labels={labels} localOnly />)
+    })
+    const svg = document.querySelector<SVGSVGElement>('.dvui-chart-svg')!
+    const link = document.querySelector<HTMLAnchorElement>('.dvui-source')!
+    const sourceTip = document.getElementById(link.getAttribute('aria-describedby')!)!
+
+    // Focus chart SVG and press ArrowRight to open chart tooltip, then hover source link
+    await act(async () => {
+      svg.focus()
+      svg.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    })
+    expect(document.querySelector('.dvui-chart-tip')).not.toBeNull()
+    await act(async () => {
+      link.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true }))
+    })
+    expect(sourceTip.hidden).toBe(false)
+
+    // Dispatch bubbling Escape directly on focused <svg>: must close ONLY top-most source tooltip
+    const escFromSvg1 = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await act(async () => { svg.dispatchEvent(escFromSvg1) })
+    expect(escFromSvg1.defaultPrevented).toBe(true)
+    expect(sourceTip.hidden).toBe(true)
+    expect(document.querySelector('.dvui-chart-tip')).not.toBeNull()
+
+    // Second Escape on <svg> closes the chart tooltip
+    const escFromSvg2 = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await act(async () => { svg.dispatchEvent(escFromSvg2) })
+    expect(escFromSvg2.defaultPrevented).toBe(true)
+    expect(document.querySelector('.dvui-chart-tip')).toBeNull()
+
+    // Open ViewMenu, then hover source link: first Escape closes only source tooltip, second closes ViewMenu
+    const moreBtn = document.querySelector<HTMLButtonElement>('.dvui-more')!
+    await act(async () => { moreBtn.click() })
+    expect(document.querySelector('.dvui-menu')).not.toBeNull()
+    await act(async () => {
+      link.dispatchEvent(new dom.window.MouseEvent('pointerout', { bubbles: true }))
+      link.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true }))
+    })
+    expect(sourceTip.hidden).toBe(false)
+
+    await act(async () => {
+      document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(sourceTip.hidden).toBe(true)
+    expect(document.querySelector('.dvui-menu')).not.toBeNull()
+
+    await act(async () => {
+      document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(document.querySelector('.dvui-menu')).toBeNull()
+    await act(async () => root.unmount())
+
+    // Scatter chart with active selection (no chart tooltip) + hovered source tooltip
+    const onValuesChange = vi.fn()
+    const scatterView: ViewNode = {
+      type: 'stack',
+      children: [
+        {
+          type: 'chart',
+          id: 'sc1',
+          kind: 'scatter',
+          caption: 'Points',
+          xKey: 'x',
+          yKey: 'y',
+          colorKey: 'group',
+          data: [
+            { x: 1, y: 2, group: 'A' },
+            { x: 3, y: 4, group: 'B' },
+          ],
+        },
+        {
+          type: 'sources',
+          id: 'refs2',
+          numbered: true,
+          items: [{ label: 'Source B', url: 'https://b.example.com/doc' }],
+        },
+      ],
+    }
+    const root2 = createRoot(document.getElementById('root')!)
+    await act(async () => {
+      root2.render(<WidgetCard view={scatterView} values={{ sc1: ['A'] }} onValuesChange={onValuesChange} t={key => key} labels={labels} localOnly />)
+    })
+    const scatterSvg = document.querySelector<SVGSVGElement>('.dvui-chart-svg')!
+    const scatterLink = document.querySelector<HTMLAnchorElement>('.dvui-source')!
+    const scatterSourceTip = document.getElementById(scatterLink.getAttribute('aria-describedby')!)!
+    await act(async () => {
+      scatterSvg.focus()
+      scatterLink.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true }))
+    })
+    expect(scatterSourceTip.hidden).toBe(false)
+    onValuesChange.mockClear()
+
+    // First Escape on scatter <svg> closes only the hovered source tooltip without clearing selection
+    const escScatter1 = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await act(async () => { scatterSvg.dispatchEvent(escScatter1) })
+    expect(escScatter1.defaultPrevented).toBe(true)
+    expect(scatterSourceTip.hidden).toBe(true)
+    expect(onValuesChange).not.toHaveBeenCalled()
+
+    // Second Escape on scatter <svg> clears selection and calls preventDefault()
+    const escScatter2 = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await act(async () => { scatterSvg.dispatchEvent(escScatter2) })
+    expect(escScatter2.defaultPrevented).toBe(true)
+    expect(onValuesChange).toHaveBeenCalledWith(expect.objectContaining({ sc1: [] }))
+    await act(async () => root2.unmount())
+  })
 })

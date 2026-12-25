@@ -698,8 +698,14 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
   const move = (event: KeyboardEvent<SVGSVGElement>) => {
     const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
     if (event.key === 'Escape') {
-      if (safeActive !== null) activate(null)
-      else clearSelection()
+      if (event.defaultPrevented || event.nativeEvent.defaultPrevented || event.nativeEvent.isComposing) return
+      if (safeActive !== null) {
+        event.preventDefault()
+        activate(null)
+      } else if (isScatter && editable && node.id && setInput && selectedList.length > 0) {
+        event.preventDefault()
+        clearSelection()
+      }
       return
     }
     if (isScatter && (event.key === 'Enter' || event.key === ' ') && safeActive !== null && scatter.points[safeActive]) {

@@ -12,15 +12,17 @@ let escapeDoc: Document | null = null
 
 function handleGlobalEscape(event: KeyboardEvent) {
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-  const top = escapeStack[escapeStack.length - 1]
+  const top = escapeStack.pop()
   if (!top) return
+  detachEscapeListener()
   event.preventDefault()
+  event.stopPropagation()
   top()
 }
 
 function detachEscapeListener() {
   if (escapeDoc && escapeStack.length === 0) {
-    escapeDoc.removeEventListener('keydown', handleGlobalEscape)
+    escapeDoc.removeEventListener('keydown', handleGlobalEscape, true)
     escapeDoc = null
   }
 }
@@ -36,9 +38,9 @@ export function useEscapeDismiss(active: boolean, onDismiss: () => void) {
     if (!active || typeof document === 'undefined') return undefined
     const handler: EscapeHandler = () => dismissRef.current()
     if (escapeDoc !== document) {
-      if (escapeDoc) escapeDoc.removeEventListener('keydown', handleGlobalEscape)
+      if (escapeDoc) escapeDoc.removeEventListener('keydown', handleGlobalEscape, true)
       escapeDoc = document
-      escapeDoc.addEventListener('keydown', handleGlobalEscape)
+      escapeDoc.addEventListener('keydown', handleGlobalEscape, true)
     }
     escapeStack.push(handler)
     return () => {

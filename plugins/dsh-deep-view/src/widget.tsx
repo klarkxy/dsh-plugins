@@ -12,7 +12,7 @@ import { cardMarkdown, hasTabular } from './export.ts'
 import { RichNode } from './rich-lazy.tsx'
 import { AskButton } from './ask.tsx'
 import { followupText, type AskHandler, type FollowupElement } from './followup.ts'
-import { HoverFocusTooltip } from './viz-a11y.tsx'
+import { HoverFocusTooltip, useEscapeDismiss } from './viz-a11y.tsx'
 import { SKELETON_BARS, SKELETON_MIN_HEIGHT, type LangSkeleton, type SkeletonShape } from './lang/skeleton.ts'
 import type { LegacyViewSummary } from './legacy.ts'
 
@@ -1201,13 +1201,12 @@ function useChartHandles() {
 function ViewMenu({ charts, t }: { charts: ChartHandle[]; t: ViewT }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
+  useEscapeDismiss(open, () => setOpen(false))
   useEffect(() => {
     if (!open) return undefined
     const away = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
     document.addEventListener('pointerdown', away, true)
-    document.addEventListener('keydown', key)
-    return () => { document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', key) }
+    return () => { document.removeEventListener('pointerdown', away, true) }
   }, [open])
   return <div ref={root} className="dvui-tools" data-open={open ? '' : undefined}><button type="button" className="dvui-more" aria-label={t('Chart options')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><DotsIcon /></button>{open ? <div className="dvui-menu" role="menu">{charts.map((chart, index) => <Fragment key={`${chart.label}-${index}`}>{charts.length > 1 ? <div className="dvui-menu-label">{chart.label ?? t('Chart {n}', { n: index + 1 })}</div> : null}<button type="button" role="menuitem" onClick={() => { setOpen(false); chart.toggleTable() }}><TableIcon />{chart.asTable ? t('View as chart') : t('View as table')}</button><button type="button" role="menuitem" onClick={() => { setOpen(false); chart.copy() }}><CopyIcon />{t('Copy data')}</button></Fragment>)}</div> : null}</div>
 }
