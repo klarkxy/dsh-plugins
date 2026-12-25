@@ -10,6 +10,10 @@ export const PLUGIN_NAME = '@klarkxy/dsh-tool-graph'
 export const TOOL_CALL_SLOT = 'conversation.chat.node'
 export const TOOL_CALL_KEY = 'tool-call'
 export const TOOL_CALL_PRIORITY = -10
+export const NATIVE_TOOLVIEW_SLOT = 'tool.call.toolview'
+export const NATIVE_IMAGES_SLOT = 'tool.call.images'
+export const MIRROR_TOOLVIEW_SLOT = 'dsh.tool-graph.toolview'
+export const MIRROR_IMAGES_SLOT = 'dsh.tool-graph.tool-images'
 
 export type CopyLocale = 'zh' | 'en'
 
