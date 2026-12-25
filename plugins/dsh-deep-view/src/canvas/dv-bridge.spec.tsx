@@ -238,6 +238,18 @@ describe('sandbox SDK host bridge', () => {
     expect(responseOf(sent, 'ask-state')).toMatchObject({ ok: true, value: { status: 'filled' } })
     expect(actions.setDraft).toHaveBeenCalledWith('Compare scenarios\n\n[Context]\n- rate: 4.5\n- term: 30\n- mode: fixed')
 
+    // Newline-containing keys and string values are escaped onto a single line so extra context entries cannot be injected.
+    await act(async () => {
+      post(request(nonce, 'ask-nl-key', 'ask', {
+        text: 'Compare',
+        state: { 'rate\n- injected: true': 4.5, 'note\r\nline': 'a\nb' },
+      }), target)
+    })
+    expect(responseOf(sent, 'ask-nl-key')).toMatchObject({ ok: true, value: { status: 'filled' } })
+    expect(actions.setDraft).toHaveBeenLastCalledWith(
+      'Compare\n\n[Context]\n- "rate\\n- injected: true": 4.5\n- "note\\r\\nline": "a\\nb"',
+    )
+
     // Invalid or oversized state is rejected without touching the composer.
     const badProto = JSON.parse('{"__proto__":{"x":1}}') as Record<string, unknown>
     await act(async () => { post(request(nonce, 'ask-bad-proto', 'ask', { text: 'Check', state: badProto }), target) })
@@ -246,7 +258,7 @@ describe('sandbox SDK host bridge', () => {
       post(request(nonce, 'ask-bad-big', 'ask', { text: 'Check', state: { data: 'a'.repeat(DV_ASK_STATE_MAX_BYTES) } }), target)
     })
     expect(responseOf(sent, 'ask-bad-big')).toMatchObject({ ok: false, error: { code: 'invalid' } })
-    expect(actions.setDraft).toHaveBeenCalledTimes(1)
+    expect(actions.setDraft).toHaveBeenCalledTimes(2)
     await act(async () => root.unmount())
 
     // Existing draft still triggers replace / append conflict flow and never auto-sends.

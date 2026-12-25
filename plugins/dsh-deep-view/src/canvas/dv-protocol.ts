@@ -121,6 +121,10 @@ function formatStateEntryValue(value: unknown): string {
   return JSON.stringify(value)
 }
 
+function formatStateEntryKey(key: string): string {
+  return /[\r\n]/u.test(key) ? JSON.stringify(key) : key
+}
+
 /**
  * Append a compact, human-readable context block to an `ask` prompt when the
  * caller attached state. Empty state objects leave `text` untouched.
@@ -128,7 +132,7 @@ function formatStateEntryValue(value: unknown): string {
 export function dvFormatAskWithState(text: string, state: Record<string, unknown>): string {
   const entries = Object.entries(state)
   if (entries.length === 0) return text
-  const lines = entries.map(([key, value]) => `- ${key}: ${formatStateEntryValue(value)}`)
+  const lines = entries.map(([key, value]) => `- ${formatStateEntryKey(key)}: ${formatStateEntryValue(value)}`)
   return `${text}\n\n[Context]\n${lines.join('\n')}`
 }
 
