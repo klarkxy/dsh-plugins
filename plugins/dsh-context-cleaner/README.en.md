@@ -4,11 +4,9 @@
 
 [简体中文](README.md) / English
 
-Hides the plugin-info and promotion cards at the top right of the `dsh-context` dashboard so the stats card fills the header row.
+Hides the top-right plugin-info and promotion cards in the `dsh-context` dashboard so the stats card spans the full header row.
 
-## Downloads
-
-[![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-context-cleaner.svg)](https://www.npmjs.com/package/@klarkxy/dsh-context-cleaner)
+![dsh-context dashboard before and after Context Cleaner](docs/before-after-en.svg)
 
 ## Install
 
@@ -16,16 +14,21 @@ Hides the plugin-info and promotion cards at the top right of the `dsh-context` 
 dsh plugin --profile web add @klarkxy/dsh-context-cleaner
 ```
 
-Replace `web` with your profile name, restart the profile if prompted, and ensure **Context Cleaner** is enabled in the plugin list. No additional configuration is required.
+Replace `web` with your profile name, restart if prompted, and enable the plugin; requires `dsh-context` to be installed and enabled first.
 
 ## Usage
 
-Install and enable `dsh-context` first — this plugin only styles the panel and does not provide the context dashboard itself. Works automatically while enabled with no manual steps. Both the context tab and the sidebar entry of `dsh-context` keep the plugin-info and promotion cards hidden and collapse that column cleanly. Disabling or uninstalling the plugin removes the stylesheet and restores the cards.
+Works automatically with zero configuration: hides both cards and collapses the right column across the `dsh-context` tab and sidebar; disabling or uninstalling restores them immediately.
 
 ## Limitations
 
-- Hiding relies on `dsh-context`'s rendered DOM structure and layout; an upstream redesign may require updating this plugin.
-- Visual hiding only — `dsh-context` still performs its recommendation fetch in the background.
+- Styles the panel only and does not provide the context dashboard itself (requires `dsh-context`).
+- Relies on `dsh-context`'s current rendered layout; an upstream redesign may require an update.
+- Visual hiding only — `dsh-context` still fetches recommendations in the background.
+
+## Downloads
+
+[![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-context-cleaner.svg)](https://www.npmjs.com/package/@klarkxy/dsh-context-cleaner)
 
 ## License
 

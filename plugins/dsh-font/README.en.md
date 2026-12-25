@@ -4,9 +4,24 @@
 
 [简体中文](README.md) / English
 
-Customize the interface, conversation, code and terminal fonts and font sizes of the DeepSeek Harness Web GUI.
+Customize interface, conversation, code, and terminal fonts and font sizes in the DeepSeek Harness Web GUI with live preview.
 
-![A conversation shown in a custom conversation font](docs/preview.png)
+![Settings → Font: switching font presets, stepping sizes, and resetting live](docs/demo.gif)
+
+## Showcase
+
+| Settings panel (Settings → Font) | Custom conversation font in chat |
+| --- | --- |
+| ![Settings → Font panel with four font pickers, three size steppers, and system font loader](docs/settings.png) | ![A conversation shown in a custom conversation font](docs/preview.png) |
+
+## Controls
+
+| Control | Scope | Notes |
+| --- | --- | --- |
+| **Interface font** | Entire GUI (and conversation when following) | Presets, installed system fonts, or custom `font-family` stack |
+| **Conversation font & Font size** | Messages and composer | Set a dedicated reading face; stays synced with `Ctrl/⌘±` |
+| **Code font & Code font size** | Code blocks, inline code, and tool output | Independent from interface and terminal |
+| **Terminal font & Terminal font size** | Sidebar terminal | Independent from code font |
 
 ## Downloads
 
@@ -22,20 +37,15 @@ Replace `web` with your profile name, then restart the profile or reload the pag
 
 ## Usage
 
-After installing and enabling the plugin, open **Settings → Font**. While it is active, the native **Font size** row in **Settings → General** is hidden so all typography controls live in one place; disabling or uninstalling the plugin restores the native row.
-
-- **Interface font**: applies to all interface text, including the conversation while **Conversation font** follows it. Pick a preset, choose an installed system font, or select **Custom…** to enter a full `font-family` stack (leave empty to restore the default).
-- **Conversation font** and **Font size**: sets a separate font for conversation messages and the input box (defaults to **Same as interface font**, useful for reading long text in a serif face) along with the conversation text size.
-- **Code font** and **Code font size**: applies to code blocks, inline code, and tool output.
-- **Terminal font** and **Terminal font size**: applies to the sidebar terminal, independent of the code font.
-- **System font picker**: click **Load system fonts** (which becomes **Reload system fonts** once loaded) to choose from fonts installed on this computer, or reload after installing new fonts.
-- **Sync and reset**: changes apply immediately and stay in sync with DSH settings, including desktop `Ctrl/⌘±` font-size shortcuts (adjusting all three sizes together). Select **Default** to restore an individual font; **Reset fonts** resets all font choices without touching sizes, and **Reset font sizes** restores all three default sizes without touching fonts.
+1. Open **Settings → Font** (the native **Font size** row in **Settings → General** hides while active and returns when disabled).
+2. Choose presets, click **Load system fonts**, or pick **Custom…** to enter a font stack, and step sizes on the right.
+3. Select **Default** for any single font, or use **Reset fonts** / **Reset font sizes** independently.
 
 ## Limitations
 
-- **Browser support**: **Load system fonts** is supported only in Chromium-based browsers and prompts for permission. Browser enumeration may omit fonts installed only for the current user; you can still type any font name manually under **Custom…**.
-- **Persistence and devices**: interface, code, and terminal fonts plus all font sizes are saved by DSH; the conversation font is saved in the current browser only. Every machine where you open the GUI must have the chosen fonts installed.
-- **No bundled font files**: the plugin uses fonts already installed on your computer and bundles no font files of its own.
+- **Load system fonts** requires a Chromium-based browser and permission; per-user installed fonts may be omitted and can be typed under **Custom…**.
+- Interface, code, and terminal fonts plus all sizes sync with DSH settings; conversation font is saved per browser.
+- No font files are bundled; each machine must have the chosen fonts installed.
 
 ## License
 
