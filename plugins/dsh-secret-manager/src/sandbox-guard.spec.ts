@@ -6,7 +6,7 @@ import type { PostToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-too
 import {
   HIDDEN_NOTE_CONTENT,
   HIDDEN_NOTE_FILENAME,
-  ensureHiddenNoteFile,
+  createPrivateHiddenNoteFile,
   findBlockedTargetForTool,
   guardToolSecretCall,
   installSandboxAndSecretGuard,
@@ -52,30 +52,36 @@ describe('credential file target resolution and sandbox masking', () => {
       { group: 'dsh' as const, path: '/home/dev/.dsh/.credentials.yaml', kind: 'file' as const },
       { group: 'cloud' as const, path: '/home/dev/.config/gcloud', kind: 'dir' as const },
     ]
-    const existing = new Set(['/tmp/mask/HIDDEN-BY-DSH.txt', '/home/dev/.dsh/.credentials.yaml', '/home/dev/.config/gcloud'])
-    const bwrap = maskSandboxArgv(
-      ['bwrap', '--ro-bind', '/', '/', '--', 'bash', '-lc', 'ls'],
-      targets,
-      '/tmp/mask/HIDDEN-BY-DSH.txt',
-      p => existing.has(p),
-      p => ({ isDirectory: () => p.endsWith('gcloud') }),
-    )
-    expect(bwrap).toEqual([
-      'bwrap', '--ro-bind', '/', '/',
-      '--ro-bind', '/tmp/mask/HIDDEN-BY-DSH.txt', '/home/dev/.dsh/.credentials.yaml',
-      '--tmpfs', '/home/dev/.config/gcloud',
-      '--ro-bind', '/tmp/mask/HIDDEN-BY-DSH.txt', `/home/dev/.config/gcloud/${HIDDEN_NOTE_FILENAME}`,
-      '--remount-ro', '/home/dev/.config/gcloud',
-      '--', 'bash', '-lc', 'ls',
-    ])
+    const created = createPrivateHiddenNoteFile()
+    try {
+      const existing = new Set(['/home/dev/.dsh/.credentials.yaml', '/home/dev/.config/gcloud'])
+      const bwrap = maskSandboxArgv(
+        ['bwrap', '--ro-bind', '/', '/', '--', 'bash', '-lc', 'ls'],
+        targets,
+        created.notePath,
+        p => existing.has(p),
+        p => ({ isDirectory: () => p.endsWith('gcloud') }),
+      )
+      expect(bwrap).toEqual([
+        'bwrap', '--ro-bind', '/', '/',
+        '--ro-bind', created.notePath, '/home/dev/.dsh/.credentials.yaml',
+        '--tmpfs', '/home/dev/.config/gcloud',
+        '--ro-bind', created.notePath, `/home/dev/.config/gcloud/${HIDDEN_NOTE_FILENAME}`,
+        '--remount-ro', '/home/dev/.config/gcloud',
+        '--', 'bash', '-lc', 'ls',
+      ])
 
-    const seatbelt = maskSandboxArgv(
-      ['sandbox-exec', '-p', '(version 1)\n(allow default)', 'bash', '-lc', 'ls'],
-      targets,
-      '/tmp/mask/HIDDEN-BY-DSH.txt',
-    )
-    expect(seatbelt[2]).toContain('(deny file-read* (literal "/home/dev/.dsh/.credentials.yaml"))')
-    expect(seatbelt[2]).toContain('(deny file-read* (subpath "/home/dev/.config/gcloud"))')
+      const seatbelt = maskSandboxArgv(
+        ['sandbox-exec', '-p', '(version 1)\n(allow default)', 'bash', '-lc', 'ls'],
+        targets,
+        created.notePath,
+      )
+      expect(seatbelt[2]).toContain('(deny file-read* (literal "/home/dev/.dsh/.credentials.yaml"))')
+      expect(seatbelt[2]).toContain('(deny file-read* (subpath "/home/dev/.config/gcloud"))')
+    } finally {
+      try { fs.chmodSync(created.notePath, 0o600) } catch { /* ignore */ }
+      fs.rmSync(created.ownedDir, { recursive: true, force: true })
+    }
   })
 
   it('blocks direct read/write/open_sidebar and parent-directory grep over masked credential paths', () => {
@@ -171,10 +177,11 @@ describe('tool secret solicitation, raw argument, and ambient output guards', ()
   })
 })
 
-function createMockHost() {
-  const sandboxService: { confine: (cmd: { argv?: string[] }) => Promise<{ argv?: string[] }> } = {
-    confine: async cmd => cmd,
-  }
+function createMockHost(
+  sharedSandbox?: { confine: (cmd: { argv?: string[] }) => Promise<{ argv?: string[] }> },
+) {
+  const sandboxService: { confine: (cmd: { argv?: string[] }) => Promise<{ argv?: string[] }> } =
+    sharedSandbox ?? { confine: async cmd => cmd }
   const disposers: Array<() => void> = []
   const ctx = {
     inject: (_deps: string[], cb: (inner: any) => void) => {
@@ -193,6 +200,15 @@ function createMockHost() {
     on: () => () => {},
   }
   return { ctx, sandboxService, dispose: () => { for (const stop of disposers) stop() } }
+}
+
+function trySymlinkSync(target: string, linkPath: string): boolean {
+  try {
+    fs.symlinkSync(target, linkPath)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => Promise<T> | T): Promise<T> {
@@ -229,7 +245,15 @@ describe('private credential mask file and fail-closed bwrap enforcement', () =>
     const bwrapCmd = { argv: ['bwrap', '--ro-bind', '/', '/', '--', 'bash', '-lc', 'ls'] }
 
     try {
-      await withEnv({ TMPDIR: isolatedTmp, HOME: isolatedHome, DSH_HOME: undefined, XDG_RUNTIME_DIR: undefined }, async () => {
+      await withEnv({
+        TMPDIR: isolatedTmp,
+        TMP: isolatedTmp,
+        TEMP: isolatedTmp,
+        HOME: isolatedHome,
+        USERPROFILE: isolatedHome,
+        DSH_HOME: undefined,
+        XDG_RUNTIME_DIR: undefined,
+      }, async () => {
         // 1. Pre-created read-only $TMPDIR/dsh-secret-manager-mask (mode 0o500)
         fs.mkdirSync(predictableDir, { mode: 0o500 })
         const host1 = createMockHost()
@@ -267,19 +291,22 @@ describe('private credential mask file and fail-closed bwrap enforcement', () =>
 
         // 3. Pre-created $TMPDIR/dsh-secret-manager-mask/HIDDEN-BY-DSH.txt as symlink to canary.txt
         fs.chmodSync(predictableDir, 0o700)
+        try { fs.chmodSync(predictableNote, 0o600) } catch { /* ignore */ }
         fs.unlinkSync(predictableNote)
-        fs.symlinkSync(canaryPath, predictableNote)
-        const host3 = createMockHost()
-        installSandboxAndSecretGuard(host3.ctx as never, { maskCredentialFiles: true })
-        const confined3 = await host3.sandboxService.confine(bwrapCmd)
-        const argv3 = confined3.argv ?? []
-        const bindIdx3 = argv3.indexOf(awsCreds)
-        expect(bindIdx3).toBeGreaterThan(1)
-        expect(fs.readFileSync(canaryPath, 'utf8')).toBe('CANARY-INTACT')
-        host3.dispose()
+        if (trySymlinkSync(canaryPath, predictableNote)) {
+          const host3 = createMockHost()
+          installSandboxAndSecretGuard(host3.ctx as never, { maskCredentialFiles: true })
+          const confined3 = await host3.sandboxService.confine(bwrapCmd)
+          const argv3 = confined3.argv ?? []
+          const bindIdx3 = argv3.indexOf(awsCreds)
+          expect(bindIdx3).toBeGreaterThan(1)
+          expect(fs.readFileSync(canaryPath, 'utf8')).toBe('CANARY-INTACT')
+          host3.dispose()
+        }
       })
     } finally {
       try { fs.chmodSync(predictableDir, 0o700) } catch { /* ignore */ }
+      try { fs.chmodSync(predictableNote, 0o600) } catch { /* ignore */ }
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
@@ -318,66 +345,69 @@ describe('private credential mask file and fail-closed bwrap enforcement', () =>
     }
   })
 
-  it('enforces lstatSync ownership/mode and O_NOFOLLOW checks on explicit ensureHiddenNoteFile directories', () => {
-    if (process.platform === 'win32') return
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-guard-explicit-'))
+  it('enforces private directory and note file invariants in verifyHiddenNoteFile', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-guard-verify-'))
+    const created = createPrivateHiddenNoteFile()
     try {
-      const validDir = path.join(root, 'valid')
-      const notePath = ensureHiddenNoteFile(validDir)
-      expect(fs.readFileSync(notePath, 'utf8')).toBe(HIDDEN_NOTE_CONTENT)
-      expect(() => verifyHiddenNoteFile(notePath)).not.toThrow()
+      expect(fs.readFileSync(created.notePath, 'utf8')).toBe(HIDDEN_NOTE_CONTENT)
+      expect(() => verifyHiddenNoteFile(created.notePath)).not.toThrow()
 
-      // Symlinked directory must be rejected
-      const realTarget = path.join(root, 'real-dir')
-      const symlinkDir = path.join(root, 'symlink-dir')
-      fs.mkdirSync(realTarget, { mode: 0o700 })
-      fs.symlinkSync(realTarget, symlinkDir)
-      expect(() => ensureHiddenNoteFile(symlinkDir)).toThrow(/not a regular directory/)
+      if (process.platform !== 'win32') {
+        // Symlinked directory must be rejected
+        const realTarget = path.join(root, 'real-dir')
+        const symlinkDir = path.join(root, 'symlink-dir')
+        fs.mkdirSync(realTarget, { mode: 0o700 })
+        fs.writeFileSync(path.join(realTarget, HIDDEN_NOTE_FILENAME), HIDDEN_NOTE_CONTENT, { mode: 0o400 })
+        if (trySymlinkSync(realTarget, symlinkDir)) {
+          expect(() => verifyHiddenNoteFile(path.join(symlinkDir, HIDDEN_NOTE_FILENAME))).toThrow(/not a regular directory/)
+        }
 
-      // World-writable directory must be rejected
-      const wideDir = path.join(root, 'wide-dir')
-      fs.mkdirSync(wideDir)
-      fs.chmodSync(wideDir, 0o777)
-      expect(() => ensureHiddenNoteFile(wideDir)).toThrow(/group- or world-writable/)
-
-      // Pre-existing symlinked note file must be rejected without modifying the target
-      const symlinkNoteDir = path.join(root, 'symlink-note-dir')
-      const canary = path.join(root, 'canary.txt')
-      fs.mkdirSync(symlinkNoteDir, { mode: 0o700 })
-      fs.writeFileSync(canary, 'DO-NOT-TOUCH', 'utf8')
-      fs.symlinkSync(canary, path.join(symlinkNoteDir, HIDDEN_NOTE_FILENAME))
-      expect(() => ensureHiddenNoteFile(symlinkNoteDir)).toThrow(/non-regular/)
-      expect(fs.readFileSync(canary, 'utf8')).toBe('DO-NOT-TOUCH')
+        // World-writable directory must be rejected
+        const wideDir = path.join(root, 'wide-dir')
+        fs.mkdirSync(wideDir)
+        fs.chmodSync(wideDir, 0o777)
+        fs.writeFileSync(path.join(wideDir, HIDDEN_NOTE_FILENAME), HIDDEN_NOTE_CONTENT, { mode: 0o400 })
+        expect(() => verifyHiddenNoteFile(path.join(wideDir, HIDDEN_NOTE_FILENAME))).toThrow(/group- or world-writable/)
+      }
     } finally {
+      try { fs.chmodSync(created.notePath, 0o600) } catch { /* ignore */ }
+      fs.rmSync(created.ownedDir, { recursive: true, force: true })
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
 
-  it('fails closed for bwrap when mask file cannot be created or verified', async () => {
+  it('fails closed for bwrap when mask file is missing or tampered, and skips verification when no targets exist', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-guard-fail-closed-'))
     const targets = [{ group: 'cloud' as const, path: path.join(root, 'creds'), kind: 'file' as const }]
     fs.writeFileSync(targets[0].path, 'secret', 'utf8')
     const bwrapArgv = ['bwrap', '--ro-bind', '/', '/', '--', 'bash', '-lc', 'ls']
 
     try {
-      // Missing note file throws instead of returning unmasked argv
+      // No existing targets: skips mask verification and returns original argv unchanged
+      const absentTargets = [{ group: 'npm' as const, path: path.join(root, 'does-not-exist.npmrc'), kind: 'file' as const }]
+      expect(maskSandboxArgv(bwrapArgv, absentTargets, '')).toEqual(bwrapArgv)
+
+      // Missing note file with an existing target throws instead of returning unmasked argv
       expect(() => maskSandboxArgv(bwrapArgv, targets, path.join(root, 'missing', HIDDEN_NOTE_FILENAME))).toThrow()
 
-      // Tampered note file throws
+      // Even with a custom existsSync callback, maskSandboxArgv still enforces verifyHiddenNoteFile
       const privDir = path.join(root, 'priv')
       fs.mkdirSync(privDir, { mode: 0o700 })
       const tamperedNote = path.join(privDir, HIDDEN_NOTE_FILENAME)
       fs.writeFileSync(tamperedNote, 'TAMPERED', { mode: 0o400 })
       expect(() => maskSandboxArgv(bwrapArgv, targets, tamperedNote)).toThrow(/contents do not match/)
+      expect(() => maskSandboxArgv(bwrapArgv, targets, tamperedNote, () => true)).toThrow(/contents do not match/)
 
-      // Symlinked note file throws
+      // Symlinked note file throws when symlinks are supported
       const symlinkNote = path.join(privDir, 'link-note.txt')
       const realNote = path.join(privDir, 'real-note.txt')
       fs.writeFileSync(realNote, HIDDEN_NOTE_CONTENT, { mode: 0o400 })
-      fs.symlinkSync(realNote, symlinkNote)
-      expect(() => maskSandboxArgv(bwrapArgv, targets, symlinkNote)).toThrow(/not a regular file/)
+      if (trySymlinkSync(realNote, symlinkNote)) {
+        expect(() => maskSandboxArgv(bwrapArgv, targets, symlinkNote)).toThrow(/not a regular file/)
+      }
 
-      // When all candidate mask roots are read-only, bwrap confine rejects rather than failing open
+      // When all candidate mask roots are read-only, bwrap confine rejects if a target exists,
+      // passes through if no target exists, and keeps macOS Seatbelt working
       if (process.platform !== 'win32' && process.getuid?.() !== 0) {
         const roTmp = path.join(root, 'ro-tmp')
         const roHome = path.join(root, 'ro-home')
@@ -385,8 +415,17 @@ describe('private credential mask file and fail-closed bwrap enforcement', () =>
         fs.mkdirSync(roHome, { mode: 0o500 })
         try {
           await withEnv({ TMPDIR: roTmp, HOME: roHome, DSH_HOME: undefined, XDG_RUNTIME_DIR: undefined }, async () => {
+            const emptyHost = createMockHost()
+            installSandboxAndSecretGuard(emptyHost.ctx as never, { maskCredentialFiles: true, maskGroups: ['npm'] })
+            const passthrough = await emptyHost.sandboxService.confine({ argv: bwrapArgv })
+            expect(passthrough.argv).toEqual(bwrapArgv)
+            emptyHost.dispose()
+
             const host = createMockHost()
-            installSandboxAndSecretGuard(host.ctx as never, { maskCredentialFiles: true })
+            installSandboxAndSecretGuard(host.ctx as never, {
+              maskCredentialFiles: true,
+              extraMaskedPaths: [targets[0].path],
+            })
             await expect(host.sandboxService.confine({ argv: bwrapArgv })).rejects.toThrow()
 
             // macOS Seatbelt sandbox-exec still works even without a bwrap mask file
@@ -401,6 +440,173 @@ describe('private credential mask file and fail-closed bwrap enforcement', () =>
           try { fs.chmodSync(roHome, 0o700) } catch { /* ignore */ }
         }
       }
+    } finally {
+      try { fs.chmodSync(path.join(root, 'priv', HIDDEN_NOTE_FILENAME), 0o600) } catch { /* ignore */ }
+      try { fs.chmodSync(path.join(root, 'priv', 'real-note.txt'), 0o600) } catch { /* ignore */ }
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('self-heals when the private mask directory is externally deleted (ENOENT) but fails closed on tampering', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-guard-heal-'))
+    const isolatedTmp = path.join(root, 'tmp')
+    const isolatedHome = path.join(root, 'home')
+    const awsCreds = path.join(isolatedHome, '.aws', 'credentials')
+    fs.mkdirSync(isolatedTmp, { recursive: true })
+    fs.mkdirSync(path.dirname(awsCreds), { recursive: true })
+    fs.writeFileSync(awsCreds, 'secret', 'utf8')
+    const bwrapCmd = { argv: ['bwrap', '--ro-bind', '/', '/', '--', 'bash', '-lc', 'ls'] }
+
+    try {
+      await withEnv({
+        TMPDIR: isolatedTmp,
+        TMP: isolatedTmp,
+        TEMP: isolatedTmp,
+        HOME: isolatedHome,
+        USERPROFILE: isolatedHome,
+        DSH_HOME: undefined,
+        XDG_RUNTIME_DIR: undefined,
+      }, async () => {
+        const host = createMockHost()
+        installSandboxAndSecretGuard(host.ctx as never, { maskCredentialFiles: true })
+
+        const first = await host.sandboxService.confine(bwrapCmd)
+        const firstIdx = (first.argv ?? []).indexOf(awsCreds)
+        expect(firstIdx).toBeGreaterThan(1)
+        const notePath1 = first.argv![firstIdx - 1]
+        const dir1 = path.dirname(notePath1)
+
+        // Simulate external tmpfiles cleanup removing the private mask dir
+        try { fs.chmodSync(notePath1, 0o600) } catch { /* ignore */ }
+        fs.rmSync(dir1, { recursive: true, force: true })
+        expect(fs.existsSync(dir1)).toBe(false)
+
+        const healed = await host.sandboxService.confine(bwrapCmd)
+        const healedIdx = (healed.argv ?? []).indexOf(awsCreds)
+        expect(healedIdx).toBeGreaterThan(1)
+        const notePath2 = healed.argv![healedIdx - 1]
+        const dir2 = path.dirname(notePath2)
+        expect(dir2).not.toBe(dir1)
+        expect(fs.readFileSync(notePath2, 'utf8')).toBe(HIDDEN_NOTE_CONTENT)
+
+        // Tampering with the note file must NOT auto-heal; it must fail closed
+        fs.chmodSync(notePath2, 0o600)
+        fs.writeFileSync(notePath2, 'TAMPERED-CONTENT', 'utf8')
+        fs.chmodSync(notePath2, 0o400)
+        await expect(host.sandboxService.confine(bwrapCmd)).rejects.toThrow(/contents do not match/)
+
+        host.dispose()
+        expect(fs.existsSync(dir2)).toBe(false)
+      })
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('defers private mask directory cleanup until an in-flight confine call completes during dispose', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-guard-inflight-'))
+    const isolatedTmp = path.join(root, 'tmp')
+    const isolatedHome = path.join(root, 'home')
+    const awsCreds = path.join(isolatedHome, '.aws', 'credentials')
+    fs.mkdirSync(isolatedTmp, { recursive: true })
+    fs.mkdirSync(path.dirname(awsCreds), { recursive: true })
+    fs.writeFileSync(awsCreds, 'secret', 'utf8')
+    const bwrapCmd = { argv: ['bwrap', '--ro-bind', '/', '/', '--', 'bash', '-lc', 'ls'] }
+
+    let resolveOriginal!: (value: { argv?: string[] }) => void
+    const originalConfine = () => new Promise<{ argv?: string[] }>(resolve => { resolveOriginal = resolve })
+    const sharedSandbox = { confine: originalConfine }
+
+    try {
+      await withEnv({
+        TMPDIR: isolatedTmp,
+        TMP: isolatedTmp,
+        TEMP: isolatedTmp,
+        HOME: isolatedHome,
+        USERPROFILE: isolatedHome,
+        DSH_HOME: undefined,
+        XDG_RUNTIME_DIR: undefined,
+      }, async () => {
+        const host = createMockHost(sharedSandbox)
+        installSandboxAndSecretGuard(host.ctx as never, { maskCredentialFiles: true })
+
+        const pending = host.sandboxService.confine(bwrapCmd)
+        host.dispose()
+        expect(host.sandboxService.confine).toBe(originalConfine)
+
+        resolveOriginal(bwrapCmd)
+        const confined = await pending
+        const argv = confined.argv ?? []
+        const bindIdx = argv.indexOf(awsCreds)
+        expect(bindIdx).toBeGreaterThan(1)
+        const maskDir = path.dirname(argv[bindIdx - 1])
+        expect(fs.existsSync(maskDir)).toBe(false)
+      })
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('shares a single wrapper across multiple instances and becomes inert behind an outer decorator on unload', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-guard-multi-'))
+    const isolatedTmp = path.join(root, 'tmp')
+    const isolatedHome = path.join(root, 'home')
+    const awsCreds = path.join(isolatedHome, '.aws', 'credentials')
+    fs.mkdirSync(isolatedTmp, { recursive: true })
+    fs.mkdirSync(path.dirname(awsCreds), { recursive: true })
+    fs.writeFileSync(awsCreds, 'secret', 'utf8')
+    const bwrapCmd = { argv: ['bwrap', '--ro-bind', '/', '/', '--', 'bash', '-lc', 'ls'] }
+
+    try {
+      await withEnv({
+        TMPDIR: isolatedTmp,
+        TMP: isolatedTmp,
+        TEMP: isolatedTmp,
+        HOME: isolatedHome,
+        USERPROFILE: isolatedHome,
+        DSH_HOME: undefined,
+        XDG_RUNTIME_DIR: undefined,
+      }, async () => {
+        // 1. Two instances on the same sandbox share one wrapper and mask directory without duplicate binds
+        const originalConfine = async (cmd: { argv?: string[] }) => cmd
+        const sharedSandbox = { confine: originalConfine }
+        const hostA = createMockHost(sharedSandbox)
+        const hostB = createMockHost(sharedSandbox)
+        installSandboxAndSecretGuard(hostA.ctx as never, { maskCredentialFiles: true })
+        installSandboxAndSecretGuard(hostB.ctx as never, { maskCredentialFiles: true })
+
+        const both = await sharedSandbox.confine(bwrapCmd)
+        const bothMatches = (both.argv ?? []).filter(arg => arg === awsCreds)
+        expect(bothMatches).toHaveLength(1)
+        const sharedMaskDir = path.dirname(both.argv![both.argv!.indexOf(awsCreds) - 1])
+
+        // Disposing A first keeps B working and preserves the shared mask dir
+        hostA.dispose()
+        expect(fs.existsSync(sharedMaskDir)).toBe(true)
+        const afterA = await sharedSandbox.confine(bwrapCmd)
+        expect((afterA.argv ?? []).filter(arg => arg === awsCreds)).toHaveLength(1)
+
+        // Disposing B cleans up the shared mask dir and restores originalConfine
+        hostB.dispose()
+        expect(fs.existsSync(sharedMaskDir)).toBe(false)
+        expect(sharedSandbox.confine).toBe(originalConfine)
+
+        // 2. When an outer decorator retains our wrapper, unloading makes our wrapper inert
+        const hostOuter = createMockHost(sharedSandbox)
+        installSandboxAndSecretGuard(hostOuter.ctx as never, { maskCredentialFiles: true })
+        const retained = sharedSandbox.confine
+        const outerConfine = async (cmd: { argv?: string[] }) => retained(cmd)
+        sharedSandbox.confine = outerConfine
+
+        const activeResult = await sharedSandbox.confine(bwrapCmd)
+        const outerMaskDir = path.dirname(activeResult.argv![activeResult.argv!.indexOf(awsCreds) - 1])
+        hostOuter.dispose()
+        expect(fs.existsSync(outerMaskDir)).toBe(false)
+        expect(sharedSandbox.confine).toBe(outerConfine)
+
+        const afterDispose = await sharedSandbox.confine(bwrapCmd)
+        expect(afterDispose.argv).toEqual(bwrapCmd.argv)
+      })
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }

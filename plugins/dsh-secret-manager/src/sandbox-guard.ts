@@ -21,11 +21,10 @@
  *
  * Adapted from `herenfor/dsh-runtime-tuning` (MIT License).
  */
-import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
+import { symbols, type Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { PostToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
@@ -285,70 +284,21 @@ export function verifyHiddenNoteFile(notePath: string): void {
   }
 }
 
-function writeNewFileNoFollow(filePath: string, content: string): void {
+function writeExclusiveHiddenNoteFile(dirPath: string): string {
+  verifyPrivateDir(dirPath)
+  const notePath = path.join(dirPath, HIDDEN_NOTE_FILENAME)
   const flags = fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | NOFOLLOW_FLAG
-  const fd = fs.openSync(filePath, flags, 0o400)
+  const fd = fs.openSync(notePath, flags, 0o400)
   try {
-    fs.writeFileSync(fd, content, 'utf8')
+    fs.writeFileSync(fd, HIDDEN_NOTE_CONTENT, 'utf8')
   } finally {
     fs.closeSync(fd)
-  }
-}
-
-function writeHiddenNoteFileSafe(dir: string): string {
-  verifyPrivateDir(dir)
-  const notePath = path.join(dir, HIDDEN_NOTE_FILENAME)
-
-  let existingStat: fs.Stats | undefined
-  try {
-    existingStat = fs.lstatSync(notePath)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
-  }
-
-  if (!existingStat) {
-    writeNewFileNoFollow(notePath, HIDDEN_NOTE_CONTENT)
-    verifyHiddenNoteFile(notePath)
-    return notePath
-  }
-
-  if (existingStat.isSymbolicLink() || !existingStat.isFile()) {
-    throw new Error(`Refusing to use non-regular credential mask file: ${notePath}`)
-  }
-  if (typeof process.getuid === 'function') {
-    const uid = process.getuid()
-    if (existingStat.uid !== uid) {
-      throw new Error(`Credential mask file is not owned by the current user: ${notePath}`)
-    }
-    if ((existingStat.mode & 0o022) !== 0) {
-      throw new Error(`Credential mask file must not be group- or world-writable: ${notePath}`)
-    }
-  }
-
-  const { content } = readRegularFileNoFollow(notePath)
-  if (content === HIDDEN_NOTE_CONTENT) {
-    return notePath
-  }
-
-  const tmpPath = path.join(dir, `.${HIDDEN_NOTE_FILENAME}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`)
-  try {
-    writeNewFileNoFollow(tmpPath, HIDDEN_NOTE_CONTENT)
-    fs.renameSync(tmpPath, notePath)
-  } catch (error) {
-    try { fs.unlinkSync(tmpPath) } catch { /* best-effort cleanup */ }
-    throw error
   }
   verifyHiddenNoteFile(notePath)
   return notePath
 }
 
-function createPrivateHiddenNoteFile(explicitDir?: string): { notePath: string; ownedDir?: string } {
-  if (explicitDir !== undefined) {
-    fs.mkdirSync(explicitDir, { recursive: true, mode: 0o700 })
-    const notePath = writeHiddenNoteFileSafe(explicitDir)
-    return { notePath }
-  }
-
+export function createPrivateHiddenNoteFile(): { notePath: string; ownedDir: string } {
   const dshBase = process.env.DSH_HOME && process.env.DSH_HOME.trim().length > 0
     ? path.resolve(process.env.DSH_HOME)
     : path.join(os.homedir(), '.dsh')
@@ -371,21 +321,15 @@ function createPrivateHiddenNoteFile(explicitDir?: string): { notePath: string; 
       if (process.platform !== 'win32') {
         fs.chmodSync(createdDir, 0o700)
       }
-      const notePath = writeHiddenNoteFileSafe(createdDir)
+      const notePath = writeExclusiveHiddenNoteFile(createdDir)
       return { notePath, ownedDir: createdDir }
     } catch (error) {
-      if (createdDir) {
-        try { fs.rmSync(createdDir, { recursive: true, force: true }) } catch { /* best-effort cleanup */ }
-      }
+      removeDirBestEffort(createdDir)
       errors.push(`${candidate.root}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
   throw new Error(`Unable to create private credential mask directory (${errors.join('; ')})`)
-}
-
-export function ensureHiddenNoteFile(dir?: string): string {
-  return createPrivateHiddenNoteFile(dir).notePath
 }
 
 function escapeSeatbeltString(value: string): string {
@@ -399,31 +343,28 @@ export function maskSandboxArgv(
   argv: readonly string[],
   targets: readonly MaskedTarget[],
   notePath: string,
-  existsSync?: (p: string) => boolean,
+  existsSync: (p: string) => boolean = p => fs.existsSync(p),
   statSync: (p: string) => { isDirectory(): boolean } = p => fs.statSync(p),
-  verifyNoteFile?: (notePath: string) => void,
 ): string[] {
   if (argv.length === 0 || targets.length === 0) return [...argv]
   const bin = path.basename(argv[0]).toLowerCase()
-  const checkExists = existsSync ?? (p => fs.existsSync(p))
 
   // Linux bubblewrap: `bwrap ... --ro-bind / / ... -- <cmd>`
   if (bin === 'bwrap' || bin === 'bubblewrap') {
     const sepIndex = argv.indexOf('--')
     if (sepIndex < 0) return [...argv]
-    if (verifyNoteFile) {
-      verifyNoteFile(notePath)
-    } else if (existsSync === undefined) {
-      verifyHiddenNoteFile(notePath)
-    } else if (!notePath || !checkExists(notePath)) {
-      throw new Error(`Credential mask file is unavailable for bwrap masking: ${notePath || '<empty>'}`)
-    }
-    const extraArgs: string[] = []
+    const activeTargets: Array<{ path: string; isDir: boolean }> = []
     for (const target of targets) {
-      if (!checkExists(target.path)) continue
+      if (!existsSync(target.path)) continue
       let isDir = target.kind === 'dir'
       try { isDir = statSync(target.path).isDirectory() } catch { /* keep declared kind */ }
-      if (isDir) {
+      activeTargets.push({ path: target.path, isDir })
+    }
+    if (activeTargets.length === 0) return [...argv]
+    verifyHiddenNoteFile(notePath)
+    const extraArgs: string[] = []
+    for (const target of activeTargets) {
+      if (target.isDir) {
         extraArgs.push(
           '--tmpfs', target.path,
           '--ro-bind', notePath, path.posix.join(target.path.replaceAll('\\', '/'), HIDDEN_NOTE_FILENAME),
@@ -433,7 +374,6 @@ export function maskSandboxArgv(
         extraArgs.push('--ro-bind', notePath, target.path)
       }
     }
-    if (extraArgs.length === 0) return [...argv]
     return [...argv.slice(0, sepIndex), ...extraArgs, ...argv.slice(sepIndex)]
   }
 
@@ -701,6 +641,201 @@ function resolveExecutionCwd(exec: unknown): string | undefined {
   return undefined
 }
 
+interface SandboxMaskRegistration {
+  readonly config: ResolvedSandboxGuardConfig
+  readonly logger?: PluginLogger
+}
+
+interface SharedSandboxMaskController {
+  readonly rawSandbox: SandboxServiceLike
+  readonly descriptor: PropertyDescriptor | undefined
+  readonly originalConfine: SandboxServiceLike['confine']
+  readonly wrappedConfine: SandboxServiceLike['confine']
+  readonly registrations: Set<SandboxMaskRegistration>
+  active: boolean
+  inFlight: number
+  notePath: string | undefined
+  ownedMaskDir: string | undefined
+}
+
+const sandboxMaskControllers = new WeakMap<object, SharedSandboxMaskController>()
+
+function removeDirBestEffort(dirPath: string | undefined): void {
+  if (!dirPath) return
+  try {
+    fs.rmSync(dirPath, { recursive: true, force: true })
+  } catch {
+    try {
+      fs.chmodSync(path.join(dirPath, HIDDEN_NOTE_FILENAME), 0o600)
+      fs.rmSync(dirPath, { recursive: true, force: true })
+    } catch {
+      /* best-effort cleanup of per-process mask directory */
+    }
+  }
+}
+
+function isMissingMaskFileError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+}
+
+function collectMergedTargets(registrations: Iterable<SandboxMaskRegistration>): MaskedTarget[] {
+  const dedup = new Map<string, MaskedTarget>()
+  for (const reg of registrations) {
+    for (const target of resolveMaskedTargets(reg.config)) {
+      const key = normalizeComparePath(target.path)
+      if (!dedup.has(key)) dedup.set(key, target)
+    }
+  }
+  return [...dedup.values()]
+}
+
+function logControllerError(
+  registrations: Iterable<SandboxMaskRegistration>,
+  code: string,
+  message: string,
+  error: unknown,
+): void {
+  const errObj = error instanceof Error ? error : undefined
+  const details = { reason: error instanceof Error ? error.message : String(error) }
+  for (const reg of registrations) {
+    reg.logger?.error(code, message, errObj, details)
+  }
+}
+
+function refreshControllerMaskFile(controller: SharedSandboxMaskController): void {
+  const previousDir = controller.ownedMaskDir
+  const created = createPrivateHiddenNoteFile()
+  controller.notePath = created.notePath
+  controller.ownedMaskDir = created.ownedDir
+  if (previousDir && previousDir !== created.ownedDir) {
+    removeDirBestEffort(previousDir)
+  }
+}
+
+function cleanupControllerDirIfIdle(controller: SharedSandboxMaskController): void {
+  if (controller.active || controller.inFlight > 0) return
+  const dir = controller.ownedMaskDir
+  controller.ownedMaskDir = undefined
+  controller.notePath = undefined
+  removeDirBestEffort(dir)
+}
+
+function attachSandboxMask(
+  sandbox: SandboxServiceLike,
+  registration: SandboxMaskRegistration,
+): () => void {
+  const rawSandbox =
+    (sandbox as unknown as Record<symbol, SandboxServiceLike | undefined>)[symbols.original] ?? sandbox
+  let controller = sandboxMaskControllers.get(rawSandbox)
+
+  if (!controller) {
+    const descriptor = Object.getOwnPropertyDescriptor(rawSandbox, 'confine')
+    const originalConfine = rawSandbox.confine
+    const registrations = new Set<SandboxMaskRegistration>([registration])
+
+    const nextController: SharedSandboxMaskController = {
+      rawSandbox,
+      descriptor,
+      originalConfine,
+      registrations,
+      active: true,
+      inFlight: 0,
+      notePath: undefined,
+      ownedMaskDir: undefined,
+      wrappedConfine: async function (this: unknown, command: SandboxCommandLike, options?: unknown) {
+        if (!nextController.active) {
+          return originalConfine.call(this ?? rawSandbox, command, options)
+        }
+        const activeRegistrations = [...nextController.registrations]
+        nextController.inFlight += 1
+        try {
+          const confined = await originalConfine.call(this ?? rawSandbox, command, options)
+          if (!confined || !Array.isArray(confined.argv)) return confined
+          const targets = collectMergedTargets(activeRegistrations)
+          if (targets.length === 0) return confined
+
+          let nextArgv: string[]
+          try {
+            nextArgv = maskSandboxArgv(confined.argv, targets, nextController.notePath ?? '')
+          } catch (firstError) {
+            const canHeal = !nextController.notePath || isMissingMaskFileError(firstError)
+            if (!canHeal || !nextController.active) {
+              logControllerError(
+                activeRegistrations,
+                'sandbox-guard.mask-failed',
+                'Failed to enforce bwrap credential file masking; blocking sandboxed command.',
+                firstError,
+              )
+              throw firstError
+            }
+            try {
+              refreshControllerMaskFile(nextController)
+              nextArgv = maskSandboxArgv(confined.argv, targets, nextController.notePath ?? '')
+            } catch (retryError) {
+              logControllerError(
+                activeRegistrations,
+                'sandbox-guard.mask-failed',
+                'Failed to enforce bwrap credential file masking; blocking sandboxed command.',
+                retryError,
+              )
+              throw retryError
+            }
+          }
+
+          return nextArgv.length === confined.argv.length && nextArgv.every((arg, idx) => arg === confined.argv![idx])
+            ? confined
+            : { ...confined, argv: nextArgv }
+        } finally {
+          nextController.inFlight -= 1
+          cleanupControllerDirIfIdle(nextController)
+        }
+      },
+    }
+
+    try {
+      refreshControllerMaskFile(nextController)
+    } catch (error) {
+      logControllerError(
+        registrations,
+        'sandbox-guard.mask-init-failed',
+        'Failed to initialize private credential mask file; bwrap masking will fail closed.',
+        error,
+      )
+    }
+
+    Object.defineProperty(rawSandbox, 'confine', {
+      value: nextController.wrappedConfine,
+      configurable: true,
+      writable: true,
+    })
+    sandboxMaskControllers.set(rawSandbox, nextController)
+    controller = nextController
+  } else {
+    controller.registrations.add(registration)
+  }
+
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    controller.registrations.delete(registration)
+    if (controller.registrations.size > 0) return
+
+    controller.active = false
+    if (sandboxMaskControllers.get(rawSandbox) === controller) {
+      sandboxMaskControllers.delete(rawSandbox)
+    }
+    if (rawSandbox.confine === controller.wrappedConfine) {
+      if (controller.descriptor) {
+        Object.defineProperty(rawSandbox, 'confine', controller.descriptor)
+      } else {
+        delete (rawSandbox as Partial<SandboxServiceLike>).confine
+      }
+    }
+    cleanupControllerDirIfIdle(controller)
+  }
+}
+
 export function installSandboxAndSecretGuard(
   ctx: Context,
   config: SandboxGuardConfig = {},
@@ -714,65 +849,13 @@ export function installSandboxAndSecretGuard(
   }
 
   if (resolved.maskCredentialFiles) {
-    let notePath: string | undefined
-    let ownedMaskDir: string | undefined
-    try {
-      const created = createPrivateHiddenNoteFile()
-      notePath = created.notePath
-      ownedMaskDir = created.ownedDir
-    } catch (error) {
-      logger?.error(
-        'sandbox-guard.mask-init-failed',
-        'Failed to initialize private credential mask file; bwrap masking will fail closed.',
-        error instanceof Error ? error : undefined,
-        { reason: error instanceof Error ? error.message : String(error) },
-      )
-    }
-
-    if (ownedMaskDir) {
-      const dirToCleanup = ownedMaskDir
-      host.effect(() => () => {
-        try {
-          fs.rmSync(dirToCleanup, { recursive: true, force: true })
-        } catch {
-          /* best-effort cleanup of per-process mask directory */
-        }
-      }, 'secret-manager.sandbox-mask-dir')
-    }
-
     host.inject(['sandbox'], inner => {
       const sandbox = (inner as unknown as { sandbox?: SandboxServiceLike }).sandbox
       if (!sandbox || typeof sandbox.confine !== 'function') return
-      const originalConfine = sandbox.confine
-      const wrappedConfine: SandboxServiceLike['confine'] = async function (
-        this: unknown,
-        command: SandboxCommandLike,
-        options?: unknown,
-      ) {
-        const confined = await originalConfine.call(this ?? sandbox, command, options)
-        if (!confined || !Array.isArray(confined.argv)) return confined
-        const targets = resolveMaskedTargets(resolved)
-        try {
-          const nextArgv = maskSandboxArgv(confined.argv, targets, notePath ?? '')
-          return nextArgv.length === confined.argv.length && nextArgv.every((arg, idx) => arg === confined.argv![idx])
-            ? confined
-            : { ...confined, argv: nextArgv }
-        } catch (error) {
-          logger?.error(
-            'sandbox-guard.mask-failed',
-            'Failed to enforce bwrap credential file masking; blocking sandboxed command.',
-            error instanceof Error ? error : undefined,
-            { reason: error instanceof Error ? error.message : String(error) },
-          )
-          throw error
-        }
-      }
-      inner.effect(() => {
-        sandbox.confine = wrappedConfine
-        return () => {
-          if (sandbox.confine === wrappedConfine) sandbox.confine = originalConfine
-        }
-      }, 'secret-manager.sandbox-mask')
+      inner.effect(
+        () => attachSandboxMask(sandbox, { config: resolved, logger }),
+        'secret-manager.sandbox-mask',
+      )
     })
   }
 
