@@ -40,6 +40,7 @@ import {
 } from '@klarkxy/dsh-model-route/model-picker'
 import { EffortPreference } from './effort-preference.ts'
 import { installClientPluginLogger, type PluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
+import { officialFocus } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { PeriodicCardMenu, periodicCopy } from './periodic-cards.tsx'
 import { periodicStore, type PeriodicPrefs } from './periodic-store.ts'
 
@@ -665,7 +666,9 @@ export const modelPickerCss = `${modelMenuCss}
   font-size: 16px;
   font-weight: 600;
   text-align: center;
-  outline: none;
+}
+.dsh-model-picker-shortInput:focus-visible {
+  ${officialFocus('1px')};
 }
 .dsh-model-picker-full {
   max-width: 100%;

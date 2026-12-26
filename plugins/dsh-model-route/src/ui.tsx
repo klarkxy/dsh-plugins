@@ -750,7 +750,8 @@ export const modelMenuCss = `
   right: 4px;
   transform: translateY(-50%);
 }
-.dsh-model-menu-searchClear:hover, .dsh-model-menu-searchClear:focus-visible { background: var(--dsw-alias-interactive-bg-hover); outline: none; }
+.dsh-model-menu-searchClear:hover, .dsh-model-menu-searchClear:focus-visible { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-model-menu-searchClear:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
 .dsh-model-menu-groups { min-height: 0; overflow-y: auto; }
 .dsh-model-menu-leading { border-bottom: 0.5px solid var(--dsw-alias-border-l2); margin-bottom: 3px; padding-bottom: 3px; }
 .dsh-model-menu-option {
@@ -764,7 +765,6 @@ export const modelMenuCss = `
   cursor: pointer;
   background: none;
   border: none;
-  outline: none;
   align-items: center;
   gap: 6px;
   padding: 5px 7px;
@@ -773,6 +773,7 @@ export const modelMenuCss = `
 .dsh-model-menu-option:not(.dsh-model-menu-modelOption):hover:not(:disabled),
 .dsh-model-menu-option:focus-visible,
 .dsh-model-menu-optionActive:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-model-menu-option:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }
 .dsh-model-menu-modelOption:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-model-menu-selected { background: none; }
 .dsh-model-menu-option:disabled { color: var(--dsw-alias-label-dimmed); cursor: default; }
@@ -794,7 +795,6 @@ export const modelMenuCss = `
   text-align: left;
   background: none;
   border: none;
-  outline: none;
   align-items: center;
   gap: 6px;
   padding: 0 8px;
@@ -803,6 +803,7 @@ export const modelMenuCss = `
   display: flex;
 }
 .dsh-model-menu-cell:hover, .dsh-model-menu-cell:focus-visible { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-model-menu-cell:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }
 .dsh-model-menu-cellLabel { white-space: nowrap; flex: none; }
 .dsh-model-menu-cellValue { text-overflow: ellipsis; white-space: nowrap; text-align: right; min-width: 0; color: var(--dsw-alias-label-tertiary); flex: auto; overflow: hidden; }
 .dsh-model-menu-cellChevron { width: 12px; height: 12px; color: var(--dsw-alias-menu-icon); flex: none; }
