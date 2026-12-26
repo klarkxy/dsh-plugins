@@ -334,10 +334,10 @@ describe('ModelPicker periodic card grid (default view)', () => {
       await act(async () => changeValue(widthSlider, '204'))
       expect(surface.style.getPropertyValue('--_card-w')).toBe('204px')
 
-      // Switch to List view and verify searchbox renders.
+      // Switch to List view and verify combobox renders.
       const listBtn = [...env.dom.window.document.querySelectorAll('.dsh-model-picker-viewBtn')].find(btn => btn.textContent === 'List')!
       await env.click(listBtn)
-      expect(env.dom.window.document.querySelector('input[role="searchbox"]')).not.toBeNull()
+      expect(env.dom.window.document.querySelector('input[role="combobox"]')).not.toBeNull()
     } finally { await env.done(root) }
   })
 
@@ -772,11 +772,11 @@ describe('ModelPicker factory component (list view)', () => {
     try {
       await act(async () => root.render(<ModelPicker {...kit} choices={choices} selected={{ provider: 'p', model: 'one' }} onPick={() => {}} efforts={[{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }]} selectedEffort="high" onPickEffort={() => {}} />))
       const trigger = env.dom.window.document.querySelector('button')!
-      expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
+      expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
       expect(trigger.getAttribute('aria-expanded')).toBe('false')
       await env.click(trigger)
       expect(trigger.getAttribute('aria-expanded')).toBe('true')
-      expect(env.dom.window.document.querySelector('input[role="searchbox"]')).not.toBeNull()
+      expect(env.dom.window.document.querySelector('input[role="combobox"]')).not.toBeNull()
       const slider = env.dom.window.document.querySelector<HTMLInputElement>('input[type="range"]')
       expect(slider).not.toBeNull()
       expect(slider!.max).toBe('2') // default row + low + high
@@ -790,7 +790,7 @@ describe('ModelPicker factory component (list view)', () => {
     try {
       await act(async () => root.render(<ModelPicker {...kit} choices={choices} selected={{ provider: 'p', model: 'one' }} onPick={onPick} efforts={[{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }]} selectedEffort="high" onPickEffort={onPickEffort} />))
       await env.click(env.dom.window.document.querySelector('button')!)
-      const twoRow = [...env.dom.window.document.querySelectorAll('[role="menuitemradio"]')].find(row => row.textContent?.includes('Two'))!
+      const twoRow = [...env.dom.window.document.querySelectorAll('[role="option"]')].find(row => row.textContent?.includes('Two'))!
       await env.click(twoRow)
       expect(onPick).toHaveBeenCalledWith({ provider: 'p', model: 'two' })
       await env.click(env.dom.window.document.querySelector('button')!)
@@ -828,13 +828,13 @@ describe('ModelPicker factory component (list view)', () => {
       await act(async () => root.render(<Harness saving={false} />))
       await env.click(env.dom.window.document.querySelector('button')!)
       const menu = env.dom.window.document.querySelector('.dsh-model-menu-menu')!
-      const twoRow = [...env.dom.window.document.querySelectorAll('[role="menuitemradio"]')].find(row => row.textContent?.includes('Two'))!
+      const twoRow = [...env.dom.window.document.querySelectorAll('[role="option"]')].find(row => row.textContent?.includes('Two'))!
       await env.click(twoRow)
       expect(onPick).toHaveBeenCalledWith({ provider: 'p', model: 'two' })
       expect(env.dom.window.document.querySelector('.dsh-model-menu-menu')).toBe(menu)
       await act(async () => root.render(<Harness saving={true} />))
       expect(env.dom.window.document.querySelector('.dsh-model-menu-menu')).toBe(menu)
-      expect(env.dom.window.document.querySelector('[role="menuitemradio"]:not([disabled])')).toBeNull()
+      expect(env.dom.window.document.querySelector('[role="option"]:not([disabled])')).toBeNull()
       await act(async () => root.render(<Harness saving={false} />))
       expect(env.dom.window.document.querySelector('.dsh-model-menu-menu')).toBe(menu)
       const slider = env.dom.window.document.querySelector<HTMLInputElement>('input[type="range"]')!
@@ -843,7 +843,7 @@ describe('ModelPicker factory component (list view)', () => {
       expect(env.dom.window.document.querySelector('.dsh-model-menu-menu')).toBe(menu)
       await act(async () => root.render(<Harness saving={true} />))
       expect(env.dom.window.document.querySelector('.dsh-model-menu-menu')).toBe(menu)
-      await act(async () => env.dom.window.document.querySelector<HTMLInputElement>('[role="searchbox"]')!
+      await act(async () => env.dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')!
         .dispatchEvent(new env.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
       expect(env.dom.window.document.querySelector('.dsh-model-menu-menu')).toBeNull()
     } finally { await env.done(root) }
@@ -856,8 +856,8 @@ describe('ModelPicker factory component (list view)', () => {
       await act(async () => root.render(<ModelPicker {...kit} choices={choices} selected={{ provider: 'p', model: 'one' }} onPick={() => {}} />))
       const trigger = env.dom.window.document.querySelector('button')!
       await env.click(trigger)
-      expect(env.dom.window.document.querySelector('[role="searchbox"]')).not.toBeNull()
-      await act(async () => env.dom.window.document.querySelector<HTMLButtonElement>('[role="menuitemradio"]')!
+      expect(env.dom.window.document.querySelector('[role="combobox"]')).not.toBeNull()
+      await act(async () => env.dom.window.document.querySelector<HTMLButtonElement>('[role="option"]')!
         .dispatchEvent(new env.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
       expect(env.dom.window.document.querySelector('.dsh-model-menu-menu')).toBeNull()
       expect(trigger.getAttribute('aria-expanded')).toBe('false')
@@ -934,7 +934,7 @@ describe('ModelPicker factory component (list view)', () => {
     try {
       await act(async () => root.render(<ModelPicker {...kit} choices={newapiChoices} onPick={() => {}} />))
       await env.click(env.dom.window.document.querySelector('button')!)
-      const rows = [...env.dom.window.document.querySelectorAll('[role="menuitemradio"]')]
+      const rows = [...env.dom.window.document.querySelectorAll('[role="option"]')]
       const magpie = rows.find(row => row.textContent?.includes('GPT-6.2 Sol'))!
       expect(magpie.querySelector('.dsh-model-menu-modelName')!.textContent).toBe('GPT-6.2 Sol · KLARKXY')
       expect(magpie.querySelector('.dsh-model-menu-modelPrice')).toBeNull()
@@ -963,7 +963,7 @@ describe('ModelPicker factory component (list view)', () => {
     try {
       await act(async () => root.render(<ModelPicker {...kit} choices={tinyChoices} onPick={() => {}} />))
       await env.click(env.dom.window.document.querySelector('button')!)
-      const rows = [...env.dom.window.document.querySelectorAll('[role="menuitemradio"]')]
+      const rows = [...env.dom.window.document.querySelectorAll('[role="option"]')]
       const tiny = rows.find(row => row.textContent?.includes('tiny-call'))!
       expect(tiny.querySelector('.dsh-model-menu-modelPriceActual')!.textContent).toBe('$0.00002/call')
       expect(tiny.textContent).not.toContain('Free')
@@ -988,7 +988,7 @@ describe('ModelPicker factory component (list view)', () => {
     try {
       await act(async () => root.render(<ModelPicker {...kit} choices={collisionChoices} onPick={onPick} />))
       await env.click(env.dom.window.document.querySelector('button')!)
-      const rows = [...env.dom.window.document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+      const rows = [...env.dom.window.document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
       const bare = rows.find(row => row.querySelector('.dsh-model-menu-modelName')?.textContent === 'GPT-5 (gpt-5)')!
       const prefixed = rows.find(row => row.querySelector('.dsh-model-menu-modelName')?.textContent === 'GPT-5 (openai/gpt-5)')!
       expect(bare).toBeTruthy()
@@ -1028,7 +1028,7 @@ describe('ComposerModelSeat', () => {
       const trigger = env.dom.window.document.querySelector('button')!
       expect(trigger.textContent).toContain('One')
       await env.click(trigger)
-      const twoRow = [...env.dom.window.document.querySelectorAll('[role="menuitemradio"]')].find(row => row.textContent?.includes('Two'))!
+      const twoRow = [...env.dom.window.document.querySelectorAll('[role="option"]')].find(row => row.textContent?.includes('Two'))!
       await env.click(twoRow)
       expect(props.select).toHaveBeenCalledWith({ provider: 'p', model: 'two' })
     } finally { await env.done(root) }
@@ -1093,7 +1093,7 @@ describe('ComposerModelSeat', () => {
       expect(select).toHaveBeenCalledWith({ provider: 'p', model: 'one', reasoningEffort: 'low' })
       expect(env.dom.window.document.querySelector('input[type="range"]')).not.toBeNull()
       await act(async () => set({ status: 'selecting', pending: { provider: 'p', model: 'one', reasoningEffort: 'low' } }))
-      expect(env.dom.window.document.querySelector('[role="menuitemradio"]:not([disabled])')).toBeNull()
+      expect(env.dom.window.document.querySelector('[role="option"]:not([disabled])')).toBeNull()
       expect(env.dom.window.document.querySelector('input[type="range"]')!.getAttribute('aria-disabled')).toBe('true')
       await act(async () => {
         set({ status: 'error', pending: null, error: 'session/writer-held: held' })
@@ -1114,7 +1114,7 @@ describe('ComposerModelSeat', () => {
       await act(async () => set({ status: 'loading' }))
       expect(env.dom.window.document.querySelector('.dsh-model-picker-status')).toBeNull()
       expect(env.dom.window.document.querySelector('input[type="range"]')).not.toBeNull()
-      const twoRow = [...env.dom.window.document.querySelectorAll('[role="menuitemradio"]:not([disabled])')].find(row => row.textContent?.includes('Two'))
+      const twoRow = [...env.dom.window.document.querySelectorAll('[role="option"]:not([disabled])')].find(row => row.textContent?.includes('Two'))
       expect(twoRow).not.toBeUndefined()
       const { directory: emptyDir } = makeDirectory({ status: 'loading', groups: [], current: null })
       await act(async () => root.render(<ComposerModelSeat {...seatProps({ directory: emptyDir as never, renderFactorySlot: undefined })} />))
@@ -1162,7 +1162,7 @@ describe('ComposerModelSeat', () => {
       await act(async () => root.render(<ComposerModelSeat {...props} />))
       await env.click(env.dom.window.document.querySelector('button')!)
       expect(env.dom.window.document.body.textContent).toContain('不在可用目录中')
-      const lostRow = env.dom.window.document.querySelector('[role="menuitemradio"][title="gone / lost"]')!
+      const lostRow = env.dom.window.document.querySelector('[role="option"][title="gone / lost"]')!
       expect(lostRow.textContent).toContain('lost')
       await env.click(lostRow)
       expect(props.select).not.toHaveBeenCalled()
@@ -1176,7 +1176,7 @@ describe('ComposerModelSeat', () => {
     try {
       await act(async () => root.render(<ComposerModelSeat {...props} />))
       await env.click(env.dom.window.document.querySelector('button')!)
-      const twoRow = [...env.dom.window.document.querySelectorAll('[role="menuitemradio"]')].find(row => row.textContent?.includes('Two'))!
+      const twoRow = [...env.dom.window.document.querySelectorAll('[role="option"]')].find(row => row.textContent?.includes('Two'))!
       await env.click(twoRow)
       expect(props.select).toHaveBeenCalledWith({ provider: 'p', model: 'two' })
     } finally { await env.done(root) }
@@ -1195,7 +1195,7 @@ describe('ComposerModelSeat', () => {
       await act(async () => root.render(<ComposerModelSeat {...props} />))
       expect(props.load).toHaveBeenCalledTimes(1)
       await env.click(env.dom.window.document.querySelector('button')!)
-      const search = env.dom.window.document.querySelector<HTMLInputElement>('[role="searchbox"]')!
+      const search = env.dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')!
       const menu = env.dom.window.document.querySelector('.dsh-model-menu-menu')!
       const groupsEl = env.dom.window.document.querySelector<HTMLElement>('.dsh-model-menu-groups')!
       const slider = env.dom.window.document.querySelector<HTMLInputElement>('input[type="range"]')!
@@ -1219,7 +1219,7 @@ describe('ComposerModelSeat', () => {
       expect(env.dom.window.document.activeElement).toBe(search)
       expect(groupsEl.scrollTop).toBe(48)
       expect(props.load).toHaveBeenCalledTimes(loads)
-      const twoRow = [...env.dom.window.document.querySelectorAll('[role="menuitemradio"]')].find(row => row.textContent?.includes('Two'))!
+      const twoRow = [...env.dom.window.document.querySelectorAll('[role="option"]')].find(row => row.textContent?.includes('Two'))!
       await env.click(twoRow)
       expect(props.select).toHaveBeenCalledWith({ provider: 'p', model: 'two' })
       await act(async () => set({
