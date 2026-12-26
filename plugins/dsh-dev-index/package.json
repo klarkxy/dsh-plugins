@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-dev-index",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "description": "DSH Docs: browse official DSH developer documentation in the Plugins page; in Creator mode the agent also gets two read-only tools to search docs and inspect plugins across the catalog, npm, and GitHub (dsh_docs, dsh_plugins).",
   "icon": "./icon.svg",
   "keywords": [
@@ -124,6 +124,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "66e282408b0e761e97c5ae4bfc76333ca36023f528b6936e6e50bdcfe09ec7b5"
+    "contentHash": "215e8420fe5bf633a064797ece18e0929edfcea3fafd085026ecdbe63a428c8c"
   }
 }
