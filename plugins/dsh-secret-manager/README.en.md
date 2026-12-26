@@ -40,6 +40,7 @@ Replace `web` with your profile name, restart if prompted, and ensure **Secret M
 - **Strict session & lifetime bounds**: grants apply only to the approving top-level session, are **not** inherited by subagents, expire after ~1 hour, and clear on replace, delete, or Host restart; unanswered dialogs expire after 5 minutes.
 - **Shell & HTTP boundaries**: shell injection supports native non-persistent shells only; `secret_http` allows exact `https://` origins only (no wildcards, plain HTTP, embedded URL credentials, or redirects) with response size limits.
 - **Explicit confirmation only**: recognized raw token literals in non-secret tool arguments are blocked outright, unrecognized strings are never auto-rewritten, and every save, grant, replacement, or revocation requires your action.
+- **Fail-closed credential masking**: when credential file masking is enabled, if the protective mask file is unavailable or fails verification, Linux `bwrap` sandbox commands are blocked rather than running unmasked.
 
 ## Downloads
 
