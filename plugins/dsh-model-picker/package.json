@@ -51,8 +51,7 @@
     "test": "vitest run --root ../.. --config vitest.editor-plugins.config.ts --maxWorkers=2 plugins/dsh-model-picker/src"
   },
   "dependencies": {
-    "@klarkxy/dsh-model-route": "workspace:*",
-    "@klarkxy/dsh-plugin-kit": "workspace:*"
+    "@klarkxy/dsh-model-route": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.4",

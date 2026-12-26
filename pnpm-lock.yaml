@@ -513,9 +513,6 @@ importers:
       '@klarkxy/dsh-model-route':
         specifier: workspace:*
         version: link:../dsh-model-route
-      '@klarkxy/dsh-plugin-kit':
-        specifier: workspace:*
-        version: link:../dsh-plugin-kit
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: 4.2.1
