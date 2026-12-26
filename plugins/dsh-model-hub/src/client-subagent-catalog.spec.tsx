@@ -361,6 +361,27 @@ describe('subagent catalog model readout', () => {
     })
     expect(document.activeElement).toBe(enabledTreeItems[2])
 
+    // Boundary clamping: ArrowUp on the first row's inline action button stays on the first treeitem
+    // and ArrowDown on the last row's action button stays on the last treeitem (no full-tree wrap).
+    const firstRowSidebarBtn = enabledTreeItems[0]!.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-sidebar-button')
+      ?? enabledTreeItems[0]!.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-disclosure')
+    if (firstRowSidebarBtn) {
+      firstRowSidebarBtn.focus()
+      await act(async () => {
+        firstRowSidebarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+      })
+      expect(document.activeElement).toBe(enabledTreeItems[0])
+    }
+    const lastTreeItem = enabledTreeItems[enabledTreeItems.length - 1]!
+    const lastRowActionBtn = lastTreeItem.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-sidebar-button')
+      ?? lastTreeItem.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-route-retry')
+    expect(lastRowActionBtn).not.toBeNull()
+    lastRowActionBtn!.focus()
+    await act(async () => {
+      lastRowActionBtn!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(lastTreeItem)
+
     // 2. Escape from a treeitem closes the dropdown and restores focus to trigger.
     const firstTreeItem = document.querySelector<HTMLElement>('[role="treeitem"]')!
     firstTreeItem.focus()

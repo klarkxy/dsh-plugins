@@ -893,11 +893,12 @@ function CatalogDropdown({
       const rowIndex = rowItem ? items.indexOf(rowItem) : -1
       if (rowIndex >= 0) {
         if (event.key === 'ArrowDown') {
-          focusAt(rowIndex + 1)
+          focusAt(Math.min(items.length - 1, rowIndex + 1))
         } else {
           // Retry sits below `.mh-row`, so ArrowUp returns to its own row's treeitem;
-          // inline row controls (sidebar/disclosure) move to the preceding treeitem.
-          focusAt(active?.closest('.mh-route-retry') ? rowIndex : rowIndex - 1)
+          // inline row controls (sidebar/disclosure) move to the preceding treeitem
+          // and clamp at the first row rather than wrapping to the end of the catalog.
+          focusAt(active?.closest('.mh-route-retry') ? rowIndex : Math.max(0, rowIndex - 1))
         }
         return
       }

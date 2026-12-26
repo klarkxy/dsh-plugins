@@ -90,6 +90,47 @@ function isElementHidden(el: HTMLElement): boolean {
   return false
 }
 
+const FIELDSET_DISABLEABLE_TAGS = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'FIELDSET'])
+
+function isDisabledByFieldset(el: HTMLElement): boolean {
+  if (!FIELDSET_DISABLEABLE_TAGS.has(el.tagName)) return false
+  let current: HTMLElement | null = el.parentElement
+  let prev: HTMLElement = el
+  while (current) {
+    if (
+      current.tagName === 'FIELDSET'
+      && (current.hasAttribute('disabled') || (current as HTMLFieldSetElement).disabled === true)
+    ) {
+      let firstLegend: Element | null = null
+      for (let i = 0; i < current.children.length; i += 1) {
+        const child = current.children[i]
+        if (child?.tagName === 'LEGEND') {
+          firstLegend = child
+          break
+        }
+      }
+      if (!firstLegend || (prev !== firstLegend && !firstLegend.contains(prev))) {
+        return true
+      }
+    }
+    prev = current
+    current = current.parentElement
+  }
+  return false
+}
+
+function isElementDisabled(el: HTMLElement): boolean {
+  if (el.hasAttribute('disabled') || (el as HTMLButtonElement).disabled === true) return true
+  if (typeof el.matches === 'function') {
+    try {
+      if (el.matches(':disabled')) return true
+    } catch {
+      // Ignore unsupported pseudo-class in minimal DOM shims.
+    }
+  }
+  return isDisabledByFieldset(el)
+}
+
 /**
  * Return all keyboard-focusable elements within `container` in DOM order.
  * Avoids layout-only checks like `offsetParent` so behavior is identical in
@@ -99,7 +140,7 @@ export function getFocusableElements(container: ParentNode): HTMLElement[] {
   const nodes = container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
   const result: HTMLElement[] = []
   for (const el of nodes) {
-    if (el.hasAttribute('disabled')) continue
+    if (isElementDisabled(el)) continue
     if (el.tabIndex < 0) continue
     if (isElementHidden(el)) continue
     result.push(el)
@@ -112,7 +153,7 @@ export function getFocusableElements(container: ParentNode): HTMLElement[] {
  */
 export function focusElement(el: HTMLElement | null | undefined): boolean {
   if (!el || !el.isConnected) return false
-  if (el.hasAttribute('disabled') || isElementHidden(el)) return false
+  if (isElementDisabled(el) || isElementHidden(el)) return false
   if (typeof el.focus === 'function') {
     el.focus({ preventScroll: true })
     return el.ownerDocument?.activeElement === el
@@ -434,7 +475,15 @@ export function activateOverlay(options: ActivateOverlayOptions): () => void {
         || extras.some(extra => extra?.contains(active))
       if (focusInsideOrLost) {
         const target = resolveReturnTarget(options.returnFocusTo, previouslyFocused)
-        focusElement(target)
+        if (
+          !focusElement(target)
+          && options.returnFocusTo !== null
+          && target !== previouslyFocused
+          && previouslyFocused
+          && !container.contains(previouslyFocused)
+        ) {
+          focusElement(previouslyFocused)
+        }
       }
     }
   }
@@ -501,14 +550,30 @@ export function useOverlayA11y(options: UseOverlayA11yOptions): void {
 
   useEffect(() => {
     if (!open) {
-      cleanupRef.current?.()
-      cleanupRef.current = null
-      activeContainerRef.current = null
+      if (cleanupRef.current) {
+        cleanupRef.current()
+        cleanupRef.current = null
+        activeContainerRef.current = null
+      }
       return
     }
-    if (!ready) return
     const container = containerRef.current
-    if (!container) return
+    if (!container || !container.isConnected) {
+      if (cleanupRef.current) {
+        cleanupRef.current()
+        cleanupRef.current = null
+        activeContainerRef.current = null
+      }
+      return
+    }
+    if (!ready) {
+      if (cleanupRef.current && activeContainerRef.current !== container) {
+        cleanupRef.current()
+        cleanupRef.current = null
+        activeContainerRef.current = null
+      }
+      return
+    }
     if (cleanupRef.current && activeContainerRef.current === container) return
     cleanupRef.current?.()
     activeContainerRef.current = container
@@ -522,7 +587,7 @@ export function useOverlayA11y(options: UseOverlayA11yOptions): void {
       inertElements: inertElementsRef.current?.(),
       onEscape: event => (onEscapeRef.current ? onEscapeRef.current(event) : false),
     })
-  }, [open, ready, containerRef])
+  })
 
   useEffect(() => () => {
     cleanupRef.current?.()
@@ -554,7 +619,7 @@ export function handleRovingFocusKeyDown(
   options: RovingFocusOptions = {},
 ): RovingFocusResult {
   const { orientation = 'vertical', loop = true } = options
-  const enabled = items.filter(item => !item.hasAttribute('disabled') && !isElementHidden(item))
+  const enabled = items.filter(item => !isElementDisabled(item) && !isElementHidden(item))
   if (enabled.length === 0) return { handled: false, nextIndex: -1 }
 
   const key = event.key

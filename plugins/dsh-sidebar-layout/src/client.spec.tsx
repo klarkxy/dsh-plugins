@@ -536,4 +536,47 @@ describe('drawer overlay accessibility', () => {
     expect(document.activeElement).toBe(centreBtn)
     mounted.disposeAll()
   })
+
+  it('skips a hidden or inert captured return target when closing the drawer and falls back to the next focusable external control', async () => {
+    const htmlWithSidebar = `
+      <div id="frame">
+        <div id="left-wrap"><button id="left-btn">Left</button></div>
+        <button id="toggle-btn" data-rightbar-toggle>Toggle</button>
+        <div class="centre" data-dsh-sidebar-layout-center><button id="centre-btn">Centre</button></div>
+        <div data-rightbar-col>
+          <div data-sidebar-right-panel>
+            <button id="drawer-first">First</button>
+          </div>
+        </div>
+      </div>
+    `
+    const mounted = mountClient({
+      html: htmlWithSidebar,
+      sidebarRight: { isExpanded: () => true, toggleExpanded: vi.fn() },
+    })
+    const { document } = mounted.dom.window
+    const frame = document.getElementById('frame')!
+    const leftWrap = document.getElementById('left-wrap') as HTMLElement
+    const leftBtn = document.getElementById('left-btn') as HTMLButtonElement
+    const toggleBtn = document.getElementById('toggle-btn') as HTMLButtonElement
+    const centreBtn = document.getElementById('centre-btn') as HTMLButtonElement
+
+    // Focus leftBtn before opening drawer so it is captured as the primary return target.
+    leftBtn.focus()
+    mounted.selectMode('drawer')
+    expect(document.activeElement?.id).toBe('drawer-first')
+
+    // Hide leftBtn's ancestor and mark toggleBtn inert while drawer is open (e.g. narrow responsive collapse).
+    leftWrap.style.display = 'none'
+    toggleBtn.setAttribute('inert', '')
+    ;(toggleBtn as HTMLElement & { inert?: boolean }).inert = true
+
+    // Host collapses drawer automatically via attribute mutation.
+    frame.setAttribute('data-rightbar-collapsed', '')
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    // Focus skips hidden leftBtn and inert toggleBtn, landing on centreBtn.
+    expect(document.activeElement).toBe(centreBtn)
+    mounted.disposeAll()
+  })
 })

@@ -508,4 +508,97 @@ describe('overlay-a11y', () => {
       await act(async () => { root.unmount() })
     }
   })
+
+  it('excludes controls disabled by an ancestor <fieldset disabled> except inside its first <legend>', () => {
+    const dom = setupDom(`
+      <div id="dlg" role="dialog">
+        <button id="first">First</button>
+        <fieldset disabled>
+          <legend><button id="legend-btn">Legend action</button></legend>
+          <button id="fs-btn">Inside disabled fieldset</button>
+          <input id="fs-input" type="text" />
+        </fieldset>
+        <fieldset disabled>
+          <button id="fs-tail">Disabled tail button</button>
+        </fieldset>
+      </div>
+    `)
+    const doc = dom.window.document
+    const dlg = doc.getElementById('dlg') as HTMLElement
+    const first = doc.getElementById('first') as HTMLButtonElement
+    const legendBtn = doc.getElementById('legend-btn') as HTMLButtonElement
+    const fsBtn = doc.getElementById('fs-btn') as HTMLButtonElement
+    const fsTail = doc.getElementById('fs-tail') as HTMLButtonElement
+
+    const focusables = getFocusableElements(dlg)
+    expect(focusables.map(el => el.id)).toEqual(['first', 'legend-btn'])
+    expect(focusElement(fsBtn)).toBe(false)
+    expect(focusElement(fsTail)).toBe(false)
+
+    const cleanup = activateOverlay({ container: dlg })
+    expect(doc.activeElement).toBe(first)
+    // Tab from legendBtn (true last focusable) wraps to first rather than leaking onto disabled fsTail.
+    legendBtn.focus()
+    const tab = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    legendBtn.dispatchEvent(tab)
+    expect(tab.defaultPrevented).toBe(true)
+    expect(doc.activeElement).toBe(first)
+    cleanup()
+  })
+
+  it('synchronizes useOverlayA11y when container mounts late, unmounts, or is replaced while open', async () => {
+    const dom = setupDom('<div id="app"></div>')
+    const doc = dom.window.document
+    const root = createRoot(doc.getElementById('app')!)
+    const onEscape = vi.fn()
+
+    function Demo({ stage }: { stage: 'none' | 'first' | 'second' | 'unmounted' }) {
+      const containerRef = useRef<HTMLDivElement>(null)
+      useOverlayA11y({ open: true, containerRef, onEscape })
+      return (
+        <div>
+          <button id="outside" type="button">Outside</button>
+          {stage === 'first' ? (
+            <div key="first" ref={containerRef} role="dialog" tabIndex={-1}>
+              <button id="c1-btn" type="button">C1</button>
+            </div>
+          ) : null}
+          {stage === 'second' ? (
+            <div key="second" ref={containerRef} role="dialog" tabIndex={-1}>
+              <button id="c2-btn" type="button">C2</button>
+            </div>
+          ) : null}
+        </div>
+      )
+    }
+
+    try {
+      // 1. Open with no container mounted yet -> nothing activated.
+      await act(async () => { root.render(<Demo stage="none" />) })
+      const outside = doc.getElementById('outside') as HTMLButtonElement
+      outside.focus()
+      doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      expect(onEscape).not.toHaveBeenCalled()
+
+      // 2. Late container mount while open remains true -> activates and focuses c1-btn.
+      await act(async () => { root.render(<Demo stage="first" />) })
+      expect(doc.activeElement?.id).toBe('c1-btn')
+      doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      expect(onEscape).toHaveBeenCalledTimes(1)
+
+      // 3. Container replaced with a new DOM node while open -> re-activates on new node.
+      await act(async () => { root.render(<Demo stage="second" />) })
+      expect(doc.activeElement?.id).toBe('c2-btn')
+
+      // 4. Container unmounts while open -> cleans up stack entry so Escape is no longer intercepted.
+      await act(async () => { root.render(<Demo stage="unmounted" />) })
+      outside.focus()
+      const escAfterUnmount = new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      doc.dispatchEvent(escAfterUnmount)
+      expect(onEscape).toHaveBeenCalledTimes(1)
+      expect(escAfterUnmount.defaultPrevented).toBe(false)
+    } finally {
+      await act(async () => { root.unmount() })
+    }
+  })
 })

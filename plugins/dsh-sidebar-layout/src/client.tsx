@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { MenuGroup, MenuItemButton } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
-import { activateOverlay, applyInert, getFocusableElements } from '@klarkxy/dsh-plugin-kit/overlay-a11y'
+import { activateOverlay, applyInert, focusElement, getFocusableElements } from '@klarkxy/dsh-plugin-kit/overlay-a11y'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { useId } from 'react'
 import {
@@ -375,27 +375,28 @@ export function apply(ctx: Context): void {
       }
     }
     const resolveExternalReturnTarget = (captured: HTMLElement | null): HTMLElement | null => {
-      if (
-        captured
-        && captured.isConnected
-        && !captured.hasAttribute('disabled')
-        && (rightbar === null || !rightbar.contains(captured))
-      ) {
-        return captured
+      const tryCandidate = (candidate: HTMLElement | null | undefined): HTMLElement | null => {
+        if (!candidate || (rightbar !== null && rightbar.contains(candidate))) return null
+        return focusElement(candidate) ? candidate : null
       }
+      const fromCaptured = tryCandidate(captured)
+      if (fromCaptured) return fromCaptured
       if (frame !== null) {
         const toggleBtn = frame.querySelector<HTMLElement>('[data-rightbar-toggle], [data-sidebar-right-toggle]')
-        if (toggleBtn && toggleBtn.isConnected && !toggleBtn.hasAttribute('disabled') && (rightbar === null || !rightbar.contains(toggleBtn))) {
-          return toggleBtn
-        }
+        const fromToggle = tryCandidate(toggleBtn)
+        if (fromToggle) return fromToggle
       }
       if (centre !== null) {
-        const centreFocusable = getFocusableElements(centre)[0]
-        if (centreFocusable) return centreFocusable
+        for (const el of getFocusableElements(centre)) {
+          const fromCentre = tryCandidate(el)
+          if (fromCentre) return fromCentre
+        }
       }
       if (frame !== null) {
-        const external = getFocusableElements(frame).find(el => rightbar === null || !rightbar.contains(el))
-        if (external) return external
+        for (const el of getFocusableElements(frame)) {
+          const fromFrame = tryCandidate(el)
+          if (fromFrame) return fromFrame
+        }
       }
       return null
     }
