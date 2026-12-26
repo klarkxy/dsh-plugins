@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-workspace-folders",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Add multiple folders to each workspace and use them together in Agent conversations.",
   "icon": "./icon.svg",
   "license": "SEE LICENSE IN LICENSE",
@@ -159,6 +159,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "aaa0a5d0a28f501afe8e9f40b1915b72d7c9c9e81cf36000ffd0bc29c7dbd692"
+    "contentHash": "f64655618f82bd7fec1a3f5032332ecd4ed95bb48bf5fdb7652fdeb1e77a3613"
   }
 }
