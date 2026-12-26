@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-newapi",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "description": "Manage New API site accounts with model catalog, group ratios and balance sync, generating native model providers for each enabled group.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
@@ -100,6 +100,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "3117e9caef39ad23a96ba561e82f9a52967197892254782c4f52301a19f40de5"
+    "contentHash": "c7341a0f19c1155f34fc635d81b30f6755c2474a617ba04cf05d61ac006e093b"
   }
 }
