@@ -54,6 +54,7 @@ export type ZhihuButtonProps = {
 
 /** Value-based input callbacks used by the plugin fields. */
 export type ZhihuInputProps = {
+  id?: string
   value: string
   onChange(value: string): void
   disabled?: boolean
@@ -61,7 +62,9 @@ export type ZhihuInputProps = {
   placeholder?: string
   type?: 'text' | 'search' | 'password'
   'aria-label'?: string
+  'aria-labelledby'?: string
   'aria-describedby'?: string
+  'aria-invalid'?: boolean | 'true' | 'false'
   autoFocus?: boolean
   className?: string
   'data-testid'?: string

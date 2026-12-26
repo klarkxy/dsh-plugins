@@ -429,6 +429,46 @@ describe('New API settings page', () => {
     } finally { await cleanup() }
   })
 
+  it('exposes status/alert roles on SiteCard banners and links invalid CapabilityEditor inputs to inline errors', async () => {
+    const { client } = clientFor('en', snapshot(
+      [site({ lastError: 'Upstream gateway timeout' })],
+      { activeAlerts: [{ id: 'a1', siteId: 'lab', at: 1, kind: 'model_added', severity: 'info', summary: 'Added gpt-5' } as never] },
+    ))
+    const { dom, render, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      await settle()
+      const infoBanner = dom.window.document.querySelector('.dsh-ui-banner--info')
+      expect(infoBanner?.getAttribute('role')).toBe('status')
+      const dangerBanner = dom.window.document.querySelector('.dsh-ui-banner--danger')
+      expect(dangerBanner?.getAttribute('role')).toBe('alert')
+      expect(dangerBanner?.getAttribute('aria-live')).toBeNull()
+      expect(dangerBanner?.textContent).toContain('Upstream gateway timeout')
+
+      await act(async () => {
+        const toggle = [...dom.window.document.querySelectorAll('[data-model="mock-gpt"] button')].find(item => item.textContent === 'Capabilities')
+        toggle?.click()
+      })
+      const caps = dom.window.document.querySelector('[data-model="mock-gpt"] .newapi-caps')!
+      const inputs = [...caps.querySelectorAll<HTMLInputElement>('input[type="number"]')]
+      expect(inputs).toHaveLength(2)
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+        setter.call(inputs[0], '-5')
+        inputs[0].dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+        inputs[0].dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+      })
+      expect(inputs[0].getAttribute('aria-invalid')).toBe('true')
+      const errorId = inputs[0].getAttribute('aria-describedby')
+      expect(errorId).toBeTruthy()
+      const errorEl = dom.window.document.getElementById(errorId!)
+      expect(errorEl?.textContent).toContain('Enter a non-negative whole number')
+      expect(errorEl?.getAttribute('role')).toBeNull()
+      expect(inputs[1].getAttribute('aria-invalid')).toBeNull()
+    } finally { await cleanup() }
+  })
+
   it('previews up to three group tags per model and expands the rest on demand', async () => {
     const groups = Array.from({ length: MODEL_TAG_PREVIEW + 2 }, (_, index) => ({
       group: `g${index + 1}`,

@@ -256,4 +256,23 @@ describe('publisher credentials', () => {
       await ui.unmount()
     }
   })
+
+  it('points aria-describedby to the hint paragraph instead of the label span', async () => {
+    const ui = await mount({
+      key: { configured: false, writable: true },
+      secret: { configured: false, writable: true },
+    })
+    try {
+      for (const label of ['App Key', 'App Secret']) {
+        const input = ui.input(label)
+        const describedBy = input.getAttribute('aria-describedby')
+        expect(describedBy).toBeTruthy()
+        const target = ui.container.querySelector(`#${describedBy}`)
+        expect(target?.tagName).toBe('P')
+        expect(target?.className).toContain('dsh-ui-hint')
+      }
+    } finally {
+      await ui.unmount()
+    }
+  })
 })

@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Button, Checkbox, DisclosureRow, IconDataOutlineRegular, IconSettingsOutlineRegular, IconWarningOutlineRegular, Input, Switch, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
+import { FormField, StatusBanner } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import { IconModelNetworkSettings, registerSettingsSectionIcon } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react'
 import type { ChangelogEvent, GroupRuntimeView, GroupTokenStatus, ManualModelMeta, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.js'
@@ -383,8 +384,8 @@ function SiteCard({ zh, site, state, busy, run, client }: {
         </div>
       </div>
 
-      {alerts.length ? <div className="dsh-ui-banner dsh-ui-banner--info"><strong className="dsh-ui-banner-title">{text(zh, '站点变化提醒', 'Site change alerts')}</strong>{alerts.map(alert => <p key={alert.id}>{alert.summary}</p>)}<div className="dsh-ui-actions"><Button size="sm" variant="outline" onClick={() => void run(() => callRpc(client, 'newapi.changelog.dismissAlerts', { ids: alerts.map(alert => alert.id) }), text(zh, '提醒已忽略', 'Alerts dismissed'))}>{text(zh, '忽略提醒', 'Dismiss')}</Button></div></div> : null}
-      {site.lastError && !(site.access?.tokenProblem || missingRequiredScopes(site.access).length) ? <div className="dsh-ui-banner dsh-ui-banner--danger"><p>{site.lastError}</p></div> : null}
+      {alerts.length ? <StatusBanner tone="info" title={text(zh, '站点变化提醒', 'Site change alerts')}>{alerts.map(alert => <p key={alert.id}>{alert.summary}</p>)}<div className="dsh-ui-actions"><Button size="sm" variant="outline" onClick={() => void run(() => callRpc(client, 'newapi.changelog.dismissAlerts', { ids: alerts.map(alert => alert.id) }), text(zh, '提醒已忽略', 'Alerts dismissed'))}>{text(zh, '忽略提醒', 'Dismiss')}</Button></div></StatusBanner> : null}
+      {site.lastError && !(site.access?.tokenProblem || missingRequiredScopes(site.access).length) ? <StatusBanner tone="danger"><p>{site.lastError}</p></StatusBanner> : null}
       <AccessBanner zh={zh} access={site.access} />
 
       <dl className="dsh-ui-fields-grid" data-section="glance">
@@ -626,12 +627,20 @@ function CapabilityEditor({ zh, busy, client, run, siteId, model, override }: {
   return <div className="newapi-caps" aria-label={text(zh, `${model.bareModel} 能力覆盖`, `${model.bareModel} capability override`)}>
     <span className="dsh-ui-label">{text(zh, '能力覆盖', 'Capability override')}</span>
     <div className="dsh-ui-fields-grid">
-      <Field label={text(zh, '上下文窗口', 'Context window')}>
-        <GrowInput type="number" min={1} value={ctx} onChange={event => setCtx(event.target.value)} />
-      </Field>
-      <Field label={text(zh, '最大输出', 'Max output')}>
-        <GrowInput type="number" min={1} value={out} onChange={event => setOut(event.target.value)} />
-      </Field>
+      <FormField
+        label={text(zh, '上下文窗口', 'Context window')}
+        error={!context.ok ? text(zh, '请输入非负整数（留空或填 0 表示清除）', 'Enter a non-negative whole number (leave blank or 0 to clear)') : undefined}
+        errorRole={false}
+      >
+        {field => <GrowInput type="number" min={0} value={ctx} onChange={event => setCtx(event.target.value)} {...field.controlProps} />}
+      </FormField>
+      <FormField
+        label={text(zh, '最大输出', 'Max output')}
+        error={!output.ok ? text(zh, '请输入非负整数（留空或填 0 表示清除）', 'Enter a non-negative whole number (leave blank or 0 to clear)') : undefined}
+        errorRole={false}
+      >
+        {field => <GrowInput type="number" min={0} value={out} onChange={event => setOut(event.target.value)} {...field.controlProps} />}
+      </FormField>
     </div>
     <div className="newapi-cap-options">
       <Checkbox checked={image} disabled={busy} label={text(zh, '图像输入', 'Image input')} onChange={setImage} />

@@ -28,6 +28,7 @@ export default defineConfig({
     'auxiliary-context': 'src/auxiliary-context.ts',
     'auxiliary-model-client': 'src/auxiliary-model-client.tsx',
     'official-ui': 'src/official-ui.ts',
+    'ui-helpers': 'src/ui-helpers.tsx',
     'cli-process': 'src/cli-process.ts',
     'cli-media': 'src/cli-media.ts',
     'log-shared': 'src/log-shared.ts',

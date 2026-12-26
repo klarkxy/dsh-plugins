@@ -84,6 +84,11 @@ describe('quick review action', () => {
       const startButton = [...document.querySelectorAll('button')]
         .find(button => button.textContent === 'reviewAction')!
       expect(startButton).not.toBeNull()
+      const textarea = document.querySelector<HTMLTextAreaElement>('textarea.dsh-ui-textarea')!
+      expect(textarea).not.toBeNull()
+      expect(textarea.id.length).toBeGreaterThan(0)
+      const label = document.querySelector<HTMLLabelElement>(`label[for="${textarea.id}"]`)
+      expect(label?.textContent).toBe('focus')
       await act(async () => {
         startButton.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
         await Promise.resolve()

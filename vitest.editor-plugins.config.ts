@@ -45,6 +45,7 @@ export default defineConfig({
       "@klarkxy/dsh-plugin-kit/auxiliary-model-client": root + "plugins/dsh-plugin-kit/src/auxiliary-model-client.tsx",
       "@klarkxy/dsh-plugin-kit/official-ui": root + "plugins/dsh-plugin-kit/src/official-ui.ts",
       "@klarkxy/dsh-plugin-kit/overlay-a11y": root + "plugins/dsh-plugin-kit/src/overlay-a11y.ts",
+      "@klarkxy/dsh-plugin-kit/ui-helpers": root + "plugins/dsh-plugin-kit/src/ui-helpers.tsx",
       "@klarkxy/dsh-plugin-kit": root + "plugins/dsh-plugin-kit/src/index.ts",
       "@klarkxy/dsh-current-title/contracts": root + "plugins/dsh-current-title/src/contracts.ts",
       "@klarkxy/dsh-current-title": root + "plugins/dsh-current-title/src/index.ts",
