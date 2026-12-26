@@ -6,7 +6,7 @@ import {
   copyLocale, toolVerb, trajectoryCopy, type CopyLocale, type TrajectoryCopy,
 } from './contracts.ts'
 import { boxesFor, colorLane, laneX, railPaths, railWidth, ROW_HEIGHT, rowAnchor, type RowBox } from './geometry.ts'
-import { childrenIndex, layoutTree, type GraphRow } from './model.ts'
+import { childrenIndex, layoutTree, type GraphBatch, type GraphRow } from './model.ts'
 import {
   installToolGraphSlot, NativeRowBoundary, NativeToolRow,
   type BridgeLogger, type BridgeSlotRegistry, type SlotRenderFn,
@@ -147,7 +147,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
   const [failedRows, setFailedRows] = useState<ReadonlyMap<string, string>>(() => new Map())
   const treeId = nativeTreeId(nativeTree)
   const listRef = useRef<HTMLOListElement>(null)
-  const [measured, setMeasured] = useState<RowBox[] | undefined>(undefined)
+  const [measured, setMeasured] = useState<readonly RowBox[] | undefined>(undefined)
   const renderBurstRef = useRef<BurstTracker>({ windowStart: 0, count: 0, lastWarnAt: -BURST_WARN_COOLDOWN_MS })
   const measureBurstRef = useRef<BurstTracker>({ windowStart: 0, count: 0, lastWarnAt: -BURST_WARN_COOLDOWN_MS })
   useEffect(() => {
@@ -211,10 +211,17 @@ export function ToolGraphNode(props: ToolGraphProps) {
     for (const child of Array.from(list.children)) observer.observe(child as Element)
     return () => observer.disconnect()
   }, [graph, openKey, logger, nativeTree])
-  const boxes = boxesFor(graph.rows.length, measured)
+  const boxes = useMemo(() => boxesFor(graph.rows.length, measured), [graph.rows.length, measured])
   const height = boxes.length === 0 ? 0 : boxes[boxes.length - 1]!.top + boxes[boxes.length - 1]!.height
   const width = railWidth(graph.laneCount)
   const paths = useMemo(() => railPaths(graph, boxes), [graph, boxes])
+  const batchById = useMemo(() => {
+    const map = new Map<string, GraphBatch>()
+    for (const batch of graph.batches) {
+      if (!map.has(batch.id)) map.set(batch.id, batch)
+    }
+    return map
+  }, [graph])
 
   if (!selectedRun.leader || graph.rows.length === 0) return null
 
@@ -237,7 +244,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
           const block = projected.blocks.get(row.id)
           const text = texts.get(row.id)
           const stats = block ? changeStats(block) : undefined
-          const batch = row.batchId ? graph.batches.find(item => item.id === row.batchId) : undefined
+          const batch = row.batchId ? batchById.get(row.batchId) : undefined
           const parallel = row.fork && batch && batch.memberIds.length >= 2 ? batch.memberIds.length : 0
           const expanded = open.has(row.id)
           const preparing = row.call.preparing === true

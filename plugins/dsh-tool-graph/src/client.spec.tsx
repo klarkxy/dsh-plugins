@@ -8,6 +8,7 @@ import {
   MIRROR_IMAGES_SLOT, MIRROR_TOOLVIEW_SLOT, NATIVE_IMAGES_SLOT, NATIVE_TOOLVIEW_SLOT,
   TOOL_CALL_KEY, TOOL_CALL_PRIORITY, TOOL_CALL_SLOT,
 } from './contracts.ts'
+import * as geometry from './geometry.ts'
 import { installToolGraphSlot, type BridgeSlotRegistry, type StoredSlotEntry } from './native-bridge.tsx'
 import type { RootSnap, RootSnapNode } from './run.ts'
 import type { ToolBlock } from './project.ts'
@@ -229,6 +230,70 @@ describe('run trajectory rendering', () => {
     expect(view.element.querySelector('[data-chat-call-id="sh"] .tgr-state')?.textContent).toBe('运行中')
     expect(view.element.querySelector('[data-chat-call-id="g1"] .tgr-state-queued')?.textContent).toBe('等待中')
     expect(view.element.querySelector('[data-chat-call-id="g2"] .tgr-state-queued')?.textContent).toBe('等待中')
+  })
+
+  it('does not recompute railPaths on re-renders when graph and measured boxes stay unchanged', () => {
+    const { entries, snap } = threeNodeSnap()
+    const memoChat = (): ToolGraphProps['useChat'] => {
+      let prev: unknown
+      let hasPrev = false
+      return (selector, equal) => {
+        const next = selector(snap)
+        if (hasPrev && equal?.(prev as never, next)) return prev as typeof next
+        prev = next
+        hasPrev = true
+        return next
+      }
+    }
+    const useChat = memoChat()
+    const railPathsSpy = vi.spyOn(geometry, 'railPaths')
+    try {
+      // Fallback estimated boxes path (jsdom offsetHeight === 0).
+      const view = render({ node: entries[0]!, useChat, locale: zhLocale, cwd: 'C:/repo' })
+      mounted = view.root
+      const afterMountCalls = railPathsSpy.mock.calls.length
+      expect(afterMountCalls).toBeGreaterThan(0)
+      act(() => {
+        view.root.render(<ToolGraphNode node={entries[0]!} useChat={useChat} locale={zhLocale} cwd="C:/other" />)
+      })
+      expect(railPathsSpy).toHaveBeenCalledTimes(afterMountCalls)
+      act(() => {
+        view.root.unmount()
+      })
+      mounted = undefined
+
+      // Measured positive-height boxes path (boxesFor returns measured directly).
+      const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+      const origOffsetTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 26 })
+      Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
+        configurable: true,
+        get(this: HTMLElement) {
+          const parent = this.parentElement
+          if (!parent) return 0
+          return Array.prototype.indexOf.call(parent.children, this) * 26
+        },
+      })
+      try {
+        railPathsSpy.mockClear()
+        const measuredUseChat = memoChat()
+        const measuredView = render({ node: entries[0]!, useChat: measuredUseChat, locale: zhLocale, cwd: 'C:/repo' })
+        mounted = measuredView.root
+        const afterMeasuredMount = railPathsSpy.mock.calls.length
+        expect(afterMeasuredMount).toBeGreaterThan(0)
+        act(() => {
+          measuredView.root.render(<ToolGraphNode node={entries[0]!} useChat={measuredUseChat} locale={zhLocale} cwd="C:/other" />)
+        })
+        expect(railPathsSpy).toHaveBeenCalledTimes(afterMeasuredMount)
+      } finally {
+        if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight)
+        else delete (HTMLElement.prototype as { offsetHeight?: unknown }).offsetHeight
+        if (origOffsetTop) Object.defineProperty(HTMLElement.prototype, 'offsetTop', origOffsetTop)
+        else delete (HTMLElement.prototype as { offsetTop?: unknown }).offsetTop
+      }
+    } finally {
+      railPathsSpy.mockRestore()
+    }
   })
 
   it('delegates each flattened row to DSH native ToolCallTree, strips subCalls, and forwards tool.call.toolview', () => {
