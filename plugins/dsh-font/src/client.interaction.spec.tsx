@@ -133,3 +133,201 @@ it('loads system fonts through the browser API and degrades cleanly without it',
     await act(async () => root.unmount()); vi.unstubAllGlobals(); dom.window.close()
   }
 })
+
+it('supports spinbutton keyboard navigation and announces button-driven size changes politely', async () => {
+  const dom = new JSDOM('<div id="root"></div>')
+  vi.stubGlobal('window', dom.window); vi.stubGlobal('document', dom.window.document)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  let snapshot: FontThemeSnapshot = { fontSizes: { text: 14, code: 11, terminal: 13 }, fontFamilies: { text: '', code: '', terminal: '' } }
+  const listeners = new Set<() => void>()
+  const writes: Array<[FontRole, number]> = []
+  const publish = () => { for (const fn of listeners) fn() }
+  const client = {
+    theme: {
+      getTheme: () => snapshot,
+      setFontSize(role: FontRole, px: number) { writes.push([role, px]); snapshot = { ...snapshot, fontSizes: { ...snapshot.fontSizes, [role]: px } }; publish() },
+      setFontFamily() {},
+    },
+    locale: { getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} },
+    on(_event: string, fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } },
+    slots: { inject: () => () => {}, register: () => () => {} },
+  }
+  const conversation = createConversationFontStore(undefined)
+  const root = createRoot(document.getElementById('root')!)
+  try {
+    await act(async () => root.render(<FontSettingsGroup client={client} conversation={conversation} />))
+    const textStepper = document.querySelectorAll('.font-stepper')[0]!
+    const spinbutton = textStepper.querySelector('[role="spinbutton"]') as HTMLElement
+    const liveRegion = textStepper.querySelector('[aria-live="polite"]') as HTMLElement
+    expect(textStepper.getAttribute('role')).toBe('group')
+    expect(spinbutton.getAttribute('aria-valuenow')).toBe('14')
+    expect(spinbutton.getAttribute('aria-valuetext')).toBe('14 px')
+    expect(liveRegion.textContent).toBe('')
+
+    // Keyboard navigation updates the value and clamps at [min, max] without populating the button live region.
+    await act(async () => spinbutton.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })))
+    expect(writes.at(-1)).toEqual(['text', 15])
+    expect(spinbutton.getAttribute('aria-valuenow')).toBe('15')
+    expect(spinbutton.getAttribute('aria-valuetext')).toBe('15 px')
+    expect(liveRegion.textContent).toBe('')
+
+    await act(async () => spinbutton.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+    expect(writes.at(-1)).toEqual(['text', 14])
+    expect(spinbutton.getAttribute('aria-valuenow')).toBe('14')
+
+    await act(async () => spinbutton.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })))
+    expect(writes.at(-1)).toEqual(['text', 22])
+    expect(spinbutton.getAttribute('aria-valuenow')).toBe('22')
+    const writesAtMax = writes.length
+    await act(async () => spinbutton.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })))
+    expect(writes.length).toBe(writesAtMax)
+
+    // Clicking disabled increase button at max does not commit or announce.
+    const increaseBtn = buttonByLabel('Increase font size')
+    expect(increaseBtn.disabled).toBe(true)
+    await act(async () => increaseBtn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect(writes.length).toBe(writesAtMax)
+    expect(liveRegion.textContent).toBe('')
+
+    await act(async () => spinbutton.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })))
+    expect(writes.at(-1)).toEqual(['text', 10])
+    expect(spinbutton.getAttribute('aria-valuenow')).toBe('10')
+    const writesAtMin = writes.length
+    await act(async () => spinbutton.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+    expect(writes.length).toBe(writesAtMin)
+
+    // Clicking disabled decrease button at min does not commit or announce.
+    const decreaseBtn = buttonByLabel('Decrease font size')
+    expect(decreaseBtn.disabled).toBe(true)
+    await act(async () => decreaseBtn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect(writes.length).toBe(writesAtMin)
+    expect(liveRegion.textContent).toBe('')
+
+    // Clicking enabled increase button commits and updates the polite live region.
+    await act(async () => increaseBtn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect(writes.at(-1)).toEqual(['text', 11])
+    expect(spinbutton.getAttribute('aria-valuenow')).toBe('11')
+    expect(liveRegion.textContent).toBe('Font size 11 px')
+  } finally {
+    await act(async () => root.unmount()); vi.unstubAllGlobals(); dom.window.close()
+  }
+})
+
+it('ignores modifier-key combinations on the spinbutton without preventing default or committing', async () => {
+  const dom = new JSDOM('<div id="root"></div>')
+  vi.stubGlobal('window', dom.window); vi.stubGlobal('document', dom.window.document)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  let snapshot: FontThemeSnapshot = { fontSizes: { text: 14, code: 11, terminal: 13 }, fontFamilies: { text: '', code: '', terminal: '' } }
+  const listeners = new Set<() => void>()
+  const writes: Array<[FontRole, number]> = []
+  const publish = () => { for (const fn of listeners) fn() }
+  const client = {
+    theme: {
+      getTheme: () => snapshot,
+      setFontSize(role: FontRole, px: number) { writes.push([role, px]); snapshot = { ...snapshot, fontSizes: { ...snapshot.fontSizes, [role]: px } }; publish() },
+      setFontFamily() {},
+    },
+    locale: { getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} },
+    on(_event: string, fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } },
+    slots: { inject: () => () => {}, register: () => () => {} },
+  }
+  const conversation = createConversationFontStore(undefined)
+  const root = createRoot(document.getElementById('root')!)
+  try {
+    await act(async () => root.render(<FontSettingsGroup client={client} conversation={conversation} />))
+    const spinbutton = document.querySelectorAll('.font-stepper')[0]!.querySelector('[role="spinbutton"]') as HTMLElement
+
+    const modifiedEvents = [
+      new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', ctrlKey: true, bubbles: true, cancelable: true }),
+      new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true }),
+      new dom.window.KeyboardEvent('keydown', { key: 'Home', metaKey: true, bubbles: true, cancelable: true }),
+      new dom.window.KeyboardEvent('keydown', { key: 'End', ctrlKey: true, bubbles: true, cancelable: true }),
+    ]
+    for (const event of modifiedEvents) {
+      await act(async () => { spinbutton.dispatchEvent(event) })
+      expect(event.defaultPrevented).toBe(false)
+    }
+    expect(writes).toEqual([])
+    expect(spinbutton.getAttribute('aria-valuenow')).toBe('14')
+  } finally {
+    await act(async () => root.unmount()); vi.unstubAllGlobals(); dom.window.close()
+  }
+})
+
+it('syncs and clears the polite live region on external changes, reset, locale switches, and keyboard boundary presses', async () => {
+  const dom = new JSDOM('<div id="root"></div>')
+  vi.stubGlobal('window', dom.window); vi.stubGlobal('document', dom.window.document)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  let snapshot: FontThemeSnapshot = { fontSizes: { text: 14, code: 11, terminal: 13 }, fontFamilies: { text: '', code: '', terminal: '' } }
+  let locale = 'en'
+  const listeners = new Set<() => void>(), localeListeners = new Set<() => void>()
+  const writes: Array<[FontRole, number]> = []
+  const publish = () => { for (const fn of listeners) fn() }
+  const client = {
+    theme: {
+      getTheme: () => snapshot,
+      setFontSize(role: FontRole, px: number) { writes.push([role, px]); snapshot = { ...snapshot, fontSizes: { ...snapshot.fontSizes, [role]: px } }; publish() },
+      setFontFamily() {},
+    },
+    locale: { getSnapshot: () => ({ active: locale }), subscribe(fn: () => void) { localeListeners.add(fn); return () => { localeListeners.delete(fn) } } },
+    on(_event: string, fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } },
+    slots: { inject: () => () => {}, register: () => () => {} },
+  }
+  const conversation = createConversationFontStore(undefined)
+  const root = createRoot(document.getElementById('root')!)
+  try {
+    await act(async () => root.render(<FontSettingsGroup client={client} conversation={conversation} />))
+    const textStepper = document.querySelectorAll('.font-stepper')[0]!
+    const spinbutton = textStepper.querySelector('[role="spinbutton"]') as HTMLElement
+    const liveRegion = textStepper.querySelector('[aria-live="polite"]') as HTMLElement
+    const observedTexts: string[] = []
+    const observer = new dom.window.MutationObserver(() => {
+      observedTexts.push(liveRegion.textContent ?? '')
+    })
+    observer.observe(liveRegion, { childList: true, characterData: true, subtree: true })
+
+    // 1. Button step 14 -> 15 announces "Font size 15 px".
+    await act(async () => buttonByLabel('Increase font size').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect(liveRegion.textContent).toBe('Font size 15 px')
+
+    // 2. Clicking "Reset font sizes" externally restores 14 and clears the stale announcement.
+    await act(async () => buttonByText('Reset font sizes').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect(spinbutton.getAttribute('aria-valuenow')).toBe('14')
+    expect(liveRegion.textContent).toBe('')
+
+    // 3. Stepping back to 15 via button mutates the live region DOM text again so screen readers re-announce.
+    await act(async () => buttonByLabel('Increase font size').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect(spinbutton.getAttribute('aria-valuenow')).toBe('15')
+    expect(liveRegion.textContent).toBe('Font size 15 px')
+    expect(observedTexts).toEqual(['Font size 15 px', '', 'Font size 15 px'])
+
+    // 4. External theme/change (e.g. desktop zoom shortcut) also clears stale text so stepping back to 15 re-announces.
+    await act(async () => { snapshot = { ...snapshot, fontSizes: { ...snapshot.fontSizes, text: 14 } }; publish() })
+    expect(liveRegion.textContent).toBe('')
+    await act(async () => buttonByLabel('Increase font size').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect(liveRegion.textContent).toBe('Font size 15 px')
+    expect(observedTexts).toEqual(['Font size 15 px', '', 'Font size 15 px', '', 'Font size 15 px'])
+
+    // 5. Switching locale clears the stale English announcement.
+    await act(async () => { locale = 'zh'; for (const fn of localeListeners) fn() })
+    expect(liveRegion.textContent).toBe('')
+    await act(async () => buttonByLabel('增大字号大小').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect(liveRegion.textContent).toBe('字号大小 16 px')
+
+    // 6. Keyboard press at a bound after a non-empty button announcement clears the live region without committing.
+    await act(async () => { snapshot = { ...snapshot, fontSizes: { ...snapshot.fontSizes, text: 21 } }; publish() })
+    await act(async () => buttonByLabel('增大字号大小').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect(spinbutton.getAttribute('aria-valuenow')).toBe('22')
+    expect(liveRegion.textContent).toBe('字号大小 22 px')
+    const writesAtMax = writes.length
+    const atMaxEvent = new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
+    await act(async () => { spinbutton.dispatchEvent(atMaxEvent) })
+    expect(atMaxEvent.defaultPrevented).toBe(true)
+    expect(writes.length).toBe(writesAtMax)
+    expect(liveRegion.textContent).toBe('')
+
+    observer.disconnect()
+  } finally {
+    await act(async () => root.unmount()); vi.unstubAllGlobals(); dom.window.close()
+  }
+})
