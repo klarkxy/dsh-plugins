@@ -583,9 +583,266 @@ describe('canvas HTML packing and bootstrap', () => {
     const big = 'a'.repeat(5 * 1024 * 1024)
     await expect(packCanvasHtml(bytes('<script src="big.js"></script>'), read({ 'big.js': big }), signal())).rejects.toThrow(/byte limit/)
     const many = Array.from({ length: 65 }, (_, index) => `<script src="f${index}.js"></script>`).join('')
-    await expect(packCanvasHtml(bytes(many), async r => ({ data: bytes('x'), absolutePath: `/${r}` }), signal())).rejects.toThrow(/count limit/)
+    let readsOnOverflow = 0
+    await expect(packCanvasHtml(bytes(many), async r => { readsOnOverflow += 1; return { data: bytes('x'), absolutePath: `/${r}` } }, signal())).rejects.toThrow('HTML package exceeds its asset count limit')
+    expect(readsOnOverflow).toBe(0)
     const huge = 'a'.repeat(33 * 1024 * 1024)
     await expect(packCanvasHtml(bytes(huge), read({}), signal())).rejects.toThrow(/total byte limit/)
+  })
+  it('fetches assets with bounded concurrency (cap 8) and preserves exact document order under varied latencies', async () => {
+    const count = 16
+    const html = Array.from({ length: count }, (_, i) =>
+      i % 2 === 0 ? `<link rel="stylesheet" href="s${i}.css">` : `<script src="a${i}.js"></script>`,
+    ).join('')
+    let inFlight = 0
+    let maxInFlight = 0
+    const bundle = await packCanvasHtml(bytes(html), async (ref) => {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      const idx = Number(ref.replace(/\D+/g, ''))
+      await new Promise<void>(resolve => setTimeout(resolve, (count - idx) * 2))
+      inFlight -= 1
+      return { data: bytes(`/* ${ref} */`), absolutePath: `/work/${ref}` }
+    }, signal())
+    expect(maxInFlight).toBe(8)
+    expect(bundle.assets.map(a => a.reference)).toEqual(
+      Array.from({ length: count }, (_, i) => i % 2 === 0 ? `s${i}.css` : `a${i}.js`),
+    )
+  })
+  it('aborts sibling in-flight reads immediately on read error, byte limits, or UTF-8 decode error', async () => {
+    const cases: {
+      name: string
+      html: string
+      expectedError: RegExp | string | TypeErrorConstructor
+      respond: (ref: string, s: AbortSignal) => Promise<{ data: Uint8Array<ArrayBuffer> }>
+    }[] = [
+      {
+        name: 'read failure',
+        html: '<script src="fail.js"></script><script src="slow.js"></script>',
+        expectedError: 'disk read failed',
+        respond: async (ref, s) => {
+          if (ref === 'fail.js') throw new Error('disk read failed')
+          await new Promise<void>(resolve => { s.addEventListener('abort', () => resolve(), { once: true }) })
+          return { data: bytes('ok') }
+        },
+      },
+      {
+        name: 'per-asset byte limit',
+        html: '<script src="big.js"></script><script src="slow.js"></script>',
+        expectedError: 'HTML asset exceeds its byte limit',
+        respond: async (ref, s) => {
+          if (ref === 'big.js') return { data: new Uint8Array(4 * 1024 * 1024 + 1) }
+          await new Promise<void>(resolve => { s.addEventListener('abort', () => resolve(), { once: true }) })
+          return { data: bytes('ok') }
+        },
+      },
+      {
+        name: 'total byte limit',
+        html: Array.from({ length: 10 }, (_, i) => `<script src="chunk${i}.js"></script>`).join(''),
+        expectedError: 'HTML package exceeds its total byte limit',
+        respond: async (ref, s) => {
+          if (ref === 'chunk7.js') {
+            await new Promise<void>(resolve => { s.addEventListener('abort', () => resolve(), { once: true }) })
+            return { data: bytes('ok') }
+          }
+          // 9 * 4 MiB > 32 MiB total limit
+          return { data: new Uint8Array(4 * 1024 * 1024) }
+        },
+      },
+      {
+        name: 'invalid UTF-8',
+        html: '<script src="bad-utf8.js"></script><script src="slow.js"></script>',
+        expectedError: TypeError,
+        respond: async (ref, s) => {
+          if (ref === 'bad-utf8.js') return { data: new Uint8Array([0xff, 0xfe, 0xfd]) }
+          await new Promise<void>(resolve => { s.addEventListener('abort', () => resolve(), { once: true }) })
+          return { data: bytes('ok') }
+        },
+      },
+    ]
+
+    for (const tc of cases) {
+      const siblingSignals: AbortSignal[] = []
+      const promise = packCanvasHtml(bytes(tc.html), async (ref, s) => {
+        if (ref === 'slow.js' || ref === 'chunk7.js') siblingSignals.push(s)
+        return tc.respond(ref, s)
+      }, signal())
+      await expect(promise, tc.name).rejects.toThrow(tc.expectedError)
+      expect(siblingSignals.length, tc.name).toBeGreaterThan(0)
+      expect(siblingSignals.every(s => s.aborted), tc.name).toBe(true)
+    }
+  })
+  it('reports the earliest document-order asset failure deterministically when multiple assets fail out of order', async () => {
+    // Index 0 resolves slower with a per-asset byte limit violation while index 1 fails immediately:
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./huge.js"></script><script src="./gone.js"></script>'),
+        async (ref) => {
+          if (ref === './gone.js') throw new Error('ENOENT: gone.js')
+          await new Promise<void>(resolve => setTimeout(resolve, 10))
+          return { data: new Uint8Array(4 * 1024 * 1024 + 1) }
+        },
+        signal(),
+      ),
+    ).rejects.toThrow('HTML asset exceeds its byte limit')
+
+    // Index 1 read fails before index 0 read fails: document-order index 0 error wins.
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./first-missing.js"></script><script src="./second-missing.js"></script>'),
+        async (ref) => {
+          if (ref === './second-missing.js') throw new Error('missing second-missing.js')
+          await new Promise<void>(resolve => setTimeout(resolve, 10))
+          throw new Error('missing first-missing.js')
+        },
+        signal(),
+      ),
+    ).rejects.toThrow('missing first-missing.js')
+
+    // When index 0 aborts solely due to index 1's sibling abort, index 1's genuine error is still reported.
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./slow.js"></script><script src="./fail.js"></script>'),
+        async (ref, s) => {
+          if (ref === './fail.js') throw new Error('fail.js broken')
+          await new Promise<void>((_, reject) => {
+            s.addEventListener('abort', () => reject(s.reason), { once: true })
+          })
+          return { data: bytes('ok') }
+        },
+        signal(),
+      ),
+    ).rejects.toThrow('fail.js broken')
+  })
+  it('rejects promptly even when an in-flight sibling read ignores AbortSignal and never settles', async () => {
+    // Index 0 fails immediately while index 1 ignores signal and never settles: no earlier task to wait for.
+    const startedImmediate = Date.now()
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./fail.js"></script><script src="./slow.js"></script>'),
+        async (ref) => {
+          if (ref === './fail.js') throw new Error('disk read failed')
+          return new Promise(() => { /* ignores AbortSignal and never settles */ })
+        },
+        signal(),
+      ),
+    ).rejects.toThrow('disk read failed')
+    expect(Date.now() - startedImmediate).toBeLessThan(200)
+
+    // Index 1 fails while earlier index 0 ignores signal and never settles: bounded grace window prevents hanging.
+    const startedBounded = Date.now()
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./slow.js"></script><script src="./fail.js"></script>'),
+        async (ref) => {
+          if (ref === './fail.js') throw new Error('late index failed')
+          return new Promise(() => { /* ignores AbortSignal and never settles */ })
+        },
+        signal(),
+      ),
+    ).rejects.toThrow('late index failed')
+    expect(Date.now() - startedBounded).toBeLessThan(300)
+
+    // createReadCanvasRelative also rejects immediately on abort even if readRelated ignores signal.
+    const ac = new AbortController()
+    const related = createReadCanvasRelative(
+      () => new Promise(() => { /* ignores AbortSignal */ }),
+      'dsh-resource://file/session/s1/a.html',
+      new AbortController().signal,
+      () => {},
+    )
+    const startedAbort = Date.now()
+    setTimeout(() => ac.abort(new Error('tab-closed')), 5)
+    await expect(related('./hung.js', ac.signal)).rejects.toThrow('tab-closed')
+    expect(Date.now() - startedAbort).toBeLessThan(200)
+  })
+  it('preserves document-order errors through createReadCanvasRelative without hanging on slow earlier reads', async () => {
+    const lifetime = new AbortController().signal
+    const rootAddress = 'dsh-resource://file/session/s1/index.html'
+
+    // Index 0 resolves 10ms later with byte-limit violation while index 1 fails immediately via createReadCanvasRelative.
+    const hugeVsGone = createReadCanvasRelative(
+      async (_address, path) => {
+        if (path === './gone.js') return { ok: false as const, error: { message: 'ENOENT: gone.js' } }
+        await new Promise<void>(resolve => setTimeout(resolve, 10))
+        return { ok: true as const, value: { data: new Uint8Array(4 * 1024 * 1024 + 1), absolutePath: '/work/huge.js' } }
+      },
+      rootAddress,
+      lifetime,
+      () => {},
+    )
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./huge.js"></script><script src="./gone.js"></script>'),
+        hugeVsGone,
+        signal(),
+      ),
+    ).rejects.toThrow('HTML asset exceeds its byte limit')
+
+    // Index 1 read fails before index 0 read fails via createReadCanvasRelative: index 0 error wins.
+    const outOfOrderFailures = createReadCanvasRelative(
+      async (_address, path) => {
+        if (path === './second-missing.js') return { ok: false as const, error: { message: 'missing second-missing.js' } }
+        await new Promise<void>(resolve => setTimeout(resolve, 10))
+        return { ok: false as const, error: { message: 'missing first-missing.js' } }
+      },
+      rootAddress,
+      lifetime,
+      () => {},
+    )
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./first-missing.js"></script><script src="./second-missing.js"></script>'),
+        outOfOrderFailures,
+        signal(),
+      ),
+    ).rejects.toThrow('missing first-missing.js')
+
+    // Earlier index 0 never settles while index 1 fails via createReadCanvasRelative: bounded grace window rejects and aborts index 0.
+    let earlierSignal: AbortSignal | undefined
+    const hungEarlier = createReadCanvasRelative(
+      async (_address, path, s) => {
+        if (path === './fail.js') return { ok: false as const, error: { message: 'fail.js broken' } }
+        earlierSignal = s
+        return new Promise(() => { /* never settles */ })
+      },
+      rootAddress,
+      lifetime,
+      () => {},
+    )
+    const startedBounded = Date.now()
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./slow.js"></script><script src="./fail.js"></script>'),
+        hungEarlier,
+        signal(),
+      ),
+    ).rejects.toThrow('fail.js broken')
+    expect(Date.now() - startedBounded).toBeLessThan(300)
+    expect(earlierSignal?.aborted).toBe(true)
+
+    // Later index 1 is aborted immediately when index 0 fails via createReadCanvasRelative.
+    let laterSignal: AbortSignal | undefined
+    const hungLater = createReadCanvasRelative(
+      async (_address, path, s) => {
+        if (path === './fail.js') return { ok: false as const, error: { message: 'first failed' } }
+        laterSignal = s
+        return new Promise(() => { /* never settles */ })
+      },
+      rootAddress,
+      lifetime,
+      () => {},
+    )
+    const startedImmediate = Date.now()
+    await expect(
+      packCanvasHtml(
+        bytes('<script src="./fail.js"></script><script src="./later.js"></script>'),
+        hungLater,
+        signal(),
+      ),
+    ).rejects.toThrow('first failed')
+    expect(Date.now() - startedImmediate).toBeLessThan(200)
+    expect(laterSignal?.aborted).toBe(true)
   })
   it('rejects non-relative and backslash dependency paths', async () => {
     const related = createReadCanvasRelative(async () => ({ ok: true as const, value: { data: bytes('x'), absolutePath: '/work/x' } }), 'dsh-resource://file/session/s1/a.html', new AbortController().signal, () => {})

@@ -257,4 +257,75 @@ describe('canvas PR review regressions', () => {
     expect(imageMimeOf('photo.toString')).toBeUndefined()
     expect(imageMimeOf('chart.PNG?v=2')).toBe('image/png')
   })
+
+  it('revalidates tracked dependencies concurrently with bounded parallelism (cap 8) on watch events', async () => {
+    const depCount = 12
+    const htmlBytes = bytes(
+      '<!doctype html><html><head>'
+      + Array.from({ length: depCount }, (_, i) => `<script src="./d${i}.js"></script>`).join('')
+      + '</head><body>ok</body></html>',
+    )
+    let version = 1
+    let trackRevalidation = false
+    let revalReadsStarted = 0
+    let revalInFlight = 0
+    let revalMaxInFlight = 0
+    const listeners = new Map<string, Set<() => void>>()
+    const readBytes = vi.fn(async (_sessionId: string, reqPath: string) => {
+      if (reqPath === 'app.html') return { ok: true as const, value: { data: htmlBytes, absolutePath: '/ws/app.html' } }
+      const match = /d(\d+)\.js$/u.exec(reqPath)
+      if (match) {
+        const idx = Number(match[1])
+        const inRevalidationBatch = trackRevalidation && revalReadsStarted < depCount
+        if (inRevalidationBatch) {
+          revalReadsStarted += 1
+          revalInFlight += 1
+          revalMaxInFlight = Math.max(revalMaxInFlight, revalInFlight)
+          await new Promise<void>(resolve => setTimeout(resolve, (depCount - idx) * 2))
+          revalInFlight -= 1
+        }
+        return {
+          ok: true as const,
+          value: { data: bytes(`window.__d${idx} = ${version};`), absolutePath: `/ws/d${idx}.js` },
+        }
+      }
+      return { ok: false as const, error: { message: 'missing' } }
+    })
+    const subscribeResource = (addr: string, cb: () => void) => {
+      let set = listeners.get(addr)
+      if (!set) { set = new Set(); listeners.set(addr, set) }
+      set.add(cb)
+      return () => { set?.delete(cb) }
+    }
+    const root = createRoot(document.getElementById('root')!)
+    try {
+      await act(async () => root.render(<InlineCanvasPreview
+        sessionId="s1"
+        address="dsh-resource://file/session/s1/app.html"
+        path="app.html"
+        readBytes={readBytes}
+        subscribeResource={subscribeResource}
+        t={t}
+      />))
+      await act(async () => { await new Promise<void>(r => setTimeout(r, 40)) })
+      const initialSrc = document.querySelector('iframe')?.getAttribute('src')
+      expect(initialSrc).toBeTruthy()
+
+      version = 2
+      trackRevalidation = true
+      await act(async () => {
+        for (const cb of listeners.get('dsh-resource://file/session/s1/d0.js') ?? []) cb()
+      })
+      const deadline = Date.now() + 1000
+      while (document.querySelector('iframe')?.getAttribute('src') === initialSrc) {
+        if (Date.now() > deadline) break
+        await act(async () => { await new Promise<void>(r => setTimeout(r, 15)) })
+      }
+
+      expect(revalMaxInFlight).toBe(8)
+      expect(document.querySelector('iframe')?.getAttribute('src')).not.toBe(initialSrc)
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
 })
