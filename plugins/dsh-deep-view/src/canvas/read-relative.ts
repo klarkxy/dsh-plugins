@@ -41,7 +41,26 @@ export function createReadCanvasRelative(
     combined.throwIfAborted()
     const file = sessionFileOf(address)
     if (!file) throw new Error(`dsh-deep-view: not a session file address "${address}"`)
-    const result = await readRelated(address, path, combined)
+    const result = await new Promise<RemoteResult<CanvasFileBytes>>((resolve, reject) => {
+      if (combined.aborted) {
+        reject(combined.reason)
+        return
+      }
+      const onAbort = () => {
+        reject(combined.reason)
+      }
+      combined.addEventListener('abort', onAbort, { once: true })
+      readRelated(address, path, combined).then(
+        value => {
+          combined.removeEventListener('abort', onAbort)
+          resolve(value)
+        },
+        error => {
+          combined.removeEventListener('abort', onAbort)
+          reject(error)
+        },
+      )
+    })
     combined.throwIfAborted()
     if (!result.ok) {
       const details = result.error.details

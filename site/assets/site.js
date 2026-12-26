@@ -1,11 +1,43 @@
 // Progressive enhancement only: copy buttons, the catalog filter and the
 // category pills. Pages work without it.
 (() => {
-  const zh = document.documentElement.lang.startsWith("zh");
   const live = document.createElement("div");
   live.className = "sr-only";
+  live.setAttribute("role", "status");
   live.setAttribute("aria-live", "polite");
+  live.setAttribute("aria-atomic", "true");
   document.body.append(live);
+
+  const ANNOUNCE_HOLD_MS = 150;
+  const ANNOUNCE_CLEAR_MS = 20;
+  const announceQueue = [];
+  let announcing = false;
+
+  function flushAnnouncements() {
+    if (!announceQueue.length) {
+      announcing = false;
+      return;
+    }
+    announcing = true;
+    const { message, lang } = announceQueue.shift();
+    const write = () => {
+      if (lang) live.lang = lang;
+      else live.removeAttribute("lang");
+      live.textContent = message;
+      setTimeout(flushAnnouncements, ANNOUNCE_HOLD_MS);
+    };
+    if (live.textContent === message) {
+      live.textContent = "";
+      setTimeout(write, ANNOUNCE_CLEAR_MS);
+    } else {
+      write();
+    }
+  }
+
+  function announce(message, lang = "") {
+    announceQueue.push({ message, lang });
+    if (!announcing) flushAnnouncements();
+  }
 
   async function copyText(text) {
     try {
@@ -19,23 +51,37 @@
       area.style.opacity = "0";
       document.body.append(area);
       area.select();
-      const ok = document.execCommand("copy");
-      area.remove();
-      return ok;
+      try {
+        return Boolean(document.execCommand?.("copy"));
+      } catch {
+        return false;
+      } finally {
+        area.remove();
+      }
     }
   }
 
   function bindCopy(button, getText) {
+    const btnLang = button.closest("[lang]")?.getAttribute("lang") || document.documentElement.lang;
+    const btnZh = btnLang.startsWith("zh");
     const label = button.textContent;
-    const done = button.dataset.done || (zh ? "已复制" : "Copied");
+    const done = button.dataset.done || (btnZh ? "已复制" : "Copied");
+    const targetName = (button.getAttribute("aria-label") || label || "").trim();
+    const subject = btnZh ? targetName.replace(/^复制\s*/, "") : targetName.replace(/^copy\s+/i, "");
+    const doneMessage = subject ? (btnZh ? `${done}：${subject}` : `${done}: ${subject}`) : done;
+    const failMessage = btnZh ? "复制失败，请手动选择文本" : "Copy failed; select the text manually";
     let timer;
+    let latestAttempt = 0;
     button.addEventListener("click", async () => {
+      const attempt = ++latestAttempt;
       const ok = await copyText(getText());
+      if (attempt !== latestAttempt) return;
       button.textContent = ok ? done : label;
       button.classList.toggle("done", ok);
-      live.textContent = ok ? done : zh ? "复制失败，请手动选择文本" : "Copy failed; select the text manually";
+      announce(ok ? doneMessage : failMessage, btnLang);
       clearTimeout(timer);
       timer = setTimeout(() => {
+        if (attempt !== latestAttempt) return;
         button.textContent = label;
         button.classList.remove("done");
       }, 1800);
@@ -44,14 +90,104 @@
 
   for (const button of document.querySelectorAll("button.copy[data-copy]")) bindCopy(button, () => button.dataset.copy);
 
-  // Copy buttons for README code blocks.
-  for (const pre of document.querySelectorAll(".readme pre")) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "copy";
-    button.textContent = zh ? "复制" : "Copy";
-    pre.append(button);
-    bindCopy(button, () => pre.querySelector("code")?.textContent ?? "");
+  // Copy buttons for README code blocks, placed outside <pre> so scrolling does not shift the button.
+  const readme = document.querySelector(".readme");
+  if (readme) {
+    const aboutTitle = readme.querySelector(":scope > h2#about-title.sr-only");
+    const entries = [];
+    const leafHeadingEls = new Map();
+    const normalizeHeading = (text) => text.trim().replace(/\s+/g, " ");
+    function walk(node, inheritedStack) {
+      const stack = inheritedStack.slice();
+      for (const child of node.children) {
+        if (child === aboutTitle) continue;
+        if (/^H[2-6]$/.test(child.tagName)) {
+          const text = normalizeHeading(child.textContent);
+          if (text) {
+            const level = Number(child.tagName[1]);
+            while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
+            stack.push({ level, el: child, text });
+          }
+        } else if (child.tagName === "PRE") {
+          const headingStack = stack.slice();
+          entries.push({ pre: child, headingStack });
+          if (headingStack.length) {
+            const leaf = headingStack[headingStack.length - 1];
+            const key = leaf.text.toLowerCase();
+            if (!leafHeadingEls.has(key)) leafHeadingEls.set(key, new Set());
+            leafHeadingEls.get(key).add(leaf.el);
+          }
+        } else {
+          walk(child, stack);
+        }
+      }
+    }
+    walk(readme, []);
+
+    const labelTotals = new Map();
+    for (const entry of entries) {
+      if (!entry.headingStack.length) {
+        entry.headingLabel = "";
+        entry.headingKey = "";
+        continue;
+      }
+      const leaf = entry.headingStack[entry.headingStack.length - 1];
+      const duplicatedLeaf = (leafHeadingEls.get(leaf.text.toLowerCase())?.size ?? 0) > 1;
+      entry.headingLabel = duplicatedLeaf
+        ? entry.headingStack.map((h) => h.text).join(" / ")
+        : leaf.text;
+      entry.headingKey = entry.headingLabel.toLowerCase();
+      labelTotals.set(entry.headingKey, (labelTotals.get(entry.headingKey) ?? 0) + 1);
+    }
+
+    const labelSeen = new Map();
+    for (const [index, { pre, headingLabel, headingKey }] of entries.entries()) {
+      const preLang = pre.closest("[lang]")?.getAttribute("lang") || document.documentElement.lang;
+      const preZh = preLang.startsWith("zh");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = preZh ? "复制" : "Copy";
+      button.dataset.done = preZh ? "已复制" : "Copied";
+      let ariaLabel;
+      if (headingLabel) {
+        const count = (labelSeen.get(headingKey) ?? 0) + 1;
+        labelSeen.set(headingKey, count);
+        const multi = labelTotals.get(headingKey) > 1;
+        ariaLabel = preZh
+          ? multi ? `复制「${headingLabel}」第 ${count} 个代码块` : `复制「${headingLabel}」代码块`
+          : multi ? `Copy code block ${count} for ${headingLabel}` : `Copy code block for ${headingLabel}`;
+      } else {
+        ariaLabel = preZh ? `复制第 ${index + 1} 个代码块` : `Copy code block ${index + 1}`;
+      }
+      button.setAttribute("aria-label", ariaLabel);
+      let wrap = pre.parentElement?.classList.contains("code-wrap") ? pre.parentElement : null;
+      if (!wrap) {
+        wrap = document.createElement("div");
+        wrap.className = "code-wrap";
+        pre.replaceWith(wrap);
+        wrap.append(pre);
+      }
+      wrap.append(button);
+      bindCopy(button, () => pre.querySelector("code")?.textContent ?? "");
+    }
+  }
+
+  // Only add scrollable containers to the Tab order when they actually overflow horizontally.
+  const scrollables = [...document.querySelectorAll(".terminal, .table-wrap, .readme pre")];
+  function syncScrollableFocus() {
+    for (const el of scrollables) {
+      if (el.scrollWidth > el.clientWidth) el.setAttribute("tabindex", "0");
+      else el.removeAttribute("tabindex");
+    }
+  }
+  if (scrollables.length) {
+    syncScrollableFocus();
+    window.addEventListener("resize", syncScrollableFocus);
+    if (typeof ResizeObserver === "function") {
+      const observer = new ResizeObserver(syncScrollableFocus);
+      for (const el of scrollables) observer.observe(el);
+    }
   }
 
   // Catalog: text filter + category pills work together.
@@ -98,9 +234,19 @@
     });
   }
 
-  // "/" focuses the filter, like most dev-tool sites.
+  // Ctrl+K / Cmd+K focuses the filter without intercepting bare character keys.
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "/" || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+    if (event.defaultPrevented) return;
+    const key = typeof event.key === "string" ? event.key : "";
+    const isK = /^[a-z]$/i.test(key) ? key.toLowerCase() === "k" : event.code === "KeyK";
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || !isK) return;
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    ) return;
     event.preventDefault();
     input.focus();
   });

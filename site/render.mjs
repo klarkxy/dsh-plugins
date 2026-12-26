@@ -13,6 +13,8 @@ const T = {
     siteTitle: "klarkxy 的 DSH 插件",
     switchLabel: "English",
     skip: "跳到正文",
+    siteNav: "主导航",
+    breadcrumb: "当前位置",
     heroEyebrow: "DeepSeek Harness · Plugins",
     heroTitleA: "klarkxy 的 ",
     heroTitleGrad: "DSH",
@@ -33,6 +35,7 @@ const T = {
     count: (n) => `${n} 个插件`,
     empty: "没有匹配的插件，换个关键词试试。",
     copyInstall: "复制安装命令",
+    copyInstallFor: (name) => `复制安装命令：${name}`,
     copy: "复制",
     needs: (list) => `依赖 ${list}`,
     recent: "最近发布",
@@ -76,6 +79,8 @@ const T = {
     siteTitle: "klarkxy's DSH plugins",
     switchLabel: "中文",
     skip: "Skip to content",
+    siteNav: "Site navigation",
+    breadcrumb: "Breadcrumb",
     heroEyebrow: "DeepSeek Harness · Plugins",
     heroTitleA: "klarkxy's ",
     heroTitleGrad: "DSH",
@@ -96,6 +101,7 @@ const T = {
     count: (n) => `${n} plugin${n === 1 ? "" : "s"}`,
     empty: "No plugins match. Try another word.",
     copyInstall: "Copy install command",
+    copyInstallFor: (name) => `Copy install command for ${name}`,
     copy: "Copy",
     needs: (list) => `Depends on ${list}`,
     recent: "Recent releases",
@@ -303,7 +309,7 @@ export function renderReadme(markdown, ctx) {
       },
       code({ text, lang }) {
         const language = (lang ?? "").split(/\s/)[0];
-        return `<pre><code${language ? ` class="language-${esc(language)}"` : ""}>${esc(text.replace(/\n$/, ""))}</code></pre>\n`;
+        return `<div class="code-wrap"><pre><code${language ? ` class="language-${esc(language)}"` : ""}>${esc(text.replace(/\n$/, ""))}</code></pre></div>\n`;
       },
       // Raw HTML is never passed through. Images survive; other tags are dropped, text is escaped.
       html({ text, block }) {
@@ -517,7 +523,7 @@ function head({ lang, title, description, root, path, altPath, catalog, assetVer
 <header class="masthead">
 <div class="wrap masthead-inner">
 <a class="brand" href="${root}${langPrefix(lang) || "./"}"><img class="mark" src="${root}assets/mark.svg" width="26" height="26" alt="">${esc(t.siteTitle)}</a>
-<nav class="masthead-nav">
+<nav class="masthead-nav" aria-label="${esc(t.siteNav)}">
 <a href="${root}${langPrefix(lang)}changelog/">${t.changelog}</a>
 <a href="${root}${altPath}" hreflang="${T[other].htmlLang}" lang="${T[other].htmlLang}">${t.switchLabel}</a>
 <a href="${esc(catalog.source)}">GitHub</a>
@@ -549,8 +555,9 @@ function foot({ lang, generatedAt, catalog, root }) {
 const iconImg = (root, plugin, size) =>
   `<img class="icon" src="${root}assets/icons/${plugin.slug}.svg" width="${size}" height="${size}" alt="">`;
 
-function copyButton(lang, commands, label, variant = "") {
-  return `<button type="button" class="copy${variant ? ` ${variant}` : ""}" data-copy="${esc(commands.join("\n"))}" data-done="${lang === "zh" ? "已复制" : "Copied"}">${esc(label)}</button>`;
+function copyButton(lang, commands, label, variant = "", ariaLabel = "") {
+  const aria = ariaLabel ? ` aria-label="${esc(ariaLabel)}"` : "";
+  return `<button type="button" class="copy${variant ? ` ${variant}` : ""}" data-copy="${esc(commands.join("\n"))}" data-done="${lang === "zh" ? "已复制" : "Copied"}"${aria}>${esc(label)}</button>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -583,7 +590,7 @@ ${iconImg(root, p, 40)}
 <span class="ver">${esc(p.npm.version)}</span>
 <span>${day(p.npm.modified)}</span>
 ${needs}
-${copyButton(lang, p.commands, t.copy)}
+${copyButton(lang, p.commands, t.copy, "", t.copyInstallFor(p.title[lang]))}
 </div>
 </li>`;
         })
@@ -714,8 +721,9 @@ function detailPage(ctx, plugin, lang) {
   const dir = plugin.directory ? `${plugin.directory}/` : "";
 
   // README: prefer this language, fall back to the other one.
+  const other = lang === "zh" ? "en" : "zh";
   const own = npm.readme[lang];
-  const readme = own ?? npm.readme[lang === "zh" ? "en" : "zh"];
+  const readme = own ?? npm.readme[other];
   const readmePages = {};
   for (const l of LANGS) {
     readmePages[`${dir}${plugin.readme[l]}`] = pageFor(plugin, l);
@@ -737,6 +745,7 @@ function detailPage(ctx, plugin, lang) {
       })
     : { html: `<p>${t.readmeMissing}</p>`, toc: [] };
   const readmeNote = readme && !own ? t.readmeFallback : "";
+  const readmeBody = readme && !own ? `<div lang="${T[other].htmlLang}">\n${rendered.html}</div>\n` : rendered.html;
 
   const list = (items) => items.map((p) => `<a href="${pageFor(p)}">${esc(p.title[lang])}</a>`).join("、");
   const manualDeps = plugin.installPackages.filter((p) => p.slug !== plugin.slug);
@@ -801,7 +810,7 @@ function detailPage(ctx, plugin, lang) {
     head({ ...ctx, lang, root, path, altPath, title: `${plugin.title[lang]} · ${t.siteTitle}`, description: plugin.summary[lang] }) +
     `<main id="main">
 <div class="wrap">
-<nav class="crumbs" aria-label="breadcrumb"><a href="${root}${langPrefix(lang) || "./"}">${t.back}</a><span aria-hidden="true">/</span><a href="${root}${langPrefix(lang) || "./"}#cat-${category.id}">${esc(category.title[lang])}</a></nav>
+<nav class="crumbs" aria-label="${esc(t.breadcrumb)}"><a href="${root}${langPrefix(lang) || "./"}">${t.back}</a><span aria-hidden="true">/</span><a href="${root}${langPrefix(lang) || "./"}#cat-${category.id}">${esc(category.title[lang])}</a></nav>
 <header class="plugin-head">
 ${iconImg(root, plugin, 64)}
 <div>
@@ -819,7 +828,7 @@ ${plugin.webUi ? `<span class="tag">${esc(t.webUi)}</span>` : ""}
 <h2 id="install-title">${t.install}</h2>
 <div class="terminal-wrap">
 <pre class="terminal">${plugin.commands.map((c) => `<span class="prompt" aria-hidden="true">$</span> ${esc(c)}`).join("\n")}</pre>
-${copyButton(lang, plugin.commands, t.copyInstall, "primary")}
+${copyButton(lang, plugin.commands, t.copyInstall, "primary", t.copyInstallFor(plugin.title[lang]))}
 </div>
 ${depsNote}
 <p class="small">${esc(t.heroNote)}</p>
@@ -843,7 +852,7 @@ ${history}
 <article class="readme" aria-labelledby="about-title">
 <h2 id="about-title" class="sr-only">${t.about}</h2>
 ${readmeNote ? `<p class="readme-note">${esc(readmeNote)}</p>
-` : ""}${rendered.html}
+` : ""}${readmeBody}
 </article>
 </div>
 </div>

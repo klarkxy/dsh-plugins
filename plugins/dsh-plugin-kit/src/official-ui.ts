@@ -204,9 +204,10 @@ ${scope} {
 
 & *, & *::before, & *::after { box-sizing: border-box; }
 & h1, & h2, & h3, & h4, & p, & figure { margin: 0; }
-/* Keyboard focus only: pointer input keeps the native resting appearance. The
- * ring needs no radius of its own — the outline already follows the control's
- * own border-radius, and overriding it here would flatten every control. */
+/* Focus-visible ring (keyboard focus on buttons/links, and active focus on
+ * text inputs). The ring needs no radius of its own — the outline already
+ * follows the control's own border-radius, and overriding it here would
+ * flatten every control. */
 & :focus-visible { ${officialFocus()}; }
 & [hidden] { display: none !important; }
 
@@ -422,7 +423,7 @@ ${scope} {
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
 }
-& .dsh-ui-select:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+& .dsh-ui-select:focus-visible { ${officialFocus('1px')}; border-color: var(--dsw-alias-state-business-primary); }
 & .dsh-ui-select:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
 & .dsh-ui-select[aria-invalid='true'] { border-color: var(--dsw-alias-state-error-primary); }
 
@@ -444,7 +445,7 @@ ${scope} {
   line-height: 1.5;
   color: var(--dsw-alias-label-primary);
 }
-& .dsh-ui-textarea:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+& .dsh-ui-textarea:focus-visible { ${officialFocus('1px')}; border-color: var(--dsw-alias-state-business-primary); }
 & .dsh-ui-textarea:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
 & .dsh-ui-textarea::placeholder { color: var(--dsw-alias-label-dimmed); }
 & .dsh-ui-textarea[aria-invalid='true'] { border-color: var(--dsw-alias-state-error-primary); }

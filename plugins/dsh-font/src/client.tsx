@@ -4,7 +4,7 @@ import { Button, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, Inp
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { IconFontSettings, registerSettingsSectionIcon } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { createClientPluginLogger, installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { useId, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import {
   CODE_FONT_PRESETS, CONVERSATION_FONT_SELECTOR, FONT_SIZE_SPECS,
   PLUGIN_NAME, UI_FONT_PRESETS,
@@ -128,8 +128,8 @@ export function fontCopy(locale: 'zh' | 'en') {
  * 0.5px l2 hairline, 14/22 title over a 12/18 description, a 240px trailing
  * control) so the group reads like the General column — no card, no page
  * chrome. Everything visual still comes from the shared recipes and tokens.
- * The stepper reproduces the native FontSizeRow pill: centered value, hover or
- * focus-within reveals the up/down arrow column, px unit label after the pill. */
+ * The stepper renders the value alongside always-visible inline up/down
+ * buttons inside the 36px pill, followed by the px unit label. */
 const styles = `${officialUiCss('font-root')}
 .font-root .font-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 16px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
 .font-root .font-row-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-right: 40px; }
@@ -138,16 +138,14 @@ const styles = `${officialUiCss('font-root')}
 .font-root .font-row-control { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .font-root .font-select { flex: 0 1 240px; width: auto; }
 .font-root .font-custom { flex: 1 1 100%; }
-.font-root .font-stepper { display: inline-flex; align-items: center; justify-content: center; min-width: 72px; height: 36px; position: relative; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); }
-.font-root .font-stepper-value { min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); }
+.font-root .font-stepper { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 96px; height: 36px; padding: 0 6px 0 10px; position: relative; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); }
+.font-root .font-stepper-value { min-width: 20px; text-align: center; font-variant-numeric: tabular-nums; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); border-radius: var(--dsw-radius-sm); }
 .font-root .font-stepper-unit { font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-secondary); }
-.font-root .font-stepper-arrows { position: absolute; right: 8px; display: flex; flex-direction: column; gap: 2px; opacity: 0; }
-.font-root .font-stepper:focus-within .font-stepper-arrows { opacity: 1; }
-@media (hover:hover) { .font-root .font-stepper:hover .font-stepper-arrows { opacity: 1; } }
-@media (hover:none) { .font-root .font-stepper-arrows { opacity: 1; } }
-.font-root .font-stepper-arrow { width: 17px; height: 12px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: var(--dsw-radius-sm); background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 75%, transparent); color: var(--dsw-alias-label-primary); cursor: pointer; }
+.font-root .font-stepper-arrows { display: inline-flex; align-items: center; gap: 4px; }
+.font-root .font-stepper-arrow { min-width: 24px; min-height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: var(--dsw-radius-sm); background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 75%, transparent); color: var(--dsw-alias-label-primary); cursor: pointer; }
 @media (hover:hover) { .font-root .font-stepper-arrow:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-1); } }
 .font-root .font-stepper-arrow:disabled { color: var(--dsw-alias-label-caption); cursor: default; }
+.font-root .font-stepper-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 /* The last row keeps the hairline off the page's bottom edge, mirroring the
  * host's own last-child rule inside a settings column. */
 .font-root > :last-child, .font-root > :last-child > :last-child { border-bottom: none; }
@@ -255,10 +253,10 @@ export function FontField(props: {
 }
 
 /** One font-size row in the native stepper shape: title and description on the
- * left, a pill holding the centered value with a hover/focus-revealed up/down
- * arrow column, and the px unit label after it. The displayed value follows
+ * left, a pill holding the focusable spinbutton value and always-visible inline
+ * up/down buttons, and the px unit label after it. The displayed value follows
  * the persisted setting through the theme service, never the click echo, and
- * the arrows clamp at the role's host bounds instead of asking the service to
+ * the controls clamp at the role's host bounds instead of asking the service to
  * reject an out-of-range write. */
 export function FontSizeField(props: {
   label: string
@@ -273,34 +271,88 @@ export function FontSizeField(props: {
 }) {
   const labelId = useId()
   const { min, max } = FONT_SIZE_SPECS[props.role]
+  const [announcement, setAnnouncement] = useState('')
+  const buttonTargetRef = useRef<{ role: FontRole; value: number; label: string; unit: string } | null>(null)
+
+  useEffect(() => {
+    const target = buttonTargetRef.current
+    buttonTargetRef.current = null
+    if (
+      target
+      && target.role === props.role
+      && target.value === props.value
+      && target.label === props.label
+      && target.unit === props.unit
+    ) {
+      return
+    }
+    setAnnouncement('')
+  }, [props.role, props.value, props.label, props.unit])
+
+  function commitButtonStep(delta: 1 | -1) {
+    const next = Math.min(max, Math.max(min, props.value + delta))
+    if (next === props.value) return
+    buttonTargetRef.current = { role: props.role, value: next, label: props.label, unit: props.unit }
+    setAnnouncement(`${props.label} ${next} ${props.unit}`)
+    props.onCommit(props.role, next)
+  }
+
+  function handleSpinbuttonKeyDown(event: React.KeyboardEvent<HTMLSpanElement>) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+    let next: number | undefined
+    if (event.key === 'ArrowUp') next = Math.min(max, props.value + 1)
+    else if (event.key === 'ArrowDown') next = Math.max(min, props.value - 1)
+    else if (event.key === 'Home') next = min
+    else if (event.key === 'End') next = max
+    else return
+    event.preventDefault()
+    buttonTargetRef.current = null
+    setAnnouncement('')
+    if (next === props.value) return
+    props.onCommit(props.role, next)
+  }
+
   return <div className="font-row">
     <div className="font-row-text">
       <div className="font-row-title" id={labelId}>{props.label}</div>
       <div className="font-row-desc">{props.help}</div>
     </div>
     <div className="font-row-control">
-      <div className="font-stepper">
-        <span className="font-stepper-value" aria-labelledby={labelId}>{props.value}</span>
+      <div className="font-stepper" role="group" aria-labelledby={labelId}>
+        <span
+          className="font-stepper-value"
+          role="spinbutton"
+          tabIndex={0}
+          aria-labelledby={labelId}
+          aria-valuemin={min}
+          aria-valuemax={max}
+          aria-valuenow={props.value}
+          aria-valuetext={`${props.value} ${props.unit}`}
+          onKeyDown={handleSpinbuttonKeyDown}
+        >
+          {props.value}
+        </span>
         <span className="font-stepper-arrows">
           <button
             type="button"
             className="font-stepper-arrow"
             aria-label={props.increaseLabel}
             disabled={props.value >= max}
-            onClick={() => props.onCommit(props.role, props.value + 1)}
+            onClick={() => commitButtonStep(1)}
           >
-            <IconChevronUpOutlineRegular size={9} />
+            <IconChevronUpOutlineRegular size={12} />
           </button>
           <button
             type="button"
             className="font-stepper-arrow"
             aria-label={props.decreaseLabel}
             disabled={props.value <= min}
-            onClick={() => props.onCommit(props.role, props.value - 1)}
+            onClick={() => commitButtonStep(-1)}
           >
-            <IconChevronDownOutlineRegular size={9} />
+            <IconChevronDownOutlineRegular size={12} />
           </button>
         </span>
+        <span className="font-stepper-sr-only" aria-live="polite" aria-atomic="true">{announcement}</span>
       </div>
       <span className="font-stepper-unit">{props.unit}</span>
     </div>

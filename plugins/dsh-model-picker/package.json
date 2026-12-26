@@ -74,6 +74,7 @@
     }
   },
   "devDependencies": {
+    "@klarkxy/dsh-plugin-kit": "workspace:*",
     "@deepseek-ai/cordis": "4.2.1",
     "@deepseek-ai/dsh-client-ui-model-selection": "0.3.0-rc.5",
     "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",

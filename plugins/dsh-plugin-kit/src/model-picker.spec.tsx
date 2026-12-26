@@ -232,7 +232,7 @@ describe('useModelMenuAnchor', () => {
         const Trigger = anchor
         return <>
           <Trigger open={false} disabled={false} busy={false} label="P / A" effortLabel=" · high" />
-          <Trigger open disabled busy={false} label="P / B" />
+          <Trigger open disabled busy={false} label="P / B" aria-haspopup="dialog" />
         </>
       }
       let root: Root | undefined
@@ -251,6 +251,7 @@ describe('useModelMenuAnchor', () => {
         expect(closed.querySelector('.dsh-model-menu-triggerEffort')!.textContent).toBe(' · high')
         // SVG className is an SVGAnimatedString: assert on the attribute/classList.
         expect(closed.querySelector('.dsh-model-menu-chevron')!.getAttribute('class')).not.toContain('dsh-model-menu-chevronOpen')
+        expect(open.getAttribute('aria-haspopup')).toBe('dialog')
         expect(open.getAttribute('aria-expanded')).toBe('true')
         expect(open.querySelector('.dsh-model-menu-chevron')!.classList.contains('dsh-model-menu-chevronOpen')).toBe(true)
         expect(open.querySelector('.dsh-model-menu-triggerEffort')).toBeNull()
