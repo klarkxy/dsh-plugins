@@ -8,6 +8,7 @@ const hooks = vi.hoisted(() => ({ cursor: 0, cells: [] as unknown[], effects: []
 vi.mock('react', async original => {
   const actual = await original<typeof import('react')>()
   return { ...actual,
+    useId: () => 'ct-test',
     useState(initial: unknown) {
       const index = hooks.cursor++
       if (!(index in hooks.cells)) hooks.cells[index] = typeof initial === 'function' ? (initial as () => unknown)() : initial
@@ -25,7 +26,7 @@ vi.mock('@klarkxy/dsh-plugin-kit/client-utils', async original => ({
   useFeatureRefresh: (_client: unknown, _session: string, refresh: () => void) => { hooks.refresh = refresh },
 }))
 const flush = async () => { for (let index = 0; index < 8; index++) await Promise.resolve() }
-const status = { settings: { revision: 1, prompt: 'saved', model: { provider: '', model: '' } }, support: { weOwn: true }, session: { title: 'Recovered title' } }
+const status = { settings: { revision: 1, prompt: 'saved', model: { provider: '', model: '' }, cadence: 'all-prompts' }, support: { weOwn: true }, session: { title: 'Recovered title' } }
 function descendants(node: unknown): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(descendants)
   if (!node || typeof node !== 'object' || !('props' in node)) return []
@@ -35,42 +36,24 @@ function descendants(node: unknown): ReactElement<Record<string, unknown>>[] {
 afterEach(() => { hooks.cursor = 0; hooks.cells = []; hooks.effects = []; hooks.refresh = () => {} })
 
 describe('title background read recovery', () => {
-  it('keeps a legacy saved model selectable without offering or writing reasoning effort', async () => {
-    const saved = { ...status, settings: { ...status.settings,
-      model: { provider: 'legacy', model: 'saved-model', reasoningEffort: 'high' }, cadence: 'all-prompts' } }
+  it('saves cadence changes via SegmentedTabs without writing any model field', async () => {
+    const saved = { ...status, settings: { ...status.settings, cadence: 'all-prompts' } }
     const writes: Record<string, unknown>[] = []
     const client = {
-      remote: { session: { modelCatalog: async () => ({ ok: true, value: { groups: [{
-        id: 'available', name: 'Available provider', models: [{ id: 'new-model', name: 'New model',
-          reasoning: { efforts: [{ id: 'high', name: 'High' }] } }],
-      }] } }) } },
       connection: { rpc: { async call(_channel: string, endpoint: string, payload: Record<string, unknown>) {
-        if (endpoint === 'settings') { writes.push(payload); return { ok: true, value: { ...saved.settings, ...payload } } }
+        if (endpoint === 'settings') { writes.push(payload); return { ok: true, value: { ...saved.settings, ...payload, revision: 2 } } }
         return { ok: true, value: saved }
       } } },
     }
     const marker = createTitleClientMarker()
     const render = () => { hooks.cursor = 0; hooks.effects = []; return TitleSettings({ client: client as never, marker }) }
     render(); const cleanup = hooks.effects.map(effect => effect()); await flush()
-    // Binding the restored route is derived without fetching the catalog again.
-    let tree = descendants(render())
-    const cadence = tree.find(element => element.type === 'select')!
-    const menu = tree.find(element => element.props.choices !== undefined)!
-    expect(menu.props.modelValue).toBe('legacy / saved-model')
-    expect((menu.props.choices as Array<{ label: string }>).map(choice => choice.label))
-      .toEqual(['Available provider / New model', 'legacy / saved-model'])
-    expect((menu.props.leading as Array<{ label: string; selected?: boolean }>).map(item => [item.label, item.selected === true]))
-      .toEqual([['Default auxiliary model', false]])
-    expect((menu.props.efforts as Array<{ id: string }>).map(effort => effort.id)).toEqual(['high'])
-    expect(tree.some(element => element.type === 'select' && descendants(element).some(child => child.props.children === 'Reasoning effort'))).toBe(false)
-    // An unrelated edit leaves the legacy route under server ownership.
-    ;(cadence.props.onChange as (event: unknown) => void)({ target: { value: 'first-prompt' } })
+    const tree = descendants(render())
+    const tabs = tree.find(element => Array.isArray(element.props.items) && typeof element.props.onChange === 'function')!
+    expect(tabs.props.value).toBe('all-prompts')
+    ;(tabs.props.onChange as (value: string) => void)('first-prompt')
     await flush()
-    expect(writes[0]).toEqual({ cadence: 'first-prompt', expectedRevision: 1 })
-    tree = descendants(render())
-    ;(tree.find(element => element.props.onPick !== undefined)!.props.onPick as (route: unknown) => void)({ provider: 'available', model: 'new-model' })
-    await flush()
-    expect(writes[1]).toEqual({ model: { provider: 'available', model: 'new-model' }, expectedRevision: 1 })
+    expect(writes).toEqual([{ cadence: 'first-prompt', expectedRevision: 1 }])
     cleanup.forEach(dispose => dispose?.())
   })
 

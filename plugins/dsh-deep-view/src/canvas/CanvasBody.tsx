@@ -13,6 +13,7 @@ import { fillComposerDraft, type ComposerActions, type InputSnapshot } from '../
 import { ComposerDraftChoice } from '../draft-fill.tsx'
 import { DvuiRoot } from '../ui.tsx'
 import { createHtmlDocument } from './bootstrap.ts'
+import { DEFAULT_ASSET_CONCURRENCY, mapWithConcurrency } from './concurrency.ts'
 import { useDvBridge } from './dv-bridge.tsx'
 import { packCanvasHtml, type CanvasFileBytes } from './pack.ts'
 import { createReadCanvasRelative, type ReadCanvasRelated, type RemoteResult } from './read-relative.ts'
@@ -562,10 +563,17 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
           return
         }
         if (packedDepsRef.current.size > 0) {
+          const trackedDeps = [...packedDepsRef.current.values()]
+          const depResults = await mapWithConcurrency(
+            trackedDeps,
+            dep => readBytes(dep.targetSession, dep.relativePath, { baseFile: dep.baseFile }, controller.signal),
+            { concurrency: DEFAULT_ASSET_CONCURRENCY, signal: controller.signal },
+          )
+          if (controller.signal.aborted) return
           const pendingUpdates: { dep: TrackedDep; next: Uint8Array<ArrayBuffer> | undefined; absAddr?: string }[] = []
-          for (const dep of packedDepsRef.current.values()) {
-            const depRes = await readBytes(dep.targetSession, dep.relativePath, { baseFile: dep.baseFile }, controller.signal)
-            if (controller.signal.aborted) return
+          for (let i = 0; i < trackedDeps.length; i += 1) {
+            const dep = trackedDeps[i]!
+            const depRes = depResults[i]!
             if (depRes.ok) {
               if (dep.data === undefined || !bytesEqual(dep.data, depRes.value.data)) {
                 pendingUpdates.push({

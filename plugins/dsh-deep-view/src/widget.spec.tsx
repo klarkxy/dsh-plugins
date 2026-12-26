@@ -492,6 +492,26 @@ describe('visual overhaul CSS contracts', () => {
     expect(themeStyles).toContain('--dvui-info-bg:#f0f9ff')
     expect(themeStyles).toContain('--dvui-info-bg:rgba(12,74,110,.6)')
     expect(themeStyles).not.toMatch(/light-dark\(/)
+
+    const lightBlock = themeStyles.match(/\.dvui-root\s*\{([^}]+)\}/)?.[1] ?? ''
+    const luminance = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map(i => {
+        const s = parseInt(hex.slice(i, i + 2), 16) / 255
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+    }
+    const contrast = (fg: string, bg: string) => {
+      const [l1, l2] = [luminance(fg), luminance(bg)].sort((a, b) => b - a)
+      return (l1! + 0.05) / (l2! + 0.05)
+    }
+    for (const tone of ['accent', 'good', 'warn', 'bad', 'info', 'neutral'] as const) {
+      const fg = lightBlock.match(new RegExp(`--dvui-${tone}-fg:(#[0-9a-fA-F]{6})\\b`))?.[1]
+      const bg = lightBlock.match(new RegExp(`--dvui-${tone}-bg:(#[0-9a-fA-F]{6})\\b`))?.[1]
+      expect(fg, `${tone} fg`).toBeDefined()
+      expect(bg, `${tone} bg`).toBeDefined()
+      expect(contrast(fg!, bg!), `${tone} contrast (${fg} on ${bg})`).toBeGreaterThanOrEqual(4.5)
+    }
   })
 })
 

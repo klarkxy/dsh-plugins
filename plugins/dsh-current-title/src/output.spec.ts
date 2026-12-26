@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatTitle, localMonthDay, parseModelTitle, resolveTitleLocale } from './output.ts'
+import { formatTitle, localMonthDay, parseModelTitle, resolveTitleLocale, sanitizeModelTitle } from './output.ts'
 
 describe('title output', () => {
   it('accepts the fixed type vocabulary and formats the local date', () => {
@@ -41,5 +41,27 @@ describe('title output', () => {
     expect(resolveTitleLocale('auto', ['修复登录'], 'en-US')).toBe('en')
     expect(resolveTitleLocale('auto', ['修复登录'])).toBe('zh')
     expect(resolveTitleLocale('auto', ['fix login'])).toBe('en')
+  })
+
+  it('sanitizes plain-text model output without forcing a fixed format', () => {
+    expect(sanitizeModelTitle('0903 | 修复 | 登录回调失败', 80)).toBe('0903 | 修复 | 登录回调失败')
+    expect(sanitizeModelTitle('🚀 Ship auth refactor', 80)).toBe('🚀 Ship auth refactor')
+    expect(sanitizeModelTitle('【修复】登录回调', 80)).toBe('【修复】登录回调')
+    expect(sanitizeModelTitle('```text\n"1225 | Fix | OAuth callback"\nExtra explanation\n```', 80)).toBe('1225 | Fix | OAuth callback')
+    expect(sanitizeModelTitle('```text 1225 | Fix | OAuth ```', 80)).toBe('1225 | Fix | OAuth')
+    expect(sanitizeModelTitle('```Fix auth```', 80)).toBe('Fix auth')
+    expect(sanitizeModelTitle('```Fix auth', 80)).toBe('Fix auth')
+    expect(sanitizeModelTitle('`login.ts` and `auth.ts`', 80)).toBe('`login.ts` and `auth.ts`')
+    expect(sanitizeModelTitle('"Fix auth" and "Fix cache"', 80)).toBe('"Fix auth" and "Fix cache"')
+    expect(sanitizeModelTitle('""\n修复登录回调', 80)).toBe('修复登录回调')
+    expect(sanitizeModelTitle('`\nFix auth', 80)).toBe('Fix auth')
+    expect(sanitizeModelTitle('\n\n  `🚀 Clean prompt` \nSecond line', 80)).toBe('🚀 Clean prompt')
+    expect(sanitizeModelTitle('“自定义标题”', 80)).toBe('自定义标题')
+    expect(sanitizeModelTitle('\u001B[31mRed title\u001B[0m', 80)).toBe('Red title')
+    const capped = sanitizeModelTitle('🚀 ' + '标题'.repeat(40), 80)
+    expect(Buffer.byteLength(capped, 'utf8')).toBeLessThanOrEqual(80)
+    expect(capped.startsWith('🚀 ')).toBe(true)
+    expect(capped).not.toContain('\uFFFD')
+    expect(() => sanitizeModelTitle('```\n   \n```', 80)).toThrow(/empty title/)
   })
 })

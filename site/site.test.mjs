@@ -5,6 +5,7 @@ import { join, posix } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { JSDOM } from "jsdom";
 import { overlayLocalDocs } from "./local.mjs";
 import { derive, marketIndex, renderReadme, renderSite, validateCatalog } from "./render.mjs";
 
@@ -491,4 +492,340 @@ test("real workspace READMEs render cleanly with local overlay and stripSiteChro
   const spdxRendered = renderSite(catalog, data, { generatedAt: "2026-03-01T00:00:00.000Z" });
   assert.ok(spdxRendered.get("plugins/deep-view/index.html").includes('<a href="../../assets/packages/deep-view/LICENSE">Apache-2.0</a>'));
   assert.ok(spdxRendered.get("en/plugins/deep-view/index.html").includes('<a href="../../../assets/packages/deep-view/LICENSE">Apache-2.0</a>'));
+});
+
+test("templates expose localized nav labels, distinct copy labels, scrollable regions, and fallback lang", () => {
+  const data = fixture();
+  // Give zhihu an English-only README with a table and code block, and deep-view a Chinese-only README.
+  data["@klarkxy/dsh-zhihu"].readme = {
+    en: {
+      path: "README.md",
+      text: "# Zhihu\n\n## Usage\n\n| Col A | Col B |\n| - | - |\n| 1 | 2 |\n\n```sh\necho hi\n```",
+    },
+  };
+  data["@klarkxy/dsh-deep-view"].readme = {
+    zh: {
+      path: "README.md",
+      text: "# 深度查看\n\n## 用法\n\n中文说明。",
+    },
+  };
+
+  const files = renderSite(catalog, data, { generatedAt: "2026-03-01T00:00:00.000Z" });
+
+  // Home pages: localized masthead nav, no unconditional tabindex/region on hero terminal, and unique copy button aria-labels.
+  for (const [lang, prefix, siteNav, installLabel] of [
+    ["zh", "", "主导航", "安装"],
+    ["en", "en/", "Site navigation", "Install"],
+  ]) {
+    const home = files.get(`${prefix}index.html`);
+    assert.match(home, new RegExp(`<nav class="masthead-nav" aria-label="${siteNav}">`));
+    assert.match(home, new RegExp(`<pre class="terminal hero-terminal" aria-label="${installLabel}">`));
+    const dom = new JSDOM(home);
+    try {
+      const cardButtons = [...dom.window.document.querySelectorAll(".row-meta button.copy")];
+      assert.equal(cardButtons.length, catalog.plugins.length);
+      const labels = cardButtons.map((b) => b.getAttribute("aria-label"));
+      assert.ok(labels.every(Boolean), `${lang} home copy buttons must have aria-label`);
+      assert.equal(new Set(labels).size, labels.length, `${lang} home copy button aria-labels must be unique`);
+      for (const b of cardButtons) {
+        assert.ok(b.getAttribute("aria-label").startsWith(b.textContent), `${lang} home copy aria-label must start with visible label`);
+      }
+    } finally {
+      dom.window.close();
+    }
+  }
+
+  // Detail pages: localized breadcrumbs, Label in Name on install button, code-wrap, no duplicate table-wrap region, fallback lang.
+  const zhDetail = files.get("plugins/zhihu/index.html");
+  assert.match(zhDetail, /<nav class="crumbs" aria-label="当前位置">/);
+  assert.match(zhDetail, /<pre class="terminal"><span class="prompt"/);
+  assert.match(zhDetail, /<button type="button" class="copy primary"[^>]+aria-label="复制安装命令：知乎">复制安装命令<\/button>/);
+  assert.match(zhDetail, /<div class="table-wrap"><table>/);
+  assert.match(zhDetail, /<div class="code-wrap"><pre><code class="language-sh">echo hi<\/code><\/pre><\/div>/);
+  assert.match(zhDetail, /<p class="readme-note">这个包没有中文 README，下面是英文原文。<\/p>\n<div lang="en">/);
+
+  const enDetail = files.get("en/plugins/deep-view/index.html");
+  assert.match(enDetail, /<nav class="crumbs" aria-label="Breadcrumb">/);
+  assert.match(enDetail, /<pre class="terminal"><span class="prompt"/);
+  assert.match(enDetail, /<button type="button" class="copy primary"[^>]+aria-label="Copy install command for Deep View intelligent UI">Copy install command<\/button>/);
+  assert.match(enDetail, /<p class="readme-note">This package has no English README; the Chinese original follows\.<\/p>\n<div lang="zh-CN">/);
+});
+
+test("site.js queues rapid copy announcements, scopes README headings, respects fallback lang, and toggles overflow tabindex", async () => {
+  const siteJs = readFileSync(new URL("./assets/site.js", import.meta.url), "utf8");
+  const data = fixture();
+  data["@klarkxy/dsh-zhihu"].readme = {
+    en: {
+      path: "README.md",
+      text: [
+        "# Zhihu",
+        "",
+        "```sh",
+        "echo intro",
+        "```",
+        "",
+        "## Setup",
+        "",
+        "```sh",
+        "echo step1",
+        "```",
+        "",
+        "> ### Note",
+        ">",
+        "> Quoted heading must not leak outside blockquote.",
+        "",
+        "```sh",
+        "echo step2",
+        "```",
+        "",
+        "## About title",
+        "",
+        "```sh",
+        "echo about",
+        "```",
+        "",
+        "## Section A",
+        "",
+        "### Config",
+        "",
+        "```json",
+        '{"a":1}',
+        "```",
+        "",
+        "## Section B",
+        "",
+        "### Config",
+        "",
+        "```json",
+        '{"b":2}',
+        "```",
+        "",
+        "## Examples",
+        "",
+        "```sh",
+        "echo ex1",
+        "```",
+        "",
+        "## Examples",
+        "",
+        "```sh",
+        "echo ex2",
+        "```",
+        "",
+        "| Col A | Col B |",
+        "| - | - |",
+        "| 1 | 2 |",
+      ].join("\n"),
+    },
+  };
+  const files = renderSite(catalog, data, { generatedAt: "2026-03-01T00:00:00.000Z" });
+
+  // 1. Test home page: live region attributes, rapid queued copy announcements, and Ctrl+K / Meta+K vs bare '/'.
+  {
+    const dom = new JSDOM(files.get("en/index.html"), { runScripts: "outside-only", url: "https://example.test/en/" });
+    const { window } = dom;
+    const copied = [];
+    Object.defineProperty(window.navigator, "clipboard", {
+      value: { writeText: async (text) => { copied.push(text); } },
+      configurable: true,
+    });
+    window.eval(siteJs);
+
+    const live = window.document.querySelector('[role="status"]');
+    assert.ok(live, "live region with role=status should exist");
+    assert.equal(live.getAttribute("aria-live"), "polite");
+    assert.equal(live.getAttribute("aria-atomic"), "true");
+
+    const seen = [];
+    const observer = new window.MutationObserver(() => {
+      if (live.textContent) seen.push(live.textContent);
+    });
+    observer.observe(live, { childList: true, characterData: true, subtree: true });
+
+    const buttons = [...window.document.querySelectorAll(".row-meta button.copy")];
+    // Rapidly click two different buttons within 5ms (inside the old 20ms cancel window).
+    buttons[0].click();
+    await new Promise((r) => setTimeout(r, 5));
+    buttons[1].click();
+    await new Promise((r) => setTimeout(r, 220));
+    assert.equal(copied.length, 2);
+    assert.equal(seen.length, 2, `both rapid copy announcements must be written, got: ${JSON.stringify(seen)}`);
+    assert.match(seen[0], /^Copied:/);
+    assert.match(seen[1], /^Copied:/);
+    assert.notEqual(seen[0], seen[1]);
+
+    // Clicking the same button again clears and re-writes so screen readers re-announce.
+    buttons[1].click();
+    await new Promise((r) => setTimeout(r, 220));
+    assert.equal(seen.length, 3);
+    assert.equal(seen[2], seen[1]);
+    observer.disconnect();
+
+    const filterInput = window.document.getElementById("filter");
+    assert.notEqual(window.document.activeElement, filterInput);
+
+    // Bare '/' must NOT focus the filter input.
+    window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
+    assert.notEqual(window.document.activeElement, filterInput);
+
+    // Ctrl+K focuses the filter input.
+    const ctrlK = new window.KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true });
+    window.document.dispatchEvent(ctrlK);
+    assert.equal(ctrlK.defaultPrevented, true);
+    assert.equal(window.document.activeElement, filterInput);
+
+    // Meta+K also focuses the filter input when focus is outside editable fields.
+    filterInput.blur();
+    const metaK = new window.KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true });
+    window.document.dispatchEvent(metaK);
+    assert.equal(metaK.defaultPrevented, true);
+    assert.equal(window.document.activeElement, filterInput);
+
+    // Non-Latin keyboard layouts (e.g. Russian 'к' on physical KeyK) still trigger Ctrl+K / Meta+K.
+    filterInput.blur();
+    const nonLatinCtrlK = new window.KeyboardEvent("keydown", { key: "к", code: "KeyK", ctrlKey: true, bubbles: true, cancelable: true });
+    window.document.dispatchEvent(nonLatinCtrlK);
+    assert.equal(nonLatinCtrlK.defaultPrevented, true);
+    assert.equal(window.document.activeElement, filterInput);
+
+    // Alternate Latin layouts (e.g. Dvorak Ctrl+T on physical KeyK) must not be hijacked.
+    filterInput.blur();
+    const latinOtherOnKeyK = new window.KeyboardEvent("keydown", { key: "t", code: "KeyK", ctrlKey: true, bubbles: true, cancelable: true });
+    window.document.dispatchEvent(latinOtherOnKeyK);
+    assert.equal(latinOtherOnKeyK.defaultPrevented, false);
+    assert.notEqual(window.document.activeElement, filterInput);
+
+    // Ctrl+K inside an editable input is ignored.
+    const textarea = window.document.createElement("textarea");
+    window.document.body.append(textarea);
+    textarea.focus();
+    const inEditable = new window.KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true });
+    textarea.dispatchEvent(inEditable);
+    assert.equal(inEditable.defaultPrevented, false);
+    assert.equal(window.document.activeElement, textarea);
+    dom.window.close();
+  }
+
+  // 2. Test English detail page: container-scoped headings, buttons outside <pre>, and dynamic overflow-only tabindex.
+  {
+    const dom = new JSDOM(files.get("en/plugins/zhihu/index.html"), { runScripts: "outside-only", url: "https://example.test/en/plugins/zhihu/" });
+    const { window } = dom;
+    window.eval(siteJs);
+
+    const pres = [...window.document.querySelectorAll(".readme pre")];
+    assert.equal(pres.length, 8);
+    for (const pre of pres) {
+      assert.equal(pre.querySelector("button.copy"), null, "copy button must live outside scrollable <pre>");
+      assert.ok(pre.parentElement.classList.contains("code-wrap"));
+      assert.equal(pre.getAttribute("tabindex"), null, "non-overflowing <pre> must not have tabindex");
+    }
+
+    const preButtons = pres.map((pre) => pre.parentElement.querySelector(":scope > button.copy")?.getAttribute("aria-label"));
+    assert.deepEqual(preButtons, [
+      "Copy code block 1",
+      "Copy code block 1 for Setup",
+      "Copy code block 2 for Setup",
+      "Copy code block for About title",
+      "Copy code block for Section A / Config",
+      "Copy code block for Section B / Config",
+      "Copy code block 1 for Examples",
+      "Copy code block 2 for Examples",
+    ]);
+    assert.equal(new Set(preButtons).size, preButtons.length, "all README code block copy labels must be unique");
+
+    // Simulate horizontal overflow on one <pre> and .table-wrap, then resize back.
+    const tableWrap = window.document.querySelector(".table-wrap");
+    assert.equal(tableWrap.getAttribute("tabindex"), null);
+    let preOverflow = true;
+    Object.defineProperty(pres[0], "scrollWidth", { get: () => (preOverflow ? 600 : 280), configurable: true });
+    Object.defineProperty(pres[0], "clientWidth", { get: () => 280, configurable: true });
+    Object.defineProperty(tableWrap, "scrollWidth", { get: () => 500, configurable: true });
+    Object.defineProperty(tableWrap, "clientWidth", { get: () => 300, configurable: true });
+    window.dispatchEvent(new window.Event("resize"));
+    assert.equal(pres[0].getAttribute("tabindex"), "0");
+    assert.equal(pres[1].getAttribute("tabindex"), null);
+    assert.equal(tableWrap.getAttribute("tabindex"), "0");
+
+    preOverflow = false;
+    window.dispatchEvent(new window.Event("resize"));
+    assert.equal(pres[0].getAttribute("tabindex"), null);
+    dom.window.close();
+  }
+
+  // 3. Test Chinese detail page with English fallback README: injected buttons match <div lang="en"> and live region switches lang.
+  {
+    const dom = new JSDOM(files.get("plugins/zhihu/index.html"), { runScripts: "outside-only", url: "https://example.test/plugins/zhihu/" });
+    const { window } = dom;
+    Object.defineProperty(window.navigator, "clipboard", {
+      value: { writeText: async () => {} },
+      configurable: true,
+    });
+    window.eval(siteJs);
+
+    const live = window.document.querySelector('[role="status"]');
+    const fallbackButtons = [...window.document.querySelectorAll('.readme [lang="en"] .code-wrap > button.copy')];
+    assert.equal(fallbackButtons.length, 8);
+    assert.equal(fallbackButtons[1].textContent, "Copy");
+    assert.equal(fallbackButtons[1].dataset.done, "Copied");
+    assert.equal(fallbackButtons[1].getAttribute("aria-label"), "Copy code block 1 for Setup");
+
+    fallbackButtons[1].click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(live.lang, "en");
+    assert.equal(live.textContent, "Copied: code block 1 for Setup");
+
+    const installBtn = window.document.querySelector(".install button.copy");
+    installBtn.click();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(live.lang, "zh-CN");
+    assert.equal(live.textContent, "已复制：安装命令：知乎");
+    dom.window.close();
+  }
+
+  // 4. Test out-of-order concurrent copy promises on the same button: stale earlier resolution must not overwrite newer state or announcement.
+  {
+    const dom = new JSDOM(files.get("en/index.html"), { runScripts: "outside-only", url: "https://example.test/en/" });
+    const { window } = dom;
+    let call = 0;
+    let resolveFirst;
+    Object.defineProperty(window.navigator, "clipboard", {
+      value: {
+        writeText: () => {
+          call++;
+          if (call === 1) return new Promise((resolve) => { resolveFirst = resolve; });
+          return Promise.reject(new Error("clipboard denied"));
+        },
+      },
+      configurable: true,
+    });
+    window.document.execCommand = () => false;
+    window.eval(siteJs);
+
+    const live = window.document.querySelector('[role="status"]');
+    const seen = [];
+    const observer = new window.MutationObserver(() => {
+      if (live.textContent) seen.push(live.textContent);
+    });
+    observer.observe(live, { childList: true, characterData: true, subtree: true });
+
+    const btn = window.document.querySelector(".row-meta button.copy");
+    // First click stays pending; second click fails immediately.
+    btn.click();
+    await new Promise((r) => setTimeout(r, 10));
+    btn.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(btn.textContent, "Copy");
+    assert.equal(btn.classList.contains("done"), false);
+    assert.deepEqual(seen, ["Copy failed; select the text manually"]);
+
+    // Now the stale first click resolves: it must NOT flip the button to Copied or enqueue a stale announcement.
+    resolveFirst();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(btn.textContent, "Copy");
+    assert.equal(btn.classList.contains("done"), false);
+    assert.deepEqual(seen, ["Copy failed; select the text manually"]);
+
+    observer.disconnect();
+    dom.window.close();
+  }
 });

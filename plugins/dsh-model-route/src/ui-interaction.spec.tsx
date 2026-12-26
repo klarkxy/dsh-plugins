@@ -56,7 +56,7 @@ describe('mounted ModelMenu interaction', () => {
     expect(dom.window.document.querySelector('.dsh-model-menu-menu')?.getAttribute('lang')).toBe('zh')
     expect(dom.window.document.querySelector('[role="menuitem"]')?.textContent).toContain('模型')
     await act(async () => dom.window.document.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click())
-    const search = dom.window.document.querySelector<HTMLInputElement>('[role="searchbox"]')!
+    const search = dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')!
     await act(async () => changeValue(search, { target: { value: 'missing' } } as never))
     expect(dom.window.document.querySelector('[role="status"]')?.textContent).toBe('没有匹配的模型')
     await act(async () => render('en-US'))
@@ -249,9 +249,9 @@ describe('mounted ModelMenu interaction', () => {
     await act(async () => (dom.window.document.getElementById('trigger') as HTMLButtonElement).click())
     // Search-first: the model pane is shown, not the root Model/Effort cells.
     expect(dom.window.document.querySelector('[role="menuitem"]')).toBeNull()
-    const search = dom.window.document.querySelector<HTMLInputElement>('[role="searchbox"]')
+    const search = dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')
     expect(search).not.toBeNull()
-    const rows = () => Array.from(dom.window.document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
+    const rows = () => Array.from(dom.window.document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
     await act(async () => changeValue(search!, { target: { value: 'account' } } as never))
     // Provider display name matches every model of that group.
     expect(rows().length).toBe(5)
@@ -277,9 +277,9 @@ describe('mounted ModelMenu interaction', () => {
     await act(async () => root.render(createElement(Picker, { force: false })))
     await act(async () => (dom.window.document.getElementById('trigger') as HTMLButtonElement).click())
     expect(dom.window.document.querySelector('[role="menuitemradio"]')).not.toBeNull()
-    expect(dom.window.document.querySelector('[role="searchbox"]')).toBeNull()
+    expect(dom.window.document.querySelector('[role="combobox"]')).toBeNull()
     await act(async () => root.render(createElement(Picker, { force: true })))
-    expect(dom.window.document.querySelector('[role="searchbox"]')).not.toBeNull()
+    expect(dom.window.document.querySelector('[role="combobox"]')).not.toBeNull()
   }))
 
   it('renders a native discrete effort slider that previews then commits on gesture end', async () => mounted(async (dom, root) => {
@@ -343,7 +343,7 @@ describe('mounted ModelMenu interaction', () => {
     await act(async () => changeValue(slider, { target: { value: '0' } } as never))
     await act(async () => slider.dispatchEvent(new dom.window.Event('pointerup', { bubbles: true })))
     expect(effortsPick).toHaveBeenLastCalledWith(undefined)
-    expect(dom.window.document.querySelector('[role="searchbox"]')).not.toBeNull()
+    expect(dom.window.document.querySelector('[role="combobox"]')).not.toBeNull()
   }))
 
   it('renders a menuHeader banner inside the menu card, above the search row', async () => mounted(async (dom, root) => {
@@ -361,7 +361,7 @@ describe('mounted ModelMenu interaction', () => {
     await act(async () => root.render(createElement(Picker, { withHeader: true })))
     const header = dom.window.document.querySelector('[data-testid="hdr"]')!
     expect(header.textContent).toBe('Loading models…')
-    const search = dom.window.document.querySelector('[role="searchbox"]')!
+    const search = dom.window.document.querySelector('[role="combobox"]')!
     expect(dom.window.document.querySelector('.dsh-model-menu-menu')!.contains(header)).toBe(true)
     // The banner precedes the search row in document order.
     expect(header.compareDocumentPosition(search) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -406,14 +406,14 @@ describe('mounted ModelMenu interaction', () => {
     await act(async () => root.render(createElement(Picker, { busy: true })))
     // Busy keeps the card open instead of closing it.
     expect(dom.window.document.querySelector('.dsh-model-menu-menu')).not.toBeNull()
-    const rows = () => Array.from(dom.window.document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
+    const rows = () => Array.from(dom.window.document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
     expect(rows().length).toBe(3)
     expect(rows().every(row => row.disabled)).toBe(true)
     for (const row of rows()) await act(async () => row.click())
     expect(picks).not.toHaveBeenCalled()
     expect(leadPicks).not.toHaveBeenCalled()
     // Search stays editable while busy.
-    const search = dom.window.document.querySelector<HTMLInputElement>('[role="searchbox"]')!
+    const search = dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')!
     expect(search.disabled).toBe(false)
     await act(async () => changeValue(search, { target: { value: 'two' } } as never))
     expect(search.value).toBe('two')
@@ -493,7 +493,7 @@ describe('mounted ModelMenu interaction', () => {
     }
     await act(async () => root.render(createElement(Picker, { choices: first, effort: 'high' })))
     await act(async () => (dom.window.document.getElementById('trigger') as HTMLButtonElement).click())
-    const search = dom.window.document.querySelector<HTMLInputElement>('[role="searchbox"]')!
+    const search = dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')!
     const menu = dom.window.document.querySelector('.dsh-model-menu-menu')!
     const groups = dom.window.document.querySelector<HTMLElement>('.dsh-model-menu-groups')!
     await act(async () => changeValue(search, { target: { value: 'Tw' } } as never))
@@ -562,7 +562,7 @@ describe('mounted ModelMenu interaction', () => {
     }
     await act(async () => root.render(createElement(Picker)))
     await act(async () => (dom.window.document.getElementById('trigger') as HTMLButtonElement).click())
-    const search = dom.window.document.querySelector<HTMLInputElement>('[role="searchbox"]')!
+    const search = dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')!
     // The picker's model pane is a single-level panel: one Escape closes —
     // it must not back out to a root pane the user never saw.
     await act(async () => search.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
@@ -587,14 +587,14 @@ describe('mounted ModelMenu interaction', () => {
     // The save lock rises: the same card stays mounted with its actions gated.
     await act(async () => root.render(createElement(Picker, { disabled: true })))
     expect(dom.window.document.querySelector('.dsh-model-menu-menu')).toBe(menu)
-    expect(dom.window.document.querySelector('[role="menuitemradio"]:not([disabled])')).toBeNull()
+    expect(dom.window.document.querySelector('[role="option"]:not([disabled])')).toBeNull()
     // Reopening and picking are suppressed while disabled — closing is not.
     await act(async () => (dom.window.document.getElementById('trigger') as HTMLButtonElement).click())
     expect(picks).not.toHaveBeenCalled()
     // The lock releases: the identical card is still there and selection works.
     await act(async () => root.render(createElement(Picker, { disabled: false })))
     expect(dom.window.document.querySelector('.dsh-model-menu-menu')).toBe(menu)
-    const two = [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(row => row.textContent === 'Two')!
+    const two = [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(row => row.textContent === 'Two')!
     await act(async () => two.click())
     expect(picks.mock.calls).toEqual([[{ provider: 'p', model: 'two' }]])
     expect(dom.window.document.querySelector('.dsh-model-menu-menu')).toBe(menu)
@@ -608,7 +608,7 @@ describe('mounted ModelMenu interaction', () => {
     await act(async () => (dom.window.document.getElementById('trigger') as HTMLButtonElement).click())
     expect(dom.window.document.querySelector('.dsh-model-menu-menu')).not.toBeNull()
     await act(async () => root.render(createElement(Picker, { disabled: true })))
-    const search = dom.window.document.querySelector<HTMLInputElement>('[role="searchbox"]')!
+    const search = dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')!
     await act(async () => search.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(dom.window.document.querySelector('.dsh-model-menu-menu')).toBeNull()
     await act(async () => root.render(createElement(Picker, { disabled: false })))
@@ -717,5 +717,182 @@ describe('mounted ModelMenu interaction', () => {
       [{ provider: 'newapi-zoo-welfare', model: 'gpt-5' }],
       [{ provider: 'newapi-zoo-welfare', model: 'openai/gpt-5' }],
     ])
+  }))
+
+  it('exposes valid combobox, listbox, option, group, and dialog ARIA semantics in the searchable model pane', async () => mounted(async (dom, root) => {
+    const catalog = parseModelMenuChoices({
+      groups: [
+        { id: 'alpha', name: 'Alpha', models: [{ id: 'a1', name: 'A1' }, { id: 'a2', name: 'A2' }] },
+        { id: 'beta', name: 'Beta', models: [{ id: 'b1', name: 'B1' }] },
+      ],
+    })
+    function Picker() {
+      const [open, setOpen] = useState(false)
+      return <ModelMenu open={open} onOpenChange={setOpen} choices={catalog}
+        initialPane="model" alwaysShowSearch reasoningSlider
+        leading={[{ id: 'follow', label: 'Follow', selected: false }]}
+        selected={{ provider: 'alpha', model: 'a2' }}
+        efforts={[{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }]}
+        selectedEffort="low"
+        onPick={() => {}} onPickLeading={() => {}} onPickEffort={() => {}}
+        anchor={<button id="trigger" type="button">Pick</button>} />
+    }
+    await act(async () => root.render(createElement(Picker)))
+    const trigger = dom.window.document.getElementById('trigger') as HTMLButtonElement
+    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(trigger.getAttribute('aria-controls')).toBeNull()
+    await act(async () => trigger.click())
+    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const surface = dom.window.document.getElementById(trigger.getAttribute('aria-controls')!)!
+    expect(surface.getAttribute('role')).toBe('dialog')
+    expect(surface.getAttribute('aria-label')).toBe('Model')
+    const combobox = dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')!
+    expect(combobox).not.toBeNull()
+    expect(combobox.getAttribute('aria-expanded')).toBe('true')
+    expect(combobox.getAttribute('aria-autocomplete')).toBe('list')
+    const listboxId = combobox.getAttribute('aria-controls')!
+    const listbox = dom.window.document.getElementById(listboxId)!
+    expect(listbox.getAttribute('role')).toBe('listbox')
+    expect(listbox.getAttribute('aria-label')).toBe('Model')
+    // No legacy searchbox or menuitemradio roles inside the searchable model pane.
+    expect(dom.window.document.querySelector('[role="searchbox"]')).toBeNull()
+    expect(dom.window.document.querySelector('[role="menuitemradio"]')).toBeNull()
+    // MenuGroup sections use role="group" with aria-labelledby inside the listbox.
+    const groups = [...listbox.querySelectorAll('[role="group"]')]
+    expect(groups).toHaveLength(2)
+    expect(groups.every(g => g.getAttribute('aria-labelledby') && dom.window.document.getElementById(g.getAttribute('aria-labelledby')!) !== null)).toBe(true)
+    const options = [...listbox.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+    expect(options.map(o => o.textContent)).toEqual(['Follow', 'A1', 'A2', 'B1'])
+    expect(options.every(o => o.id && o.tabIndex === -1)).toBe(true)
+    expect(options.map(o => o.getAttribute('aria-selected'))).toEqual(['false', 'false', 'true', 'false'])
+    // Initial aria-activedescendant points to the selected option (A2).
+    expect(combobox.getAttribute('aria-activedescendant')).toBe(options[2]!.id)
+    // Clearing all matches clears aria-activedescendant and collapses aria-expanded.
+    await act(async () => changeValue(combobox, { target: { value: 'zzzz-no-match' } } as never))
+    expect(combobox.getAttribute('aria-activedescendant')).toBeNull()
+    expect(combobox.getAttribute('aria-expanded')).toBe('false')
+    expect(listbox.hidden).toBe(true)
+    // Restoring a matching query re-expands the listbox.
+    await act(async () => changeValue(combobox, { target: { value: '' } } as never))
+    expect(combobox.getAttribute('aria-expanded')).toBe('true')
+    expect(listbox.hidden).toBe(false)
+  }))
+
+  it('navigates across leading and model options with ArrowDown/ArrowUp, preserves native Home/End editing, and activates with Enter', async () => mounted(async (dom, root) => {
+    const picks = vi.fn(), leadPicks = vi.fn(), changes = vi.fn()
+    const catalog = parseModelMenuChoices({
+      groups: [{ id: 'p', name: 'P', models: [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }] }],
+    })
+    function Picker() {
+      const [open, setOpen] = useState(false)
+      return <ModelMenu open={open} onOpenChange={next => { changes(next); setOpen(next) }} choices={catalog}
+        initialPane="model" alwaysShowSearch
+        leading={[{ id: 'follow', label: 'Follow', selected: false }]}
+        selected={{ provider: 'p', model: 'one' }}
+        onPick={picks} onPickLeading={leadPicks}
+        anchor={<button id="trigger" type="button">Pick</button>} />
+    }
+    await act(async () => root.render(createElement(Picker)))
+    const trigger = dom.window.document.getElementById('trigger') as HTMLButtonElement
+    await act(async () => trigger.click())
+    const combobox = dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')!
+    const options = () => [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+    expect(options().map(o => o.textContent)).toEqual(['Follow', 'One', 'Two'])
+    expect(dom.window.document.activeElement).toBe(combobox)
+    // Initially highlights selected model 'One' (index 1).
+    expect(combobox.getAttribute('aria-activedescendant')).toBe(options()[1]!.id)
+    // Home and End are NOT intercepted so native text cursor navigation stays intact.
+    for (const key of ['Home', 'End']) {
+      const ev = new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      await act(async () => { combobox.dispatchEvent(ev) })
+      expect(ev.defaultPrevented).toBe(false)
+      expect(combobox.getAttribute('aria-activedescendant')).toBe(options()[1]!.id)
+    }
+    // ArrowUp moves to leading option 'Follow' (index 0).
+    await act(async () => combobox.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })))
+    expect(combobox.getAttribute('aria-activedescendant')).toBe(options()[0]!.id)
+    expect(options()[0]!.hasAttribute('data-highlighted')).toBe(true)
+    expect(dom.window.document.activeElement).toBe(combobox)
+    // ArrowUp wraps around to last option 'Two' (index 2).
+    await act(async () => combobox.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })))
+    expect(combobox.getAttribute('aria-activedescendant')).toBe(options()[2]!.id)
+    // ArrowDown wraps around to leading option 'Follow' (index 0).
+    await act(async () => combobox.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+    expect(combobox.getAttribute('aria-activedescendant')).toBe(options()[0]!.id)
+    // Enter on combobox activates the highlighted leading option and closes.
+    await act(async () => combobox.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(leadPicks.mock.calls).toEqual([['follow']])
+    expect(picks).not.toHaveBeenCalled()
+    expect(dom.window.document.querySelector('.dsh-model-menu-menu')).toBeNull()
+    expect(dom.window.document.activeElement).toBe(trigger)
+    // Reopen (initially at 'One' index 1), ArrowDown moves to 'Two' (index 2), Enter picks 'Two'.
+    await act(async () => trigger.click())
+    const combobox2 = dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')!
+    expect(combobox2.getAttribute('aria-activedescendant')).toBe(options()[1]!.id)
+    await act(async () => combobox2.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+    expect(combobox2.getAttribute('aria-activedescendant')).toBe(options()[2]!.id)
+    await act(async () => combobox2.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(picks.mock.calls).toEqual([[{ provider: 'p', model: 'two' }]])
+    expect(dom.window.document.activeElement).toBe(trigger)
+  }))
+
+  it('does not intercept Tab/Shift+Tab or slider keys in the searchable model pane, keeping clear button and EffortSlider reachable', async () => mounted(async (dom, root) => {
+    const picks = vi.fn(), effortPicks = vi.fn()
+    const catalog = parseModelMenuChoices({
+      groups: [{ id: 'p', name: 'P', models: [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }] }],
+    })
+    function Picker() {
+      const [open, setOpen] = useState(false)
+      const [effort, setEffort] = useState('low')
+      return <ModelMenu open={open} onOpenChange={setOpen} choices={catalog}
+        initialPane="model" alwaysShowSearch reasoningSlider closeOnPick={false}
+        selected={{ provider: 'p', model: 'one' }}
+        efforts={[{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }]}
+        selectedEffort={effort}
+        onPick={picks}
+        onPickEffort={value => { effortPicks(value); setEffort(value ?? '') }}
+        anchor={<button id="trigger" type="button">Pick</button>} />
+    }
+    await act(async () => root.render(createElement(Picker)))
+    const trigger = dom.window.document.getElementById('trigger') as HTMLButtonElement
+    await act(async () => trigger.click())
+    const combobox = dom.window.document.querySelector<HTMLInputElement>('[role="combobox"]')!
+    await act(async () => changeValue(combobox, { target: { value: 'o' } } as never))
+    const clearBtn = dom.window.document.querySelector<HTMLButtonElement>('.dsh-model-menu-searchClear')!
+    const slider = dom.window.document.querySelector<HTMLInputElement>('input[type="range"]')!
+    expect(clearBtn).not.toBeNull()
+    expect(slider).not.toBeNull()
+    // Tab from combobox is NOT prevented and does NOT pick a model.
+    const tabFromSearch = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    await act(async () => { combobox.dispatchEvent(tabFromSearch) })
+    expect(tabFromSearch.defaultPrevented).toBe(false)
+    expect(picks).not.toHaveBeenCalled()
+    expect(dom.window.document.querySelector('.dsh-model-menu-menu')).not.toBeNull()
+    // Clear button is in tab order (tabIndex >= 0) and Shift+Tab is NOT prevented.
+    expect(clearBtn.tabIndex).toBeGreaterThanOrEqual(0)
+    clearBtn.focus()
+    const shiftTabFromClear = new dom.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+    await act(async () => { clearBtn.dispatchEvent(shiftTabFromClear) })
+    expect(shiftTabFromClear.defaultPrevented).toBe(false)
+    expect(dom.window.document.querySelector('.dsh-model-menu-menu')).not.toBeNull()
+    // EffortSlider is in tab order; ArrowRight, ArrowDown, Enter, and Shift+Tab on slider are NOT intercepted.
+    expect(slider.tabIndex).toBeGreaterThanOrEqual(0)
+    slider.focus()
+    for (const init of [{ key: 'ArrowRight' }, { key: 'ArrowDown' }, { key: 'Enter' }, { key: 'Tab', shiftKey: true }]) {
+      const ev = new dom.window.KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true })
+      await act(async () => { slider.dispatchEvent(ev) })
+      expect(ev.defaultPrevented).toBe(false)
+    }
+    expect(picks).not.toHaveBeenCalled()
+    // Changing and committing effort on slider works via keyboard.
+    await act(async () => changeValue(slider, { target: { value: '2' } } as never))
+    await act(async () => slider.dispatchEvent(new dom.window.KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true })))
+    expect(effortPicks).toHaveBeenLastCalledWith('high')
+    // Escape from slider closes the dialog and restores focus to trigger.
+    await act(async () => slider.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect(dom.window.document.querySelector('.dsh-model-menu-menu')).toBeNull()
+    expect(dom.window.document.activeElement).toBe(trigger)
   }))
 })

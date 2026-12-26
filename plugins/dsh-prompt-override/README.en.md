@@ -4,13 +4,9 @@
 
 [简体中文](README.md) / English
 
-Adds a working contract to DSH's native system prompt and rewrites its terse built-in tool guidance, in every session.
+Adds an engineering working contract to DSH's native system prompt, upgrades built-in tool guidance, and trims irrelevant DSH self-dev notes—without touching tools, permissions, or the sandbox.
 
-DSH's native system prompt has a one-line identity followed by isolated per-tool rules; it lacks general conventions for how to work, verify, handle risky operations and reply. This plugin fills those in without changing tools, permissions or the sandbox.
-
-## Downloads
-
-[![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-prompt-override.svg)](https://www.npmjs.com/package/@klarkxy/dsh-prompt-override)
+![Native prompt vs Prompt Override comparison](docs/before-after-en.svg)
 
 ## Install
 
@@ -18,54 +14,46 @@ DSH's native system prompt has a one-line identity followed by isolated per-tool
 dsh plugin --profile web add @klarkxy/dsh-prompt-override
 ```
 
-Replace `web` with your profile name, then restart the profile.
+Replace `web` with your profile name and restart; once installed, it applies automatically to every session and subagent.
 
-## Usage
+## Capabilities & Precedence
 
-It takes effect once installed and applies to every session, including subagents. New sessions use the new prompt from the first turn; existing sessions switch at their next prompt assembly.
+![Precedence and per-section overrides](docs/pipeline-en.svg)
 
-The plugin does three things:
-
-| Part | What it does |
+| Enhancement | Effect |
 | --- | --- |
-| Working contract | Inserts an English contract after the identity: understand before changing, infer real intent from context while respecting settled user trade-offs, minimal changes, verify after changing, never overstate results, confirm risky operations, call independent tools in parallel, reply concisely in the user's language; the harness's planning mode, permissions and preset restrictions take precedence over the contract |
-| Built-in tool guidance | Rewrites the guidance for read, write, edit, glob and grep, adding edit uniqueness, line-number prefixes and parallel searches; bash/pwsh keep their native text with shell discipline appended; guidance for a disabled tool still stays out |
-| DSH development notes | Removes the per-turn DSH source checkout and Web GUI development notes by default; the decision follows the session's agent preset (the official `cordis` preset customizes DSH and keeps them), falling back to the persona and then to keeping them |
+| Working contract | Inserts an engineering contract after the identity (understand first, minimal changes, verify, confirm risky actions, parallel calls, concise replies in the user's language) |
+| Built-in tool guidance | Rewrites `read` / `write` / `edit` / `glob` / `grep` for precision; appends shell discipline to `bash` / `pwsh` |
+| Smart dev-notes pruning | Automatically drops per-turn DSH self-development notes on ordinary projects while keeping them for DSH-customizing presets such as `cordis` |
 
-Prompt text contributed by other plugins is left as is.
+### Optional Local Overrides
 
-### Local overrides
+Place an `overrides.json` file under `$DSH_HOME/prompt-override/` and restart the profile to toggle defaults or replace individual sections:
 
-Put a configuration at `$DSH_HOME/prompt-override/overrides.json` (`~/.dsh/prompt-override/overrides.json` when `$DSH_HOME` is unset) and restart the profile after editing; malformed fields are ignored, but an unreadable file or a non-object root fails the plugin load — the plugin refuses to rewrite every session on hidden built-in defaults:
-
-| Field | Default | Description |
+| Field | Default | Meaning |
 | --- | --- | --- |
-| `core` | `true` | Insert the working contract |
-| `tools` | `true` | Rewrite the built-in tool guidance |
-| `devContext` | `"auto"` | DSH development notes: `auto` (kept when the session runs a DSH-development preset such as `cordis`), `keep`, `drop` |
-| `coreText` | — | Your own text in place of the working contract; an empty string disables the contract entirely |
-| `sections` | `{}` | Replacement text by prompt section name; `null` removes the section; an explicit entry can rescue a section the default drop would remove |
-
-Example:
+| `core` / `tools` | `true` | Insert the working contract / rewrite built-in tool guidance |
+| `devContext` | `"auto"` | DSH dev notes policy: `auto`, `keep`, or `drop` |
+| `coreText` | — | Custom working contract text (empty string disables it) |
+| `sections` | `{}` | Replace any prompt section by name, or set `null` to remove it |
 
 ```json
 {
   "devContext": "keep",
-  "sections": {
-    "tool:edit": "Read a file before editing it. Keep edits small.",
-    "ui:deliverable-file-references": null
-  }
+  "sections": { "tool:edit": "Read a file before editing it. Keep edits small." }
 }
 ```
 
-Common section names: `tool:read`, `tool:write`, `tool:edit`, `tool:glob`, `tool:grep`, `tool:bash`, `tool:pwsh`, `tool:jobs`, `tool:web_search`, `tool:web_fetch`, `tool:subagent`, `ui:deliverable-file-references`, `harness:source`, `app:web-surface`; the inserted contract is `prompt-override:core`.
-
 ## Limitations
 
-- Only the system prompt is rewritten; each tool's own description and parameter descriptions stay native.
-- Sessions on the `minimal` preset have a host-locked complete prompt, so the plugin does not apply there.
-- The replacement text is English; the contract still tells the model to reply in the user's language.
-- Rewrites match prompt section names: if a future host renames or reworks a section, that rewrite silently falls back to the native text instead of mis-splicing.
+- Rewrites only the system prompt; native tool schemas and prompt text from other plugins stay untouched.
+- Host plan mode, permission approvals, and the `minimal` preset (host-locked complete prompt) always take precedence.
+- Built-in replacement text is English, while instructing the model to reply in the user's language.
+- Matches sections by name so future host renames fall back safely to native text; a corrupted config file fails load rather than silently falling back to defaults.
+
+## Downloads
+
+[![Daily npm downloads trend](https://raw.githubusercontent.com/klarkxy/dsh-plugins/docs/demo-assets/downloads-prompt-override.svg)](https://www.npmjs.com/package/@klarkxy/dsh-prompt-override)
 
 ## License
 

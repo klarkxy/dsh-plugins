@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 430" width="980" height="430" role="img" aria-label="Git Commit workflow diagram">
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Opaque card background -->
+  <rect x="2" y="2" width="976" height="426" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="42" class="sans" font-size="20" font-weight="700" fill="#0f172a">Git Commit · From Dirty Workspace to Clean Grouped Commits</text>
+  <text x="32" y="64" class="sans" font-size="13" fill="#475569">Trigger directly from the conversation header: inspect all changes → model plans logical groups → create local commits (never auto-pushed)</text>
+
+  <!-- Stage 1 -->
+  <rect x="28" y="88" width="248" height="240" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <rect x="44" y="104" width="148" height="24" rx="12" fill="#fffbeb" stroke="#fde68a" stroke-width="1"/>
+  <text x="118" y="120" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#b45309">1. All Workspace Changes</text>
+  <text x="44" y="148" class="sans" font-size="11.5" fill="#64748b">Staged + unstaged + untracked files</text>
+
+  <rect x="44" y="162" width="216" height="30" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="56" y="182" class="mono" font-size="12" font-weight="700" fill="#d97706">M</text>
+  <text x="76" y="182" class="mono" font-size="12" fill="#1e293b">src/auth.ts</text>
+
+  <rect x="44" y="198" width="216" height="30" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="56" y="218" class="mono" font-size="12" font-weight="700" fill="#059669">A</text>
+  <text x="76" y="218" class="mono" font-size="12" fill="#1e293b">src/auth.spec.ts</text>
+
+  <rect x="44" y="234" width="216" height="30" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="56" y="254" class="mono" font-size="12" font-weight="700" fill="#d97706">M</text>
+  <text x="76" y="254" class="mono" font-size="12" fill="#1e293b">styles/theme.css</text>
+
+  <rect x="44" y="270" width="216" height="30" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="56" y="290" class="mono" font-size="12" font-weight="700" fill="#2563eb">?</text>
+  <text x="76" y="290" class="mono" font-size="12" fill="#1e293b">docs/guide.md</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="276" y1="208" x2="310" y2="208" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+  <!-- Stage 2 -->
+  <rect x="318" y="88" width="280" height="240" rx="14" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.8"/>
+  <rect x="334" y="104" width="150" height="24" rx="12" fill="#dbeafe" stroke="#93c5fd" stroke-width="1"/>
+  <text x="409" y="120" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#1d4ed8">2. Header “Commit” Panel</text>
+
+  <text x="334" y="152" class="sans" font-size="13" font-weight="700" fill="#1e3a8a">Model Plans Logical Groups</text>
+  <text x="334" y="174" class="sans" font-size="11.5" fill="#1e40af">• Shows branch &amp; changed file count</text>
+  <text x="334" y="194" class="sans" font-size="11.5" fill="#1e40af">• Fresh plan per run from live diffs</text>
+  <text x="334" y="214" class="sans" font-size="11.5" fill="#1e40af">• Upgrades with Model Picker &amp; effort</text>
+
+  <rect x="334" y="234" width="248" height="78" rx="10" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="348" y="256" class="sans" font-size="12" font-weight="700" fill="#0f172a">Safe Fallback Behavior</text>
+  <text x="348" y="276" class="sans" font-size="11" fill="#475569">• Default off: failed plan cancels cleanly</text>
+  <text x="348" y="295" class="sans" font-size="11" fill="#475569">• Optional on: creates one fallback commit</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="598" y1="208" x2="632" y2="208" stroke="#059669" stroke-width="2" marker-end="url(#arrow-green)"/>
+
+  <!-- Stage 3 -->
+  <rect x="640" y="88" width="312" height="240" rx="14" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
+  <rect x="656" y="104" width="160" height="24" rx="12" fill="#d1fae5" stroke="#6ee7b7" stroke-width="1"/>
+  <text x="736" y="120" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#065f46">3. Clean Local Commits</text>
+
+  <rect x="656" y="142" width="280" height="52" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="668" y="162" class="mono" font-size="11.5" font-weight="700" fill="#065f46">feat(auth): add token refresh</text>
+  <text x="668" y="182" class="mono" font-size="11" fill="#64748b">src/auth.ts · src/auth.spec.ts</text>
+
+  <rect x="656" y="202" width="280" height="52" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="668" y="222" class="mono" font-size="11.5" font-weight="700" fill="#065f46">style(ui): refine dark card contrast</text>
+  <text x="668" y="242" class="mono" font-size="11" fill="#64748b">styles/theme.css</text>
+
+  <rect x="656" y="262" width="280" height="52" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="668" y="282" class="mono" font-size="11.5" font-weight="700" fill="#065f46">docs: add quickstart guide</text>
+  <text x="668" y="302" class="mono" font-size="11" fill="#64748b">docs/guide.md</text>
+
+  <!-- Bottom Bar -->
+  <rect x="28" y="346" width="924" height="62" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="46" y="372" class="sans" font-size="12" font-weight="700" fill="#0f172a">Model Resolution:</text>
+  <rect x="160" y="355" width="154" height="26" rx="6" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="237" y="372" text-anchor="middle" class="sans" font-size="11.5" font-weight="600" fill="#1d4ed8">Saved Commit Model</text>
+  <text x="330" y="372" text-anchor="middle" class="sans" font-size="14" fill="#64748b">→</text>
+  <rect x="346" y="355" width="252" height="26" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="472" y="372" text-anchor="middle" class="sans" font-size="11.5" fill="#334155">Current Conversation Model (when empty)</text>
+  <text x="614" y="372" text-anchor="middle" class="sans" font-size="14" fill="#64748b">→</text>
+  <rect x="630" y="355" width="144" height="26" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="702" y="372" text-anchor="middle" class="sans" font-size="11.5" fill="#334155">Default Chat Model</text>
+  <text x="46" y="399" class="sans" font-size="11.5" fill="#64748b">Active when idle with uncommitted changes · Aborts if cwd or branch changes mid-run · Local commits only, manual push</text>
+</svg>

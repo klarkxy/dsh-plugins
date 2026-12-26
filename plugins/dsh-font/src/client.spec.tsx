@@ -477,6 +477,59 @@ describe('font settings page', () => {
     expect(html(14)).toContain('>14</span>')
     expect(html(10)).toContain('disabled')
   })
+
+  it('exposes group, spinbutton, and polite live region semantics on FontSizeField', () => {
+    const html = renderToStaticMarkup(<FontSizeField
+      label="Font size"
+      help="Only affects conversation content"
+      role="text"
+      value={14}
+      locale="en"
+      increaseLabel="Increase font size"
+      decreaseLabel="Decrease font size"
+      unit="px"
+      onCommit={() => {}}
+    />)
+    const dom = new JSDOM(html)
+    try {
+      const doc = dom.window.document
+      const title = doc.querySelector('.font-row-title')
+      const stepper = doc.querySelector('.font-stepper')
+      const value = doc.querySelector('.font-stepper-value')
+      const live = doc.querySelector('.font-stepper-sr-only')
+      expect(title?.id).toBeTruthy()
+      expect(stepper?.getAttribute('role')).toBe('group')
+      expect(stepper?.getAttribute('aria-labelledby')).toBe(title!.id)
+      expect(value?.getAttribute('role')).toBe('spinbutton')
+      expect(value?.getAttribute('tabindex')).toBe('0')
+      expect(value?.getAttribute('aria-labelledby')).toBe(title!.id)
+      expect(value?.getAttribute('aria-valuemin')).toBe('10')
+      expect(value?.getAttribute('aria-valuemax')).toBe('22')
+      expect(value?.getAttribute('aria-valuenow')).toBe('14')
+      expect(value?.getAttribute('aria-valuetext')).toBe('14 px')
+      expect(value?.getAttribute('aria-live')).toBeNull()
+      expect(live?.getAttribute('aria-live')).toBe('polite')
+      expect(live?.getAttribute('aria-atomic')).toBe('true')
+    } finally {
+      dom.window.close()
+    }
+  })
+
+  it('enforces 24x24px minimum target size and always-visible inline stepper CSS', () => {
+    const { fixture, effects } = mountClient()
+    try {
+      const css = fixture.nodes[0].textContent
+      const arrowRule = css.match(/\.font-root\s+\.font-stepper-arrow\s*\{[^}]*\}/)?.[0] ?? ''
+      const arrowsRule = css.match(/\.font-root\s+\.font-stepper-arrows\s*\{[^}]*\}/)?.[0] ?? ''
+      expect(arrowRule).toContain('min-width: 24px')
+      expect(arrowRule).toContain('min-height: 24px')
+      expect(arrowsRule).toContain('gap: 4px')
+      expect(arrowsRule).not.toContain('opacity: 0')
+      expect(arrowsRule).not.toContain('flex-direction: column')
+    } finally {
+      for (const effect of effects) effect.dispose?.()
+    }
+  })
 })
 
 describe('system font picker', () => {
