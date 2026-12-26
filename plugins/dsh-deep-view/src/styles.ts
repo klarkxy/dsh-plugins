@@ -1,3 +1,5 @@
+import { officialFocus } from '@klarkxy/dsh-plugin-kit/official-ui'
+
 // Base surfaces and text use host tokens; accents, tones, chart series, glows and motion use the plugin's scoped --dvui-* palette.
 // The root is scoped to the plugin's cells; no body or global element rules.
 export const viewStyles = `
@@ -255,7 +257,7 @@ export const viewStyles = `
 .dvui-root .dvui-canvas-errors-list { margin: 0; padding: 0 0 0 18px; color: var(--dsw-alias-label-error); font-size: 12px; line-height: 18px; }
 .dvui-root .dvui-canvas-errors-list li { overflow-wrap: anywhere; white-space: pre-wrap; }
 .dvui-root .dvui-canvas-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.dvui-root button:focus-visible,.dvui-root a:focus-visible,.dvui-root input:focus-visible,.dvui-root textarea:focus-visible,.dvui-root summary:focus-visible,.dvui-root .dvui-chart-svg:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.dvui-root button:focus-visible,.dvui-root a:focus-visible,.dvui-root input:focus-visible,.dvui-root textarea:focus-visible,.dvui-root summary:focus-visible,.dvui-root .dvui-chart-svg:focus-visible,.dvui-root .react-flow__node:focus-visible { ${officialFocus()}; }
 @media (hover: hover) { .dvui-root .dvui-tools:not(:focus-within):not([data-open]) { opacity: 0; } .dvui-root .dvui-view:hover .dvui-tools { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .dvui-root * { transition: none !important; } }
 @keyframes dvui-card-in { from { opacity:0; transform:translateY(6px); filter:blur(4px) } to { opacity:1; transform:translateY(0); filter:blur(0) } }
@@ -294,13 +296,13 @@ export const viewStyles = `
 .dvui-root .dvui-metric-value { font-size:28px; line-height:32px; letter-spacing:-.025em; }
 .dvui-root .dvui-metric[data-tone] .dvui-metric-value { color:var(--_tone) !important; }
 .dvui-root .dvui-progress { --_tone:var(--dvui-accent-fg,#2563eb) }
-.dvui-root .dvui-progress[data-tone=good] { --_tone:var(--dvui-good-fg,#059669) }.dvui-root .dvui-progress[data-tone=warn] { --_tone:var(--dvui-warn-fg,#d97706) }.dvui-root .dvui-progress[data-tone=bad] { --_tone:var(--dvui-bad-fg,#e11d48) }
+.dvui-root .dvui-progress[data-tone=good] { --_tone:var(--dvui-good-fg,#047857) }.dvui-root .dvui-progress[data-tone=warn] { --_tone:var(--dvui-warn-fg,#b45309) }.dvui-root .dvui-progress[data-tone=bad] { --_tone:var(--dvui-bad-fg,#be123c) }
 @supports (color: light-dark(black, white)) {
 .dvui-root .dvui-progress-track { height:9px; background:color-mix(in srgb,var(--_tone) 12%,var(--dsw-alias-bg-layer-3)); }
 .dvui-root .dvui-progress-fill { position:relative; background:linear-gradient(90deg,var(--_tone),color-mix(in srgb,var(--_tone) 75%,white)); transition:width var(--dvui-dur-slow) var(--dvui-ease-out); box-shadow:0 0 14px color-mix(in srgb,var(--_tone) 45%,transparent); }
-.dvui-root .dvui-progress[data-tone=good] .dvui-progress-fill { background:linear-gradient(90deg,var(--dvui-good-fg,#059669),color-mix(in srgb,var(--dvui-good-fg,#059669) 75%,white)); }
-.dvui-root .dvui-progress[data-tone=warn] .dvui-progress-fill { background:linear-gradient(90deg,var(--dvui-warn-fg,#d97706),color-mix(in srgb,var(--dvui-warn-fg,#d97706) 75%,white)); }
-.dvui-root .dvui-progress[data-tone=bad] .dvui-progress-fill { background:linear-gradient(90deg,var(--dvui-bad-fg,#e11d48),color-mix(in srgb,var(--dvui-bad-fg,#e11d48) 75%,white)); }
+.dvui-root .dvui-progress[data-tone=good] .dvui-progress-fill { background:linear-gradient(90deg,var(--dvui-good-fg,#047857),color-mix(in srgb,var(--dvui-good-fg,#047857) 75%,white)); }
+.dvui-root .dvui-progress[data-tone=warn] .dvui-progress-fill { background:linear-gradient(90deg,var(--dvui-warn-fg,#b45309),color-mix(in srgb,var(--dvui-warn-fg,#b45309) 75%,white)); }
+.dvui-root .dvui-progress[data-tone=bad] .dvui-progress-fill { background:linear-gradient(90deg,var(--dvui-bad-fg,#be123c),color-mix(in srgb,var(--dvui-bad-fg,#be123c) 75%,white)); }
 .dvui-root .dvui-progress-fill[data-incomplete]::after { content:""; position:absolute; inset:0; width:42%; border-radius:inherit; background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent); animation:dvui-shimmer 1.8s ease-in-out infinite; }
 }
 .dvui-root .dvui-callout { padding:12px 14px; border-radius:var(--dvui-radius-ctl); border:1px solid var(--_border,var(--dvui-info-border,#bae6fd)); border-left-width:3px; background:color-mix(in srgb,var(--_bg,var(--dvui-info-bg,#f0f9ff)) 72%,transparent); box-shadow:0 0 0 1px var(--_border,var(--dvui-info-border,#bae6fd)),0 0 14px var(--_glow,var(--dvui-info-glow,rgba(14,165,233,.5))),0 0 36px color-mix(in srgb,var(--_glow,var(--dvui-info-glow,rgba(14,165,233,.5))) 45%,transparent); }
@@ -319,9 +321,9 @@ export const viewStyles = `
 .dvui-root .dvui-step-dot { transition:transform var(--dvui-dur) var(--dvui-ease-spring),box-shadow var(--dvui-dur-fast) ease-out,background-color var(--dvui-dur-fast) ease-out; }
 .dvui-root .dvui-step[data-status=pending] .dvui-step-dot { box-shadow:inset 0 0 0 1.5px var(--dsw-alias-border-l3); }
 @supports (color: light-dark(black, white)) {
-.dvui-root .dvui-step[data-status=done] .dvui-step-dot { background:var(--dvui-good-fg,#059669); box-shadow:0 0 10px var(--dvui-good-glow,rgba(16,185,129,.5)); }
+.dvui-root .dvui-step[data-status=done] .dvui-step-dot { background:var(--dvui-good-fg,#047857); box-shadow:0 0 10px var(--dvui-good-glow,rgba(16,185,129,.5)); }
 .dvui-root .dvui-step[data-status=active] .dvui-step-dot { background:var(--dvui-accent-fg,#2563eb); animation:dvui-pulse-ring 1.6s ease-out infinite; }
-.dvui-root .dvui-step[data-status=blocked] .dvui-step-dot { background:var(--dvui-bad-fg,#e11d48); box-shadow:0 0 12px var(--dvui-bad-glow,rgba(244,63,94,.5)); }
+.dvui-root .dvui-step[data-status=blocked] .dvui-step-dot { background:var(--dvui-bad-fg,#be123c); box-shadow:0 0 12px var(--dvui-bad-glow,rgba(244,63,94,.5)); }
 .dvui-root .dvui-step[data-status=active] .dvui-step-line { background:linear-gradient(var(--dvui-accent-fg,#2563eb),var(--dsw-alias-border-l2)); width:2px; }
 }
 .dvui-root .dvui-seg { position:relative; gap:0; padding:3px; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; }

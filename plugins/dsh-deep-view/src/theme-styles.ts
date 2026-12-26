@@ -6,10 +6,10 @@
 // host class, color-scheme, or --dsw-alias-bg-base luminance.
 const lightPalette = `
   --dvui-accent-fg:#2563eb; --dvui-accent-bg:#eff6ff; --dvui-accent-border:#bfdbfe; --dvui-accent-glow:rgba(59,130,246,.5);
-  --dvui-good-fg:#059669; --dvui-good-bg:#ecfdf5; --dvui-good-border:#a7f3d0; --dvui-good-glow:rgba(16,185,129,.5);
-  --dvui-warn-fg:#d97706; --dvui-warn-bg:#fffbeb; --dvui-warn-border:#fde68a; --dvui-warn-glow:rgba(245,158,11,.5);
-  --dvui-bad-fg:#e11d48; --dvui-bad-bg:#fff1f2; --dvui-bad-border:#fecdd3; --dvui-bad-glow:rgba(244,63,94,.5);
-  --dvui-info-fg:#0284c7; --dvui-info-bg:#f0f9ff; --dvui-info-border:#bae6fd; --dvui-info-glow:rgba(14,165,233,.5);
+  --dvui-good-fg:#047857; --dvui-good-bg:#ecfdf5; --dvui-good-border:#a7f3d0; --dvui-good-glow:rgba(16,185,129,.5);
+  --dvui-warn-fg:#b45309; --dvui-warn-bg:#fffbeb; --dvui-warn-border:#fde68a; --dvui-warn-glow:rgba(245,158,11,.5);
+  --dvui-bad-fg:#be123c; --dvui-bad-bg:#fff1f2; --dvui-bad-border:#fecdd3; --dvui-bad-glow:rgba(244,63,94,.5);
+  --dvui-info-fg:#0369a1; --dvui-info-bg:#f0f9ff; --dvui-info-border:#bae6fd; --dvui-info-glow:rgba(14,165,233,.5);
   --dvui-neutral-fg:#475569; --dvui-neutral-bg:#f8fafc; --dvui-neutral-border:#cbd5e1; --dvui-neutral-glow:rgba(100,116,139,.5);
   --dvui-chart-1:#3b82f6; --dvui-chart-2:#10b981; --dvui-chart-3:#8b5cf6; --dvui-chart-4:#f59e0b;
   --dvui-chart-5:#06b6d4; --dvui-chart-6:#ec4899; --dvui-chart-7:#84cc16; --dvui-chart-8:#d946ef;

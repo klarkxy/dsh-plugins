@@ -376,10 +376,11 @@ export const MenuSurface = React.forwardRef<HTMLDivElement, {
   return h('div', { 'data-menu-material': 'translucent', ...rest, ref }, children)
 })
 
-/** MenuGroup double: a section with its visible heading, no sticky observation. */
+/** MenuGroup double: a section with role="group" named by its heading, matching the real primitive. */
 export function MenuGroup({ label, children }: { label: string; children?: React.ReactNode }) {
-  return h('section', { className: 'dsh-stub-menu-group' },
-    h('div', { className: 'dsh-stub-menu-heading' }, label), children)
+  const headingId = React.useId()
+  return h('section', { role: 'group', 'aria-labelledby': headingId, 'data-menu-group': '', className: 'dsh-stub-menu-group' },
+    h('div', { id: headingId, 'data-menu-group-heading': '', className: 'dsh-stub-menu-heading' }, label), children)
 }
 
 export function observeStickyMenuGroups(_viewport: HTMLElement): () => void { return () => {} }

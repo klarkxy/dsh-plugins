@@ -424,4 +424,116 @@ describe('show_canvas inline surface, preferred_width clamping, and 100vh preche
     expect(String(settled.summary)).toContain('Show coding view')
     expect(String(settled.summary)).not.toContain('stale error')
   })
+
+  it('fetches precheck assets with bounded concurrency (cap 8) and preserves deterministic document-order findings and single inline-viewport-unit warning', async () => {
+    const html = [
+      '<!doctype html><html><head>',
+      '<link rel="stylesheet" href="./s0.css">',
+      '<link rel="stylesheet" href="./s1.css">',
+      '<link rel="stylesheet" href="./s2.css">',
+      '<link rel="stylesheet" href="./s3.css">',
+      '<script src="./a0.js"></script>',
+      '<script src="./a1.js"></script>',
+      '<script src="./a2.js"></script>',
+      '<script src="./a3.js"></script>',
+      '<script src="./a4.js"></script>',
+      '<script src="./a5.js"></script>',
+      '<script src="./a6.js"></script>',
+      '<script src="./a7.js"></script>',
+      '</head><body>ok</body></html>',
+    ].join('\n')
+
+    const delays: Record<string, number> = {
+      's0.css': 24,
+      's1.css': 20,
+      's2.css': 16,
+      's3.css': 12,
+      'a0.js': 22,
+      'a1.js': 18,
+      'a2.js': 14,
+      'a3.js': 10,
+      'a4.js': 8,
+      'a5.js': 6,
+      'a6.js': 4,
+      'a7.js': 2,
+    }
+    const files: Record<string, { exists: boolean; text?: string }> = {
+      's0.css': { exists: true, text: 'body { height: 100vh; }' },
+      's1.css': { exists: true, text: 'main { min-height: 100dvh; }' },
+      's2.css': { exists: false },
+      's3.css': { exists: true, text: '.ok { color: red; }' },
+      'a0.js': { exists: true, text: 'function broken0( {' },
+      'a1.js': { exists: false },
+      'a2.js': { exists: true, text: 'const ok2 = 2;' },
+      'a3.js': { exists: true, text: 'function broken3( {' },
+      'a4.js': { exists: true, text: 'const ok4 = 4;' },
+      'a5.js': { exists: true, text: 'const ok5 = 5;' },
+      'a6.js': { exists: true, text: 'const ok6 = 6;' },
+      'a7.js': { exists: true, text: 'function broken7( {' },
+    }
+
+    let inFlight = 0
+    let maxInFlight = 0
+    const findings = await precheckCanvasHtml(
+      html,
+      'app.html',
+      async (rel) => {
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise<void>(resolve => setTimeout(resolve, delays[rel] ?? 5))
+        inFlight -= 1
+        return files[rel] ?? { exists: false }
+      },
+      { surface: 'inline' },
+    )
+
+    expect(maxInFlight).toBe(8)
+    // Inline viewport-unit warning must only fire once, attributed to the first stylesheet in document order (s0.css).
+    const vhWarnings = findings.filter(f => f.code === 'inline-viewport-unit')
+    expect(vhWarnings).toHaveLength(1)
+    expect(vhWarnings[0]?.file).toBe('s0.css')
+
+    // All findings must appear in exact document order regardless of reversed read completion times.
+    expect(findings.map(f => `${f.code}:${f.file}:${f.line ?? ''}`)).toEqual([
+      'inline-viewport-unit:s0.css:',
+      'missing-asset:app.html:4',
+      'js-syntax:a0.js:1',
+      'missing-asset:app.html:7',
+      'js-syntax:a3.js:1',
+      'js-syntax:a7.js:1',
+    ])
+  })
+
+  it('skips reading image bytes during show_canvas precheck while still reporting missing images via stat', async () => {
+    const html = [
+      '<!doctype html><html><head><script src="./app.js"></script></head>',
+      '<body><img src="./hero.png" alt="hero"><img src="./missing.png" alt="missing"></body></html>',
+    ].join('\n')
+    const htmlBytes = new TextEncoder().encode(html)
+    const jsBytes = new TextEncoder().encode('const ok = true;')
+    const statCalls: string[] = []
+    const readCalls: string[] = []
+    const { host, exec } = hostFixture({ cwd: '/work' })
+    const ws: CanvasServices['workspaceFiles'] = {
+      stat: async (_scope, rel) => {
+        statCalls.push(rel)
+        if (rel === 'missing.png') throw new Error('ENOENT')
+        return { absolutePath: `/work/${rel}`, size: 16 }
+      },
+      readBytes: async (_scope, rel) => {
+        readCalls.push(rel)
+        if (rel === 'demo.html') return { data: htmlBytes }
+        if (rel === 'app.js') return { data: jsBytes }
+        throw new Error(`unexpected readBytes for ${rel}`)
+      },
+    }
+    const tool = createShowCanvasTool(host, services({ workspaceFiles: ws })) as unknown as Tool
+    const res = await tool.execute({ path: 'demo.html' }, exec)
+    expect(res).toMatchObject({ owner: CANVAS_OWNER, status: 'shown', path: 'demo.html' })
+    expect(statCalls).toContain('hero.png')
+    expect(statCalls).toContain('missing.png')
+    expect(readCalls).toEqual(['demo.html', 'app.js'])
+    expect(String(res.summary)).toContain('missing.png')
+    expect(String(res.summary)).not.toContain('hero.png')
+  })
 })
