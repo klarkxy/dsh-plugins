@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom'
 import { Button, IconChevronDownOutlineRegular, IconRefreshOutlineRegular, Switch, Tooltip, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useAnchoredPosition } from './anchored-position.ts'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
+import { useOverlayA11y } from '@klarkxy/dsh-plugin-kit/overlay-a11y'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { createModelSettingsSubscriber, mountModelSettingsChanges } from '@klarkxy/dsh-plugin-kit/model-settings-client'
 import {
@@ -274,11 +275,22 @@ export function GitCommitAction({ sessionId, useSession, call, t, client, subscr
     // pendingWrites is a ref: the callback always reads the latest value.
   }, [])
 
-  // Move focus into the dialog once it is positioned, so keyboard users land inside it.
+  // Move focus into the dialog once it is positioned, trap Tab inside it, and
+  // coordinate Escape dismissal with nested model menus.
   const positioned = Boolean(position)
-  useEffect(() => {
-    if (open && positioned) panelRef.current?.focus()
-  }, [open, positioned])
+  useOverlayA11y({
+    open,
+    ready: positioned,
+    containerRef: panelRef,
+    returnFocusRef: triggerRef,
+    initialFocus: 'first',
+    trapFocus: true,
+    additionalContainers: () => [...document.querySelectorAll<HTMLElement>('.gcm-menu-portal')],
+    onEscape: () => {
+      if (document.querySelector('.gcm-menu-portal')) return false
+      changeOpen(false)
+    },
+  })
 
   useDismissOnOutsidePointer(rootRef, open, changeOpen, panelPortalRef)
 
@@ -317,18 +329,6 @@ export function GitCommitAction({ sessionId, useSession, call, t, client, subscr
     if (!open) return
     void loadStatus()
   }, [open, loadStatus])
-
-  useEffect(() => {
-    if (!open) return
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      changeOpen(false)
-      triggerRef.current?.focus()
-    }
-    document.addEventListener('keydown', dismiss)
-    return () => document.removeEventListener('keydown', dismiss)
-  }, [open, changeOpen])
 
   const runCommit = useCallback(async () => {
     const generation = generationRef.current

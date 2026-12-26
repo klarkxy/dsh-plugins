@@ -173,6 +173,7 @@ const TEXT = {
     'route.effortDefault': '默认',
     'route.loading': '读取中…',
     'route.failed': '模型信息读取失败，点击重试',
+    'route.failed.aria': '{label}：模型信息读取失败，点击重试',
     'route.notApplicable': '不适用',
     'route.noRequest': '尚未发起模型请求',
   },
@@ -181,6 +182,7 @@ const TEXT = {
     'route.effortDefault': 'Default',
     'route.loading': 'Loading…',
     'route.failed': 'Could not load model information. Click to retry.',
+    'route.failed.aria': '{label}: Could not load model information. Click to retry.',
     'route.notApplicable': 'Not applicable',
     'route.noRequest': 'No model request yet',
   },
@@ -309,7 +311,7 @@ const css = `
 .dsh-model-hub-subagent :where(.mh-error){display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--dsw-alias-state-error-primary)}
 .dsh-model-hub-subagent :where(.mh-refresh){display:inline-flex;flex:none;align-items:center;gap:3px;padding:3px 5px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;cursor:pointer}
 .dsh-model-hub-subagent :where(.mh-route){display:block;min-width:0;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
-.dsh-model-hub-subagent :where(.mh-route-retry){padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;text-decoration:underline}
+.dsh-model-hub-subagent :where(.mh-route-retry){max-width:100%;padding:0 9px 4px 29px;border:0;background:transparent;font:inherit;cursor:pointer;text-decoration:underline}
 .dsh-model-hub-subagent :where(.mh-sidebar-space){flex:none;width:28px}
 `
 /** Exported so the spec can check selectors and theme tokens. */
@@ -579,18 +581,7 @@ function CatalogRows({
         toggleBranch(entry.id)
       }
       return <div key={entry.id} className={cx(NATIVE_CLASS.node, 'mh-node')}>
-        <div
-          role="treeitem"
-          tabIndex={external ? -1 : 0}
-          aria-disabled={external || undefined}
-          aria-level={level}
-          aria-current={isCurrent || undefined}
-          aria-label={[label, secondary, metrics, routeLine].filter((value) => value !== '').join(' ')}
-          {...canExpand ? { 'aria-expanded': isExpanded } : {}}
-          className={cx(NATIVE_CLASS.row, 'mh-row')}
-          onClick={open}
-          onKeyDown={handleKey}
-        >
+        <div className={cx(NATIVE_CLASS.row, 'mh-row')}>
           {!canExpand ? (reserveDisclosure ? <span className={cx(NATIVE_CLASS.disclosureSpace, 'mh-disclosure-space')} /> : null)
             : <button type="button" tabIndex={-1}
               className={cx(NATIVE_CLASS.disclosure, 'mh-disclosure', isExpanded ? NATIVE_CLASS.disclosureOpen : '', isExpanded ? 'mh-disclosure-open' : '')}
@@ -599,7 +590,18 @@ function CatalogRows({
             >
               <IconChevronRightOutlineRegular />
             </button>}
-          <div className={cx(NATIVE_CLASS.clickarea, 'mh-clickarea')}>
+          <div
+            role="treeitem"
+            tabIndex={external ? -1 : 0}
+            aria-disabled={external || undefined}
+            aria-level={level}
+            aria-current={isCurrent || undefined}
+            aria-label={[label, secondary, metrics, routeLine].filter((value) => value !== '').join(' ')}
+            {...canExpand ? { 'aria-expanded': isExpanded } : {}}
+            className={cx(NATIVE_CLASS.clickarea, 'mh-clickarea')}
+            onClick={open}
+            onKeyDown={handleKey}
+          >
             <span className={cx(NATIVE_CLASS.rowActivitySlot, 'mh-row-activity-slot')}>
               <StateDot state={entry.activity === 'running' ? 'ongoing' : completed ? 'done' : 'idle'} />
             </span>
@@ -607,30 +609,32 @@ function CatalogRows({
               <span className={cx(NATIVE_CLASS.label, 'mh-label', isCurrent ? NATIVE_CLASS.currentLabel : '')}>{label}</span>
               <span className={cx(NATIVE_CLASS.summary, 'mh-summary')}>{secondary}</span>
               {route.kind === 'failed'
-                ? <button type="button" className="mh-route mh-route-retry" onClick={(event) => { event.stopPropagation(); requestProjection(entry.id, true) }}>{routeLine}</button>
+                ? null
                 : <span className="mh-route" title={route.kind === 'used' ? `${route.selection.provider} / ${route.selection.model} · ${route.selection.reasoningEffort ?? routeT('route.effortDefault')}` : undefined}>{routeLine}</span>}
             </span>
             {metrics !== '' ? <span className={cx(NATIVE_CLASS.metrics, 'mh-metrics')}>
               {tokenMetric !== undefined ? <span className={cx(NATIVE_CLASS.metricToken, 'mh-metric-token')}>{tokenMetric}</span> : null}
               {durationMetric !== undefined ? <span className={cx(NATIVE_CLASS.metricDuration, 'mh-metric-duration')} title={t('duration.exactTitle', { duration: durationMetric.exact })}>{durationMetric.compact}</span> : null}
             </span> : null}
-            {isCurrent || external ? <span className={cx(NATIVE_CLASS.sidebarSpace, 'mh-sidebar-space')} />
-              : <Tooltip label={t('open.sidebar')} side="bottom" align="end">
-                <button type="button" className={cx(NATIVE_CLASS.sidebarButton, 'mh-sidebar-button')}
-                  aria-label={t('open.sidebar.aria', { label })}
-                  onClick={(event) => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    openChildAside({ parentSessionId, childSessionId: entry.id, mode: addressMode(entry) })
-                    closeCatalog()
-                  }}
-                  onKeyDown={(event) => { event.stopPropagation() }}
-                >
-                  <IconChevronRightOutlineRegular />
-                </button>
-              </Tooltip>}
           </div>
+          {isCurrent || external ? <span className={cx(NATIVE_CLASS.sidebarSpace, 'mh-sidebar-space')} />
+            : <Tooltip label={t('open.sidebar')} side="bottom" align="end">
+              <button type="button" className={cx(NATIVE_CLASS.sidebarButton, 'mh-sidebar-button')}
+                aria-label={t('open.sidebar.aria', { label })}
+                onClick={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  openChildAside({ parentSessionId, childSessionId: entry.id, mode: addressMode(entry) })
+                  closeCatalog()
+                }}
+              >
+                <IconChevronRightOutlineRegular />
+              </button>
+            </Tooltip>}
         </div>
+        {route.kind === 'failed'
+          ? <button type="button" className="mh-route mh-route-retry" aria-label={routeT('route.failed.aria', { label })} onClick={(event) => { event.stopPropagation(); requestProjection(entry.id, true) }}>{routeLine}</button>
+          : null}
         {isExpanded ? <div role="group" className={cx(NATIVE_CLASS.children, 'mh-children')} aria-busy={childLoading || undefined}>
           {childCatalog === undefined ? <div className={cx(NATIVE_CLASS.notice, 'mh-notice')}>{t('loading.label')}</div>
             : <CatalogRows
@@ -867,7 +871,8 @@ function CatalogDropdown({
   }
   const navigate = (event: KeyboardEvent<HTMLDivElement>): void => {
     const items = treeItems(menuRef.current)
-    const index = items.indexOf(document.activeElement as HTMLElement)
+    const active = document.activeElement as HTMLElement | null
+    const index = active ? items.indexOf(active) : -1
     if (event.key === 'Escape') {
       event.preventDefault()
       changeOpen(false, true)
@@ -877,12 +882,27 @@ function CatalogDropdown({
     } else if (event.key === 'End') {
       event.preventDefault()
       focusAt(items.length - 1)
-    } else if (event.key === 'ArrowDown') {
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
-      focusAt(index + 1)
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault()
-      focusAt(index < 0 ? items.length - 1 : index - 1)
+      if (index >= 0) {
+        focusAt(event.key === 'ArrowDown' ? index + 1 : index - 1)
+        return
+      }
+      const node = active?.closest('.mh-node') ?? null
+      const rowItem = node?.querySelector<HTMLElement>('[role="treeitem"]') ?? null
+      const rowIndex = rowItem ? items.indexOf(rowItem) : -1
+      if (rowIndex >= 0) {
+        if (event.key === 'ArrowDown') {
+          focusAt(Math.min(items.length - 1, rowIndex + 1))
+        } else {
+          // Retry sits below `.mh-row`, so ArrowUp returns to its own row's treeitem;
+          // inline row controls (sidebar/disclosure) move to the preceding treeitem
+          // and clamp at the first row rather than wrapping to the end of the catalog.
+          focusAt(active?.closest('.mh-route-retry') ? rowIndex : Math.max(0, rowIndex - 1))
+        }
+        return
+      }
+      focusAt(event.key === 'ArrowDown' ? 0 : items.length - 1)
     }
   }
   return <div className={cx('dsh-model-hub-subagent', NATIVE_CLASS.root, 'mh-root', variant === 'switcher' ? NATIVE_CLASS.switcherRoot : '', variant === 'switcher' ? 'mh-switcher-root' : '')}

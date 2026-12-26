@@ -632,4 +632,95 @@ describe('element follow-ups', () => {
     expect(onSubmit).not.toHaveBeenCalled()
     await act(async () => root.unmount())
   })
+
+  it('uses host Menu for ViewMenu with arrow-key navigation and Escape focus restoration', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard view={chartNode} t={t} labels={labels} />))
+    const trigger = document.querySelector<HTMLButtonElement>('.dvui-more')!
+    expect(trigger).not.toBeNull()
+    trigger.focus()
+    await act(async () => { trigger.click() })
+
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+    expect(menu).not.toBeNull()
+    expect(menu.className).toContain('dvui-root')
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    expect(items.length).toBeGreaterThanOrEqual(2)
+    expect(document.activeElement).toBe(items[0])
+
+    await act(async () => {
+      menu.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(items[1])
+
+    await act(async () => {
+      menu.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(items[0])
+
+    await act(async () => {
+      menu.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+
+    // In dark host mode, the portaled menu list carries `.dark` so dark `--dvui-*` tokens apply.
+    document.documentElement.classList.add('dark')
+    try {
+      await act(async () => { trigger.click() })
+      const darkMenu = document.querySelector<HTMLElement>('[role="menu"]')!
+      expect(darkMenu.className.split(/\s+/)).toEqual(expect.arrayContaining(['dvui-root', 'dark']))
+    } finally {
+      document.documentElement.classList.remove('dark')
+    }
+    await act(async () => root.unmount())
+  })
+
+  it('renders non-interactive placeholders for streaming skeleton tabs with no nameless role="tab" buttons', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = {
+      type: 'tabs' as const,
+      label: 'Plan',
+      children: [
+        { type: 'stack' as const, label: 'Overview', children: [{ type: 'text' as const, text: 'Overview body' }] },
+      ],
+    }
+    await act(async () => root.render(
+      <WidgetCard view={view} skeletons={[{ path: [], index: 1, shape: 'metric' }]} t={t} labels={labels} />,
+    ))
+    const skeletonTabs = [...document.querySelectorAll('.dvui-tab-skeleton')]
+    expect(skeletonTabs).toHaveLength(1)
+    expect(skeletonTabs[0]!.tagName).toBe('SPAN')
+    expect(skeletonTabs[0]!.getAttribute('aria-hidden')).toBe('true')
+    expect(skeletonTabs[0]!.getAttribute('role')).toBeNull()
+
+    const realTabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    expect(realTabs).toHaveLength(1)
+    expect(realTabs[0]!.textContent?.trim()).toBe('Overview')
+    expect(realTabs.every(tab => (tab.textContent ?? '').trim().length > 0)).toBe(true)
+    await act(async () => root.unmount())
+  })
+
+  it('does not emit aria-pressed on generic div elements in SettledOptions while keeping data-selected', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const view = {
+      type: 'options' as const,
+      id: 'pick',
+      options: [{ label: 'Alpha' }, { label: 'Beta' }],
+    }
+    const answer = { id: 'v1', action: 'pick', values: { selected: ['Alpha'] } }
+    await act(async () => root.render(
+      <WidgetCard title="Decision" view={view} t={t} labels={labels} settled answer={answer} />,
+    ))
+    // Expand settled card to inspect SettledOptions DOM.
+    const bar = document.querySelector<HTMLButtonElement>('button.dvui-settled-bar')!
+    await act(async () => { bar.click() })
+
+    expect(document.querySelectorAll('div[aria-pressed]')).toHaveLength(0)
+    const options = [...document.querySelectorAll<HTMLElement>('.dvui-option')]
+    expect(options).toHaveLength(2)
+    expect(options[0]!.hasAttribute('data-selected')).toBe(true)
+    expect(options[1]!.hasAttribute('data-selected')).toBe(false)
+    await act(async () => root.unmount())
+  })
 })

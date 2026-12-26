@@ -121,6 +121,11 @@
       "types": "./lib/cordis-root.d.ts",
       "import": "./lib/cordis-root.js",
       "default": "./lib/cordis-root.js"
+    },
+    "./overlay-a11y": {
+      "types": "./lib/overlay-a11y.d.ts",
+      "import": "./lib/overlay-a11y.js",
+      "default": "./lib/overlay-a11y.js"
     }
   },
   "files": [

@@ -449,7 +449,7 @@ export function Toast({ text, icon, tone, anchor: _anchor, holdMs = 3000, action
 }
 
 /** Anchored menu double: the trigger renders in place; rows render while open. */
-export function Menu({ open, anchor, items = [], children, footer, onSelect, listClassName }: {
+export function Menu({ open, anchor, anchorRef, items = [], children, footer, onSelect, onClose, listClassName }: {
   open: boolean
   anchor: React.ReactNode
   anchorRef?: React.RefObject<HTMLElement | null>
@@ -465,8 +465,48 @@ export function Menu({ open, anchor, items = [], children, footer, onSelect, lis
   portal?: boolean
   listClassName?: string
 }) {
-  return h('span', { className: 'dsh-stub-menu' }, anchor,
-    open ? h('div', { role: 'menu', className: listClassName }, menuEntries(items, onSelect), children,
+  const rootRef = React.useRef<HTMLSpanElement | null>(null)
+  const menuRef = React.useRef<HTMLDivElement | null>(null)
+  const wasOpen = React.useRef(false)
+
+  const restoreAnchorFocus = React.useCallback(() => {
+    const target = anchorRef?.current ?? rootRef.current?.querySelector<HTMLElement>('button, [tabindex]')
+    target?.focus?.()
+  }, [anchorRef])
+
+  React.useEffect(() => {
+    if (open && !wasOpen.current) {
+      const first = menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')
+      first?.focus?.()
+    }
+    wasOpen.current = open
+  }, [open])
+
+  const onMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const menu = menuRef.current
+    if (!menu) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      onClose?.()
+      restoreAnchorFocus()
+      return
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
+    const rows = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')]
+    if (rows.length === 0) return
+    event.preventDefault()
+    const currentIndex = rows.indexOf(menu.ownerDocument.activeElement as HTMLElement)
+    let nextIndex = 0
+    if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = rows.length - 1
+    else if (event.key === 'ArrowDown') nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % rows.length
+    else nextIndex = currentIndex < 0 ? rows.length - 1 : (currentIndex - 1 + rows.length) % rows.length
+    rows[nextIndex]?.focus?.()
+  }
+
+  return h('span', { ref: rootRef, className: 'dsh-stub-menu' }, anchor,
+    open ? h('div', { ref: menuRef, role: 'menu', className: listClassName, onKeyDown: onMenuKeyDown }, menuEntries(items, onSelect), children,
       footer ? h('div', { role: 'presentation' }, menuEntries(footer, onSelect)) : null) : null)
 }
 

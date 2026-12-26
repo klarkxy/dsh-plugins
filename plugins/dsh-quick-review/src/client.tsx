@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom'
 import { Button, IconChevronDownOutlineRegular, IconRefreshOutlineRegular, Tooltip, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useAnchoredPosition } from './anchored-position.ts'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
+import { useOverlayA11y } from '@klarkxy/dsh-plugin-kit/overlay-a11y'
 import { FormField } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import {
@@ -245,9 +246,19 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
   }, [])
 
   const positioned = Boolean(position)
-  useEffect(() => {
-    if (open && positioned) panelRef.current?.focus()
-  }, [open, positioned])
+  useOverlayA11y({
+    open,
+    ready: positioned,
+    containerRef: panelRef,
+    returnFocusRef: triggerRef,
+    initialFocus: 'first',
+    trapFocus: true,
+    additionalContainers: () => [...document.querySelectorAll<HTMLElement>('.qrv-menu-portal')],
+    onEscape: () => {
+      if (document.querySelector('.qrv-menu-portal')) return false
+      changeOpen(false)
+    },
+  })
 
   useDismissOnOutsidePointer(rootRef, open, changeOpen, panelPortalRef)
 
@@ -308,18 +319,6 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
     if (!open) return
     void loadScope()
   }, [open, loadScope])
-
-  useEffect(() => {
-    if (!open) return
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      changeOpen(false)
-      triggerRef.current?.focus()
-    }
-    document.addEventListener('keydown', dismiss)
-    return () => document.removeEventListener('keydown', dismiss)
-  }, [open, changeOpen])
 
   const reveal = useCallback((reviewSessionId: string) => {
     openReview?.(reviewAddress(reviewSessionId, sessionId))

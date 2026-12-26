@@ -313,6 +313,13 @@ export const modelPickerCss = `${modelMenuCss}
   color: var(--dsw-alias-label-primary);
 }
 .dsh-model-picker-periodicHeader { flex: none; }
+.dsh-model-picker-menuRegion {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
 .dsh-model-picker-leadingRow {
   display: flex;
   flex-wrap: wrap;

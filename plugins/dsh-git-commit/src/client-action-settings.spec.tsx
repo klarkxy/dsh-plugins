@@ -344,4 +344,48 @@ describe('Git Commit popover model settings', () => {
       dom.window.close()
     }
   })
+
+  it('moves focus into the dialog, traps Tab, closes a nested model menu before the dialog on Escape, and restores trigger focus', async () => {
+    await mount(async h => {
+      const { document, KeyboardEvent } = h.dom.window
+      const trigger = document.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!
+      // Re-open with trigger focused so restoration target is explicit.
+      await h.close()
+      trigger.focus()
+      await h.open()
+
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(dialog).toBeTruthy()
+      expect(dialog.contains(document.activeElement)).toBe(true)
+
+      const focusables = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])')]
+      expect(focusables.length).toBeGreaterThanOrEqual(2)
+      focusables.at(-1)!.focus()
+      const tabForward = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+      document.dispatchEvent(tabForward)
+      expect(tabForward.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(focusables[0])
+
+      const tabBackward = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+      document.dispatchEvent(tabBackward)
+      expect(tabBackward.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(focusables.at(-1))
+
+      // Open nested ModelMenu; first Escape closes only the model menu.
+      await act(async () => document.querySelector<HTMLButtonElement>('.dsh-model-menu-trigger')!.click())
+      expect(document.querySelector('[role="menuitem"]')).toBeTruthy()
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      expect(document.querySelector('[role="menuitem"]')).toBeNull()
+      expect(document.querySelector('[role="dialog"]')).toBeTruthy()
+
+      // Second Escape closes the Git Commit dialog and restores focus to the trigger.
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+    })
+  })
 })

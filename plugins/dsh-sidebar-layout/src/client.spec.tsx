@@ -373,3 +373,210 @@ describe('sidebar layout components', () => {
     await act(async () => { root.unmount() })
   })
 })
+
+describe('drawer overlay accessibility', () => {
+  const DRAWER_HTML = `
+    <div id="root">
+      <div id="frame">
+        <div class="sidebar"><button id="sidebar-btn">Sidebar</button></div>
+        <div class="centre"><button id="centre-btn">Centre</button></div>
+        <div data-rightbar-col>
+          <button id="drawer-first">First</button>
+          <button id="drawer-last">Last</button>
+        </div>
+      </div>
+    </div>
+  `
+
+  it('sets inert on centre content (not centre itself), wraps Tab inside drawer without hijacking sidebar Tab, closes on Escape, and restores focus', () => {
+    let expanded = true
+    const toggle = vi.fn(() => {
+      expanded = !expanded
+      const frame = mounted.dom.window.document.getElementById('frame')!
+      frame.toggleAttribute('data-rightbar-collapsed', !expanded)
+    })
+    const mounted = mountClient({
+      html: DRAWER_HTML,
+      sidebarRight: { isExpanded: () => expanded, toggleExpanded: toggle },
+    })
+    const { document, KeyboardEvent } = mounted.dom.window
+    const centre = document.querySelector<HTMLElement>('.centre')!
+    const centreBtn = document.getElementById('centre-btn') as HTMLButtonElement
+    const sidebarBtn = document.getElementById('sidebar-btn') as HTMLButtonElement
+    const first = document.getElementById('drawer-first') as HTMLButtonElement
+    const last = document.getElementById('drawer-last') as HTMLButtonElement
+
+    centreBtn.focus()
+    expect(document.activeElement).toBe(centreBtn)
+
+    mounted.selectMode('drawer')
+    // `centre` itself stays non-inert so `centre::after` backdrop clicks still fire in browsers,
+    // while `centre`'s content children are marked inert.
+    expect((centre as HTMLElement & { inert?: boolean }).inert).not.toBe(true)
+    expect(centre.hasAttribute('inert')).toBe(false)
+    expect((centreBtn as HTMLElement & { inert?: boolean }).inert).toBe(true)
+    expect(centreBtn.hasAttribute('inert')).toBe(true)
+    expect(document.activeElement).toBe(first)
+
+    last.focus()
+    const tabForward = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    document.dispatchEvent(tabForward)
+    expect(tabForward.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(first)
+
+    const tabBackward = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+    document.dispatchEvent(tabBackward)
+    expect(tabBackward.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(last)
+
+    // Focus in the non-inert left sidebar is not hijacked back into the drawer on Tab.
+    sidebarBtn.focus()
+    const sidebarTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    sidebarBtn.dispatchEvent(sidebarTab)
+    expect(sidebarTab.defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(sidebarBtn)
+
+    // Return focus to drawer and close via Escape -> restores focus to centreBtn.
+    first.focus()
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    document.dispatchEvent(esc)
+    expect(toggle).toHaveBeenCalledTimes(1)
+    expect(document.getElementById('frame')!.hasAttribute('data-rightbar-collapsed')).toBe(true)
+
+    // MutationObserver updates the drawer overlay state asynchronously.
+    mounted.disposeAll()
+    expect((centreBtn as HTMLElement & { inert?: boolean }).inert).toBe(false)
+    expect(centreBtn.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(centreBtn)
+  })
+
+  it('clears inert and restores focus when the frame collapses via attribute mutation', async () => {
+    let expanded = true
+    const toggle = vi.fn(() => {
+      expanded = false
+      mounted.dom.window.document.getElementById('frame')!.setAttribute('data-rightbar-collapsed', '')
+    })
+    const mounted = mountClient({
+      html: DRAWER_HTML,
+      sidebarRight: { isExpanded: () => expanded, toggleExpanded: toggle },
+    })
+    const { document, KeyboardEvent } = mounted.dom.window
+    const centreBtn = document.getElementById('centre-btn') as HTMLButtonElement
+
+    centreBtn.focus()
+    mounted.selectMode('drawer')
+    expect(centreBtn.hasAttribute('inert')).toBe(true)
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(toggle).toHaveBeenCalledTimes(1)
+    expect((centreBtn as HTMLElement & { inert?: boolean }).inert).toBe(false)
+    expect(centreBtn.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(centreBtn)
+    mounted.disposeAll()
+  })
+
+  it('does not activate drawer overlay trapping in fullscreen or swap mode', () => {
+    const toggle = vi.fn()
+    const mounted = mountClient({
+      html: DRAWER_HTML.replace('<div id="frame">', '<div id="frame" data-rightbar-fullscreen>'),
+      sidebarRight: { isExpanded: () => true, toggleExpanded: toggle },
+    })
+    const { document, KeyboardEvent } = mounted.dom.window
+    const centreBtn = document.getElementById('centre-btn') as HTMLButtonElement
+
+    mounted.selectMode('drawer')
+    expect(centreBtn.hasAttribute('inert')).toBe(false)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(toggle).not.toHaveBeenCalled()
+
+    document.getElementById('frame')!.removeAttribute('data-rightbar-fullscreen')
+    mounted.selectMode('swap')
+    expect(centreBtn.hasAttribute('inert')).toBe(false)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(toggle).not.toHaveBeenCalled()
+    mounted.disposeAll()
+  })
+
+  it('restores focus outside the drawer when activated from an unmounted menu item or inside the drawer, and marks dynamically added centre children inert', async () => {
+    let expanded = true
+    const toggle = vi.fn(() => {
+      expanded = false
+      mounted.dom.window.document.getElementById('frame')!.setAttribute('data-rightbar-collapsed', '')
+    })
+    const mounted = mountClient({
+      html: DRAWER_HTML,
+      sidebarRight: { isExpanded: () => expanded, toggleExpanded: toggle },
+    })
+    const { document, KeyboardEvent } = mounted.dom.window
+    const centre = document.querySelector<HTMLElement>('.centre')!
+    const centreBtn = document.getElementById('centre-btn') as HTMLButtonElement
+
+    // Simulate switching to drawer from a transient menu item that unmounts right after selection.
+    const transientMenuItem = document.createElement('button')
+    transientMenuItem.textContent = 'Drawer'
+    document.body.appendChild(transientMenuItem)
+    transientMenuItem.focus()
+    mounted.selectMode('drawer')
+    transientMenuItem.remove()
+
+    // Dynamically mounted child inside centre while drawer is open is also marked inert.
+    const dynamicChild = document.createElement('div')
+    dynamicChild.id = 'dynamic-child'
+    centre.appendChild(dynamicChild)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect((dynamicChild as HTMLElement & { inert?: boolean }).inert).toBe(true)
+    expect(dynamicChild.hasAttribute('inert')).toBe(true)
+
+    // Press Escape to collapse drawer: dynamic child loses inert and focus falls back outside the drawer.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect((dynamicChild as HTMLElement & { inert?: boolean }).inert).toBe(false)
+    expect(dynamicChild.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(centreBtn)
+    mounted.disposeAll()
+  })
+
+  it('skips a hidden or inert captured return target when closing the drawer and falls back to the next focusable external control', async () => {
+    const htmlWithSidebar = `
+      <div id="frame">
+        <div id="left-wrap"><button id="left-btn">Left</button></div>
+        <button id="toggle-btn" data-rightbar-toggle>Toggle</button>
+        <div class="centre" data-dsh-sidebar-layout-center><button id="centre-btn">Centre</button></div>
+        <div data-rightbar-col>
+          <div data-sidebar-right-panel>
+            <button id="drawer-first">First</button>
+          </div>
+        </div>
+      </div>
+    `
+    const mounted = mountClient({
+      html: htmlWithSidebar,
+      sidebarRight: { isExpanded: () => true, toggleExpanded: vi.fn() },
+    })
+    const { document } = mounted.dom.window
+    const frame = document.getElementById('frame')!
+    const leftWrap = document.getElementById('left-wrap') as HTMLElement
+    const leftBtn = document.getElementById('left-btn') as HTMLButtonElement
+    const toggleBtn = document.getElementById('toggle-btn') as HTMLButtonElement
+    const centreBtn = document.getElementById('centre-btn') as HTMLButtonElement
+
+    // Focus leftBtn before opening drawer so it is captured as the primary return target.
+    leftBtn.focus()
+    mounted.selectMode('drawer')
+    expect(document.activeElement?.id).toBe('drawer-first')
+
+    // Hide leftBtn's ancestor and mark toggleBtn inert while drawer is open (e.g. narrow responsive collapse).
+    leftWrap.style.display = 'none'
+    toggleBtn.setAttribute('inert', '')
+    ;(toggleBtn as HTMLElement & { inert?: boolean }).inert = true
+
+    // Host collapses drawer automatically via attribute mutation.
+    frame.setAttribute('data-rightbar-collapsed', '')
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    // Focus skips hidden leftBtn and inert toggleBtn, landing on centreBtn.
+    expect(document.activeElement).toBe(centreBtn)
+    mounted.disposeAll()
+  })
+})

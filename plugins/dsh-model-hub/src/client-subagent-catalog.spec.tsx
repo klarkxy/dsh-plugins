@@ -309,4 +309,106 @@ describe('subagent catalog model readout', () => {
     expect(used.length).toBeGreaterThan(0)
     for (const token of used) expect(allowed.has(token), `${token} is not a host token`).toBe(true)
   })
+
+  it('never nests interactive buttons inside role="treeitem" and closes on Escape from rows or action buttons with focus restoration', async () => mounted(async (dom, root) => {
+    const state = structuredClone(STATE)
+    state.projectionsBySession.child5 = { state: 'error', error: { message: 'offline' }, values: {} }
+    await act(async () => root.render(createElement(SubagentCatalogAction, catalogProps({ useSessions: selector => selector(state) }))))
+
+    const { document, KeyboardEvent } = dom.window
+    const trigger = document.querySelector<HTMLButtonElement>('[aria-haspopup="tree"]')!
+
+    // 1. Open and assert zero <button> elements nested inside any [role="treeitem"].
+    trigger.focus()
+    await openCatalog(dom)
+    expect(document.querySelectorAll('[role="treeitem"]').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('[role="treeitem"] button')).toHaveLength(0)
+    expect(document.querySelector('.mh-disclosure')).not.toBeNull()
+    expect(document.querySelector('.mh-sidebar-button')).not.toBeNull()
+    const initialRetry = document.querySelector<HTMLButtonElement>('.mh-route-retry')!
+    expect(initialRetry).not.toBeNull()
+    // Retry button sits below .mh-row inside .mh-node so it never squeezes .mh-clickarea.
+    expect(initialRetry.closest('.mh-row')).toBeNull()
+    expect(initialRetry.closest('.mh-node')).not.toBeNull()
+    // The failed row's treeitem retains the failure text in its accessible name,
+    // and the retry button includes the subagent label in its accessible name.
+    const failedTreeItem = initialRetry.closest('.mh-node')!.querySelector<HTMLElement>('[role="treeitem"]')!
+    expect(failedTreeItem.getAttribute('aria-label')).toContain(subagentCatalogCopy.en['route.failed'])
+    expect(initialRetry.getAttribute('aria-label')).toContain('Cold')
+    expect(initialRetry.getAttribute('aria-label')).toContain(subagentCatalogCopy.en['route.failed'])
+
+    // ArrowUp from .mh-route-retry returns focus to its own row's treeitem (not the last treeitem).
+    const enabledTreeItems = [...document.querySelectorAll<HTMLElement>('[role="treeitem"]:not([aria-disabled="true"])')]
+    const failedIndex = enabledTreeItems.indexOf(failedTreeItem)
+    expect(failedIndex).toBeGreaterThan(0)
+    initialRetry.focus()
+    await act(async () => {
+      initialRetry.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(failedTreeItem)
+
+    // ArrowUp / ArrowDown from a row's .mh-sidebar-button moves relative to that row (not jumping to tree ends).
+    const secondRowNode = enabledTreeItems[1]!.closest('.mh-node')!
+    const secondSidebarBtn = secondRowNode.querySelector<HTMLButtonElement>('.mh-sidebar-button')!
+    secondSidebarBtn.focus()
+    await act(async () => {
+      secondSidebarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(enabledTreeItems[0])
+    secondSidebarBtn.focus()
+    await act(async () => {
+      secondSidebarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(enabledTreeItems[2])
+
+    // Boundary clamping: ArrowUp on the first row's inline action button stays on the first treeitem
+    // and ArrowDown on the last row's action button stays on the last treeitem (no full-tree wrap).
+    const firstRowSidebarBtn = enabledTreeItems[0]!.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-sidebar-button')
+      ?? enabledTreeItems[0]!.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-disclosure')
+    if (firstRowSidebarBtn) {
+      firstRowSidebarBtn.focus()
+      await act(async () => {
+        firstRowSidebarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+      })
+      expect(document.activeElement).toBe(enabledTreeItems[0])
+    }
+    const lastTreeItem = enabledTreeItems[enabledTreeItems.length - 1]!
+    const lastRowActionBtn = lastTreeItem.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-sidebar-button')
+      ?? lastTreeItem.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-route-retry')
+    expect(lastRowActionBtn).not.toBeNull()
+    lastRowActionBtn!.focus()
+    await act(async () => {
+      lastRowActionBtn!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(lastTreeItem)
+
+    // 2. Escape from a treeitem closes the dropdown and restores focus to trigger.
+    const firstTreeItem = document.querySelector<HTMLElement>('[role="treeitem"]')!
+    firstTreeItem.focus()
+    await act(async () => {
+      firstTreeItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(document.querySelector('[data-subagent-panel]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+
+    // 3. Escape from .mh-sidebar-button closes the dropdown and restores focus to trigger.
+    await openCatalog(dom)
+    const sidebarBtn = document.querySelector<HTMLButtonElement>('.mh-sidebar-button')!
+    sidebarBtn.focus()
+    await act(async () => {
+      sidebarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(document.querySelector('[data-subagent-panel]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+
+    // 4. Escape from .mh-route-retry closes the dropdown and restores focus to trigger.
+    await openCatalog(dom)
+    const retryBtn = document.querySelector<HTMLButtonElement>('.mh-route-retry')!
+    retryBtn.focus()
+    await act(async () => {
+      retryBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(document.querySelector('[data-subagent-panel]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  }))
 })
