@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-font",
-  "version": "0.2.18",
+  "version": "0.2.19",
   "description": "Font: customize the interface, conversation, code and terminal fonts and font sizes of the DeepSeek Harness Web GUI.",
   "icon": "./icon.svg",
   "license": "SEE LICENSE IN LICENSE",
@@ -99,7 +99,7 @@
   },
   "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/font/",
   "dshRelease": {
-    "contentHash": "47b98f55444eb918508d254ec66407208297bc11db0dc53519ac906a1a24f024"
+    "contentHash": "3477ebf82b82e8bd7b358149d1bef454d8caeae1004fac44b15e456917a30d14"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
