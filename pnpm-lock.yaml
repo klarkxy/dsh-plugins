@@ -371,6 +371,79 @@ importers:
         specifier: 3.20.1
         version: 3.20.1
 
+  plugins/dsh-doro-mode:
+    dependencies:
+      '@klarkxy/dsh-plugin-kit':
+        specifier: workspace:*
+        version: link:../dsh-plugin-kit
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: 4.2.1
+        version: 4.2.1(@deepseek-ai/cordis-plugin-include@1.2.1)(@deepseek-ai/cordis-plugin-loader@1.2.1)
+      '@deepseek-ai/dsh':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(671e124407d0c9772df5bca89b502f3d)
+      '@deepseek-ai/dsh-agent':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(4aa6f7092348cf3aced99ec677dabb9f)
+      '@deepseek-ai/dsh-agent-preset-registry':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(b26f53e30dfb6e0a2ea536011fa3a2ed)
+      '@deepseek-ai/dsh-client-connection':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-scope@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1))
+      '@deepseek-ai/dsh-client-locale':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)
+      '@deepseek-ai/dsh-client-ui-primitives':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)
+      '@deepseek-ai/dsh-client-ui-slots':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)
+      '@deepseek-ai/dsh-llm':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1))
+      '@deepseek-ai/dsh-sandbox':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1))(@deepseek-ai/dsh-llm@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)))(@deepseek-ai/dsh-session@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1))))
+      '@deepseek-ai/dsh-scope':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)
+      '@deepseek-ai/dsh-session':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)))
+      '@deepseek-ai/dsh-system-prompt':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)))(@deepseek-ai/dsh-scope@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1))(@deepseek-ai/dsh-session-projection@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-session-data@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-session@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)))))(@deepseek-ai/dsh-session@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)))))(@deepseek-ai/dsh-session@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1))))
+      '@deepseek-ai/dsh-tools':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(2588ea8eb3ccfdbedf12c4741e01317a)
+      '@deepseek-ai/dsh-web-app':
+        specifier: 0.3.0-rc.5
+        version: 0.3.0-rc.5(c225284e847e6185d3a3f1fd5bb33bc4)
+      '@deepseek-ai/schemastery':
+        specifier: 3.20.1
+        version: 3.20.1
+      '@types/jsdom':
+        specifier: 28.0.3
+        version: 28.0.3
+      '@types/react':
+        specifier: ~19.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: ~19.3
+        version: 19.3.0(@types/react@19.3.3)
+      jsdom:
+        specifier: 29.1.1
+        version: 29.1.1
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+
   plugins/dsh-font:
     devDependencies:
       '@deepseek-ai/cordis':

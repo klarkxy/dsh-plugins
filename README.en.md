@@ -63,6 +63,7 @@ Published cataloged packages listed above follow the normal update workflow; the
 
 | Package | Lifecycle | Notes |
 | --- | --- | --- |
+| [@klarkxy/dsh-doro-mode](plugins/dsh-doro-mode/README.en.md) | Draft (`draft`) | Standalone Doro mode plugin under active development prior to first-release testing. |
 | [@klarkxy/dsh-quick-review](plugins/dsh-quick-review/README.en.md) | Testing (`testing`) | Read-only review session and sidebar tab passed first-release acceptance; the first npm release goes through the manual first_release workflow. |
 <!-- plugin-release-states:end -->
 

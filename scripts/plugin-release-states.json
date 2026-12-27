@@ -2,6 +2,14 @@
   "schemaVersion": 2,
   "packages": [
     {
+      "name": "@klarkxy/dsh-doro-mode",
+      "state": "draft",
+      "reason": {
+        "zh": "独立 Doro 模式插件开发中，尚未进入首次发布测试。",
+        "en": "Standalone Doro mode plugin under active development prior to first-release testing."
+      }
+    },
+    {
       "name": "@klarkxy/dsh-newapi",
       "state": "published",
       "reason": {

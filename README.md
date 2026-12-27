@@ -63,6 +63,7 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 
 | 包 | 生命周期 | 说明 |
 | --- | --- | --- |
+| [@klarkxy/dsh-doro-mode](plugins/dsh-doro-mode/README.md) | 草稿 (`draft`) | 独立 Doro 模式插件开发中，尚未进入首次发布测试。 |
 | [@klarkxy/dsh-quick-review](plugins/dsh-quick-review/README.md) | 测试中 (`testing`) | 只读评审会话与侧边栏标签页已完成首次发布验收；首次 npm 发布走手动 first_release 流程。 |
 <!-- plugin-release-states:end -->
 

@@ -12,6 +12,7 @@ const roots = {
   'dsh-current-title': ['.ct-root'],
   'dsh-deep-view': ['.dvui-root'],
   'dsh-dev-index': ['.dsh-di-root'],
+  'dsh-doro-mode': ['.doro-root'],
   'dsh-font': ['.font-root'],
   'dsh-git-commit': ['.gcm-root'],
   'dsh-model-hub': ['.dsh-model-hub', '.dsh-model-hub-subagent'],
