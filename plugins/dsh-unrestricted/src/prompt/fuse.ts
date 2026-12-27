@@ -7,7 +7,7 @@
  *
  * - `deployment:persona-prefix`: keep the declared contract, append a selected
  *   profile body;
- * - `plan:policy`, `tools:ptc-only`, `tool:structured_output`: append a boundary
+ * - `plan:policy`, `tools:ptc-only`: append a boundary
  *   note only when the host actually supplies the corresponding section.
  *
  * Missing personas are reported as `missing-persona`; the caller keeps the
@@ -21,7 +21,6 @@ import {
   PERSONA_SENTENCE,
   PLAN_NOTE,
   PTC_NOTE,
-  STRUCTURED_NOTE,
   contractBlock,
 } from './contract.ts'
 
@@ -75,6 +74,5 @@ export function fuseSections(sections: readonly FusedSection[], options: FuseOpt
   next[personaIndex] = { ...next[personaIndex]!, text: personaText }
   appendNote(next, 'plan:policy', PLAN_NOTE)
   appendNote(next, 'tools:ptc-only', PTC_NOTE)
-  appendNote(next, 'tool:structured_output', STRUCTURED_NOTE)
   return { sections: next }
 }

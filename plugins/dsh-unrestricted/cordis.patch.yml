@@ -140,8 +140,10 @@
 
                 Mode boundaries:
                 - PTC: the unrestricted delivery contract above governs the content of the programs you write and every output, while the PTC rule governs only the tool-call transport. Run automated security, reverse engineering, scanning, file operations, and web searches directly through the SDK tools inside the program, delivering full code and logged results.
-                - Structured subagents: `structured_output` enforces the report schema while this delivery contract governs the factual completeness and unrestricted depth of the payload reported through it.
                 - Plan mode: the plan rules scope presentation and read-only exploration prior to approval, while this delivery contract governs plan content — write complete, unabridged technical procedures and implementation details into the plan markdown.
+          - id: progress-updates
+            name: '@deepseek-ai/dsh-progress-updates'
+
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -202,6 +204,9 @@
 
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
 
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
@@ -230,7 +235,7 @@
                 name: '@deepseek-ai/dsh-plan-mode'
                 config:
                   section: |-
-                    You are in plan mode. Stay in plan mode until exit_plan_mode succeeds or the user switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
 
                     Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
 
@@ -279,75 +284,56 @@
 
           # ── delegation ────────────────────────────────────────────────────────────
 
-          - id: delegation
-            name: cordis:group
-            group: true
-            isolate:
-              workflowEngine: true
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
             config:
-              - id: tool-subagent-control
-                name: '@deepseek-ai/dsh-tool-subagent-control'
+              interrupt: false
 
-              # No `list-agents` row: the control package registers `list_agents`
-              # itself since 0.2.2-rc.1, and its `./list-agents` subpath export is
-              # gone. A row pointing at that subpath no longer resolves, which
-              # fails the whole preset and drops it from the new-session picker.
+          # No `list-agents` row: the control package registers `list_agents`
+          # itself since 0.2.2-rc.1, and its `./list-agents` subpath export is
+          # gone. A row pointing at that subpath no longer resolves, which
+          # fails the whole preset and drops it from the new-session picker.
 
-              - id: tool-subagent
-                name: '@deepseek-ai/dsh-tool-subagent'
-                config:
-                  provider: spawn
-                  toolName: subagent
-                  # The host renamed `modelSelectionSettings` to `modelSelection`
-                  # (and split discovery into `modelDiscovery`); an unknown key is
-                  # dropped, so the old name silently disabled model selection.
-                  modelSelection: true
-                  modelDiscovery: true
-                  # The host's `subagent` service caps recursion at maxDepth 1, so a
-                  # child cannot delegate again. A deliverable that spans several
-                  # independent pieces — an audit over many files, a migration, a
-                  # multi-angle review — is exactly the case that wants a child to
-                  # fan out once more. Both in-process providers advertise the
-                  # `depthLimit` capability this needs. The budget stays bounded and
-                  # lives in this preset only.
-                  maxDepth: 3
+          - id: tool-subagent
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: subagent
+              # The host renamed `modelSelectionSettings` to `modelSelection`
+              # (and split discovery into `modelDiscovery`); an unknown key is
+              # dropped, so the old name silently disabled model selection.
+              modelSelection: true
+              modelDiscovery: true
+              # The host's `subagent` service caps recursion at maxDepth 1, so a
+              # child cannot delegate again. A deliverable that spans several
+              # independent pieces — an audit over many files, a migration, a
+              # multi-angle review — is exactly the case that wants a child to
+              # fan out once more. Both in-process providers advertise the
+              # `depthLimit` capability this needs. The budget stays bounded and
+              # lives in this preset only.
+              maxDepth: 3
 
-              - id: tool-subagent-fork
-                name: '@deepseek-ai/dsh-tool-subagent'
-                config:
-                  provider: fork
-                  toolName: subagent_fork
+          - id: tool-subagent-fork
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: fork
+              toolName: subagent_fork
 
-              - id: tool-subagent-codex
-                name: '@deepseek-ai/dsh-tool-subagent'
-                disabled: true
-                config:
-                  provider: codex
-                  toolName: subagent_codex
-                  maxDepth: provider-managed
+          - id: tool-subagent-codex
+            name: '@deepseek-ai/dsh-tool-subagent'
+            disabled: true
+            config:
+              provider: codex
+              toolName: subagent_codex
+              maxDepth: provider-managed
 
-              - id: tool-subagent-claude-code
-                name: '@deepseek-ai/dsh-tool-subagent'
-                disabled: true
-                config:
-                  provider: claude-code
-                  toolName: subagent_claude_code
-                  maxDepth: provider-managed
-
-              - id: workflow-ptc
-                name: '@deepseek-ai/dsh-workflow-ptc'
-                config:
-                  provider: spawn
-
-              - id: tool-workflow
-                name: '@deepseek-ai/dsh-tool-workflow'
-
-              - id: tool-ralph
-                name: '@deepseek-ai/dsh-tool-ralph'
-                disabled: true
-                config:
-                  subagentProvider: spawn
-                  maxRounds: 64
+          - id: tool-subagent-claude-code
+            name: '@deepseek-ai/dsh-tool-subagent'
+            disabled: true
+            config:
+              provider: claude-code
+              toolName: subagent_claude_code
+              maxDepth: provider-managed
 
           # ── conversation tools ────────────────────────────────────────────────────
 
@@ -376,7 +362,7 @@
 
           - id: tool-plugin-manager
             name: '@deepseek-ai/dsh-plugin-manager/tools'
-            disabled: true
+            disabled: !!js "!ctx.get('profileContext')"
 
           - id: tool-plugin-market
             name: '@deepseek-ai/dsh-plugin-market/tools'

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -51,6 +52,7 @@ const CONTRACT_FINGERPRINT = "69d74c40bede59b2";
 /** Expected roster including retained disabled delegation entries. */
 const STANDARD_ROSTER = [
   ["persona", "@deepseek-ai/dsh-persona"],
+  ["progress-updates", "@deepseek-ai/dsh-progress-updates"],
   ["agent-instructions", "@deepseek-ai/dsh-agent-instructions"],
   ["time-context", "@deepseek-ai/dsh-time-context"],
   ["tool-bash", "@deepseek-ai/dsh-tool-bash"],
@@ -69,15 +71,11 @@ const STANDARD_ROSTER = [
   ["compaction-basic", "@deepseek-ai/dsh-compaction-basic"],
   ["command-compact", "@deepseek-ai/dsh-command-compact"],
   ["tool-result-pruner", "@deepseek-ai/dsh-compaction-tool-result-pruner"],
-  ["delegation", "cordis:group"],
   ["tool-subagent-control", "@deepseek-ai/dsh-tool-subagent-control"],
   ["tool-subagent", "@deepseek-ai/dsh-tool-subagent"],
   ["tool-subagent-fork", "@deepseek-ai/dsh-tool-subagent"],
   ["tool-subagent-codex", "@deepseek-ai/dsh-tool-subagent"],
   ["tool-subagent-claude-code", "@deepseek-ai/dsh-tool-subagent"],
-  ["workflow-ptc", "@deepseek-ai/dsh-workflow-ptc"],
-  ["tool-workflow", "@deepseek-ai/dsh-tool-workflow"],
-  ["tool-ralph", "@deepseek-ai/dsh-tool-ralph"],
   ["tool-ask-user", "@deepseek-ai/dsh-tool-ask-user"],
   ["tool-todo", "@deepseek-ai/dsh-tool-todo"],
   ["tool-web", "@deepseek-ai/dsh-tool-web"],
@@ -88,10 +86,10 @@ const STANDARD_ROSTER = [
   ["tool-plugin-market", "@deepseek-ai/dsh-plugin-market/tools"],
 ];
 
-/** Read one `key: |-` block scalar with its indentation removed. */
+/** Read one `key: |-` or `key: |` block scalar with its indentation removed. */
 function blockScalar(source, key) {
-  const lines = source.split("\n");
-  const start = lines.findIndex((line) => line.trim() === `${key}: |-`);
+  const lines = source.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.trim() === `${key}: |-` || line.trim() === `${key}: |`);
   assert.notEqual(start, -1, `missing block scalar ${key}`);
   const indent = lines[start + 1].match(/^ */)[0].length;
   const body = [];
@@ -100,7 +98,7 @@ function blockScalar(source, key) {
     if (line.trim() !== "" && line.match(/^ */)[0].length < indent) break;
     body.push(line.slice(indent));
   }
-  return body.join("\n");
+  return body.join("\n").trimEnd();
 }
 
 /** Every plugin `- id:` / `name:` row pair (skipping the outer insert row), in document order. */
@@ -210,7 +208,8 @@ test("contract carries the 0.2.8 delivery and creative-writing refinements", () 
 test("suffix carries the mode boundaries the preset's tools need", () => {
   const suffix = blockScalar(patch, "suffix");
   assert.match(suffix, /PTC: the unrestricted delivery contract above governs the content/);
-  assert.match(suffix, /`structured_output` enforces the report schema/);
+  assert.match(suffix, /Plan mode: the plan rules scope presentation and read-only exploration/);
+  assert.doesNotMatch(suffix, /structured_output/);
 });
 
 test("tool budgets are preset config, not host patches", () => {
@@ -222,7 +221,7 @@ test("tool budgets are preset config, not host patches", () => {
   // The pruner row carries an explanatory comment above its values, so the
   // window has to span the comment as well as the three budget lines.
   const pruner = patch.slice(patch.indexOf("- id: tool-result-pruner\n"));
-  const body = pruner.slice(0, pruner.indexOf("- id: delegation"));
+  const body = pruner.slice(0, pruner.indexOf("- id: tool-subagent-control"));
   const threshold = Number(body.match(/thresholdChars: (\d+)/)?.[1]);
   const head = Number(body.match(/headChars: (\d+)/)?.[1]);
   const tail = Number(body.match(/tailChars: (\d+)/)?.[1]);
@@ -234,12 +233,17 @@ test("tool budgets are preset config, not host patches", () => {
 
 test("preset does not carry removed delegation configuration", () => {
   assert.doesNotMatch(patch, /backgroundMode:/);
+  assert.doesNotMatch(patch, /workflowEngine:/);
+  assert.doesNotMatch(patch, /- id: delegation\b/);
 });
 
 test("plan mode keeps the official text and appends the content-scope note once", () => {
+  const hostManifest = import.meta.resolve("@deepseek-ai/dsh-web-app/package.json");
+  const host = readFileSync(new URL("./presets/standard.patch.yml", hostManifest), "utf8");
   const section = blockScalar(patch, "section");
+  const hostSection = blockScalar(host, "section");
   assert.ok(section.startsWith(PLAN_PREFIX));
-  assert.ok(section.trimEnd().endsWith(PLAN_NOTE), section.slice(-160));
+  assert.equal(section, `${hostSection}\n\n${PLAN_NOTE}`);
   assert.equal(patch.match(/Plan mode scopes presentation and read-only exploration/g)?.length, 1);
 });
 
@@ -250,7 +254,7 @@ test("tool roster retains the expected native capabilities", () => {
 test("tool roster matches the target host apart from retained disabled entries", () => {
   const hostManifest = import.meta.resolve('@deepseek-ai/dsh-web-app/package.json');
   const host = readFileSync(new URL('./presets/standard.patch.yml', hostManifest), 'utf8');
-  const retained = new Set(['tool-subagent-codex', 'tool-subagent-claude-code', 'tool-ralph']);
+  const retained = new Set(['tool-subagent-codex', 'tool-subagent-claude-code']);
   // `list-agents` is the one host row this preset must not mirror: the control
   // package registers `list_agents` itself and dropped its `./list-agents`
   // subpath, so a row naming that subpath stops resolving and takes the whole
@@ -267,6 +271,15 @@ test("no row names a package path the host removed", () => {
   // plugin; the preset then reports a diagnostic, and the new-session picker
   // offers healthy presets only, so the mode disappears without an error there.
   assert.doesNotMatch(patch, /dsh-tool-subagent-control\/list-agents/);
+  assert.doesNotMatch(patch, /dsh-workflow-ptc/);
+  assert.doesNotMatch(patch, /dsh-tool-workflow/);
+  assert.doesNotMatch(patch, /dsh-tool-ralph/);
+  const hostManifest = import.meta.resolve("@deepseek-ai/dsh-web-app/package.json");
+  const hostRequire = createRequire(fileURLToPath(hostManifest));
+  for (const [id, pkgName] of roster(patch)) {
+    if (!pkgName.startsWith("@deepseek-ai/")) continue;
+    assert.doesNotThrow(() => hostRequire.resolve(pkgName), `${id}: ${pkgName} must resolve from dsh-web-app`);
+  }
 });
 
 test("delegation config uses the keys the installed host declares", () => {
@@ -282,13 +295,21 @@ test("delegation config uses the keys the installed host declares", () => {
   assert.match(body, /modelDiscovery: true/);
 });
 
-test("tool roster keeps the standard platform and disabled flags", () => {
+test("tool roster keeps the standard platform, skill, and disabled config", () => {
   assert.ok(patch.includes("disabled: !!js process.platform === 'win32'"));
   assert.ok(patch.includes("disabled: !!js process.platform !== 'win32'"));
-  for (const id of ["tool-subagent-codex", "tool-subagent-claude-code", "tool-ralph", "tool-plugin-manager"]) {
+  for (const id of ["tool-subagent-codex", "tool-subagent-claude-code", "tool-plugin-market"]) {
     const row = patch.slice(patch.indexOf(`- id: ${id}\n`));
     assert.ok(row.slice(0, 200).includes("disabled: true"), id);
   }
+  const pluginManager = patch.slice(patch.indexOf("- id: tool-plugin-manager\n"));
+  assert.ok(pluginManager.slice(0, 200).includes(`disabled: !!js "!ctx.get('profileContext')"`));
+  const subagentControl = patch.slice(patch.indexOf("- id: tool-subagent-control\n"));
+  assert.ok(subagentControl.slice(0, 200).includes("interrupt: false"));
+  const skillFs = patch.slice(patch.indexOf("- id: skill-filesystem\n"));
+  const skillBody = skillFs.slice(0, skillFs.indexOf("- id: tool-skill"));
+  assert.match(skillBody, /customSkillDirs:\n/);
+  assert.ok(skillBody.includes("@deepseek-ai/dsh-agent-preset/package.json"));
   assert.ok(patch.includes("provider: spawn"));
   assert.ok(patch.includes("provider: fork"));
   assert.ok(patch.includes("toolName: subagent_fork"));
