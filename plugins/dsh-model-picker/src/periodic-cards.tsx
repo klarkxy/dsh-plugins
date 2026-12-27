@@ -495,7 +495,10 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
           12,
           Number.isFinite(marginBottom) && marginBottom > 0 ? marginBottom : 0,
         )
-        const below = Math.floor(window.innerHeight - triggerRect.bottom - HOST_TRIGGER_GAP_PX - safeBottom)
+        // Subtract the full vertical margin clearance (including host margin-top, which
+        // still occupies vertical space on the menu after flip-block) so flipped menus
+        // stay inside the viewport bottom edge on shorter screens.
+        const below = Math.floor(window.innerHeight - triggerRect.bottom - HOST_TRIGGER_GAP_PX - Math.max(safeTop, safeBottom))
         available = Math.max(above, below)
       }
       hostMenu.style.setProperty(HOST_MAX_HEIGHT_VAR, `${Math.max(HOST_MIN_HEIGHT_PX, available)}px`)

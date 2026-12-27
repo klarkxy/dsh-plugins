@@ -594,7 +594,6 @@ type LegacyWorkspaceFilesStat = (scope: LegacyWorkspaceFileScope, path: string, 
 type LegacyWorkspaceFilesReadBytes = (
   scope: LegacyWorkspaceFileScope,
   path: string,
-  options: WorkspaceByteReadOptionsLike,
   signal: AbortSignal,
 ) => Promise<{ readonly data?: Uint8Array; readonly absolutePath?: string } | Uint8Array>
 
@@ -697,6 +696,15 @@ async function resolveCanvasWorkspace(
   if (activeRoot === undefined) {
     return { mode: 'v0.4', scope: undefined, activeRoot: undefined, hostId }
   }
+  const hasV04Signals = hostId !== undefined || workspaceRegistry?.environments !== undefined
+  if (!hasV04Signals) {
+    return {
+      mode: 'v0.3',
+      legacyScope: { sessionId: agent.id, workspaceRoot: activeRoot },
+      activeRoot,
+      hostId: undefined,
+    }
+  }
   const roots: WorkspaceRootBinding[] = [
     hostId !== undefined
       ? { host: { kind: 'exec-host', id: hostId }, rootDir: activeRoot }
@@ -780,7 +788,7 @@ async function readWorkspaceUtf8(
   if (typeof workspaceFiles?.readBytes === 'function') {
     try {
       const result = workspace.mode === 'v0.3'
-        ? await (workspaceFiles.readBytes as unknown as LegacyWorkspaceFilesReadBytes)(workspace.legacyScope, targetPath, {}, signal)
+        ? await (workspaceFiles.readBytes as unknown as LegacyWorkspaceFilesReadBytes)(workspace.legacyScope, targetPath, signal)
         : await workspaceFiles.readBytes(
             workspace.scope!,
             workspaceLocationOf(absolutePath ?? resolveWorkspacePath(workspace.activeRoot, targetPath), workspace.hostId),

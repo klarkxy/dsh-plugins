@@ -91,6 +91,7 @@ describe('show_canvas Host boundary', () => {
         },
       },
       sandboxPolicy: { workspaceRoot: '/fallback/root' },
+      workspaceRegistry: { environments: {} },
     })) as unknown as Tool
     const value = await tool.execute({ path: 'a.html' }, exec)
     expect(value).toMatchObject({ status: 'shown', address: 'dsh-resource://file/session/session-test//fallback/root/a.html' })
@@ -204,6 +205,7 @@ describe('show_canvas static precheck and first-paint health probe', () => {
       '/work/broken.js': 'const ok = 1;',
     }
     const ws: CanvasServices['workspaceFiles'] = {
+      scopeOf: async id => ({ sessionId: id, roots: [{ host: { kind: 'local' }, rootDir: '/work' }] }),
       stat: async (_scope, loc) => {
         if (!(loc.path in files)) throw new Error('ENOENT')
         return { absolutePath: loc.path }
@@ -278,6 +280,7 @@ describe('show_canvas static precheck and first-paint health probe', () => {
     let releaseRead!: () => void
     const slowGate = new Promise<void>(resolve => { releaseRead = resolve })
     const ws: CanvasServices['workspaceFiles'] = {
+      scopeOf: async id => ({ sessionId: id, roots: [{ host: { kind: 'local' }, rootDir: '/work' }] }),
       stat: async (_scope, loc) => {
         if (loc.path === '/work/sub/demo.html') return { absolutePath: '/work/sub/demo.html' }
         if (loc.path === '/work/sub/app.js') return { absolutePath: '/work/sub/app.js' }
@@ -405,6 +408,7 @@ describe('show_canvas inline surface, preferred_width clamping, and 100vh preche
     const rpc = createRpc(host, new Map(), new Map(), undefined, new Map(), new Map(), probes)
     const htmlBytes = new TextEncoder().encode('<!doctype html><html><body>hello</body></html>')
     const ws: CanvasServices['workspaceFiles'] = {
+      scopeOf: async id => ({ sessionId: id, roots: [{ host: { kind: 'local' }, rootDir: '/work' }] }),
       stat: async () => ({ absolutePath: '/work/demo.html', bytes: htmlBytes.byteLength }),
       readBytes: async () => ({ data: htmlBytes }),
     }
@@ -528,6 +532,7 @@ describe('show_canvas inline surface, preferred_width clamping, and 100vh preche
     const readCalls: string[] = []
     const { host, exec } = hostFixture({ cwd: '/work' })
     const ws: CanvasServices['workspaceFiles'] = {
+      scopeOf: async id => ({ sessionId: id, roots: [{ host: { kind: 'local' }, rootDir: '/work' }] }),
       stat: async (_scope, loc) => {
         statCalls.push(loc.path)
         if (loc.path === '/work/missing.png') throw new Error('ENOENT')

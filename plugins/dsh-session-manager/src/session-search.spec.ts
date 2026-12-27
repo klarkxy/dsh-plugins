@@ -722,4 +722,40 @@ describe('ctx.sessionSearch edge cases, partial index visibility, cursor bounds,
     expect(okItems(page3).map(i => [i.sessionId, i.matchedBy])).toEqual([['content-p3', 'content']])
     expect(continuations).toEqual([undefined, true])
   })
+
+  it('sets complete:false when native sessionSearch pagination exceeds MAX_SEARCH_SEEN_IDS instead of truncating silently', async () => {
+    const { query } = await mountBare()
+    const priorSeen = Array.from({ length: MAX_SEARCH_SEEN_IDS }, (_, i) => `seen-${i}`)
+    const incomingCursor = encodeCursor({
+      kind: 'search',
+      filter: JSON.stringify({ text: 'dense', scope: 'content', filters: [], cwd: null, limit: 1, rankSameCwd: false }),
+      phase: 'rest',
+      hostCursor: '',
+      backend: 'session-search',
+      seenIds: priorSeen,
+    }, cursors)
+
+    const mockSearch: SessionSearchHost = {
+      capabilities: () => ({ enabled: true, indexedFields: ['prompt'], maxLimit: 20 }),
+      async *stream() {
+        yield { type: 'matches', items: [hit('overflow-1')] }
+        yield { type: 'done', hasMore: true, complete: true }
+      },
+    }
+
+    const res = await searchSessions(
+      query,
+      { query: 'dense', limit: 1, cursor: incomingCursor },
+      { signal: new AbortController().signal },
+      config,
+      cursors,
+      () => mockSearch,
+    )
+    expect(res).toMatchObject({
+      status: 'ok',
+      complete: false,
+    })
+    expect(res).not.toHaveProperty('nextCursor')
+    expect(okItems(res).map(i => i.sessionId)).toEqual(['overflow-1'])
+  })
 })

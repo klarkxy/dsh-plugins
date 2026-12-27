@@ -1507,12 +1507,18 @@ describe('native model pane compatibility', () => {
       expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('452px')
       expect(modelPickerCss).toContain('.dsh-model-picker-hostMenu.dsh-model-picker-hostMenuAnchored[data-model-menu]')
 
-      // Upper-half trigger where space above is tight (92px) uses space below (580px) so flip-block is not clamped to 120px.
+      // Upper-half trigger where space above is tight (92px) uses space below minus host vertical margin clearance (40px + 8px gap).
       trigger.getBoundingClientRect = () => ({
         left: 450, right: 570, top: 140, bottom: 168, width: 120, height: 28, x: 450, y: 140, toJSON: () => ({}),
       })
       await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('scroll')) })
-      expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('580px')
+      // 768 - 168 - 8 - 40 = 552px (below 560px CSS cap; never overflows viewport bottom after flip-block)
+      expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('552px')
+
+      // Shorter 700px viewport keeps the flipped budget strictly inside the viewport bottom edge (700 - 168 - 8 - 40 = 484px).
+      Object.defineProperty(env.dom.window, 'innerHeight', { configurable: true, value: 700 })
+      await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('resize')) })
+      expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('484px')
 
       await act(async () => root.render(
         <div>

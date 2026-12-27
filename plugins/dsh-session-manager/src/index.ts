@@ -106,6 +106,16 @@ export const Config: Schema<Config> = Schema.object({
 export function apply(ctx: Context, config: PluginConfig = {}): void {
   const logger = installPluginLogger(ctx, PLUGIN_NAME, { forwardHostWarnError: false })
   const resolved = resolveConfig(config)
+  const rawFiberConfig = (ctx as { fiber?: { config?: unknown } }).fiber?.config
+  const hasLegacyCompactionInheritEffortFalse = (
+    (config !== null && typeof config === 'object' && (config as Record<string, unknown>).compactionInheritEffort === false)
+    || (rawFiberConfig !== null && typeof rawFiberConfig === 'object' && (rawFiberConfig as Record<string, unknown>).compactionInheritEffort === false)
+  )
+  if (hasLegacyCompactionInheritEffortFalse && resolved.compactionReasoningEffort === '') {
+    const message = 'Legacy config "compactionInheritEffort: false" is ignored on DSH 0.4 because the host now inherits session reasoningEffort during compaction natively; set "compactionReasoningEffort" explicitly if you need a fixed effort.'
+    logger.warn('config.legacy-compaction-inherit-effort', message)
+    ;(ctx as { logger?: { warn?: (...args: unknown[]) => void } }).logger?.warn?.(message)
+  }
   const cursors = createCursorKey()
 
   // Plugin-owned state (post-turn suggestions/recaps and per-session auto-continue)

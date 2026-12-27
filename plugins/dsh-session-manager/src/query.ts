@@ -239,7 +239,8 @@ export async function searchSessions(
       }
       const missingTitleIds = pulled.items.filter(hit => hit.title === undefined).map(hit => hit.sessionId)
       const titles = missingTitleIds.length > 0 ? await titlesFor(query, missingTitleIds, signal) : new Map<string, string>()
-      const next = pulled.next === undefined || pulled.next.seenIds.length > MAX_SEARCH_SEEN_IDS
+      const cursorTruncated = pulled.next !== undefined && pulled.next.seenIds.length > MAX_SEARCH_SEEN_IDS
+      const next = pulled.next === undefined || cursorTruncated
         ? undefined
         : encodeCursor({
           kind: 'search',
@@ -250,6 +251,7 @@ export async function searchSessions(
           ...pulled.next.seenIds.length === 0 ? {} : { seenIds: pulled.next.seenIds },
           ...titleMatches ? { titleStamp: titleMatches.stamp } : {},
         }, cursors)
+      const complete = pulled.complete && !cursorTruncated
       return {
         status: 'ok',
         trust: UNTRUSTED_BACKGROUND,
@@ -269,7 +271,7 @@ export async function searchSessions(
             matchedBy: 'content',
           }
         })],
-        ...pulled.complete ? {} : {
+        ...complete ? {} : {
           complete: false,
           ...pulled.indexState === undefined ? {} : { indexState: pulled.indexState },
         },

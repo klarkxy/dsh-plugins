@@ -342,16 +342,20 @@ describe('DSH 0.4.0-rc.1 real WorkspaceFiles host integration', () => {
     })
     expect(remoteLocations).toEqual([{ hostId: 'ssh-dev', path: '/srv/app/demo.html' }])
 
-    // Legacy 0.3 dual-compat: when scopeOf returns `{ sessionId, workspaceRoot }` without `roots`, call with string path.
+    // Legacy 0.3 dual-compat: when scopeOf returns `{ sessionId, workspaceRoot }` without `roots`,
+    // call stat and readBytes with 3-arg `(legacyScope, path: string, signal)`.
     const legacyCalls: unknown[] = []
+    const legacySignals: unknown[] = []
     const legacyWs = {
       scopeOf: async () => ({ sessionId: 'session-legacy', workspaceRoot: '/legacy' }),
-      stat: async (s: unknown, p: unknown) => {
+      stat: async (s: unknown, p: unknown, sig: unknown) => {
         legacyCalls.push(['stat', s, p])
+        legacySignals.push(sig)
         return { absolutePath: '/legacy/demo.html', size: 30 }
       },
-      readBytes: async (s: unknown, p: unknown, o: unknown) => {
-        legacyCalls.push(['readBytes', s, p, o])
+      readBytes: async (s: unknown, p: unknown, sig: unknown) => {
+        legacyCalls.push(['readBytes', s, p])
+        legacySignals.push(sig)
         return { data: new TextEncoder().encode('<!doctype html><html><body>ok</body></html>') }
       },
     }
@@ -362,8 +366,42 @@ describe('DSH 0.4.0-rc.1 real WorkspaceFiles host integration', () => {
     expect(await legacyTool.execute({ path: 'demo.html' }, legacyExec)).toMatchObject({ status: 'shown' })
     expect(legacyCalls).toEqual([
       ['stat', { sessionId: 'session-legacy', workspaceRoot: '/legacy' }, 'demo.html'],
-      ['readBytes', { sessionId: 'session-legacy', workspaceRoot: '/legacy' }, 'demo.html', {}],
+      ['readBytes', { sessionId: 'session-legacy', workspaceRoot: '/legacy' }, 'demo.html'],
     ])
+    expect(legacySignals.every(sig => sig instanceof AbortSignal)).toBe(true)
+
+    // Legacy 0.2.2/0.3 host WITHOUT `scopeOf` and WITHOUT `workspaceRegistry.environments`:
+    // falls back to v0.3 3-arg string-path contract so `show_canvas` succeeds with precheck + AbortSignal.
+    const noScopeLegacyCalls: unknown[] = []
+    const noScopeLegacySignals: unknown[] = []
+    const noScopeLegacyWs = {
+      stat: async (s: unknown, p: unknown, sig: unknown) => {
+        if (typeof p !== 'string') throw new TypeError('path must be string on legacy host')
+        noScopeLegacyCalls.push(['stat', s, p])
+        noScopeLegacySignals.push(sig)
+        return { absolutePath: '/legacy-noscope/demo.html', size: 64 }
+      },
+      readBytes: async (s: unknown, p: unknown, sig: unknown) => {
+        if (typeof p !== 'string' || !(sig instanceof AbortSignal)) {
+          throw new TypeError('expected 3-arg legacy readBytes(scope, path, signal)')
+        }
+        noScopeLegacyCalls.push(['readBytes', s, p])
+        noScopeLegacySignals.push(sig)
+        return { data: new TextEncoder().encode('<!doctype html><html><body><script>const bad = (;</script></body></html>') }
+      },
+    }
+    const { host: noScopeHost, exec: noScopeExec } = showCanvasHostFixture('session-noscope', '/legacy-noscope')
+    const noScopeTool = createShowCanvasTool(noScopeHost, {
+      current: { workspaceFiles: noScopeLegacyWs as unknown as CanvasServices['workspaceFiles'] },
+    }) as unknown as Tool
+    const noScopeRes = await noScopeTool.execute({ path: 'demo.html' }, noScopeExec)
+    expect(noScopeRes).toMatchObject({ status: 'shown' })
+    expect(String(noScopeRes.summary)).toContain('SyntaxError')
+    expect(noScopeLegacyCalls).toEqual([
+      ['stat', { sessionId: 'session-noscope', workspaceRoot: '/legacy-noscope' }, 'demo.html'],
+      ['readBytes', { sessionId: 'session-noscope', workspaceRoot: '/legacy-noscope' }, 'demo.html'],
+    ])
+    expect(noScopeLegacySignals.every(sig => sig instanceof AbortSignal)).toBe(true)
   })
 })
 
