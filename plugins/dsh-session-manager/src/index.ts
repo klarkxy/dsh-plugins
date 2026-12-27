@@ -43,7 +43,6 @@ export interface Config {
   autoContinueMode?: 'off' | 'cautious' | 'bold'
   autoContinueMax?: number | undefined
   allowSelfFork?: boolean | undefined
-  compactionInheritEffort?: boolean | undefined
   compactionReasoningEffort?: string | undefined
   progressNoteMinutes?: number | undefined
   progressNoteMinSteps?: number | undefined
@@ -62,7 +61,6 @@ export const Config: Schema<Config> = Schema.object({
   autoContinueMode: Schema.union([Schema.const('off' as const), Schema.const('cautious' as const), Schema.const('bold' as const)]).default('off'),
   autoContinueMax: Schema.number().default(3),
   allowSelfFork: Schema.boolean().default(false),
-  compactionInheritEffort: Schema.boolean().default(true),
   compactionReasoningEffort: Schema.string().default(''),
   progressNoteMinutes: Schema.number().default(DEFAULT_PROGRESS_NOTE_MINUTES),
   progressNoteMinSteps: Schema.number().default(DEFAULT_PROGRESS_NOTE_MIN_STEPS),
@@ -80,8 +78,7 @@ export const Config: Schema<Config> = Schema.object({
     autoContinueMode: '新会话默认的自动继续形态：off 关闭；cautious 仅在回复有明确未完成依据时自动发送继续；bold 没完成就继续，低风险选择按推荐方案走。会话开始后锁定',
     autoContinueMax: '自动继续会话中，你每发一条消息之后最多自动继续的次数（1–10）',
     allowSelfFork: '向 agent 开放 fork_session 工具：可由 agent 自行决定分叉当前会话为新会话分支，不再逐次确认',
-    compactionInheritEffort: '上下文压缩时若摘要与主对话使用同一 provider/model 且目标模型支持该档位，自动继承当前有效思考强度以复用前缀缓存',
-    compactionReasoningEffort: '上下文压缩摘要调用显式指定的思考强度（可选，优先于自动继承；目标模型不支持时自动忽略）',
+    compactionReasoningEffort: '上下文压缩摘要调用显式指定的思考强度（可选，覆盖宿主默认或继承的思考强度；目标模型不支持时自动忽略）',
     progressNoteMinutes: '顶层会话单轮持续运行超过该分钟数仍无可见正文（且达到最少工具步数）时，在工具结果后附带进展播报提醒；0 为关闭',
     progressNoteMinSteps: '触发进展播报提醒前至少经过的无正文工具调用步数',
     streamStallSeconds: '模型 Messages 事件流开始输出内容后，连续多少秒只有心跳而无新内容时主动断开交由宿主重试；0 为关闭',
@@ -98,8 +95,7 @@ export const Config: Schema<Config> = Schema.object({
     autoContinueMode: 'Default Auto-continue mode for new sessions: off disables it; cautious continues only on clear evidence; bold continues unless done, taking the recommended option on low-risk choices. Locked once a session starts',
     autoContinueMax: 'How many times it may continue automatically after each message you send (1-10)',
     allowSelfFork: 'Expose the fork_session tool: the agent may fork this session into a new branch at its own discretion, without per-call confirmation',
-    compactionInheritEffort: 'Inherit the active conversation reasoningEffort during same-model compaction summarization when supported by the model, preserving KV prefix cache hits',
-    compactionReasoningEffort: 'Optional explicit reasoningEffort override for compaction summarization calls (dropped if unsupported by the target model)',
+    compactionReasoningEffort: 'Optional explicit reasoningEffort override for compaction summarization calls, overriding the host default or inherited effort (dropped if unsupported by the target model)',
     progressNoteMinutes: 'Minutes without visible assistant text in an active top-level turn before queuing a progress-note reminder; 0 disables it',
     progressNoteMinSteps: 'Minimum tool-only assistant steps before a progress-note reminder can fire',
     streamStallSeconds: 'Abort POST .../messages SSE streams after this many seconds of heartbeat-only silence once content has started so host retry recovers; 0 disables it',
@@ -110,6 +106,16 @@ export const Config: Schema<Config> = Schema.object({
 export function apply(ctx: Context, config: PluginConfig = {}): void {
   const logger = installPluginLogger(ctx, PLUGIN_NAME, { forwardHostWarnError: false })
   const resolved = resolveConfig(config)
+  const rawFiberConfig = (ctx as { fiber?: { config?: unknown } }).fiber?.config
+  const hasLegacyCompactionInheritEffortFalse = (
+    (config !== null && typeof config === 'object' && (config as Record<string, unknown>).compactionInheritEffort === false)
+    || (rawFiberConfig !== null && typeof rawFiberConfig === 'object' && (rawFiberConfig as Record<string, unknown>).compactionInheritEffort === false)
+  )
+  if (hasLegacyCompactionInheritEffortFalse && resolved.compactionReasoningEffort === '') {
+    const message = 'Legacy config "compactionInheritEffort: false" is ignored on DSH 0.4 because the host now inherits session reasoningEffort during compaction natively; set "compactionReasoningEffort" explicitly if you need a fixed effort.'
+    logger.warn('config.legacy-compaction-inherit-effort', message)
+    ;(ctx as { logger?: { warn?: (...args: unknown[]) => void } }).logger?.warn?.(message)
+  }
   const cursors = createCursorKey()
 
   // Plugin-owned state (post-turn suggestions/recaps and per-session auto-continue)

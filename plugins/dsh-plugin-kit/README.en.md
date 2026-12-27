@@ -4,13 +4,13 @@
 
 [简体中文](README.md) / English
 
-Shared runtime and UI foundation for klarkxy's DeepSeek Harness plugins, providing a default auxiliary model, shared settings, host-native styling, and diagnostic logging.
+Shared runtime and UI foundation for klarkxy's DeepSeek Harness plugins, providing shared settings, host-native styling, and diagnostic logging.
 
 ![@klarkxy/dsh-plugin-kit shared architecture](docs/architecture-en.svg)
 
 ## What It Provides
 
-- **Default Auxiliary Model & Shared Settings**: Centralizes helper-model configuration for background tasks; any participating plugin mounts the shared Session Management section standalone with zero cross-plugin dependencies or duplicate pages.
+- **Shared Session Management Settings**: Any participating plugin mounts the shared Session Management section standalone with zero cross-plugin dependencies or duplicate pages.
 - **Native UI & Optional Model Picker**: Follows host theme tokens across light and dark modes, and upgrades model selection automatically when `@klarkxy/dsh-model-picker` is installed.
 - **Runtime Building Blocks**: Supplies rotating diagnostic logs, compatible storage and host communication helpers, and subagent session detection so global hooks stay scoped to human sessions.
 

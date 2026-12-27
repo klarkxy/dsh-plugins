@@ -29,12 +29,12 @@ import type { ToolOutcome } from './query.ts'
  * member here keeps the source typed where it is produced without taking a
  * runtime dependency on the subagent package; identical member types merge.
  */
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'agent-message': {
-      kind: 'agent-message'
-      form: 'relay'
-      senderSessionId: SessionId
+      readonly kind: 'agent-message'
+      readonly form: 'relay'
+      readonly senderSessionId: SessionId
     }
   }
 }

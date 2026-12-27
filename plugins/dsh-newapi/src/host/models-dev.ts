@@ -171,14 +171,14 @@ function mapReasoningEfforts(raw?: ModelsDevRawModel): ReasoningEffortLevel[] | 
 
 export class ModelsDevCatalog {
   private readonly cachePath: string
-  private readonly fetchImpl: typeof fetch
+  private readonly fetchImpl?: typeof fetch
   private readonly ttlMs: number
   private index = new Map<string, ModelsDevResolvedEntry>()
   private loadedAt = 0
 
   constructor(options: { dataDir: string; fetchImpl?: typeof fetch; ttlMs?: number }) {
     this.cachePath = join(options.dataDir, 'models-dev-cache.json')
-    this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+    this.fetchImpl = options.fetchImpl
     this.ttlMs = options.ttlMs ?? MODELS_DEV_TTL_MS
   }
 
@@ -285,7 +285,8 @@ export class ModelsDevCatalog {
 
     // 2. Refresh from https://models.dev/api.json; fall back to stale disk cache if offline
     try {
-      const res = await this.fetchImpl(MODELS_DEV_API_URL, {
+      const fetchFn = this.fetchImpl ?? globalThis.fetch
+      const res = await fetchFn(MODELS_DEV_API_URL, {
         headers: { Accept: 'application/json' },
         signal,
       })

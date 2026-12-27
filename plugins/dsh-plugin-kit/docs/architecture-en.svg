@@ -71,8 +71,8 @@
     <!-- Row 1 -->
     <rect x="54" y="248" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
     <rect x="54" y="248" width="5" height="58" rx="2.5" fill="#2563eb"/>
-    <text x="72" y="271" class="f t-card">Auxiliary Model &amp; Settings</text>
-    <text x="72" y="292" class="f t-desc">Shared default helper model &amp; Session section</text>
+    <text x="72" y="271" class="f t-card">Shared Session Settings</text>
+    <text x="72" y="292" class="f t-desc">Standalone Session Management section &amp; icons</text>
 
     <rect x="343" y="248" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
     <rect x="343" y="248" width="5" height="58" rx="2.5" fill="#0d9488"/>

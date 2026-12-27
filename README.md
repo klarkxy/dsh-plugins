@@ -17,8 +17,8 @@ klarkxy 的 DeepSeek Harness（DSH）插件集合，可前往[插件站点](http
 | ![侧栏布局演示](plugins/dsh-sidebar-layout/docs/demo.gif) | ![字体设置演示](plugins/dsh-font/docs/demo.gif) |
 | [**密钥管理器**](plugins/dsh-secret-manager/README.md) · 对话外安全收集密钥与会话隔离 | [**会话管理**](plugins/dsh-session-manager/README.md) · 跨目录会话检索、临时工作区与续写 |
 | ![密钥管理器演示](plugins/dsh-secret-manager/docs/demo.gif) | ![会话管理演示](plugins/dsh-session-manager/docs/workspace-picker.gif) |
-| [**工作区文件夹**](plugins/dsh-workspace-folders/README.md) · 单工作区挂载多目录协作 | [**DSH 文档**](plugins/dsh-dev-index/README.md) · 插件页内嵌中英官方文档与只读工具 |
-| ![工作区文件夹演示](plugins/dsh-workspace-folders/docs/demo.gif) | ![DSH 文档演示](plugins/dsh-dev-index/docs/demo-zh.gif) |
+| [**子代理**](plugins/dsh-model-hub/README.md) · 子代理模型名单、思考强度与顶栏路线追踪 | [**DSH 文档**](plugins/dsh-dev-index/README.md) · 插件页内嵌中英官方文档与只读工具 |
+| ![子代理配置演示](plugins/dsh-model-hub/docs/model-hub-settings.gif) | ![DSH 文档演示](plugins/dsh-dev-index/docs/demo-zh.gif) |
 
 ## 安装
 
@@ -48,7 +48,6 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 | 会话与记忆 | [`@klarkxy/dsh-current-title`](plugins/dsh-current-title/README.md) | **自动标题**：会话标题跟随最新任务自动更新，手动改过的名字不会被覆盖；自动重命名与人工命名两不误。 |
 | 会话与记忆 | [`@klarkxy/dsh-session-manager`](plugins/dsh-session-manager/README.md) | **会话管理**：跨工作目录搜索和阅读 DeepSeek Harness 会话，使用临时工作区；空输入一键续写或自动继续，久离回来给出摘要与上下文压缩建议；可选择让 agent 分叉当前会话。 |
 | 会话与记忆 | [`@klarkxy/dsh-context-cleaner`](plugins/dsh-context-cleaner/README.md) | **上下文面板清理**：隐藏 dsh-context 仪表盘顶部的插件信息与推广卡片。 |
-| 会话与记忆 | [`@klarkxy/dsh-workspace-folders`](plugins/dsh-workspace-folders/README.md) | **工作区文件夹**：为每个工作区添加多个文件夹，在 Agent 对话中一起使用。 |
 | 模型与联网 | [`@klarkxy/dsh-zhihu`](plugins/dsh-zhihu/README.md) | **知乎**：知乎站内与全网搜索、热榜、直答、知识库、问题与创作数据、草稿配图，以及深度研究、知乎观察和近 30 天速览的取证与本地报告。 |
 | 模型与联网 | [`@klarkxy/dsh-model-hub`](plugins/dsh-model-hub/README.md) | **子代理**：配置子代理模型与思考强度，并查看最后使用的模型。 |
 | 模型与联网 | [`@klarkxy/dsh-model-picker`](plugins/dsh-model-picker/README.md) | **模型选择器**：在输入框用元素周期表式卡片或可搜索列表选择模型和思考强度；其他插件可复用。 |

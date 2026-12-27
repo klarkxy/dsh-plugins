@@ -29,8 +29,8 @@
   <text x="56" y="203" class="f t-desc">可单独安装 · 复用同一设置页</text>
 
   <rect x="36" y="230" width="250" height="58" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-  <text x="56" y="255" class="f t-card">Git 提交 / 其他插件</text>
-  <text x="56" y="275" class="f t-desc">各自按需读取默认辅助模型</text>
+  <text x="56" y="255" class="f t-card">其他参与插件</text>
+  <text x="56" y="275" class="f t-desc">按顺序向同一插槽贡献设置项</text>
 
   <!-- Arrows merging into center -->
   <path d="M 286 115 C 330 115, 330 187, 376 187" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr2)"/>
@@ -46,10 +46,8 @@
 
   <!-- Inner setting row 1 -->
   <rect x="408" y="142" width="494" height="56" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="426" y="166" class="f t-card">默认辅助模型</text>
-  <text x="426" y="185" class="f t-desc">供标题生成、会话摘要等后台任务统一复用</text>
-  <rect x="720" y="154" width="166" height="32" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-  <text x="803" y="175" text-anchor="middle" class="f t-desc" fill="#0f172a">选择供应商与模型 ▾</text>
+  <text x="426" y="166" class="f t-card">插件设置项（按插槽顺序排列）</text>
+  <text x="426" y="185" class="f t-desc">会话管理、自动标题等参与插件各自贡献设置行</text>
 
   <!-- Inner guarantees -->
   <rect x="408" y="214" width="240" height="54" rx="10" fill="#f0fdfa" stroke="#99f6e4"/>

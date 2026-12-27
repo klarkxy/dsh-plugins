@@ -29,8 +29,8 @@
   <text x="56" y="203" class="f t-desc">Works standalone · Shares same section</text>
 
   <rect x="36" y="230" width="250" height="58" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-  <text x="56" y="255" class="f t-card">Git Commit &amp; others</text>
-  <text x="56" y="275" class="f t-desc">Reads the default auxiliary model</text>
+  <text x="56" y="255" class="f t-card">Future plugins</text>
+  <text x="56" y="275" class="f t-desc">Contribute rows into the same slot</text>
 
   <!-- Arrows -->
   <path d="M 286 115 C 330 115, 330 187, 376 187" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr2)"/>
@@ -46,10 +46,8 @@
 
   <!-- Inner setting row -->
   <rect x="408" y="142" width="494" height="56" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="426" y="166" class="f t-card">Default auxiliary model</text>
-  <text x="426" y="185" class="f t-desc">Shared by title updates, summaries, &amp; background tasks</text>
-  <rect x="724" y="154" width="162" height="32" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-  <text x="805" y="175" text-anchor="middle" class="f t-desc" fill="#0f172a">Provider / Model ▾</text>
+  <text x="426" y="166" class="f t-card">Plugin settings rows (ordered by slot)</text>
+  <text x="426" y="185" class="f t-desc">Session Manager, Auto Title, and future contributors</text>
 
   <!-- Inner guarantees -->
   <rect x="408" y="214" width="240" height="54" rx="10" fill="#f0fdfa" stroke="#99f6e4"/>

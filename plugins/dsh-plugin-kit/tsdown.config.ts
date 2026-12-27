@@ -24,9 +24,7 @@ export default defineConfig({
     'model-menu': 'src/model-menu.ts',
     'model-picker': 'src/model-picker.tsx',
     'llm-call': 'src/llm-call.ts',
-    'auxiliary-model': 'src/auxiliary-model.ts',
     'auxiliary-context': 'src/auxiliary-context.ts',
-    'auxiliary-model-client': 'src/auxiliary-model-client.tsx',
     'official-ui': 'src/official-ui.ts',
     'ui-helpers': 'src/ui-helpers.tsx',
     'cli-process': 'src/cli-process.ts',
@@ -45,7 +43,6 @@ export default defineConfig({
       return { code: lowered[file]!, map: null }
     },
   } }],
-  // zod is bundled: consumers importing auxiliary-model must not need to declare it.
   deps: { neverBundle: [/^node:/, '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/cordis', '@deepseek-ai/dsh-storage-domain', 'react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives', '@deepseek-ai/dsh-client-ui-slots', '@deepseek-ai/dsh-llm'] },
   outExtensions: () => ({ dts: '.d.ts', js: '.js' }),
 })

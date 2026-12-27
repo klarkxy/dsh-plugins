@@ -1,7 +1,7 @@
 {
   "name": "@klarkxy/dsh-plugin-kit",
   "version": "0.8.13",
-  "description": "Shared support library for klarkxy DSH plugins, providing the default auxiliary model, shared session settings, diagnostic logging, independent feature contexts, RPC, UI helpers and optional shared model picker integration; installed automatically by dependent plugins.",
+  "description": "Shared support library for klarkxy DSH plugins, providing shared session settings, diagnostic logging, independent feature contexts, RPC, UI helpers and optional shared model picker integration; installed automatically by dependent plugins.",
   "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/plugin-kit/",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
@@ -77,20 +77,10 @@
       "import": "./lib/model-settings-client.js",
       "default": "./lib/model-settings-client.js"
     },
-    "./auxiliary-model": {
-      "types": "./lib/auxiliary-model.d.ts",
-      "import": "./lib/auxiliary-model.js",
-      "default": "./lib/auxiliary-model.js"
-    },
     "./auxiliary-context": {
       "types": "./lib/auxiliary-context.d.ts",
       "import": "./lib/auxiliary-context.js",
       "default": "./lib/auxiliary-context.js"
-    },
-    "./auxiliary-model-client": {
-      "types": "./lib/auxiliary-model-client.d.ts",
-      "import": "./lib/auxiliary-model-client.js",
-      "default": "./lib/auxiliary-model-client.js"
     },
     "./cli-process": {
       "types": "./lib/cli-process.d.ts",
@@ -180,20 +170,20 @@
   },
   "devDependencies": {
     "zod": "4.6.6",
-    "@deepseek-ai/cordis": "4.2.1",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-storage-json": "0.3.0-rc.5",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-storage-domain": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-storage-json": "0.4.0-rc.1",
     "@types/react": "~19.3",
     "@types/react-dom": "~19.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-attachment": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.5"
+    "@deepseek-ai/dsh-typert-protocol": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-api-gateway": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-attachment": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1"
   },
   "keywords": [
     "dsh",
@@ -202,8 +192,7 @@
     "deepseek-harness",
     "deepseek-harness-plugin",
     "plugin-kit",
-    "shared-library",
-    "auxiliary-model"
+    "shared-library"
   ],
   "repository": {
     "type": "git",

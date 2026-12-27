@@ -19,6 +19,7 @@ describe('checked host catalog', () => {
     const catalog = { ...CATALOG, default: { provider: 'deepseek', model: 'deepseek-chat' }, routableProviders: ['deepseek'], failures: [{ id: 'broken', name: 'Broken', message: 'Credentials expired' }] }
     expect(checkedModelCatalog(catalog)).toBe(catalog)
     expect(await readModelCatalog({ remote: { session: { modelCatalog: async () => ({ ok: true, value: catalog }) } } })).toBe(catalog)
+    expect(await readModelCatalog({ get: () => undefined, remote: { session: { modelCatalog: async () => ({ ok: true, value: catalog }) } } })).toBe(catalog)
     expect(modelCatalogFailures(catalog)).toBe(catalog.failures)
     expect(catalogFailures(catalog)).toEqual(['Broken: Credentials expired'])
     expect(catalogFailures(null)).toEqual([])

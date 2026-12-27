@@ -2,7 +2,7 @@ import {
   BlockAssembler, ReasoningEffortId, createUserMessage,
   type GenerateOptions, type LlmRuntime, type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import { getAuxiliaryModel, producerMessageSource, type ModelRoute } from './contracts.ts'
+import { producerMessageSource, type ModelRoute } from './contracts.ts'
 import { buildAuxiliaryUserText } from './auxiliary-context.ts'
 import type { PluginLogger } from './log-shared.ts'
 
@@ -72,17 +72,14 @@ function routeOf(value: { provider?: unknown; model?: unknown; reasoningEffort?:
 }
 
 /**
- * Plugin selection first; then the shared auxiliary default (when any
- * participant retains it); otherwise the live session model, then the host
- * default. Cordis callers must declare agents, sessionProjections and
- * agentDefaultModel in their inject list so the fallback reads use the
- * caller's live services.
+ * Plugin selection first; otherwise the live session model (pending selection
+ * or recorded request header), then the host default. Cordis callers must
+ * declare agents, sessionProjections and agentDefaultModel in their inject
+ * list so the fallback reads use the caller's live services.
  */
 export function resolveFeatureModel(host: unknown, saved: FeatureModelRoute | undefined, sessionId?: string): FeatureModelRoute | undefined {
   const explicit = routeOf(saved)
   if (explicit) return explicit
-  const auxiliary = getAuxiliaryModel(host)
-  if (auxiliary) return auxiliary
   const face = host as SessionModelsHost | undefined
   if (sessionId && face?.agents && face.sessionProjections) {
     const session = face.agents.get(sessionId)?.session

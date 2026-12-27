@@ -1,3 +1,4 @@
+import type { AuxiliarySelection, AuxiliarySlot } from '@deepseek-ai/dsh-auxiliary-model'
 import { callLlmText, type LlmTextCaller } from '@klarkxy/dsh-plugin-kit'
 import { buildAuxiliaryUserText } from '@klarkxy/dsh-plugin-kit/auxiliary-context'
 import type { PluginLogger } from '@klarkxy/dsh-plugin-kit/log-shared'
@@ -48,10 +49,10 @@ function routePair(value: { provider?: unknown; model?: unknown } | undefined | 
 }
 
 /**
- * Resolve the conversation model directly: request.route (captured from the
+ * Resolve the active conversation model: request.route (captured from the
  * session turn's request/header) -> current session model (pending selection or
- * recorded request header) -> host default chat model. Never reads the shared
- * auxiliary model.
+ * recorded request header) -> host default chat model. Used as the lazy primary
+ * fallback for the native `session-title` auxiliary slot.
  */
 export function resolveConversationModel(
   host: unknown,
@@ -89,8 +90,8 @@ export function systemPrompt(config: GenerateConfig, customPrompt = '', locale: 
 }
 
 /**
- * Kept for contract compatibility; title generation now always follows the
- * active conversation model instead of a per-feature override.
+ * Kept for contract compatibility; title model selection is owned by the native
+ * `session-title` auxiliary slot rather than a plugin-stored override.
  */
 export function titleModelRoute(route: TitleModelRoute | undefined): ModelRoute | undefined {
   if (!route?.provider || !route.model) return undefined
@@ -99,8 +100,25 @@ export function titleModelRoute(route: TitleModelRoute | undefined): ModelRoute 
     : { provider: route.provider, model: route.model }
 }
 
+function fallbackSelection(
+  host: unknown,
+  sessionId: string,
+  requestRoute?: { provider: string; model: string },
+): Pick<AuxiliarySelection, 'route' | 'configure'> {
+  const route = resolveConversationModel(host, sessionId, requestRoute)
+  if (!route) throw new Error('dsh-current-title: 未找到可用对话模型，请先在当前会话或设置中选择模型。')
+  return {
+    route,
+    configure: (controls, model) => {
+      const effort = model.reasoning?.efforts[0]?.id
+      return { ...controls, ...(effort === undefined ? {} : { reasoningEffort: effort }) }
+    },
+  }
+}
+
 export async function generateCurrentTitle(options: {
   llm: LlmTextCaller
+  slot?: AuxiliarySlot
   host: unknown
   config: GenerateConfig
   sessionId: string
@@ -124,11 +142,6 @@ export async function generateCurrentTitle(options: {
     options.config.maxInputBytes - ENVELOPE_OVERHEAD_BYTES,
   )
   if (selected.length === 0) throw new Error('dsh-current-title: at least one source message is required')
-  const route = resolveConversationModel(options.host, options.sessionId, options.route)
-  if (!route) throw new Error('dsh-current-title: 未找到可用对话模型，请先在当前会话或设置中选择模型。')
-  // Like the bundled title provider, select the first (least) advertised
-  // effort inside prepareCall, before adapter defaults are materialized.
-  const callRoute = { provider: route.provider, model: route.model }
 
   // The wire text carries the stable framing line inside the labelled
   // auxiliary-context block (fixed rules first) and the message list —
@@ -148,19 +161,26 @@ export async function generateCurrentTitle(options: {
   const signal = AbortSignal.any([options.signal, deadline.signal])
   let result
   try {
+    const selection = options.slot
+      ? await options.slot.resolve(
+        () => Promise.resolve(resolveConversationModel(options.host, options.sessionId, options.route)),
+        signal,
+      )
+      : fallbackSelection(options.host, options.sessionId, options.route)
+    signal.throwIfAborted()
+    if (!options.isCurrent()) {
+      throw Object.assign(new Error('dsh-current-title: generation is no longer current'), { code: 'superseded' })
+    }
     result = await callLlmText(options.llm, {
       plugin: PLUGIN_NAME,
-      route: callRoute,
+      route: selection.route,
       system: renderTitlePrompt(options.prompt ?? '', locale, now),
       feature: TITLE_CALL_FEATURE,
       context: FRAME_PREFIX,
       text: framedInput,
       maxTokens: options.config.maxOutputTokens,
       purpose: 'session-title',
-      configure: (controls, model) => {
-        const effort = model.reasoning?.efforts[0]?.id
-        return { ...controls, ...(effort === undefined ? {} : { reasoningEffort: effort }) }
-      },
+      configure: selection.configure,
       signal,
       sessionId: options.sessionId,
       isCurrent: options.isCurrent,

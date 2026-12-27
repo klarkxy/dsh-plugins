@@ -16,12 +16,12 @@ import { reviewPrompt } from './prompts.ts'
  * `dsh-session-manager`. Identical member types merge, so the attribution
  * stays typed where it is produced without a runtime dependency.
  */
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'agent-message': {
-      kind: 'agent-message'
-      form: 'relay'
-      senderSessionId: SessionId
+      readonly kind: 'agent-message'
+      readonly form: 'relay'
+      readonly senderSessionId: SessionId
     }
   }
 }

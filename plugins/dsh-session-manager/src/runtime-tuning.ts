@@ -1,15 +1,14 @@
 /**
  * Host runtime guards for long-running sessions:
  *
- * 1. Compaction reasoningEffort inheritance (`compactionInheritEffort`):
- *    DSH's built-in `BasicCompactionEngine` omits `reasoningEffort` when
- *    calling `ctx.llm.stream` to summarize a session. When the active
- *    conversation uses a non-default effort (such as `max`), the adapter falls
- *    back to its default (`high`) and invalidates the 30K+ token KV prefix
- *    cache. Wrapping `compaction.summarize` in a per-call scope preserves the
- *    conversation's effective `reasoningEffort` when summarizing on the same
- *    `(provider, model)` after checking `llm.resolveModelInfo` capabilities,
- *    without mutating shared `llm` state across concurrent sessions.
+ * 1. Compaction reasoningEffort override (`compactionReasoningEffort`):
+ *    DSH's built-in `BasicCompactionEngine` natively inherits the active
+ *    conversation's `reasoningEffort` during same-model compaction. When a
+ *    user configures an explicit `compactionReasoningEffort` override,
+ *    wrapping `compaction.summarize` in a per-call scope overrides any
+ *    natively inherited `reasoningEffort` after checking `llm.resolveModelInfo`
+ *    capabilities, without mutating shared `llm` state across concurrent
+ *    sessions. Under default config (empty override), no bridge is installed.
  *
  * 2. Silent-turn progress note (`progressNoteMinutes` / `progressNoteMinSteps`):
  *    When a top-level session turn runs for several minutes and multiple
@@ -42,7 +41,7 @@ import {
 
 export const PROGRESS_NOTE_KIND = 'dsh-progress-note'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'dsh-progress-note': { kind: 'dsh-progress-note' } & ContextFormed
   }
@@ -59,14 +58,12 @@ export interface CompactionPolicyRule {
   readonly summarizationProvider?: string | undefined
   readonly summarizationModel?: string | undefined
   readonly summarizationReasoningEffort?: string | undefined
-  readonly inheritReasoningEffort?: boolean | undefined
 }
 
 export interface CompactionConfigLike {
   readonly summarizationProvider?: string | undefined
   readonly summarizationModel?: string | undefined
   readonly summarizationReasoningEffort?: string | undefined
-  readonly inheritReasoningEffort?: boolean | undefined
   readonly modelPolicies?: readonly CompactionPolicyRule[] | undefined
 }
 
@@ -155,16 +152,13 @@ export function resolvePolicySummaryTarget(
 }
 
 /**
- * Resolve the `reasoningEffort` to attach to a single compaction summarization call.
- * Priority: explicit override -> `inheritReasoningEffort` gate -> same `(provider, model)`
- * check -> latest `requestHeader` (or pre-header `agent.options` / `agent.model.current`) ->
- * `llm.resolveModelInfo` capability check.
+ * Resolve the explicit `reasoningEffort` override to attach to a single
+ * compaction summarization call, verifying support via `llm.resolveModelInfo`.
  */
 export async function resolveSummaryEffort(params: {
   readonly agent?: CompactionAgentLike | undefined
   readonly llm?: Pick<LlmServiceLike, 'resolveModelInfo'> | undefined
   readonly policy?: { readonly summarizationProvider?: string | undefined; readonly summarizationModel?: string | undefined; readonly policyRule?: CompactionPolicyRule | undefined } | undefined
-  readonly inheritReasoningEffort?: boolean | undefined
   readonly explicitReasoningEffort?: string | undefined
   readonly latestHeader?: { readonly provider?: unknown | undefined; readonly model?: unknown | undefined; readonly reasoningEffort?: unknown | undefined } | undefined
   readonly signal?: AbortSignal | undefined
@@ -179,42 +173,17 @@ export async function resolveSummaryEffort(params: {
 
   const rule = params.policy?.policyRule
   const explicitEffort = nonEmptyString(rule?.summarizationReasoningEffort) ?? nonEmptyString(params.explicitReasoningEffort)
-  const inheritEnabled = rule?.inheritReasoningEffort ?? params.inheritReasoningEffort ?? true
 
   if (summaryTarget === undefined) {
     return { reasoningEffort: undefined, source: 'no-summary-target', summaryTarget, conversationTarget }
   }
 
-  let candidate: string | undefined
-  let candidateSource: string
-  if (explicitEffort !== undefined) {
-    candidate = explicitEffort
-    candidateSource = nonEmptyString(rule?.summarizationReasoningEffort) !== undefined ? 'explicit-policy' : 'explicit'
-  } else {
-    if (!inheritEnabled) {
-      return { reasoningEffort: undefined, source: 'inherit-disabled', summaryTarget, conversationTarget }
-    }
-    if (!sameTarget(summaryTarget, conversationTarget)) {
-      return { reasoningEffort: undefined, source: 'independent-model', summaryTarget, conversationTarget }
-    }
-    if (latest !== undefined) {
-      candidate = nonEmptyString(latestConfig?.reasoningEffort)
-      candidateSource = 'request-header'
-      if (candidate === undefined) {
-        return { reasoningEffort: undefined, source: 'header-without-effort', summaryTarget, conversationTarget }
-      }
-    } else {
-      const optionsEffort = nonEmptyString(params.agent?.options?.reasoningEffort)
-      const selection = typeof params.agent?.model?.current === 'function' ? params.agent.model.current() : undefined
-      const selectionTarget = normalizeTarget(selection?.provider, selection?.model)
-      const selectionEffort = sameTarget(selectionTarget, summaryTarget) ? nonEmptyString(selection?.reasoningEffort) : undefined
-      candidate = optionsEffort ?? selectionEffort
-      candidateSource = optionsEffort !== undefined ? 'agent-options' : 'model-selection'
-      if (candidate === undefined) {
-        return { reasoningEffort: undefined, source: 'no-conversation-effort', summaryTarget, conversationTarget }
-      }
-    }
+  if (explicitEffort === undefined) {
+    return { reasoningEffort: undefined, source: 'no-explicit-effort', summaryTarget, conversationTarget }
   }
+
+  const candidate = explicitEffort
+  const candidateSource = nonEmptyString(rule?.summarizationReasoningEffort) !== undefined ? 'explicit-policy' : 'explicit'
 
   if (typeof params.llm?.resolveModelInfo === 'function') {
     let info: LlmModelInfoLike | undefined
@@ -276,7 +245,7 @@ function canProxyOverride(target: unknown, prop: PropertyKey): target is object 
 export function shouldAttachCompactionEffort(options: unknown): options is Record<string, unknown> {
   if (options === null || typeof options !== 'object') return false
   const rec = options as Record<string, unknown>
-  return rec.reasoningEffort === undefined && (rec.purpose === undefined || rec.purpose === 'compaction')
+  return rec.purpose === undefined || rec.purpose === 'compaction'
 }
 
 function wrapLlmForCall(baseLlm: LlmServiceLike, reasoningEffort: string): LlmServiceLike {
@@ -322,7 +291,7 @@ export function createScopedSummarizeReceiver<T extends CompactionEngineLike>(en
 export function installCompactionEffortBridge(
   compaction: CompactionEngineLike,
   llm: LlmServiceLike,
-  getConfig: () => Pick<ResolvedConfig, 'compactionInheritEffort' | 'compactionReasoningEffort'>,
+  getConfig: () => Pick<ResolvedConfig, 'compactionReasoningEffort'>,
   logger?: PluginLogger | undefined,
 ): () => void {
   const originalSummarize = compaction.summarize
@@ -365,7 +334,6 @@ export function installCompactionEffortBridge(
         agent,
         llm: receiver.ctx?.llm ?? llm,
         policy,
-        inheritReasoningEffort: engineConfig?.inheritReasoningEffort ?? cfg.compactionInheritEffort,
         explicitReasoningEffort: engineConfig?.summarizationReasoningEffort ?? cfg.compactionReasoningEffort,
         latestHeader,
         signal,
@@ -386,7 +354,7 @@ export function installCompactionEffortBridge(
       return await originalSummarize.call(receiver, input, agent, signal)
     }
 
-    logger?.debug('compaction-effort.applied', 'Compaction summarize inheriting effective reasoningEffort.', {
+    logger?.debug('compaction-effort.applied', 'Compaction summarize overriding reasoningEffort.', {
       source: resolution.source,
       reasoningEffort: resolution.reasoningEffort,
       provider: resolution.summaryTarget?.provider ?? null,
@@ -657,7 +625,6 @@ export function installRuntimeTuning(
   ctx: Context,
   resolved: Partial<Pick<
     ResolvedConfig,
-    | 'compactionInheritEffort'
     | 'compactionReasoningEffort'
     | 'progressNoteMinutes'
     | 'progressNoteMinSteps'
@@ -666,14 +633,13 @@ export function installRuntimeTuning(
   >>,
   logger?: PluginLogger | undefined,
 ): void {
-  const compactionInheritEffort = resolved.compactionInheritEffort ?? true
   const compactionReasoningEffort = nonEmptyString(resolved.compactionReasoningEffort)
   const progressNoteMinutes = resolved.progressNoteMinutes ?? DEFAULT_PROGRESS_NOTE_MINUTES
   const progressNoteMinSteps = resolved.progressNoteMinSteps ?? DEFAULT_PROGRESS_NOTE_MIN_STEPS
   const streamStallSeconds = resolved.streamStallSeconds ?? DEFAULT_STREAM_STALL_SECONDS
   const streamFirstContentSeconds = resolved.streamFirstContentSeconds ?? DEFAULT_STREAM_FIRST_CONTENT_SECONDS
 
-  if (compactionInheritEffort || compactionReasoningEffort !== undefined) {
+  if (compactionReasoningEffort !== undefined) {
     ctx.inject(['compaction', 'llm'], inner => {
       const scoped = inner as unknown as { compaction?: CompactionEngineLike | undefined; llm?: LlmServiceLike | undefined }
       if (typeof scoped.compaction?.summarize !== 'function' || typeof scoped.llm?.stream !== 'function') return
@@ -683,7 +649,7 @@ export function installRuntimeTuning(
         () => installCompactionEffortBridge(
           compaction,
           llm,
-          () => ({ compactionInheritEffort, compactionReasoningEffort: compactionReasoningEffort ?? '' }),
+          () => ({ compactionReasoningEffort }),
           logger,
         ),
         'session-manager.compaction-effort',

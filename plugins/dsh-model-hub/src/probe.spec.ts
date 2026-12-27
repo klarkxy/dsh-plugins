@@ -52,12 +52,44 @@ describe('listModelFields', () => {
       fields: [{ path: ['summary'], via: 'shape', current: { provider: 'a', model: 'b' } }],
     }])
   })
+
+  it('excludes native DSH 0.4 auxiliary-model namespaces without crashing on policy strings', () => {
+    const auxSchema = {
+      type: 'object',
+      properties: {
+        model: { oneOf: [{ const: 'automatic' }, { type: 'object', properties: { provider: { type: 'string' }, model: { type: 'string' } } }] },
+        reasoningEffort: { type: 'string' },
+      },
+    }
+    const slotSchema = {
+      type: 'object',
+      properties: {
+        model: { oneOf: [{ const: 'auxiliary' }, { const: 'primary' }, { type: 'object', properties: { provider: { type: 'string' }, model: { type: 'string' } } }] },
+        reasoningEffort: { type: 'string' },
+      },
+    }
+    const descriptors = [
+      { ns: 'auxiliary-model', autoGenerate: false, schema: auxSchema, value: { model: 'automatic' }, revision: 1 },
+      { ns: 'auxiliary-model-session-title', autoGenerate: false, schema: slotSchema, value: { model: 'primary', reasoningEffort: 'low' }, revision: 2 },
+      { ns: 'router-plugin', schema: { type: 'object', properties: { summary: ROUTE_NODE } }, value: { summary: { provider: 'a', model: 'b' } }, revision: 7 },
+    ]
+    expect(listModelFields(descriptors).map(entry => entry.ns)).toEqual(['router-plugin'])
+    const report = buildProbeReport(descriptors)
+    expect(report.totalNamespaces).toBe(3)
+    expect(report.namespacesWithModelFields).toBe(1)
+  })
 })
 
 describe('planFieldWrite', () => {
   const entries = listModelFields([
     { ns: 'router-plugin', schema: { type: 'object', properties: { summary: ROUTE_NODE } }, value: {}, revision: 7 },
+    { ns: 'no-effort', schema: { type: 'object', properties: { target: { type: 'object', properties: { provider: { type: 'string' }, model: { type: 'string' } } } } }, value: {}, revision: 2 },
   ])
+
+  it('omits reasoningEffort when the target schema does not support reasoning', () => {
+    expect(planFieldWrite(entries, { ns: 'no-effort', path: ['target'], route: { provider: 'p', model: 'm', reasoningEffort: 'high' }, expectedRevision: 2 }))
+      .toEqual({ ns: 'no-effort', expectedRevision: 2, ops: [{ op: 'set', path: ['target'], value: { provider: 'p', model: 'm' } }] })
+  })
 
   it('sets a normalized concrete route with the descriptor revision', () => {
     expect(planFieldWrite(entries, { ns: 'router-plugin', path: ['summary'], route: { provider: ' p ', model: 'm', reasoningEffort: 'high' }, expectedRevision: 7 }))

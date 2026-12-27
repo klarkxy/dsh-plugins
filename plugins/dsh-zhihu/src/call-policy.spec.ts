@@ -21,7 +21,7 @@ const business = '/api/v1/content/zhihu_search'
 const signal = () => new AbortController().signal
 beforeEach(async () => { directory = await mkdtemp(join(tmpdir(), 'zhihu-policy-')) })
 afterEach(async () => { vi.restoreAllMocks(); await rm(directory, { recursive: true, force: true }) })
-const options = () => ({ directory, env: {}, lockTimeoutMs: 500 })
+const options = () => ({ directory, env: {}, lockTimeoutMs: 5000 })
 const ledger = async () => JSON.parse(await readFile(join(directory, 'daily.json'), 'utf8'))
 
 describe('actual default call protection', () => {

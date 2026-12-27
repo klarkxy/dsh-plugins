@@ -17,6 +17,11 @@ class Models extends Service {
   async catalog() { return { groups: [{ id: 'rc1', models: [] }], failures: [] } }
 }
 
+class ColonModels extends Service {
+  constructor(ctx: Context) { super(ctx, 'remote:models') }
+  async catalog() { return { groups: [{ id: 'rc4', models: [] }], failures: [] } }
+}
+
 describe('real Cordis model catalog injection', () => {
   it('activates with the legacy session namespace and no current models namespace', async () => {
     const root = new Context()
@@ -50,6 +55,39 @@ describe('real Cordis model catalog injection', () => {
     try {
       await client
       await expect(catalog).resolves.toEqual({ groups: [{ id: 'rc1', models: [] }], failures: [] })
+    } finally {
+      await root.fiber.dispose()
+    }
+  })
+
+  it('activates against a Cordis 4.3 colon-separated remote:models service', async () => {
+    const root = new Context()
+    await root.plugin({ apply(ctx) { new Remote(ctx) } })
+    await root.plugin({ apply(ctx) { new ColonModels(ctx) } })
+    let catalog!: Promise<unknown>
+    const client = root.plugin({
+      inject: modelCatalogInject(),
+      apply(ctx) { catalog = readModelCatalog(ctx as unknown as ModelCatalogClient) },
+    })
+    try {
+      await client
+      await expect(catalog).resolves.toEqual({ groups: [{ id: 'rc4', models: [] }], failures: [] })
+    } finally {
+      await root.fiber.dispose()
+    }
+  })
+
+  it('falls back to remote.session without throwing when caller does not inject remote', async () => {
+    const root = new Context()
+    await root.plugin({ apply(ctx) { new Remote(ctx) } })
+    await root.plugin({ apply(ctx) { new Session(ctx) } })
+    let catalog!: Promise<unknown>
+    const client = root.plugin({
+      apply(ctx) { catalog = readModelCatalog(ctx as unknown as ModelCatalogClient) },
+    })
+    try {
+      await client
+      await expect(catalog).resolves.toEqual({ groups: [], failures: [] })
     } finally {
       await root.fiber.dispose()
     }

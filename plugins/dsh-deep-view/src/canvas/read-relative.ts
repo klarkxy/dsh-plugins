@@ -65,12 +65,12 @@ export function createReadCanvasRelative(
     if (!result.ok) {
       const details = result.error.details
       if (details && typeof details.path === 'string') {
-        addResource(sessionFileAddress(file.sessionId, details.path))
+        addResource(sessionFileAddress(file.sessionId, details.path, file.hostId))
       }
       throw new Error(result.error.message ?? 'HTML dependency could not be read')
     }
     if (result.value.absolutePath !== undefined) {
-      addResource(sessionFileAddress(file.sessionId, result.value.absolutePath))
+      addResource(sessionFileAddress(file.sessionId, result.value.absolutePath, file.hostId))
     }
     return result.value
   }

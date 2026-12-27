@@ -17,8 +17,8 @@ DeepSeek Harness (DSH) plugins by klarkxy — browse the [plugin site](https://k
 | ![Sidebar Layout demo](plugins/dsh-sidebar-layout/docs/demo.gif) | ![Font settings demo](plugins/dsh-font/docs/demo.gif) |
 | [**Secret Manager**](plugins/dsh-secret-manager/README.en.md) · Out-of-chat secrets & session scope | [**Session Manager**](plugins/dsh-session-manager/README.en.md) · Cross-repo search, temp workspace & resume |
 | ![Secret Manager demo](plugins/dsh-secret-manager/docs/demo.gif) | ![Session Manager demo](plugins/dsh-session-manager/docs/workspace-picker.gif) |
-| [**Workspace Folders**](plugins/dsh-workspace-folders/README.en.md) · Multi-folder workspace collaboration | [**DSH Docs**](plugins/dsh-dev-index/README.en.md) · In-app bilingual docs & Creator read-only tools |
-| ![Workspace Folders demo](plugins/dsh-workspace-folders/docs/demo.gif) | ![DSH Docs demo](plugins/dsh-dev-index/docs/demo-en.gif) |
+| [**Subagents**](plugins/dsh-model-hub/README.en.md) · Subagent model allowlist, effort & route tracking | [**DSH Docs**](plugins/dsh-dev-index/README.en.md) · In-app bilingual docs & Creator read-only tools |
+| ![Subagents demo](plugins/dsh-model-hub/docs/model-hub-settings.gif) | ![DSH Docs demo](plugins/dsh-dev-index/docs/demo-en.gif) |
 
 ## Install
 
@@ -48,7 +48,6 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 | Sessions and memory | [`@klarkxy/dsh-current-title`](plugins/dsh-current-title/README.en.md) | **Auto Title**: Session titles follow the latest task automatically; names you set by hand stay put. Auto-rename and manual naming coexist. |
 | Sessions and memory | [`@klarkxy/dsh-session-manager`](plugins/dsh-session-manager/README.en.md) | **Session Manager**: Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue with one tap or automatically when a reply stops early, recap on return with context-compaction hints, and optionally let the agent fork the current session. |
 | Sessions and memory | [`@klarkxy/dsh-context-cleaner`](plugins/dsh-context-cleaner/README.en.md) | **Context Cleaner**: Hides the plugin-info and promotion cards at the top of the dsh-context dashboard. |
-| Sessions and memory | [`@klarkxy/dsh-workspace-folders`](plugins/dsh-workspace-folders/README.en.md) | **Workspace Folders**: Add multiple folders to each workspace and use them together in Agent conversations. |
 | Models and the web | [`@klarkxy/dsh-zhihu`](plugins/dsh-zhihu/README.en.md) | **Zhihu**: Search Zhihu and the web, browse hot lists, Zhida, knowledge bases, Q&A, creator data, and drafts, and export local reports for deep research, opinion comparison, and rolling 30-day briefings. |
 | Models and the web | [`@klarkxy/dsh-model-hub`](plugins/dsh-model-hub/README.en.md) | **Subagents**: Configure subagent models and reasoning effort, and review their last-used models. |
 | Models and the web | [`@klarkxy/dsh-model-picker`](plugins/dsh-model-picker/README.en.md) | **Model picker**: Pick a model and reasoning effort in the composer from periodic-table style cards or a searchable list; other plugins can reuse it. |

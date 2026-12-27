@@ -1,8 +1,8 @@
 /**
  * Shared tsdown plugin: lower ES decorators in bundled plugin-kit sources.
  *
- * Consumers that bundle kit host subpaths (auxiliary-model pulls
- * model-settings-changes.ts) re-inline the SOURCE, not the precompiled
+ * Consumers that bundle kit host subpaths (such as model-settings-changes.ts)
+ * re-inline the SOURCE, not the precompiled
  * lib/*.js — so the kit's own tsdown transform never applies and rolldown
  * emits a bare `@Remote({ mode: 'stream' })` method decorator that Node's
  * parser rejects at plugin load. Transpiling the raw source text with the

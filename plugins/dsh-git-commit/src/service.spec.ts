@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import * as kit from '@klarkxy/dsh-plugin-kit'
 import type { LlmTextCaller } from '@klarkxy/dsh-plugin-kit'
-import { AUXILIARY_MODEL_SERVICE } from '@klarkxy/dsh-plugin-kit/contracts'
 import { GitCommitService, type SessionStoreLike } from './service.ts'
 import type { GitRunner } from './git.ts'
 import { COMMIT_PLAN_FEATURE, defaultSettings, type GitCommitSettings } from './contracts.ts'
@@ -279,16 +278,8 @@ describe('GitCommitService.status', () => {
 })
 
 describe('GitCommitService model selection', () => {
-  it('ignores the shared auxiliary model service and follows the conversation model or explicit selection', async () => {
-    const auxRoute = { provider: 'aux-provider', model: 'aux-model', reasoningEffort: 'low' }
-    // Even if another plugin retains the shared auxiliary-model singleton on
-    // the cordis root, Git Commit never consults it.
-    const hostWithAux = {
-      ...modelHost(liveRoute),
-      root: { get: (name: string) => name === AUXILIARY_MODEL_SERVICE
-        ? { ready: Promise.resolve(), snapshot: () => ({ revision: 1, model: auxRoute }) }
-        : undefined },
-    }
+  it('follows the conversation model or explicit selection', async () => {
+    const liveHost = modelHost(liveRoute)
     const plan = JSON.stringify({ groups: [{ message: 'fix', files: ['src/a.ts', 'src/b.ts', 'docs/c.md'] }] })
     const call = vi.spyOn(kit, 'callLlmText').mockImplementation(async (_llm, request) => ({ text: plan, ...request.route }))
     const runner = makeRunner({
@@ -299,7 +290,7 @@ describe('GitCommitService model selection', () => {
       'rev-parse --short': 'abc1234\n',
     })
     const service = new GitCommitService({
-      plugin: 'test', workingDirectory: { get: session => session.header?.cwd ?? 'D:/repo' }, llm: makeLlm(), host: hostWithAux, sessions: makeSessions(), run: runner,
+      plugin: 'test', workingDirectory: { get: session => session.header?.cwd ?? 'D:/repo' }, llm: makeLlm(), host: liveHost, sessions: makeSessions(), run: runner,
       preview: async (_root, path) => ({ path, preview: '', binary: false }),
     })
     // Status only resolves and labels the route; the model is never called
@@ -315,7 +306,7 @@ describe('GitCommitService model selection', () => {
     await service.dispose()
 
     const explicit = new GitCommitService({
-      plugin: 'test', workingDirectory: { get: session => session.header?.cwd ?? 'D:/repo' }, llm: makeLlm(), host: hostWithAux, sessions: makeSessions(), run: repoRunner(),
+      plugin: 'test', workingDirectory: { get: session => session.header?.cwd ?? 'D:/repo' }, llm: makeLlm(), host: liveHost, sessions: makeSessions(), run: repoRunner(),
       preview: async (_root, path) => ({ path, preview: '', binary: false }),
       settings: { load: async () => ({ ...defaultSettings(), model: pageRoute }), save: async () => {} },
     })

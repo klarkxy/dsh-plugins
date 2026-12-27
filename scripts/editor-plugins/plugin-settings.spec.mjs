@@ -9,9 +9,6 @@ import { apply as modelHub } from '../../plugins/dsh-model-hub/src/client.tsx'
 import { apply as secretManager } from '../../plugins/dsh-secret-manager/src/client.tsx'
 import { apply as sessionManager } from '../../plugins/dsh-session-manager/src/client.tsx'
 import { apply as zhihu } from '../../plugins/dsh-zhihu/src/client.tsx'
-import {
-  AUXILIARY_MODEL_SEAT_ID, AUXILIARY_MODEL_SEAT_ORDER, registerAuxiliaryModelSettings,
-} from '../../plugins/dsh-plugin-kit/src/auxiliary-model-client.tsx'
 
 // Settings are grouped by ownership (plugins/AGENTS.md): preference items merge
 // into the native groups, action-owned configuration stays in its own GUI, and
@@ -31,18 +28,8 @@ const ITEM_SLOT = 'dsh.session-settings.item'
 const SECTION_ID = 'session-manager'
 const PAGE_SERVICE = 'dshSessionSettingsPage'
 const settingsSeats = [GENERAL_ITEM, MODELS_FOOTER, SECTION]
-// The shared "default auxiliary model" card is root-owned infrastructure (the
-// shared-column rule in plugins/AGENTS.md): any participant alone mounts one
-// 'auxiliary-model' row in the shared Session Management column from the root
-// context — and that root share also retains the shared page, so a lone
-// auxiliary plugin still creates the column. A business plugin's own settings
-// may still never reach a global seat.
-const AUX_ROW = { name: ITEM_SLOT, id: AUXILIARY_MODEL_SEAT_ID, order: AUXILIARY_MODEL_SEAT_ORDER }
-const isSharedAuxiliaryEntry = entry => entry.spec.name === AUX_ROW.name && entry.spec.id === AUX_ROW.id && entry.owner === 'root'
-// Contribution mounts are compared as multisets of descriptor ids: shared
-// infrastructure (the auxiliary card's watch lease) mounts and unmounts
-// interleave with a plugin's own change stream, so ordering differs legitimately
-// — only exact membership and counts prove symmetric teardown.
+// Contribution mounts are compared as multisets of descriptor ids so ordering
+// differences cannot mask symmetric teardown.
 const contributionIds = list => list
   .map(contribution => (contribution.descriptors ?? []).map(descriptor => descriptor.id).sort().join('|'))
   .sort()
@@ -464,14 +451,12 @@ describe('plugin settings registrations', () => {
     gitCommit(h.ctx)
     await settle()
     // Model and fallback live in the commit popover's own GUI: enabling the
-    // plugin never touches any settings seat or mounts the shared
-    // auxiliary-model card on Session Management.
+    // plugin never touches any settings seat or Session Management.
     expect(h.injected.filter(name => settingsSeats.includes(name) || forbidden.includes(name))).toEqual([])
     expect(h.injected.filter(name => name === ITEM_SLOT || name === ICON_SLOT)).toEqual([])
     expect(h.registered.filter(entry =>
       settingsSeats.includes(entry.spec.name)
-      || forbidden.includes(entry.spec.name)
-      || isSharedAuxiliaryEntry(entry))).toEqual([])
+      || forbidden.includes(entry.spec.name))).toEqual([])
     // The action contribution waits for its own seat like every other slot.
     h.declare(HEADER_ACTION)
     const actions = () => h.registered.filter(entry => entry.spec.name === HEADER_ACTION)
@@ -491,76 +476,6 @@ describe('plugin settings registrations', () => {
     await h.dispose(); h.declare(HEADER_ACTION)
     expect(h.registered).toEqual([])
     expect(contributionIds(h.unmounts)).toEqual(contributionIds(h.mounted))
-  })
-})
-
-describe('shared default auxiliary model card', () => {
-  const auxRows = h => h.registered.filter(entry => entry.spec.name === ITEM_SLOT && entry.spec.id === AUX_ROW.id)
-  // Only the shared card's own change-stream contribution; participants keep
-  // their unrelated model-settings mounts.
-  const auxMounts = h => h.mounted.filter(contribution => contribution.package === '@klarkxy/dsh-plugin-kit')
-  const auxUnmounts = h => h.unmounts.filter(contribution => contribution.package === '@klarkxy/dsh-plugin-kit')
-
-  it('mounts one root-owned card for several participants and releases it with the last', async () => {
-    const h = createHost([SECTION])
-    const first = h.scope('aux-participant-a')
-    const second = h.scope('aux-participant-b')
-    first.ctx.effect(() => registerAuxiliaryModelSettings(first.ctx))
-    second.ctx.effect(() => registerAuxiliaryModelSettings(second.ctx))
-    await settle()
-    // One card, owned by the shared root service — never one per participant.
-    expect(auxRows(h)).toHaveLength(1)
-    expect(auxRows(h)[0].spec).toMatchObject(AUX_ROW)
-    expect(auxRows(h)[0].owner).toBe('root')
-    // The card's root share also created the shared column itself.
-    expect(h.registered.filter(entry => entry.spec.name === SECTION && entry.spec.id === SECTION_ID)).toHaveLength(1)
-    // The row renders its own heading without consuming owner props.
-    expect(renderToStaticMarkup(createElement(auxRows(h)[0].render)).length).toBeGreaterThan(0)
-    // The client-side watch contribution mounts once on the root lease.
-    expect(auxMounts(h)).toHaveLength(1)
-    // The first participant unloads: the card and its stream survive.
-    await first.dispose()
-    await settle()
-    expect(auxRows(h)).toHaveLength(1)
-    expect(auxMounts(h)).toHaveLength(1)
-    expect(auxUnmounts(h)).toEqual([])
-    // The last participant leaves: the card and the watch mount go with it.
-    await second.dispose()
-    await settle()
-    await settle()
-    expect(auxRows(h)).toEqual([])
-    expect(h.registered.filter(entry => entry.spec.name === SECTION && entry.spec.id === SECTION_ID)).toEqual([])
-    expect(auxUnmounts(h)).toEqual(auxMounts(h))
-  })
-
-  it('remounts cleanly after a full teardown instead of duplicating the seat', async () => {
-    const h = createHost([SECTION])
-    const first = h.scope('aux-participant-a')
-    first.ctx.effect(() => registerAuxiliaryModelSettings(first.ctx))
-    await settle()
-    await first.dispose()
-    await settle()
-    await settle()
-    expect(auxRows(h)).toEqual([])
-    const second = h.scope('aux-participant-b')
-    second.ctx.effect(() => registerAuxiliaryModelSettings(second.ctx))
-    await settle()
-    // The lease serialized the unmount before remounting: still one row.
-    expect(auxRows(h)).toHaveLength(1)
-    expect(auxRows(h)[0].spec).toMatchObject(AUX_ROW)
-    expect(auxMounts(h)).toHaveLength(2)
-    await h.dispose()
-  })
-
-  it('keeps business settings off the seat when no participant mounts it', async () => {
-    const h = createHost([...forbidden, ...settingsSeats])
-    // A bare host with no participant shows no card: the shared column row
-    // belongs to the shared service alone, never to a plugin's own
-    // registration, and the legacy footer seat stays empty.
-    expect(auxRows(h)).toEqual([])
-    expect(h.core.entriesOfSlot(MODELS_FOOTER).filter(entry => entry.options.id === AUX_ROW.id)).toEqual([])
-    expect(h.core.entries(ITEM_SLOT)).toEqual([])
-    await h.dispose()
   })
 })
 
@@ -693,17 +608,8 @@ describe('font settings page and the native font-size cell', () => {
 
 describe('shared Session Management settings column', () => {
   // The participants of the shared column. They are equal citizens: each one
-  // contributes a row and none of them owns the page. The shared
-  // auxiliary-model card is a participant too: it contributes the
-  // 'auxiliary-model' row from the root context, and several business
-  // participants retain it as well — `aux` marks whoever adds that row.
+  // contributes its rows and none of them owns the page.
   const participants = [
-    {
-      pkg: 'shared-auxiliary-card',
-      apply: ctx => ctx.effect(() => registerAuxiliaryModelSettings(ctx)),
-      rows: [{ id: AUX_ROW.id, order: AUX_ROW.order, marker: 'data-testid="auxiliary-model-settings"' }],
-      aux: true,
-    },
     {
       pkg: '@klarkxy/dsh-session-manager',
       apply: sessionManager,
@@ -713,22 +619,18 @@ describe('shared Session Management settings column', () => {
         { id: 'session-manager.return', order: 64, marker: 'data-testid="session-manager-return-settings-item"' },
         { id: 'session-manager.agent-actions', order: 68, marker: 'data-testid="session-manager-agent-actions-settings-item"' },
       ],
-      aux: false,
     },
     {
       pkg: '@klarkxy/dsh-current-title',
       apply: currentTitle,
       rows: [{ id: 'current-title', order: 70, marker: 'data-testid="current-title-settings-item"' }],
-      aux: false,
     },
   ]
   const rowOrder = Object.fromEntries(participants.flatMap(entry => entry.rows.map(row => [row.id, row.order])))
-  // The rows a subset contributes: its own ids plus the shared card's row
-  // whenever any loaded participant retains it, all in nav order.
-  const expectedIds = list => [...new Set([
-    ...(list.some(entry => entry.aux) ? [AUX_ROW.id] : []),
-    ...list.flatMap(entry => entry.rows.map(row => row.id)),
-  ])].sort((left, right) => rowOrder[left] - rowOrder[right])
+  // The rows a subset contributes, in nav order.
+  const expectedIds = list => [...new Set(
+    list.flatMap(entry => entry.rows.map(row => row.id)),
+  )].sort((left, right) => rowOrder[left] - rowOrder[right])
 
   const pageRows = h => h.core.entries(SECTION)
   const itemRows = h => h.core.entries(ITEM_SLOT)
@@ -754,7 +656,7 @@ describe('shared Session Management settings column', () => {
   }
 
   it('gives every participant the same page, however many are installed', async () => {
-    // Every non-empty subset of the four participants, in mask order.
+    // Every non-empty subset of the participants, in mask order.
     const subsets = []
     for (let mask = 1; mask < (1 << participants.length); mask += 1) {
       subsets.push(participants.map((_, index) => index).filter(index => mask & (1 << index)))
@@ -823,9 +725,9 @@ describe('shared Session Management settings column', () => {
     expect(pageRows(h)).toEqual([])
     // The service store entry is gone synchronously, so the next participant
     // finds an empty slot and builds the page again.
-    await load(h, [participants[2]])
+    await load(h, [participants[1]])
     expect(pageRows(h)).toHaveLength(1)
-    expect(ids(itemRows(h))).toEqual(expectedIds([participants[2]]))
+    expect(ids(itemRows(h))).toEqual(expectedIds([participants[1]]))
   })
 
   it('waits for the host settings page before the column appears', async () => {
@@ -838,7 +740,7 @@ describe('shared Session Management settings column', () => {
     h.declare(SECTION)
     await settle()
     expect(pageRows(h)).toHaveLength(1)
-    expect(ids(itemRows(h))).toEqual([participants[0].rows[0].id])
+    expect(ids(itemRows(h))).toEqual(expectedIds([participants[0]]))
   })
 
   it('never writes settings, credentials or models while opening the column', async () => {
