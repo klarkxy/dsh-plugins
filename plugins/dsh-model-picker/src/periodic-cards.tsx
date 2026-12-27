@@ -91,6 +91,7 @@ function hasNextPaneTabStop(panel: HTMLElement, focused: Node, backwards: boolea
 export const SYMBOL_PICK_DELAY_MS = 240
 
 const HOST_MENU_CLASS = 'dsh-model-picker-hostMenu'
+const HOST_ANCHORED_CLASS = 'dsh-model-picker-hostMenuAnchored'
 const HOST_SCROLL_CLASS = 'dsh-model-picker-hostScroll'
 const HOST_MAX_HEIGHT_VAR = '--_host-max-h'
 const HOST_MIN_HEIGHT_PX = 120
@@ -440,14 +441,17 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
     }
   }, [open, cards.length, prefs.cardWidth, inline])
 
-  // DSH 0.3's native ModelSelect puts `.menu.settingsMenu` (240px width, 420px
-  // max-width, 360px max-height) on `[data-model-menu]` and renders detail
-  // panes inside its direct `.groups.scrollable` child, unmounting the pane
-  // when leaving `pane.kind === 'detail'`. While mounted inline inside
+  // DSH 0.3/0.4's native ModelSelect puts `.menu.settingsMenu` (240px width,
+  // 420px max-width, 360px max-height) on `[data-model-menu]` and renders
+  // detail panes inside its direct `.groups.scrollable` child, unmounting the
+  // pane when leaving `pane.kind === 'detail'`. On 0.4, `[data-model-menu]`
+  // also uses `position-area: top span-left` + `margin-top` overlay inset and
+  // `--dsh-model-viewport` (360px cap) fallback. While mounted inline inside
   // `[data-model-menu]`, tag the host menu and intermediate wrappers so the
-  // card grid expands with a single scrollbar, clamp height to the space above
-  // the trigger (down to a 120px usability floor), and restore native geometry
-  // immediately on unmount or close.
+  // card grid expands with a single scrollbar, stays anchored above centered/
+  // narrow triggers without hitting the 360px viewport fallback, clamps height
+  // to the space above the trigger (down to a 120px usability floor), and
+  // restores native geometry immediately on unmount or close.
   useLayoutEffect(() => {
     if (!inline || !open) return
     const root = rootRef.current
@@ -455,7 +459,10 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
     if (!root || !hostMenu) return
     const wrappers: HTMLElement[] = []
     for (let el = root.parentElement; el && el !== hostMenu; el = el.parentElement) wrappers.push(el)
+    const initialArea = window.getComputedStyle(hostMenu).getPropertyValue('position-area').trim()
+    const usesPositionArea = initialArea !== '' && initialArea !== 'none'
     hostMenu.classList.add(HOST_MENU_CLASS)
+    if (usesPositionArea) hostMenu.classList.add(HOST_ANCHORED_CLASS)
     for (const wrapper of wrappers) wrapper.classList.add(HOST_SCROLL_CLASS)
 
     const syncMaxHeight = (): void => {
@@ -472,8 +479,14 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
         hostMenu.style.removeProperty(HOST_MAX_HEIGHT_VAR)
         return
       }
-      const topInset = Number.parseFloat(window.getComputedStyle(hostMenu).top)
-      const safeTop = Number.isFinite(topInset) && topInset > 0 ? topInset : 12
+      const computed = window.getComputedStyle(hostMenu)
+      const topInset = Number.parseFloat(computed.top)
+      const marginTop = Number.parseFloat(computed.marginTop)
+      const safeTop = Math.max(
+        12,
+        Number.isFinite(topInset) && topInset > 0 ? topInset : 0,
+        Number.isFinite(marginTop) && marginTop > 0 ? marginTop : 0,
+      )
       const available = Math.floor(triggerRect.top - HOST_TRIGGER_GAP_PX - safeTop)
       hostMenu.style.setProperty(HOST_MAX_HEIGHT_VAR, `${Math.max(HOST_MIN_HEIGHT_PX, available)}px`)
     }
@@ -485,6 +498,7 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
       window.removeEventListener('scroll', syncMaxHeight, true)
       hostMenu.style.removeProperty(HOST_MAX_HEIGHT_VAR)
       hostMenu.classList.remove(HOST_MENU_CLASS)
+      hostMenu.classList.remove(HOST_ANCHORED_CLASS)
       for (const wrapper of wrappers) wrapper.classList.remove(HOST_SCROLL_CLASS)
     }
   }, [inline, open])

@@ -121,6 +121,17 @@ export const modelPickerCss = `${modelMenuCss}
   overflow: hidden;
   padding: 0;
 }
+/* DSH 0.4's ModelSelect places [data-model-menu] with CSS anchor positioning
+ * (position-area: top span-left + --dsh-model-viewport 360px fallback).
+ * A 680px card grid overflows span-left when the composer trigger sits left
+ * of 692px, triggering --dsh-model-viewport (top-left teleport + 360px cap).
+ * Span the full viewport width above the trigger while inline cards are open. */
+.dsh-model-picker-hostMenu.dsh-model-picker-hostMenuAnchored[data-model-menu] {
+  position-area: top span-all;
+  margin-inline: 12px;
+  justify-self: anchor-center;
+  position-try-fallbacks: flip-block;
+}
 .dsh-model-picker-hostMenu[data-model-menu] .dsh-model-picker-hostScroll {
   display: flex;
   flex-direction: column;

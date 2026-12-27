@@ -1,6 +1,6 @@
 import { collectModelSettings, type ModelSettingsDiscovery, type ModelSettingsProvider } from '@klarkxy/dsh-plugin-kit/model-settings'
 import { normalizeModelRoute } from '@klarkxy/dsh-model-route'
-import { listModelFields, planFieldWrite, type HubEntry, type ProbeDescriptorLike } from './probe.ts'
+import { isNativeAuxiliaryNamespace, listModelFields, planFieldWrite, type HubEntry, type ProbeDescriptorLike } from './probe.ts'
 
 interface NativeSettings {
   describe(options: { redactSecrets: true }): ProbeDescriptorLike[]
@@ -65,6 +65,7 @@ export function createHubSettings(events: ModelSettingsDiscovery, settings: Nati
     } else {
       if (row.ownerId !== undefined) throw new Error('Model settings owner unloaded; refresh and retry')
       if (row.ns === ownNamespace) throw new Error('Self-test fields are diagnostic only')
+      if (isNativeAuxiliaryNamespace(row.ns)) throw new Error('Managed by native Auxiliary Models settings')
       const plan = planFieldWrite(listModelFields(settings.describe({ redactSecrets: true })), payload)
       await settings.mutate(plan.ns, plan.ops, plan.expectedRevision)
     }

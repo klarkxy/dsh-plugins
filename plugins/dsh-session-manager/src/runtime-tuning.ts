@@ -42,7 +42,7 @@ import {
 
 export const PROGRESS_NOTE_KIND = 'dsh-progress-note'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'dsh-progress-note': { kind: 'dsh-progress-note' } & ContextFormed
   }

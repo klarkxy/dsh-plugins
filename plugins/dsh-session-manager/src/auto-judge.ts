@@ -12,7 +12,7 @@ import { parseJsonObject } from './welcome-back.ts'
 
 export const AUTO_CONTINUE_KIND = 'auto-continue'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'auto-continue': { kind: 'auto-continue' } & ContextFormed
   }

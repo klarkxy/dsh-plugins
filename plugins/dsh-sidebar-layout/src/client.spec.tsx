@@ -100,6 +100,12 @@ describe('sidebar layout client contract', () => {
     expect(offenders).toEqual([])
   })
 
+  it('omits border-bottom on .sl-root.sl-row so GeneralSection ::before dividers never double', () => {
+    const match = sidebarLayoutStyles.match(/\.sl-root\.sl-row\s*\{([^}]*)\}/)
+    expect(match).not.toBeNull()
+    expect(match![1]).not.toMatch(/border-bottom\s*:/)
+  })
+
   it('mounts one owned stylesheet and removes it with the effects', () => {
     const { dom, disposeAll } = mountClient()
     const style = dom.window.document.head.querySelector(`style[data-plugin="${PLUGIN_NAME}"]`)

@@ -1444,9 +1444,80 @@ describe('native model pane compatibility', () => {
         </div>,
       ))
       expect(hostMenu.classList.contains('dsh-model-picker-hostMenu')).toBe(false)
+      expect(hostMenu.classList.contains('dsh-model-picker-hostMenuAnchored')).toBe(false)
       expect(hostScroll.classList.contains('dsh-model-picker-hostScroll')).toBe(false)
       expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('')
       expect(document.querySelector('.dsh-model-picker-periodicSurface:not(.dsh-model-picker-periodicInline)')?.getAttribute('data-menu-material')).toBe('translucent')
+    } finally {
+      await env.done(root)
+    }
+  })
+
+  it('adapts DSH 0.4 position-area anchor placement and margin-top overlay inset, cleaning up on unmount', async () => {
+    const env = jsdomEnv()
+    const root = mount(env.dom)
+    const { document } = env.dom.window
+    const { directory } = makeDirectory({ groups: periodicGroups })
+    const props = {
+      directory: directory as never,
+      select: vi.fn(async () => ({ ok: true as const, value: undefined })),
+      available: true,
+      load: () => {},
+      t: pickerCopy('en'),
+      reportFailure: vi.fn(),
+    }
+    const realGetComputedStyle = env.dom.window.getComputedStyle.bind(env.dom.window)
+    vi.spyOn(env.dom.window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      const style = realGetComputedStyle(el, pseudo)
+      if ((el as HTMLElement).id === 'host-menu-04') {
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === 'top') return '0px'
+            if (prop === 'marginTop') return '40px'
+            if (prop === 'getPropertyValue') {
+              return (name: string) => name === 'position-area' ? 'span-left top' : target.getPropertyValue(name)
+            }
+            const value = Reflect.get(target, prop, target)
+            return typeof value === 'function' ? value.bind(target) : value
+          },
+        })
+      }
+      return style
+    })
+    try {
+      await act(async () => root.render(
+        <div>
+          <button type="button" id="host-trigger-04" aria-controls="host-menu-04">Model</button>
+          <div id="host-menu-04" data-model-menu="">
+            <div className="groups scrollable">
+              <NativeModelCardsPane {...props} locked={false} />
+            </div>
+          </div>
+        </div>,
+      ))
+      const trigger = document.getElementById('host-trigger-04')!
+      trigger.getBoundingClientRect = () => ({
+        left: 450, right: 570, top: 260, bottom: 288, width: 120, height: 28, x: 450, y: 260, toJSON: () => ({}),
+      })
+      await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('resize')) })
+      const hostMenu = document.getElementById('host-menu-04')!
+      expect(hostMenu.classList.contains('dsh-model-picker-hostMenu')).toBe(true)
+      expect(hostMenu.classList.contains('dsh-model-picker-hostMenuAnchored')).toBe(true)
+      // 260 (trigger.top) - 8 (gap) - 40 (marginTop overlay inset) = 212px
+      expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('212px')
+      expect(modelPickerCss).toContain('.dsh-model-picker-hostMenu.dsh-model-picker-hostMenuAnchored[data-model-menu]')
+
+      await act(async () => root.render(
+        <div>
+          <button type="button" id="host-trigger-04" aria-controls="host-menu-04">Model</button>
+          <div id="host-menu-04" data-model-menu="">
+            <div className="groups scrollable" />
+          </div>
+        </div>,
+      ))
+      expect(hostMenu.classList.contains('dsh-model-picker-hostMenu')).toBe(false)
+      expect(hostMenu.classList.contains('dsh-model-picker-hostMenuAnchored')).toBe(false)
+      expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('')
     } finally {
       await env.done(root)
     }

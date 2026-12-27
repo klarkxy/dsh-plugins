@@ -124,10 +124,11 @@ const layoutCss = `
 `
 
 /* The settings row mirrors the native Settings → General item geometry (16px
- * padding, 0.5px l2 hairline, 14/22 title over a 12/18 description, a 240px
- * trailing control). */
+ * padding, 14/22 title over a 12/18 description, a 240px trailing control).
+ * DSH 0.4's GeneralSection draws sibling dividers with ::before border-top,
+ * so the row itself omits border-bottom to avoid double hairlines. */
 const rowCss = `
-.sl-root.sl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 16px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
+.sl-root.sl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 16px 0; }
 .sl-root .sl-row-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-right: 40px; }
 .sl-root .sl-row-title { font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); }
 .sl-root .sl-row-desc { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }

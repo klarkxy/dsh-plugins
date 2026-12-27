@@ -16,7 +16,7 @@ export type ProducerMessageSource = { kind: ProducerSourceKind; plugin: string }
  * V4 sessions persist the producing extension in `kind`; the retired generic
  * `plugin` wrapper is not admitted. Each feature plugin declares its own kind.
  */
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     [kind: ProducerSourceKind]: ProducerMessageSource
   }
