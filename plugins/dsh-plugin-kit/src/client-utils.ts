@@ -318,9 +318,6 @@ function acquireSessionSettingsPage(root: SessionSettingsRoot): SessionSettingsP
  * plugin, while the page itself is retained on the shared root context for as
  * long as any contributor lives. There is no fallback seat — when every
  * contributor is gone the section disappears with the page. Returns a disposer.
- * Shared root-owned infrastructure (the auxiliary-model card) calls this on
- * the Cordis root context so its row, icon and page share are owned by the root lifetime
- * and released by the returned disposer, not by any plugin fiber.
  */
 export function registerSessionSettingsItem(
   ctx: Context,

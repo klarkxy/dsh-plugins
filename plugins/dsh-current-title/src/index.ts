@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { bindSessionTitleModel } from '@deepseek-ai/dsh-session-title-llm'
 import type { LlmTextCaller } from '@klarkxy/dsh-plugin-kit'
 import { registerHostRpc, type HostRpcContext } from '@klarkxy/dsh-plugin-kit/host-rpc'
 import { installPluginLogger } from '@klarkxy/dsh-plugin-kit/logger'
@@ -45,11 +46,13 @@ export async function apply(ctx: Context, config: { locale?: TitleLocaleMode } =
   const domain = await host.storageDomain.open(titleDomain)
   const table = domain.table('settings')
   const locale = isTitleLocaleMode(config.locale) ? config.locale : 'auto'
+  const slot = bindSessionTitleModel(ctx, 'bundle')
   const service = new CurrentTitleService({
     plugin: PLUGIN_NAME,
     logger,
     onSettingsChanged: revision => notifyModelSettingsChanged(ctx, PLUGIN_NAME, revision),
     llm: host.llm,
+    slot,
     host,
     sessionTitle: host.sessionTitle,
     loader: host.loader,

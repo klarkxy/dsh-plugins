@@ -6,7 +6,7 @@ import { apply } from './index.ts'
 import { PLUGIN_NAME } from './contracts.ts'
 import { gitCommitDomain } from './storage.ts'
 
-it('waits for owned Git settings without opening dsh_auxiliary, preserves fallback and guards stale paths and unload', async () => {
+it('waits for owned Git settings, preserves fallback and guards stale paths and unload', async () => {
   let row: unknown = { revision: 8, model: { provider: 'p', model: 'saved' }, allowFallback: true }
   let open!: () => void
   const ready = new Promise<void>(resolve => { open = resolve })
@@ -15,7 +15,6 @@ it('waits for owned Git settings without opening dsh_auxiliary, preserves fallba
   const provide = ctx.provide.bind(ctx) as (name: string, value: unknown) => void
   provide('storageDomain', { open: async (spec?: { name?: string }) => {
     openedDomains.push(spec?.name)
-    expect(spec?.name).not.toBe('dsh_auxiliary')
     await ready
     return { table: () => ({ get: () => row, put: async (_key: string, value: unknown) => { row = value } }), close: async () => {} }
   } })

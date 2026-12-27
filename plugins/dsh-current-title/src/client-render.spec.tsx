@@ -185,7 +185,7 @@ describe('current title settings seat', () => {
     }
   })
 
-  it('never hands the plugin context to the component and does not mount the auxiliary model card', () => {
+  it('never hands the plugin context to the component and registers only its Session Management row', () => {
     let view: (() => ReactElement) | undefined
     const registered: unknown[] = []
     const services = new Map<string, unknown>()
@@ -225,7 +225,6 @@ describe('current title settings seat', () => {
       { name: SESSION_SETTINGS_ITEM_SLOT, id: 'current-title', order: 70 },
       { name: 'settings.section.icon', id: SESSION_SETTINGS_SECTION_ID, order: 70, priority: 70 },
     ])
-    expect(registered.some(spec => (spec as { id?: string }).id === 'auxiliary-model')).toBe(false)
     const element = view!()
     expect(element.type).toBe(TitleSettingsItem)
     expect(element.props).toHaveProperty('client')

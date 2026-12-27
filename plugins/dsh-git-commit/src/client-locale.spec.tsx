@@ -60,17 +60,15 @@ describe('Git Commit live locale', () => {
     })
   })
 
-  it('uses plain follow-conversation copy in en and zh without auxiliary-model wording', async () => {
+  it('uses follow-conversation copy in en and zh', async () => {
     await mount(async (dom, root) => {
       const locale = localeService()
       const call = vi.fn(async () => ok({ revision: 1, model: { provider: '', model: '' }, allowFallback: false }))
       const client = { connection: { rpc: { call } }, locale }
       await act(async () => root.render(<GitCommitSettingsPanel client={client as never} />))
       expect(dom.window.document.querySelector('.dsh-model-menu-triggerLabel')?.textContent).toBe('Follow current conversation model')
-      expect(dom.window.document.body.textContent).not.toMatch(/auxiliary|host default/i)
       await act(async () => locale.set('zh'))
       expect(dom.window.document.querySelector('.dsh-model-menu-triggerLabel')?.textContent).toBe('跟随当前会话模型')
-      expect(dom.window.document.body.textContent).not.toMatch(/默认辅助模型|宿主默认对话模型/)
     })
   })
 

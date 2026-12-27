@@ -1,3 +1,4 @@
+import type { AuxiliarySlot } from '@deepseek-ai/dsh-auxiliary-model'
 import type { RpcResult } from '@klarkxy/dsh-plugin-kit/contracts'
 import { isSubagentSession } from '@klarkxy/dsh-plugin-kit/contracts'
 import type { LlmTextCaller } from '@klarkxy/dsh-plugin-kit'
@@ -38,6 +39,7 @@ export class CurrentTitleService {
     plugin: string
     logger?: PluginLogger
     llm?: LlmTextCaller
+    slot?: AuxiliarySlot
     host?: unknown
     sessionTitle?: SessionTitleServiceLike
     loader?: LoaderFace
@@ -263,6 +265,7 @@ export class CurrentTitleService {
       )
       const generated = await generateCurrentTitle({
         llm,
+        ...(this.options.slot ? { slot: this.options.slot } : {}),
         host: this.options.host ?? {},
         config: this.config,
         sessionId: request.session.id,

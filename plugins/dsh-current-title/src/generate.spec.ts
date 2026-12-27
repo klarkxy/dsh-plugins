@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { AuxiliarySlot } from '@deepseek-ai/dsh-auxiliary-model'
 import type { LlmTextCaller, LlmTextRequest, LlmTextResult } from '@klarkxy/dsh-plugin-kit'
-import { AUXILIARY_MODEL_SERVICE } from '@klarkxy/dsh-plugin-kit/contracts'
 import { defaultGenerateConfig, DEFAULT_TITLE_PROMPTS, TITLE_CALL_FEATURE } from './contracts.ts'
 import { generateCurrentTitle, renderTitlePrompt, resolveConversationModel, systemPrompt, titleModelRoute } from './generate.ts'
 import { FRAME_PREFIX } from './input.ts'
@@ -14,6 +14,7 @@ async function generateWith(
   call: (request: LlmTextRequest) => Promise<LlmTextResult>,
   options: {
     host: unknown
+    slot?: AuxiliarySlot
     sessionId: string
     messages: Array<{ seq: number; text: string }>
     prompt?: string
@@ -28,6 +29,7 @@ async function generateWith(
   try {
     return await generateCurrentTitle({
       llm,
+      ...(options.slot ? { slot: options.slot } : {}),
       host: options.host,
       config: defaultGenerateConfig('auto'),
       sessionId: options.sessionId,
@@ -93,12 +95,8 @@ describe('generateCurrentTitle', () => {
     expect(titleModelRoute({ provider: '', model: '' })).toBeUndefined()
   })
 
-  it('resolves request.route -> session model -> host default and never reads auxiliary model', async () => {
-    const auxHost = {
-      get: (name: string) => name === AUXILIARY_MODEL_SERVICE
-        ? { current: () => ({ provider: 'aux', model: 'should-not-use' }) }
-        : undefined,
-      [AUXILIARY_MODEL_SERVICE]: { current: () => ({ provider: 'aux', model: 'should-not-use' }) },
+  it('resolves request.route -> pending session -> recorded session -> host default', async () => {
+    const host = {
       agents: {
         get: (id: string) => id === 's1'
           ? { session: { requestHeader: () => ({ config: { provider: 'recorded', model: 'rec-m' } }) } }
@@ -111,16 +109,58 @@ describe('generateCurrentTitle', () => {
         currentSelection: () => ({ provider: 'default', model: 'def-m' }),
       },
     }
-    expect(resolveConversationModel(auxHost, 's1', { provider: 'req', model: 'req-m' })).toEqual({ provider: 'req', model: 'req-m' })
-    expect(resolveConversationModel(auxHost, 's1')).toEqual({ provider: 'pending', model: 'pend-m' })
-    expect(resolveConversationModel({ ...auxHost, sessionProjections: { stateOf: () => ({ pending: null }) } }, 's1'))
+    expect(resolveConversationModel(host, 's1', { provider: 'req', model: 'req-m' })).toEqual({ provider: 'req', model: 'req-m' })
+    expect(resolveConversationModel(host, 's1')).toEqual({ provider: 'pending', model: 'pend-m' })
+    expect(resolveConversationModel({ ...host, sessionProjections: { stateOf: () => ({ pending: null }) } }, 's1'))
       .toEqual({ provider: 'recorded', model: 'rec-m' })
-    expect(resolveConversationModel(auxHost, 'other')).toEqual({ provider: 'default', model: 'def-m' })
-    // Even if only auxiliary model is set, never fall back to it.
-    expect(resolveConversationModel({
-      get: auxHost.get,
-      [AUXILIARY_MODEL_SERVICE]: auxHost[AUXILIARY_MODEL_SERVICE],
-    }, 's1')).toBeUndefined()
+    expect(resolveConversationModel(host, 'other')).toEqual({ provider: 'default', model: 'def-m' })
+    expect(resolveConversationModel({}, 's1')).toBeUndefined()
+  })
+
+  it('delegates route and configure directly to the auxiliary slot with a lazy primary reader', async () => {
+    const seen: LlmTextRequest[] = []
+    const defaultSpy = vi.fn(() => ({ provider: 'primary', model: 'chat' }))
+    const customConfigure: NonNullable<LlmTextRequest['configure']> = controls => ({ ...controls, reasoningEffort: 'high' as never })
+    let primaryInvoked = false
+    const slot: AuxiliarySlot = {
+      resolve: vi.fn(async (primary) => {
+        expect(typeof primary).toBe('function')
+        return { route: { provider: 'aux', model: 'flash' }, requestedEffort: 'high', configure: customConfigure }
+      }),
+    }
+    const result = await generateWith(async request => {
+      seen.push(request)
+      return { text: '0903 | Fix | Slot route', provider: request.route.provider, model: request.route.model }
+    }, {
+      host: { agentDefaultModel: { currentSelection: () => { primaryInvoked = true; return defaultSpy() } } },
+      slot,
+      sessionId: 's1',
+      messages: [{ seq: 1, text: 'Fix slot routing' }],
+    })
+    expect(primaryInvoked).toBe(false)
+    expect(defaultSpy).not.toHaveBeenCalled()
+    expect(seen[0]?.route).toEqual({ provider: 'aux', model: 'flash' })
+    expect(seen[0]?.configure).toBe(customConfigure)
+    expect(result.model).toEqual({ provider: 'aux', model: 'flash' })
+  })
+
+  it('aborts cleanly if superseded while the auxiliary slot is resolving', async () => {
+    let current = true
+    const slot: AuxiliarySlot = {
+      resolve: vi.fn(async () => {
+        current = false
+        return { route: { provider: 'aux', model: 'flash' }, configure: controls => controls }
+      }),
+    }
+    const call = vi.fn(async () => ({ text: 'unused', provider: 'aux', model: 'flash' }))
+    await expect(generateWith(call, {
+      host: {},
+      slot,
+      sessionId: 's1',
+      messages: [{ seq: 1, text: 'Superseded during resolve' }],
+      isCurrent: () => current,
+    })).rejects.toMatchObject({ code: 'superseded' })
+    expect(call).not.toHaveBeenCalled()
   })
 
   it('never forwards reasoning effort and marks the call as a session title', async () => {
