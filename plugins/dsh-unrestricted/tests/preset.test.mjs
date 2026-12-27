@@ -345,9 +345,9 @@ test("package manifest follows the repository release conventions", () => {
     access: "public",
     registry: "https://registry.npmjs.org/",
   });
-  // The preset's standard roster mounts tool-document, which first appears in
-  // the 0.3 host line.
-  assert.equal(manifest.engines.dsh, '>=0.3.0-rc.1');
+  // The preset's standard roster mounts progress-updates, which first appears
+  // in the 0.4 host line.
+  assert.equal(manifest.engines.dsh, '>=0.4.0-rc.1');
   assert.deepEqual(manifest.dsh, {
     bundle: { patch: "./cordis.patch.yml" },
     client: { platform: "web", inject: ["@deepseek-ai/dsh-client-locale"] },
