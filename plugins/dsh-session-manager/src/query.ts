@@ -8,11 +8,32 @@ import {
   type SessionResultFilter,
   type SessionSearchHit,
 } from '@deepseek-ai/dsh-session-query'
+import {
+  SessionSearchError,
+  type SessionSearchCapabilities,
+  type SessionSearchField,
+  type SessionSearchQuery,
+  type SessionSearchService,
+  type SessionSearchSessionHit,
+  type SessionSearchStreamFrame,
+} from '@deepseek-ai/dsh-session-search'
 import type { CallerExecution } from './caller.ts'
 import { callerFromExecution } from './caller.ts'
 import { pageItems, surfaceNote, UNTRUSTED_BACKGROUND, type ConversationItem, type ConversationView, type ModelSurfaceRow } from './conversation.ts'
 import { DEFAULT_TURN_LIMIT, MAX_TURN_LIMIT, type ResolvedConfig } from './contracts.ts'
-import { corpusStamp, decodeCursor, encodeCursor, prefixDigest, type CursorKey, type ListCursor, type ReadCursor, type SnapshotCursor, type SearchCursor } from './cursor.ts'
+import {
+  MAX_SEARCH_SEEN_IDS,
+  corpusStamp,
+  decodeCursor,
+  encodeCursor,
+  prefixDigest,
+  type CursorKey,
+  type ListCursor,
+  type ReadCursor,
+  type SearchBackend,
+  type SearchCursor,
+  type SnapshotCursor,
+} from './cursor.ts'
 import { findTitleMatches } from './title-search.ts'
 import { pageTurnSummaries, pageTurns, projectTurns } from './turns.ts'
 import { projectDetails } from './details.ts'
@@ -62,6 +83,10 @@ export type ToolOutcome =
 
 type QueryHost = Pick<SessionQueryEngine,
   'listSessions' | 'filterSessions' | 'observeSession' | 'readTitleSnapshots' | 'searchSessions'>
+
+export type SessionSearchHost = Pick<SessionSearchService, 'capabilities' | 'stream'>
+
+const MAX_SESSION_SEARCH_HOPS = 100
 
 export async function listSessions(
   query: QueryHost,
@@ -122,6 +147,7 @@ export async function searchSessions(
   exec: CallerExecution & { signal?: AbortSignal },
   config: ResolvedConfig,
   cursors: CursorKey,
+  getSessionSearch?: () => SessionSearchHost | undefined,
 ): Promise<ToolOutcome> {
   try {
     const signal = exec.signal
@@ -136,23 +162,37 @@ export async function searchSessions(
     assertLimit(limit, config.searchLimit)
     const rankSameCwd = caller.cwd !== undefined && request.cwd === undefined
     const filterKey = JSON.stringify({ text, scope, filters, cwd: caller.cwd ?? null, limit, rankSameCwd })
+    const rawSearch = scope === 'title' ? undefined : getSessionSearch?.()
+    const searchCaps = rawSearch === undefined ? undefined : rawSearch.capabilities()
+    const activeSearch = rawSearch !== undefined && searchCaps?.enabled === true
+      ? { service: rawSearch, caps: searchCaps }
+      : undefined
+    const contentBackend: SearchBackend = activeSearch === undefined ? 'session-query' : 'session-search'
     const titleMatches = scope === 'content' ? undefined : await findTitleMatches(query, filters, text, caller.cwd, signal)
     const excluded = new Set(titleMatches?.items.map(item => item.sessionId))
     let phase: SearchCursor['phase'] = titleMatches ? 'title' : rankSameCwd ? 'same' : 'rest'
     let hostCursor = ''
     let hostOffset = 0, hostPageStamp: string | undefined
     let titleOffset = 0
+    let seenIds: string[] = []
     if (request.cursor !== undefined) {
       const cursor = decodeCursor(request.cursor, 'search', cursors) as SearchCursor
       if (cursor.filter !== filterKey) invalid()
       if (cursor.titleStamp !== titleMatches?.stamp) stale()
       if ((cursor.phase === 'title' && !titleMatches) || (scope === 'title' && cursor.phase !== 'title')) invalid()
       if (!rankSameCwd && cursor.phase === 'same') invalid()
+      if (cursor.phase !== 'title') {
+        const cursorBackend: SearchBackend = cursor.backend ?? 'session-query'
+        if (cursorBackend !== contentBackend) invalid()
+      } else if (cursor.backend !== undefined) {
+        invalid()
+      }
       phase = cursor.phase
       hostCursor = cursor.hostCursor
       hostOffset = cursor.hostOffset ?? 0
       hostPageStamp = cursor.hostPageStamp
       titleOffset = cursor.titleOffset ?? 0
+      seenIds = cursor.seenIds === undefined ? [] : [...cursor.seenIds]
     }
     const titleRows: Record<string, unknown>[] = []
     if (phase === 'title' && titleMatches) {
@@ -162,13 +202,80 @@ export async function searchSessions(
       if (titleOffset < titleMatches.items.length || (scope === 'both' && titleRows.length === limit)) {
         const next: SearchCursor = titleOffset < titleMatches.items.length
           ? { kind: 'search', filter: filterKey, phase: 'title', hostCursor: '', titleOffset, titleStamp: titleMatches.stamp }
-          : { kind: 'search', filter: filterKey, phase: rankSameCwd ? 'same' : 'rest', hostCursor: '', titleStamp: titleMatches.stamp }
+          : { kind: 'search', filter: filterKey, phase: rankSameCwd ? 'same' : 'rest', hostCursor: '', backend: contentBackend, titleStamp: titleMatches.stamp }
         return { status: 'ok', trust: UNTRUSTED_BACKGROUND, items: titleRows, nextCursor: encodeCursor(next, cursors) }
       }
       if (scope === 'title') return { status: 'ok', trust: UNTRUSTED_BACKGROUND, items: titleRows }
       phase = rankSameCwd ? 'same' : 'rest'
     }
     const contentLimit = limit - titleRows.length
+    if (activeSearch !== undefined) {
+      const contentFields = activeSearch.caps.indexedFields.filter((f): f is Exclude<SessionSearchField, 'title'> => f !== 'title')
+      if (contentFields.length === 0) {
+        return { status: 'ok', trust: UNTRUSTED_BACKGROUND, items: titleRows }
+      }
+      const contentPhase: 'same' | 'rest' = phase === 'same' ? 'same' : 'rest'
+      const pulled = await pullNativeSearch(
+        activeSearch.service,
+        activeSearch.caps,
+        text,
+        contentFields,
+        request,
+        contentPhase,
+        contentLimit,
+        rankSameCwd,
+        caller.cwd,
+        excluded,
+        seenIds,
+        request.cursor !== undefined,
+        signal,
+      )
+      const hitIds = pulled.items.map(hit => hit.sessionId)
+      const recordsById = new Map<string, SessionRecord>()
+      if (hitIds.length > 0) {
+        const records = await query.filterSessions([{ kind: 'id', values: hitIds }], signal)
+        signal?.throwIfAborted()
+        for (const record of records) recordsById.set(record.header.id, record)
+      }
+      const missingTitleIds = pulled.items.filter(hit => hit.title === undefined).map(hit => hit.sessionId)
+      const titles = missingTitleIds.length > 0 ? await titlesFor(query, missingTitleIds, signal) : new Map<string, string>()
+      const next = pulled.next === undefined || pulled.next.seenIds.length > MAX_SEARCH_SEEN_IDS
+        ? undefined
+        : encodeCursor({
+          kind: 'search',
+          filter: filterKey,
+          phase: pulled.next.phase,
+          hostCursor: '',
+          backend: 'session-search',
+          ...pulled.next.seenIds.length === 0 ? {} : { seenIds: pulled.next.seenIds },
+          ...titleMatches ? { titleStamp: titleMatches.stamp } : {},
+        }, cursors)
+      return {
+        status: 'ok',
+        trust: UNTRUSTED_BACKGROUND,
+        items: [...titleRows, ...pulled.items.map(hit => {
+          const record = recordsById.get(hit.sessionId)
+          return {
+            sessionId: hit.sessionId,
+            title: hit.title ?? titles.get(hit.sessionId) ?? null,
+            cwd: hit.cwd ?? null,
+            live: record?.live ?? false,
+            persisted: record?.persisted ?? false,
+            sameCwd: caller.cwd !== undefined && hit.cwd === caller.cwd,
+            seq: hit.match.seq,
+            field: hit.match.field,
+            time: hit.match.time,
+            snippet: hit.match.snippet,
+            matchedBy: 'content',
+          }
+        })],
+        ...pulled.complete ? {} : {
+          complete: false,
+          ...pulled.indexState === undefined ? {} : { indexState: pulled.indexState },
+        },
+        ...next === undefined ? {} : { nextCursor: next },
+      }
+    }
     const collected: SessionSearchHit[] = []
     let pending: ({ phase: SearchCursor['phase'] } & SearchProgress) | undefined
     while (collected.length < contentLimit) {
@@ -191,7 +298,7 @@ export async function searchSessions(
     const titles = await titlesFor(query, collected.map(hit => hit.header.id), signal)
     const next = pending === undefined
       ? undefined
-      : encodeCursor({ kind: 'search', filter: filterKey, ...pending,
+      : encodeCursor({ kind: 'search', filter: filterKey, ...pending, backend: 'session-query',
         ...titleMatches ? { titleStamp: titleMatches.stamp } : {},
       }, cursors)
     return {
@@ -430,6 +537,139 @@ function phaseFilters(filters: readonly SessionResultFilter[], phase: SearchCurs
   return [...filters, { kind: 'cwd', values: [cwd] }]
 }
 
+type SearchIndexState = 'indexing' | 'settled' | 'failed'
+
+function mergeIndexState(current: SearchIndexState | undefined, next: SearchIndexState | undefined): SearchIndexState | undefined {
+  if (next === undefined) return current
+  if (current === undefined) return next
+  const rank: Record<SearchIndexState, number> = { settled: 1, indexing: 2, failed: 3 }
+  return rank[next] >= rank[current] ? next : current
+}
+
+async function pullNativeSearch(
+  search: SessionSearchHost,
+  caps: SessionSearchCapabilities,
+  text: string,
+  fields: readonly Exclude<SessionSearchField, 'title'>[],
+  request: SearchRequest,
+  startPhase: 'same' | 'rest',
+  contentLimit: number,
+  rankSameCwd: boolean,
+  callerCwd: string | undefined,
+  titleExcluded: ReadonlySet<string>,
+  initialSeenIds: readonly string[],
+  startContinuation: boolean,
+  signal: AbortSignal | undefined,
+): Promise<{
+  items: SessionSearchSessionHit[]
+  next?: { phase: 'same' | 'rest'; seenIds: string[] }
+  complete: boolean
+  indexState?: SearchIndexState
+}> {
+  const parents: Array<SessionId | null> = []
+  if (request.parentSessionId !== undefined) parents.push(brandSessionId(requiredId(request.parentSessionId)))
+  if (request.includeRoots === true) parents.push(null)
+  const createdAt = request.createdFrom !== undefined || request.createdTo !== undefined
+    ? {
+      ...request.createdFrom === undefined ? {} : { from: request.createdFrom },
+      ...request.createdTo === undefined ? {} : { to: request.createdTo },
+    }
+    : undefined
+  const seenIds = [...initialSeenIds]
+  const excludedSet = new Set<string>([...titleExcluded, ...seenIds])
+  const collected: SessionSearchSessionHit[] = []
+  let phase: 'same' | 'rest' = startPhase
+  let continuation = startContinuation
+  let complete = true
+  let indexState: SearchIndexState | undefined
+  let pending: { phase: 'same' | 'rest'; seenIds: string[] } | undefined
+  let hops = 0
+
+  while (collected.length < contentLimit) {
+    if (hops++ >= MAX_SESSION_SEARCH_HOPS) {
+      pending = { phase, seenIds }
+      break
+    }
+    signal?.throwIfAborted()
+    const remainingNeeded = contentLimit - collected.length
+    const pullLimit = Math.min(remainingNeeded, caps.maxLimit)
+    const targetCwd = request.cwd ?? (phase === 'same' && rankSameCwd ? callerCwd : undefined)
+    const query: SessionSearchQuery = {
+      query: text,
+      scope: targetCwd === undefined ? { kind: 'global' } : { kind: 'workspace', paths: [targetCwd] },
+      fields,
+      ...excludedSet.size === 0 ? {} : { excludeSessionIds: [...excludedSet].map(brandSessionId) },
+      ...parents.length === 0 ? {} : { parentSessions: parents },
+      ...createdAt === undefined ? {} : { createdAt },
+      limit: pullLimit,
+    }
+    const rawHits: SessionSearchSessionHit[] = []
+    let done: Extract<SessionSearchStreamFrame, { type: 'done' }> | undefined
+    for await (const frame of search.stream(query, {
+      ...signal === undefined ? {} : { signal },
+      ...continuation ? { continuation: true } : {},
+    })) {
+      if (frame.type === 'matches') {
+        rawHits.push(...frame.items)
+      } else {
+        done = frame
+        break
+      }
+    }
+    continuation = true
+    if (done === undefined) {
+      throw new SessionSearchError('session search stream ended without a terminal done frame', 'SESSION_SEARCH_INDEX_FAILED')
+    }
+    if (!done.complete) {
+      complete = false
+      indexState = mergeIndexState(indexState, done.progress?.state)
+    }
+
+    const skipCallerCwd = phase === 'rest' && rankSameCwd && callerCwd !== undefined
+    let addedToExcluded = 0
+    let overflowed = false
+    for (const hit of rawHits) {
+      if (collected.length >= contentLimit) {
+        if (!excludedSet.has(hit.sessionId) && !(skipCallerCwd && hit.cwd === callerCwd)) {
+          overflowed = true
+          break
+        }
+        continue
+      }
+      if (excludedSet.has(hit.sessionId)) continue
+      excludedSet.add(hit.sessionId)
+      seenIds.push(hit.sessionId)
+      addedToExcluded += 1
+      if (skipCallerCwd && hit.cwd === callerCwd) continue
+      collected.push(hit)
+    }
+
+    const effectiveHasMore = done.hasMore || overflowed
+    if (collected.length >= contentLimit) {
+      if (effectiveHasMore) pending = { phase, seenIds }
+      else if (phase === 'same') pending = { phase: 'rest', seenIds }
+      break
+    }
+    if (!effectiveHasMore || rawHits.length === 0) {
+      if (phase === 'same') {
+        phase = 'rest'
+        continue
+      }
+      break
+    }
+    if (addedToExcluded === 0) {
+      throw new SessionQueryError('session search continuation did not advance', 'SESSION_QUERY_INVALID_CURSOR')
+    }
+  }
+
+  return {
+    items: collected,
+    ...pending === undefined ? {} : { next: pending },
+    complete,
+    ...indexState === undefined ? {} : { indexState },
+  }
+}
+
 type SearchProgress = Pick<SearchCursor, 'hostCursor' | 'hostOffset' | 'hostPageStamp'>
 
 async function pullSearchPhase(
@@ -575,6 +815,10 @@ function failure(error: unknown, signal: AbortSignal | undefined): ToolOutcome |
     const status = error.code === 'SESSION_QUERY_SEARCH_DISABLED' ? 'disabled' : 'failed'
     return { status, code: error.code, message: error.message }
   }
+  if (error instanceof SessionSearchError) {
+    const status = error.code === 'SESSION_SEARCH_DISABLED' ? 'disabled' : 'failed'
+    return { status, code: error.code, message: error.message }
+  }
   const message = error instanceof Error ? error.message : 'session query operation failed'
   return { status: 'failed', code: 'SESSION_QUERY_TOOL_FAILED', message }
 }
@@ -582,6 +826,7 @@ function failure(error: unknown, signal: AbortSignal | undefined): ToolOutcome |
 function isAbort(error: unknown, signal: AbortSignal | undefined): boolean {
   if (signal?.aborted) return true
   if (error instanceof SessionQueryError && error.code === 'SESSION_QUERY_ABORTED') return true
+  if (error instanceof SessionSearchError && error.code === 'SESSION_SEARCH_ABORTED') return true
   return error instanceof Error && error.name === 'AbortError'
 }
 

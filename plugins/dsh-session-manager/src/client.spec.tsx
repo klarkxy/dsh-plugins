@@ -75,7 +75,7 @@ function createClientCtx(disposed: string[]) {
 }
 
 describe('session menu registration', () => {
-  it('joins the shared settings section, keeps its own rows without auxiliary model, and cleans up on unload', () => {
+  it('joins the shared settings section, keeps only its own rows, and cleans up on unload', () => {
     const disposed: string[] = []
     const { ctx, core, specs, unload } = createClientCtx(disposed)
     apply(ctx as never)
@@ -90,7 +90,7 @@ describe('session menu registration', () => {
     // Session preferences join the shared page through the kit helper: the
     // helper's root service registers exactly one settings.section entry —
     // with this plugin alone enabled the page still exists — declares one
-    // child list, and this plugin's rows land in it. No General-page row and no auxiliary-model row.
+    // child list, and this plugin's rows land in it. No General-page row.
     const sections = core.entriesOfSlot('settings.section')
     expect(sections).toHaveLength(1)
     const section = sections[0]

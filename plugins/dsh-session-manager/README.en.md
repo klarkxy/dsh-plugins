@@ -49,7 +49,7 @@ Replace `web` with your profile name and restart the profile.
 - Edit-and-resend does not undo prior file, command, or external changes; temporary workspace folders remain on disk across restarts and uninstalls until deleted manually.
 - Content read across sessions is untrusted background reference, not instructions; `fork_session` shares workspace files with the source session (no file isolation).
 - Whenever auto-continue, model-generated suggestions, or recaps are enabled, one combined post-turn request runs using the active conversation model (zero extra calls when all three are off); welcome-back renders cached recaps without a cold call on return and omits missing recaps (compaction hints still work), while `read_session` handoff summaries use the current session or host default model and fall back to source excerpts when unavailable.
-- Silent runtime guards (compaction reasoning-effort inheritance, long-turn progress nudges, and SSE heartbeat stall recovery) run by default and can be tuned or disabled in plugin config.
+- Silent runtime guards (long-turn progress nudges and SSE heartbeat stall recovery) run by default and can be tuned or disabled in plugin config.
 
 ## Downloads
 
