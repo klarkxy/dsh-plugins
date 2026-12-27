@@ -354,26 +354,6 @@
       "directory": "plugins/dsh-newapi"
     },
     {
-      "slug": "workspace-folders",
-      "package": "@klarkxy/dsh-workspace-folders",
-      "category": "sessions",
-      "kind": "plugin",
-      "title": {
-        "zh": "工作区文件夹",
-        "en": "Workspace Folders"
-      },
-      "summary": {
-        "zh": "为每个工作区添加多个文件夹，在 Agent 对话中一起使用。",
-        "en": "Add multiple folders to each workspace and use them together in Agent conversations."
-      },
-      "readme": {
-        "zh": "README.md",
-        "en": "README.en.md"
-      },
-      "repository": "https://github.com/klarkxy/dsh-plugins",
-      "directory": "plugins/dsh-workspace-folders"
-    },
-    {
       "slug": "prompt-override",
       "package": "@klarkxy/dsh-prompt-override",
       "category": "workflow",

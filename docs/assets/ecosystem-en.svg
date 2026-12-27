@@ -41,14 +41,13 @@
   <rect x="490" y="106" width="434" height="128" rx="14" fill="#ffffff" stroke="#99f6e4" stroke-width="1.6"/>
   <rect x="490" y="106" width="6" height="128" rx="3" fill="#0d9488"/>
   <text x="510" y="132" class="f t-cat">Sessions &amp; Memory</text>
-  <text x="510" y="150" class="f t-cat-sub">Cross-repo search, multi-folder workspaces, auto titles, and reviews</text>
+  <text x="510" y="150" class="f t-cat-sub">Cross-repo search, auto titles, context cleanup, and reviews</text>
   <g class="f t-pill" text-anchor="middle">
     <rect x="510" y="162" width="116" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="568" y="179">Session Manager</text>
-    <rect x="634" y="162" width="132" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="700" y="179">Workspace Folders</text>
-    <rect x="774" y="162" width="84" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="816" y="179">Auto Title</text>
+    <rect x="634" y="162" width="84" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="676" y="179">Auto Title</text>
+    <rect x="726" y="162" width="114" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="783" y="179">Context Cleaner</text>
 
-    <rect x="510" y="196" width="114" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="567" y="213">Context Cleaner</text>
-    <rect x="632" y="196" width="142" height="26" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/><text x="703" y="213">Quick Review (testing)</text>
+    <rect x="510" y="196" width="142" height="26" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/><text x="581" y="213">Quick Review (testing)</text>
   </g>
 
   <!-- Card 3: Models -->

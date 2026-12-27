@@ -26,14 +26,15 @@
       "name": "@klarkxy/dsh-workspace-folders",
       "state": "published",
       "reason": {
-        "zh": "已有 npm 发布记录；后续版本按正常更新流程维护。",
-        "en": "Published on npm; subsequent versions follow the normal update workflow."
+        "zh": "源码已移除；保留历史发布凭据，已移出构建与发布。",
+        "en": "Source removed; retains historical publication proof and stays outside builds and releases."
       },
       "publication": {
         "version": "0.1.0",
         "publishedAt": "2026-11-18T05:39:02.977Z",
         "integrity": "sha512-Ffi6gBsbMuXO82SQZvA0XlJhlJpeiBcIb4y7HGVldr12zyFrTWYsgMFmSdAmEb27zKj2bjzx9WFQkNVuEx6lmA=="
-      }
+      },
+      "retired": true
     },
     {
       "name": "@klarkxy/dsh-dot",

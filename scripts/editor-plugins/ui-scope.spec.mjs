@@ -24,7 +24,6 @@ const roots = {
   'dsh-tool-graph': ['.tgr-root'],
   'dsh-sidebar-layout': ['.sl-root', '[data-dsh-sidebar-layout'],
   'dsh-unrestricted': ['[data-dsh-unrestricted-warning]'],
-  'dsh-workspace-folders': ['.workspace-folders'],
   'dsh-zhihu': ['.zhihu-panel', '.zs-page'],
 }
 const skip = new Set(['node_modules', 'lib', 'dist', 'coverage', 'test', 'tests'])
