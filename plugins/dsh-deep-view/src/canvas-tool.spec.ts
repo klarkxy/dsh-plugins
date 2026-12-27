@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { assertObjectJsonSchema, projectToolSchema, validateJsonSchemaValue, type ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { createRpc, createShowCanvasTool, handoffPendingSession, apply, type CanvasProbeWaiter, type CanvasServices } from './index.ts'
+import { createRpc, createShowCanvasTool, handoffPendingSession, apply, type CanvasProbeWaiter, type CanvasServices, type WorkspaceFileScope } from './index.ts'
 import { precheckCanvasHtml, scanCanvasSecrets } from './canvas/precheck.ts'
-import { fileAddressFor, sessionFileAddress, sessionFileOf, isAbsoluteWorkspacePath } from './file-address.ts'
+import { fileAddressFor, resolveWorkspacePath, sessionFileAddress, sessionFileOf, isAbsoluteWorkspacePath, type WorkspaceLocation } from './file-address.ts'
 import { CANVAS_OWNER, clampCanvasPreferredWidth } from './contracts.ts'
 
 function hostFixture(options: { cwd?: string; roots?: boolean; existing?: string[] } = {}) {
@@ -65,31 +65,39 @@ describe('show_canvas Host boundary', () => {
   it('proceeds without the workspaceFiles service and reports missing on stat failure', async () => {
     const { host, exec } = hostFixture({ cwd: '/work' })
     const noService = createShowCanvasTool(host, services({})) as unknown as Tool
-    expect(await noService.execute({ path: 'demo.html' }, exec)).toMatchObject({ status: 'shown', path: 'demo.html', address: 'dsh-resource://file/session/session-test/demo.html' })
+    expect(await noService.execute({ path: 'demo.html' }, exec)).toMatchObject({ status: 'shown', path: 'demo.html', address: 'dsh-resource://file/session/session-test//work/demo.html' })
     const missing = createShowCanvasTool(host, services({ workspaceFiles: statFail() })) as unknown as Tool
     const value = await missing.execute({ path: 'demo.html' }, exec)
     expect(value).toMatchObject({ status: 'missing' })
     expect(String(value.summary)).toContain('write')
   })
-  it('addresses the stat absolute path relative to the session workspace root', async () => {
+  it('addresses the stat absolute path using DSH 0.4 session address grammar', async () => {
     const { host, exec } = hostFixture({ cwd: '/work' })
     const tool = createShowCanvasTool(host, services({ workspaceFiles: statOk('/work/sub/demo.html') })) as unknown as Tool
     const value = await tool.execute({ path: 'sub/demo.html', title: 'Demo' }, exec)
-    expect(value).toMatchObject({ status: 'shown', path: 'sub/demo.html', address: 'dsh-resource://file/session/session-test/sub/demo.html', title: 'Demo' })
+    expect(value).toMatchObject({ status: 'shown', path: 'sub/demo.html', address: 'dsh-resource://file/session/session-test//work/sub/demo.html', title: 'Demo' })
     const meta = tool.output.presentationMeta({ path: 'sub/demo.html' }, value)
-    expect(meta).toEqual({ owner: CANVAS_OWNER, path: 'sub/demo.html', address: 'dsh-resource://file/session/session-test/sub/demo.html', title: 'Demo' })
+    expect(meta).toEqual({ owner: CANVAS_OWNER, path: 'sub/demo.html', address: 'dsh-resource://file/session/session-test//work/sub/demo.html', title: 'Demo' })
     expect(tool.output.presentationMeta({}, { owner: CANVAS_OWNER, status: 'missing' })).toBeNull()
   })
   it('uses the sandbox policy root when the session header has no cwd', async () => {
     const { host, exec } = hostFixture()
-    const statPaths: { scope: { sessionId: string; workspaceRoot: string }; path: string }[] = []
+    const statCalls: { scope: WorkspaceFileScope; location: WorkspaceLocation }[] = []
     const tool = createShowCanvasTool(host, services({
-      workspaceFiles: { stat: async (scope: { sessionId: string; workspaceRoot: string }, path: string) => { statPaths.push({ scope, path }); return { absolutePath: '/fallback/root/a.html' } } },
+      workspaceFiles: {
+        stat: async (scope: WorkspaceFileScope, location: WorkspaceLocation) => {
+          statCalls.push({ scope, location })
+          return { absolutePath: '/fallback/root/a.html' }
+        },
+      },
       sandboxPolicy: { workspaceRoot: '/fallback/root' },
     })) as unknown as Tool
     const value = await tool.execute({ path: 'a.html' }, exec)
-    expect(value).toMatchObject({ status: 'shown', address: 'dsh-resource://file/session/session-test/a.html' })
-    expect(statPaths).toEqual([{ scope: { sessionId: 'session-test', workspaceRoot: '/fallback/root' }, path: 'a.html' }])
+    expect(value).toMatchObject({ status: 'shown', address: 'dsh-resource://file/session/session-test//fallback/root/a.html' })
+    expect(statCalls).toEqual([{
+      scope: { sessionId: 'session-test', roots: [{ host: { kind: 'local' }, rootDir: '/fallback/root' }] },
+      location: { path: '/fallback/root/a.html' },
+    }])
   })
   it('skips registration but keeps show_view when show_canvas is already registered', async () => {
     const { host, registered, warnings } = hostFixture({ existing: ['show_canvas'] })
@@ -122,17 +130,22 @@ describe('file address grammar', () => {
     expect(sessionFileAddress('s1', 'C:/work/a.html')).toBe('dsh-resource://file/session/s1/C:/work/a.html')
     expect(sessionFileAddress('s:id', 'a.html')).toBe('dsh-resource://file/session/s:id/a.html')
   })
-  it('fileAddressFor relatives absolute paths inside the workspace root only', () => {
-    expect(fileAddressFor('s1', '/work', '/work/demo.html')).toBe('dsh-resource://file/session/s1/demo.html')
-    expect(fileAddressFor('s1', '/work/', '/work')).toBe('dsh-resource://file/session/s1/')
+  it('fileAddressFor preserves absolute paths and resolves relative paths against cwd (with optional hostId)', () => {
+    expect(resolveWorkspacePath('/work', 'sub/a.html')).toBe('/work/sub/a.html')
+    expect(resolveWorkspacePath('C:\\work', './a.html')).toBe('C:\\work\\a.html')
+    expect(fileAddressFor('s1', '/work', '/work/demo.html')).toBe('dsh-resource://file/session/s1//work/demo.html')
+    expect(fileAddressFor('s1', '/work/', '/work')).toBe('dsh-resource://file/session/s1//work')
     expect(fileAddressFor('s1', '/work', '/other/demo.html')).toBe('dsh-resource://file/session/s1//other/demo.html')
-    expect(fileAddressFor('s1', 'C:\\work', 'C:\\work\\a.html')).toBe('dsh-resource://file/session/s1/a.html')
+    expect(fileAddressFor('s1', 'C:\\work', 'C:\\work\\a.html')).toBe('dsh-resource://file/session/s1/C:/work/a.html')
+    expect(fileAddressFor('s1', 'C:\\work', 'a.html')).toBe('dsh-resource://file/session/s1/C:/work/a.html')
     expect(fileAddressFor('s1', undefined, 'a.html')).toBe('dsh-resource://file/session/s1/a.html')
-    expect(fileAddressFor('s1', '/work', 'sub/a.html')).toBe('dsh-resource://file/session/s1/sub/a.html')
+    expect(fileAddressFor('s1', '/work', 'sub/a.html')).toBe('dsh-resource://file/session/s1//work/sub/a.html')
+    expect(fileAddressFor('s1', '/srv/app', 'sub/a.html', 'ssh-1')).toBe('dsh-resource://file/session/s1//srv/app/sub/a.html?host=ssh-1')
   })
-  it('sessionFileOf decodes what sessionFileAddress wrote and rejects foreign addresses', () => {
+  it('sessionFileOf decodes what sessionFileAddress wrote (including hostId) and rejects foreign addresses', () => {
     expect(sessionFileOf('dsh-resource://file/session/s%201/dir/my%20file.html')).toEqual({ sessionId: 's 1', path: 'dir/my file.html' })
     expect(sessionFileOf('dsh-resource://file/session/s1/a.html?x=1')).toEqual({ sessionId: 's1', path: 'a.html' })
+    expect(sessionFileOf('dsh-resource://file/session/s1//srv/app/a.html?host=ssh%201#frag')).toEqual({ sessionId: 's1', path: '/srv/app/a.html', hostId: 'ssh 1' })
     expect(sessionFileOf('dsh-resource://file/absolute/C:/a.html')).toBeUndefined()
     expect(sessionFileOf('dsh-resource://file/session/')).toBeUndefined()
     expect(sessionFileOf('not-an-address')).toBeUndefined()
@@ -187,15 +200,15 @@ describe('show_canvas static precheck and first-paint health probe', () => {
     const probes = new Map<string, CanvasProbeWaiter>()
     const rpc = createRpc(host, new Map(), new Map(), undefined, new Map(), new Map(), probes)
     const files: Record<string, string> = {
-      'app.html': '<!doctype html><html><body><script src="broken.js"></script></body></html>',
-      'broken.js': 'const ok = 1;',
+      '/work/app.html': '<!doctype html><html><body><script src="broken.js"></script></body></html>',
+      '/work/broken.js': 'const ok = 1;',
     }
     const ws: CanvasServices['workspaceFiles'] = {
-      stat: async (_scope, p) => {
-        if (!(p in files)) throw new Error('ENOENT')
-        return { absolutePath: `/work/${p}` }
+      stat: async (_scope, loc) => {
+        if (!(loc.path in files)) throw new Error('ENOENT')
+        return { absolutePath: loc.path }
       },
-      readBytes: async (_scope, p) => ({ data: utf8(files[p]!) }),
+      readBytes: async (_scope, loc) => ({ data: utf8(files[loc.path]!) }),
     }
     const tool = createShowCanvasTool(host, services({ workspaceFiles: ws }), undefined, probes, {
       makeId: () => 'probe-1',
@@ -208,7 +221,7 @@ describe('show_canvas static precheck and first-paint health probe', () => {
     const queried = await rpc('canvas.probe', { sessionId: 'session-test', callId: 'call-canvas' }, new AbortController().signal)
     expect(queried).toEqual({
       ok: true,
-      value: { probeId: 'probe-1', path: 'app.html', address: 'dsh-resource://file/session/session-test/app.html', title: 'App' },
+      value: { probeId: 'probe-1', path: 'app.html', address: 'dsh-resource://file/session/session-test//work/app.html', title: 'App' },
     })
 
     const firstReport = await rpc('canvas.report', {
@@ -265,13 +278,13 @@ describe('show_canvas static precheck and first-paint health probe', () => {
     let releaseRead!: () => void
     const slowGate = new Promise<void>(resolve => { releaseRead = resolve })
     const ws: CanvasServices['workspaceFiles'] = {
-      stat: async (_scope, p) => {
-        if (p === '/work/sub/demo.html' || p === 'sub/demo.html') return { absolutePath: '/work/sub/demo.html' }
-        if (p === 'sub/app.js') return { absolutePath: '/work/sub/app.js' }
-        throw new Error(`unexpected stat: ${p}`)
+      stat: async (_scope, loc) => {
+        if (loc.path === '/work/sub/demo.html') return { absolutePath: '/work/sub/demo.html' }
+        if (loc.path === '/work/sub/app.js') return { absolutePath: '/work/sub/app.js' }
+        throw new Error(`unexpected stat: ${loc.path}`)
       },
-      readBytes: async (_scope, p) => {
-        if (p === 'sub/demo.html') {
+      readBytes: async (_scope, loc) => {
+        if (loc.path === '/work/sub/demo.html') {
           await slowGate
           return { data: utf8('<!doctype html><html><head><script src="./app.js"></script></head><body>ok</body></html>') }
         }
@@ -290,7 +303,7 @@ describe('show_canvas static precheck and first-paint health probe', () => {
     const redirects = new Map<string, string>()
     handoffPendingSession(new Map(), redirects, 'session-test', 'session-next', undefined, probes)
     expect(probes.get('probe-abs')?.sessionId).toBe('session-next')
-    expect(probes.get('probe-abs')?.address).toBe('dsh-resource://file/session/session-next/sub/demo.html')
+    expect(probes.get('probe-abs')?.address).toBe('dsh-resource://file/session/session-next//work/sub/demo.html')
 
     await rpc('canvas.report', {
       sessionId: 'session-next',
@@ -368,7 +381,7 @@ describe('show_canvas inline surface, preferred_width clamping, and 100vh preche
     expect(tool.output.presentationMeta({}, inlineRes)).toEqual({
       owner: CANVAS_OWNER,
       path: '.dsh/deep-view/fsm.html',
-      address: 'dsh-resource://file/session/session-test/.dsh/deep-view/fsm.html',
+      address: 'dsh-resource://file/session/session-test//work/.dsh/deep-view/fsm.html',
       title: 'FSM Stepper',
       surface: 'inline',
       preferredWidth: 240,
@@ -392,7 +405,7 @@ describe('show_canvas inline surface, preferred_width clamping, and 100vh preche
     const rpc = createRpc(host, new Map(), new Map(), undefined, new Map(), new Map(), probes)
     const htmlBytes = new TextEncoder().encode('<!doctype html><html><body>hello</body></html>')
     const ws: CanvasServices['workspaceFiles'] = {
-      stat: async () => ({ absolutePath: '/work/demo.html', size: htmlBytes.byteLength }),
+      stat: async () => ({ absolutePath: '/work/demo.html', bytes: htmlBytes.byteLength }),
       readBytes: async () => ({ data: htmlBytes }),
     }
     const tool = createShowCanvasTool(host, services({ workspaceFiles: ws }), undefined, probes, {
@@ -515,24 +528,24 @@ describe('show_canvas inline surface, preferred_width clamping, and 100vh preche
     const readCalls: string[] = []
     const { host, exec } = hostFixture({ cwd: '/work' })
     const ws: CanvasServices['workspaceFiles'] = {
-      stat: async (_scope, rel) => {
-        statCalls.push(rel)
-        if (rel === 'missing.png') throw new Error('ENOENT')
-        return { absolutePath: `/work/${rel}`, size: 16 }
+      stat: async (_scope, loc) => {
+        statCalls.push(loc.path)
+        if (loc.path === '/work/missing.png') throw new Error('ENOENT')
+        return { absolutePath: loc.path, bytes: 16 }
       },
-      readBytes: async (_scope, rel) => {
-        readCalls.push(rel)
-        if (rel === 'demo.html') return { data: htmlBytes }
-        if (rel === 'app.js') return { data: jsBytes }
-        throw new Error(`unexpected readBytes for ${rel}`)
+      readBytes: async (_scope, loc) => {
+        readCalls.push(loc.path)
+        if (loc.path === '/work/demo.html') return { data: htmlBytes }
+        if (loc.path === '/work/app.js') return { data: jsBytes }
+        throw new Error(`unexpected readBytes for ${loc.path}`)
       },
     }
     const tool = createShowCanvasTool(host, services({ workspaceFiles: ws })) as unknown as Tool
     const res = await tool.execute({ path: 'demo.html' }, exec)
     expect(res).toMatchObject({ owner: CANVAS_OWNER, status: 'shown', path: 'demo.html' })
-    expect(statCalls).toContain('hero.png')
-    expect(statCalls).toContain('missing.png')
-    expect(readCalls).toEqual(['demo.html', 'app.js'])
+    expect(statCalls).toContain('/work/hero.png')
+    expect(statCalls).toContain('/work/missing.png')
+    expect(readCalls).toEqual(['/work/demo.html', '/work/app.js'])
     expect(String(res.summary)).toContain('missing.png')
     expect(String(res.summary)).not.toContain('hero.png')
   })

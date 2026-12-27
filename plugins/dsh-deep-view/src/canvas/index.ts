@@ -2,7 +2,7 @@
 // body share one implementation id, gated on the host's developer-tools switch.
 import { CANVAS_RENDERER_ID, canvasPreviewDefinition, type CanvasPreviewDefinition } from './definition.ts'
 import { InlineHtmlCard, type InlineHtmlCardProps } from './InlineHtmlCard.tsx'
-import { sessionFileOf } from '../file-address.ts'
+import { sessionFileOf, workspaceLocationOf, type WorkspaceLocation } from '../file-address.ts'
 import type { CanvasFileBytes } from './pack.ts'
 import type { RemoteResult, ReadCanvasRelated } from './read-relative.ts'
 import {
@@ -35,6 +35,23 @@ export type {
   ReadCanvasRelated,
 }
 
+/** Wire client for `remote.workspaceFiles.readBytes` in DSH 0.4 (`WorkspaceLocation`). */
+export type WorkspaceFilesRemoteClient = {
+  readBytes(
+    sessionId: string,
+    location: WorkspaceLocation,
+    options: { readonly baseFile?: string; readonly range?: { readonly offset?: number; readonly length?: number } },
+    signal?: AbortSignal,
+  ): Promise<RemoteResult<CanvasFileBytes>>
+}
+
+type LegacyWorkspaceFilesReadBytes = (
+  sessionId: string,
+  path: string,
+  options: { readonly baseFile?: string },
+  signal?: AbortSignal,
+) => Promise<RemoteResult<CanvasFileBytes>>
+
 /** Services the canvas preview needs; each member is already guarded by the caller. */
 export type CanvasScope = {
   readonly locale: { bind(ns: string): (key: string, params?: Record<string, unknown>) => string }
@@ -44,13 +61,15 @@ export type CanvasScope = {
     register(spec: Record<string, unknown>, render: unknown): () => void
   }
   readonly remote: {
-    workspaceFiles?: {
-      readBytes(sessionId: string, path: string, options?: { baseFile?: string }, signal?: AbortSignal): Promise<RemoteResult<CanvasFileBytes>>
-    }
+    workspaceFiles?: WorkspaceFilesRemoteClient
   }
   readonly reportFirstPaint?: (address: string, report: CanvasFirstPaintReport) => void
   /** Right-sidebar opener, so `dv.openSidebar()` can focus the previewed resource. */
   readonly openResource?: (address: string) => void
+  /** Legacy DSH 0.3 string-path wire mode detected from Typert; defaults to DSH 0.4 `WorkspaceLocation`. */
+  readonly useLegacyWorkspacePaths?: boolean
+  /** Optional relative-baseFile resolver for historic 0.3 persisted addresses replayed on 0.4. */
+  readonly resolveBaseFile?: (sessionId: string, baseFile: string, hostId?: string) => { readonly baseFile: string; readonly hostId?: string }
 }
 
 /**
@@ -71,7 +90,24 @@ export function registerCanvasPreview(scope: CanvasScope, locale: string): () =>
     if (!file || typeof scope.remote.workspaceFiles?.readBytes !== 'function') {
       return Promise.resolve<RemoteResult<CanvasFileBytes>>({ ok: false, error: { message: `dsh-deep-view: cannot read "${relativePath}" for "${address}"` } })
     }
-    return scope.remote.workspaceFiles.readBytes(file.sessionId, relativePath, { baseFile: file.path }, signal)
+    const resolvedBase = scope.resolveBaseFile?.(file.sessionId, file.path, file.hostId) ?? {
+      baseFile: file.path,
+      ...(file.hostId === undefined ? {} : { hostId: file.hostId }),
+    }
+    if (scope.useLegacyWorkspacePaths === true) {
+      return (scope.remote.workspaceFiles.readBytes as unknown as LegacyWorkspaceFilesReadBytes)(
+        file.sessionId,
+        relativePath,
+        { baseFile: resolvedBase.baseFile },
+        signal,
+      )
+    }
+    return scope.remote.workspaceFiles.readBytes(
+      file.sessionId,
+      workspaceLocationOf(relativePath, resolvedBase.hostId),
+      { baseFile: resolvedBase.baseFile },
+      signal,
+    )
   }
   const reportFirstPaint = scope.reportFirstPaint
   const disposeBody = scope.slots.inject('sidebar.right.tab.document', () => scope.slots.register(

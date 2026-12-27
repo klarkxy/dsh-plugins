@@ -96,7 +96,8 @@ describe('canvas PR review regressions', () => {
     const bReadEntered = new Promise<void>(resolve => { onBReadEntered = resolve })
     let releaseBRead: (() => void) | undefined
     const listeners = new Map<string, Set<() => void>>()
-    const readBytes = vi.fn(async (_sessionId: string, reqPath: string, _opts?: { baseFile?: string }, signal?: AbortSignal) => {
+    const readBytes = vi.fn(async (_sessionId: string, loc: { path: string }, _opts?: { baseFile?: string }, signal?: AbortSignal) => {
+      const reqPath = loc.path
       if (reqPath === 'app.html') return { ok: true as const, value: { data: htmlBytes, absolutePath: '/ws/app.html' } }
       if (reqPath === './a.js' || reqPath === 'a.js') return { ok: true as const, value: { data: bytes(aContent), absolutePath: '/ws/a.js' } }
       if (reqPath === './b.js' || reqPath === 'b.js') {
@@ -154,7 +155,8 @@ describe('canvas PR review regressions', () => {
     const htmlBytes = bytes('<!doctype html><html><head><script src="./later.js"></script></head><body>ok</body></html>')
     let laterExists = false
     const listeners = new Map<string, Set<() => void>>()
-    const readBytes = vi.fn(async (_sessionId: string, reqPath: string) => {
+    const readBytes = vi.fn(async (_sessionId: string, loc: { path: string }) => {
+      const reqPath = loc.path
       if (reqPath === 'app.html') return { ok: true as const, value: { data: htmlBytes, absolutePath: '/ws/app.html' } }
       if (reqPath === './later.js' || reqPath === 'later.js') {
         if (!laterExists) return { ok: false as const, error: { message: 'ENOENT' } }
@@ -271,7 +273,8 @@ describe('canvas PR review regressions', () => {
     let revalInFlight = 0
     let revalMaxInFlight = 0
     const listeners = new Map<string, Set<() => void>>()
-    const readBytes = vi.fn(async (_sessionId: string, reqPath: string) => {
+    const readBytes = vi.fn(async (_sessionId: string, loc: { path: string }) => {
+      const reqPath = loc.path
       if (reqPath === 'app.html') return { ok: true as const, value: { data: htmlBytes, absolutePath: '/ws/app.html' } }
       const match = /d(\d+)\.js$/u.exec(reqPath)
       if (match) {

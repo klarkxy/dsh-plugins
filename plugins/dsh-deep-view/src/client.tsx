@@ -5,8 +5,8 @@ import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { checkShownView, validateViewAnswer } from './core/index.js'
 import { createClientPluginLogger, installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { CANVAS_OWNER, PLUGIN_NAME, RPC_CHANNEL, VIEW_OWNER, WIDGET_OWNER, clampCanvasPreferredWidth, isRecord, type CanvasProbeDescriptor, type CanvasSurface, type PendingView, type RpcResult, type ShownView, type ViewNode, type ViewPresentation } from './contracts.ts'
-import { sessionFileAddress, sessionFileOf } from './file-address.ts'
-import { InlineCanvasPreview, InlineHtmlCard, notifyInlineCanvasResource, notifySessionInlineCanvases, readMountedCanvasSettlement, registerCanvasPreview, type CanvasFirstPaintReport, type CanvasScope, type ReadWorkspaceCanvasBytes, type SubscribeCanvasResource } from './canvas/index.ts'
+import { fileAddressFor, isAbsoluteWorkspacePath, resolveWorkspacePath, sessionFileAddress, sessionFileOf, workspaceLocationOf, type WorkspaceLocation } from './file-address.ts'
+import { InlineCanvasPreview, InlineHtmlCard, notifyInlineCanvasResource, notifySessionInlineCanvases, readMountedCanvasSettlement, registerCanvasPreview, type CanvasFirstPaintReport, type CanvasScope, type ReadWorkspaceCanvasBytes, type SubscribeCanvasResource, type WorkspaceFilesRemoteClient } from './canvas/index.ts'
 import type { ToolViewProps, ToolArgsView, ReplyViewProps, ReplySnapshot } from './runtime.ts'
 import { LegacyViewCard, WidgetCard, type Answer } from './widget.tsx'
 import { DvuiRoot } from './ui.tsx'
@@ -653,6 +653,7 @@ export type CanvasRuntimeSnapshot = {
   readonly developerTools?: DeveloperToolsEnabled
   readonly readCanvasBytes?: ReadWorkspaceCanvasBytes
   readonly subscribeResource?: SubscribeCanvasResource
+  readonly resolveAddress?: (sessionId: string, path: string) => string
   readonly hasWorkspaceFiles: boolean
   readonly previewMounted: boolean
 }
@@ -683,6 +684,7 @@ export function createCanvasRuntimeStore(initial?: Partial<CanvasRuntimeSnapshot
         && next.developerTools === state.developerTools
         && next.readCanvasBytes === state.readCanvasBytes
         && next.subscribeResource === state.subscribeResource
+        && next.resolveAddress === state.resolveAddress
         && next.hasWorkspaceFiles === state.hasWorkspaceFiles
         && next.previewMounted === state.previewMounted
       ) return
@@ -753,7 +755,7 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
   const canToggleCodingView = typeof devTools?.setValue === 'function' || typeof devTools?.set === 'function'
   const pendingEnableOpenRef = useRef<string | undefined>(undefined)
 
-  const address = read.address ?? probeReadyAddress ?? (read.phase !== 'result' && read.shown === false && typeof path === 'string' ? sessionFileAddress(props.sessionId, path) : undefined)
+  const address = read.address ?? probeReadyAddress ?? (read.phase !== 'result' && read.shown === false && typeof path === 'string' ? (runtimeSnap.resolveAddress?.(props.sessionId, path) ?? sessionFileAddress(props.sessionId, path)) : undefined)
   const name = title ?? (path ? path.split('/').filter(Boolean).at(-1) : undefined) ?? 'canvas'
   const sessionRunning = props.useSession?.(snapshot => snapshot.running)
   const settledToolSig = props.useChat?.(snapshot => {
@@ -938,17 +940,171 @@ type Client = Context & {
   uiConversation?: { interactions?: { register(definition: { id: string; onInteraction(request: SelectionGesture & { open(): void; preventDefault?(): void }): void }): () => void } }
 }
 
+type ClientSessionRow = {
+  readonly cwd?: string
+  readonly projectionValues?: { readonly workingDirectory?: unknown }
+}
+
+type ClientSessionsLike = {
+  readonly list?: { getSnapshot(): { readonly byId?: Record<string, ClientSessionRow | undefined> } }
+  binding?(sessionId: string): {
+    readonly session?: {
+      workingDirectory?(): string | undefined
+      executionWorkingDirectory?(): string | undefined
+      readonly projections?: {
+        faceOf?(key: string): { getSnapshot(): unknown } | undefined
+      }
+    }
+  } | undefined
+}
+
+type ClientResourceSourceLike = {
+  getSnapshot(): { readonly status?: string; readonly value?: { readonly version?: string }; readonly failure?: { readonly code?: string } }
+  subscribe(listener: () => void): () => void
+}
+
+type ClientResourcesLike = {
+  subscribe?(address: string, listener: () => void): () => void
+  source?(address: string): ClientResourceSourceLike
+}
+
+type LegacyClientWorkspaceReadBytes = (
+  sessionId: string,
+  path: string,
+  options: { readonly baseFile?: string },
+  signal?: AbortSignal,
+) => ReturnType<WorkspaceFilesRemoteClient['readBytes']>
+
 type CanvasClientScope = CanvasScope & {
   configForms: { developerTools: { enabled: DeveloperToolsEnabled } }
   remote: {
-    workspaceFiles?: CanvasScope['remote']['workspaceFiles'] & {
+    workspaceFiles?: WorkspaceFilesRemoteClient & {
       subscribe?(address: string, listener: () => void): () => void
       watch?(address: string, listener: () => void): () => void
     }
   }
-  resources?: {
-    subscribe?(address: string, listener: () => void): () => void
+  resources?: ClientResourcesLike
+}
+
+function readClientSessions(ctx: Context): ClientSessionsLike | undefined {
+  const getter = (ctx as unknown as { get?(name: string): unknown }).get
+  if (typeof getter !== 'function') return undefined
+  const value = getter.call(ctx, 'sessions')
+  return isRecord(value) ? value as unknown as ClientSessionsLike : undefined
+}
+
+function resolveClientSessionContext(
+  sessions: ClientSessionsLike | undefined,
+  sessionId: string,
+): { readonly cwd?: string; readonly hostId?: string } {
+  const binding = sessions?.binding?.(sessionId)
+  const rawHost = binding?.session?.projections?.faceOf?.('workingDirectoryHost')?.getSnapshot?.()
+  const execHost = isRecord(rawHost) && typeof rawHost.id === 'string' && rawHost.id !== '' && typeof rawHost.cwd === 'string' && rawHost.cwd !== ''
+    ? { id: rawHost.id, cwd: rawHost.cwd }
+    : undefined
+  let listedCwd: string | undefined
+  const byId = sessions?.list?.getSnapshot?.().byId
+  if (isRecord(byId) && Object.hasOwn(byId, sessionId)) {
+    const row = byId[sessionId]
+    if (isRecord(row)) {
+      const projected = isRecord(row.projectionValues) ? row.projectionValues.workingDirectory : undefined
+      listedCwd = typeof projected === 'string' && projected !== ''
+        ? projected
+        : typeof row.cwd === 'string' && row.cwd !== '' ? row.cwd : undefined
+    }
   }
+  const cwd = binding?.session?.executionWorkingDirectory?.()
+    ?? execHost?.cwd
+    ?? binding?.session?.workingDirectory?.()
+    ?? listedCwd
+  return {
+    ...(cwd !== undefined && cwd !== '' ? { cwd } : {}),
+    ...(execHost !== undefined ? { hostId: execHost.id } : {}),
+  }
+}
+
+/** Detect legacy DSH 0.3 string-path wire contract from Typert when present; defaults to DSH 0.4 `WorkspaceLocation`. */
+function usesLegacyWorkspacePaths(ctx: Context): boolean {
+  const getter = (ctx as unknown as { get?(name: string): unknown }).get
+  if (typeof getter !== 'function') return false
+  const typert = getter.call(ctx, 'typert')
+  if (!isRecord(typert) || !isRecord(typert.remotes) || typeof typert.remotes.get !== 'function') return false
+  const descriptor = typert.remotes.get('workspaceFiles/readBytes')
+  if (!isRecord(descriptor) || !Array.isArray(descriptor.parameters)) return false
+  const second = descriptor.parameters[1]
+  return isRecord(second) && second.name === 'path'
+}
+
+function resolveClientBaseFile(
+  ctx: Context,
+  sessionId: string,
+  baseFile: string,
+  hostId?: string,
+): { readonly baseFile: string; readonly hostId?: string } {
+  if (isAbsoluteWorkspacePath(baseFile)) {
+    return hostId === undefined ? { baseFile } : { baseFile, hostId }
+  }
+  const session = resolveClientSessionContext(readClientSessions(ctx), sessionId)
+  const resolvedBase = resolveWorkspacePath(session.cwd, baseFile)
+  const effectiveHostId = hostId ?? session.hostId
+  return effectiveHostId === undefined ? { baseFile: resolvedBase } : { baseFile: resolvedBase, hostId: effectiveHostId }
+}
+
+function createClientWorkspaceBytesReader(
+  ctx: Context,
+  workspaceFiles: WorkspaceFilesRemoteClient,
+): ReadWorkspaceCanvasBytes {
+  return (sessionId, location, opts, sig) => {
+    const options = opts ?? {}
+    let nextLocation: WorkspaceLocation
+    let nextOptions: { readonly baseFile?: string }
+    if (options.baseFile !== undefined) {
+      const resolvedBase = resolveClientBaseFile(ctx, sessionId, options.baseFile, location.hostId)
+      nextLocation = workspaceLocationOf(location.path, resolvedBase.hostId)
+      nextOptions = { ...options, baseFile: resolvedBase.baseFile }
+    } else if (isAbsoluteWorkspacePath(location.path)) {
+      nextLocation = workspaceLocationOf(location.path, location.hostId)
+      nextOptions = options
+    } else {
+      const session = resolveClientSessionContext(readClientSessions(ctx), sessionId)
+      const resolvedPath = resolveWorkspacePath(session.cwd, location.path)
+      nextLocation = workspaceLocationOf(resolvedPath, location.hostId ?? session.hostId)
+      nextOptions = options
+    }
+    if (usesLegacyWorkspacePaths(ctx)) {
+      return (workspaceFiles.readBytes as unknown as LegacyClientWorkspaceReadBytes)(
+        sessionId,
+        nextLocation.path,
+        nextOptions,
+        sig,
+      )
+    }
+    return workspaceFiles.readBytes(sessionId, nextLocation, nextOptions, sig)
+  }
+}
+
+function createResourceSubscriber(resources: ClientResourcesLike | undefined): SubscribeCanvasResource | undefined {
+  if (typeof resources?.subscribe === 'function') {
+    return (addr, fn) => resources.subscribe!(addr, fn)
+  }
+  if (typeof resources?.source === 'function') {
+    return (addr, fn) => {
+      const source = resources.source!(addr)
+      let previous: string | undefined
+      const observe = () => {
+        const next = source.getSnapshot()
+        if (next.status !== 'live' && next.status !== 'failed') return
+        const key = next.status === 'live' ? `live:${next.value?.version ?? ''}` : `failed:${next.failure?.code ?? ''}`
+        const changed = previous !== undefined && key !== previous
+        previous = key
+        if (changed) fn()
+      }
+      const unsubscribe = source.subscribe(observe)
+      observe()
+      return unsubscribe
+    }
+  }
+  return undefined
 }
 
 /**
@@ -996,7 +1152,12 @@ export function apply(ctx: Context): void {
   const client = ctx as unknown as Client
   installClientPluginLogger(ctx, PLUGIN_NAME)
   const call = (endpoint: string, payload: unknown) => client.connection.rpc.call(RPC_CHANNEL, endpoint, payload)
-  const canvasRuntime = createCanvasRuntimeStore()
+  const canvasRuntime = createCanvasRuntimeStore({
+    resolveAddress: (sessionId, filePath) => {
+      const session = resolveClientSessionContext(readClientSessions(ctx), sessionId)
+      return fileAddressFor(sessionId, session.cwd, filePath, session.hostId)
+    },
+  })
   const cards = createCards(call, client.locale)
   client.provide(CARDS_SERVICE, cards)
   const store = cards.store
@@ -1027,67 +1188,76 @@ export function apply(ctx: Context): void {
   // images and inline canvas previews remain operational when sidebar documentPreviews is absent.
   ctx.inject?.(['remote', 'remote.workspaceFiles'], injected => {
     const scope = injected as unknown as Client & CanvasClientScope
-    const readWorkspaceBytes: ReadWorkspaceCanvasBytes | undefined = typeof scope.remote?.workspaceFiles?.readBytes === 'function'
-      ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts ?? {}, sig)
+    const workspaceFiles = scope.remote?.workspaceFiles
+    const readCanvasBytes: ReadWorkspaceCanvasBytes | undefined = typeof workspaceFiles?.readBytes === 'function'
+      ? createClientWorkspaceBytesReader(ctx, workspaceFiles)
       : undefined
-    setWorkspaceImageReader(readWorkspaceBytes)
+    const readImageBytes = readCanvasBytes === undefined
+      ? undefined
+      : (sessionId: string, filePath: string, opts: { baseFile?: string } | Record<string, never>, sig: AbortSignal) =>
+          readCanvasBytes(sessionId, workspaceLocationOf(filePath), opts, sig)
+    setWorkspaceImageReader(readImageBytes)
     canvasRuntime.update({
-      readCanvasBytes: readWorkspaceBytes,
-      hasWorkspaceFiles: readWorkspaceBytes !== undefined,
+      readCanvasBytes,
+      hasWorkspaceFiles: readCanvasBytes !== undefined,
     })
     scope.effect(() => () => {
-      if (getWorkspaceImageReader() === readWorkspaceBytes) setWorkspaceImageReader(undefined)
-      if (canvasRuntime.getSnapshot().readCanvasBytes === readWorkspaceBytes) {
+      if (getWorkspaceImageReader() === readImageBytes) setWorkspaceImageReader(undefined)
+      if (canvasRuntime.getSnapshot().readCanvasBytes === readCanvasBytes) {
         canvasRuntime.update({ readCanvasBytes: undefined, hasWorkspaceFiles: false })
       }
     })
   })
   ctx.inject?.(['documentPreviews', 'configForms', 'remote', 'remote.workspaceFiles'], injected => {
     const scope = injected as unknown as Client & CanvasClientScope
-    const readCanvasBytes: ReadWorkspaceCanvasBytes | undefined = typeof scope.remote?.workspaceFiles?.readBytes === 'function'
-      ? (sessionId, filePath, opts, sig) => scope.remote.workspaceFiles!.readBytes(sessionId, filePath, opts ?? {}, sig)
+    const workspaceFiles = scope.remote?.workspaceFiles
+    const readCanvasBytes: ReadWorkspaceCanvasBytes | undefined = typeof workspaceFiles?.readBytes === 'function'
+      ? createClientWorkspaceBytesReader(ctx, workspaceFiles)
       : undefined
-    const subscribeResource: SubscribeCanvasResource | undefined = typeof scope.resources?.subscribe === 'function'
-      ? (addr, fn) => scope.resources!.subscribe!(addr, fn)
-      : typeof scope.remote?.workspaceFiles?.subscribe === 'function'
-        ? (addr, fn) => scope.remote.workspaceFiles!.subscribe!(addr, fn)
-        : typeof scope.remote?.workspaceFiles?.watch === 'function'
-          ? (addr, fn) => scope.remote.workspaceFiles!.watch!(addr, fn)
-          : undefined
+    const legacySubscribe: SubscribeCanvasResource | undefined = typeof workspaceFiles?.subscribe === 'function'
+      ? (addr, fn) => workspaceFiles.subscribe!(addr, fn)
+      : typeof workspaceFiles?.watch === 'function'
+        ? (addr, fn) => workspaceFiles.watch!(addr, fn)
+        : undefined
     canvasRuntime.update({
       developerTools: scope.configForms?.developerTools?.enabled,
-      readCanvasBytes,
-      subscribeResource,
-      hasWorkspaceFiles: readCanvasBytes !== undefined,
+      ...(canvasRuntime.getSnapshot().readCanvasBytes === undefined ? { readCanvasBytes, hasWorkspaceFiles: readCanvasBytes !== undefined } : {}),
+      ...(canvasRuntime.getSnapshot().subscribeResource === undefined && legacySubscribe !== undefined ? { subscribeResource: legacySubscribe } : {}),
     })
     scope.effect(() => {
-      const dispose = mountCanvasPreview({
-        ...scope,
+      // Pick injected services explicitly: Cordis Context proxies omit injected services from object spread (`{ ...scope }`).
+      const previewScope: CanvasClientScope = {
+        locale: scope.locale,
+        documentPreviews: scope.documentPreviews,
+        slots: scope.slots,
+        remote: { ...(workspaceFiles !== undefined ? { workspaceFiles } : {}) },
+        configForms: scope.configForms,
         reportFirstPaint,
         openResource: (address: string) => { canvasRuntime.getSnapshot().sidebarRight?.openResource(address) },
-      }, LOCALE, mounted => {
+        useLegacyWorkspacePaths: usesLegacyWorkspacePaths(ctx),
+        resolveBaseFile: (sessionId, baseFile, hostId) => resolveClientBaseFile(ctx, sessionId, baseFile, hostId),
+      }
+      const dispose = mountCanvasPreview(previewScope, LOCALE, mounted => {
         canvasRuntime.update({
-          hasWorkspaceFiles: typeof scope.remote?.workspaceFiles?.readBytes === 'function',
+          hasWorkspaceFiles: typeof workspaceFiles?.readBytes === 'function',
           previewMounted: mounted,
         })
       })
       return () => {
         dispose()
+        const snap = canvasRuntime.getSnapshot()
         canvasRuntime.update({
           developerTools: undefined,
-          readCanvasBytes: undefined,
-          subscribeResource: undefined,
-          hasWorkspaceFiles: false,
           previewMounted: false,
+          ...(snap.readCanvasBytes === readCanvasBytes ? { readCanvasBytes: undefined, hasWorkspaceFiles: false } : {}),
+          ...(legacySubscribe !== undefined && snap.subscribeResource === legacySubscribe ? { subscribeResource: undefined } : {}),
         })
       }
     })
   })
   ctx.inject?.(['resources'], injected => {
     const scope = injected as unknown as Client & CanvasClientScope
-    const sub: SubscribeCanvasResource | undefined = typeof scope.resources?.subscribe === 'function'
-      ? (addr, fn) => scope.resources!.subscribe!(addr, fn)
-      : undefined
+    const sub = createResourceSubscriber(scope.resources)
     if (sub) canvasRuntime.update({ subscribeResource: sub })
     scope.effect(() => () => {
       if (canvasRuntime.getSnapshot().subscribeResource === sub) {

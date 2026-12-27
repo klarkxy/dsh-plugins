@@ -908,16 +908,25 @@ describe('canvas preview registration', () => {
     expect(bare.previews).toHaveLength(0)
     second()
   })
-  it('provides the relative reader through the slot inject face', async () => {
+  it('provides the relative reader through the slot inject face using WorkspaceLocation', async () => {
     const enabled = enabledStore(true)
     const { scope, bodies } = scopeFixture(enabled)
     mountCanvasPreview(scope as never, 'deep-view')
     const inject = bodies[0]!.inject as () => { readRelated: (address: string, path: string, signal: AbortSignal) => Promise<unknown> }
-    const calls: [string, string, { baseFile?: string } | undefined][] = []
-    scope.remote.workspaceFiles = { readBytes: async (s: string, p: string, o: { baseFile?: string } | undefined) => { calls.push([s, p, o]); return { ok: true, value: { data: new Uint8Array([65]), absolutePath: '/w/dep.js' } } } }
+    const calls: [string, { path: string; hostId?: string }, { baseFile?: string } | undefined][] = []
+    scope.remote.workspaceFiles = {
+      readBytes: async (s: string, loc: { path: string; hostId?: string }, o: { baseFile?: string } | undefined) => {
+        calls.push([s, loc, o])
+        return { ok: true, value: { data: new Uint8Array([65]), absolutePath: '/w/dep.js' } }
+      },
+    } as never
     const { readRelated } = inject()
-    await readRelated('dsh-resource://file/session/s1/dir/page.html', 'dep.js', new AbortController().signal)
-    expect(calls).toEqual([['s1', 'dep.js', { baseFile: 'dir/page.html' }]])
+    await readRelated('dsh-resource://file/session/s1//w/dir/page.html', 'dep.js', new AbortController().signal)
+    await readRelated('dsh-resource://file/session/s1//srv/dir/page.html?host=ssh-1', 'dep.js', new AbortController().signal)
+    expect(calls).toEqual([
+      ['s1', { path: 'dep.js' }, { baseFile: '/w/dir/page.html' }],
+      ['s1', { hostId: 'ssh-1', path: 'dep.js' }, { baseFile: '/srv/dir/page.html' }],
+    ])
   })
   it('returns the same readRelated function on every inject call', () => {
     const enabled = enabledStore(true)
@@ -1273,14 +1282,14 @@ describe('canvas resiliency regressions', () => {
     const inlineMeta = {
       owner: 'deep-view/canvas',
       path: 'app.html',
-      address: 'dsh-resource://file/session/s1/app.html',
+      address: 'dsh-resource://file/session/s1//work/app.html',
       title: 'App',
       surface: 'inline',
     }
     const rootHtml = '<!doctype html><html><head><script src="./dep.js"></script></head><body>ok</body></html>'
     let depJs = 'window.__v = 1;'
-    const readCanvasBytes = async (_sid: string, path: string) => {
-      if (path === 'app.html') return { ok: true as const, value: { data: bytes(rootHtml), absolutePath: '/work/app.html' } }
+    const readCanvasBytes = async (_sid: string, loc: { path: string }) => {
+      if (loc.path === '/work/app.html') return { ok: true as const, value: { data: bytes(rootHtml), absolutePath: '/work/app.html' } }
       return { ok: true as const, value: { data: bytes(depJs), absolutePath: '/work/dep.js' } }
     }
     const root = createRoot(document.getElementById('root')!)
@@ -1298,7 +1307,7 @@ describe('canvas resiliency regressions', () => {
 
     depJs = 'window.__v = 2;'
     await act(async () => {
-      notifyInlineCanvasResource('dsh-resource://file/session/s1/dep.js')
+      notifyInlineCanvasResource('dsh-resource://file/session/s1//work/dep.js')
       await new Promise<void>(r => setTimeout(r, 35))
     })
     const secondSrc = document.querySelector('iframe')?.getAttribute('src')
