@@ -319,4 +319,27 @@ describe('cards in the final reply', () => {
     expect(document.querySelector('.dvui-dock')).toBeTruthy()
     await act(async () => root.unmount())
   })
+  it('leaves only a pointer in the transcript while the dock owns the blocking question', async () => {
+    const one = card('ask-1')
+    const call = vi.fn(async (endpoint: string) => endpoint === 'pending'
+      ? { ok: true, value: { id: 'ask-1', sessionId: 'session', callId: 'ask-1', title: 'Choose', view, interactive: true, revision: 1, blocking: true } }
+      : { ok: true, value: null })
+    const p = props([one], call)
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<main>
+      <ToolCallStatus sessionId="session" callId="ask-1" phase="result" block={one} t={p.t} store={p.store} call={call} useSession={p.useSession} />
+      <ActivityDock sessionId="session" callId="ask-1" phase="result" block={one} t={p.t} store={p.store} call={call} useSession={p.useSession} useInput={p.useInput} inputActions={p.inputActions} />
+    </main>))
+    const dock = document.querySelector('.dvui-dock')!
+    const inline = [...document.querySelectorAll('.dvui-root')].find(element => !element.closest('.dvui-dock') && element.querySelector(':scope > .dvui-view'))!
+    expect(inline.classList.contains('dvui-dock-owned')).toBe(true)
+    expect(inline.querySelector('.dvui-local-note')?.textContent).toBe('waitingDock')
+    expect(dock.querySelector('.dvui-dock-owned')).toBeNull()
+    expect(dock.querySelector('button.dvui-option')).not.toBeNull()
+    // The transcript copy grows back once the dock no longer shows the card.
+    await act(async () => p.store.setStatus('ask-1', { state: 'filled', text: 'filled', copyKey: 'filled' }))
+    expect(inline.classList.contains('dvui-dock-owned')).toBe(false)
+    expect(document.querySelector('.dvui-dock')).toBeNull()
+    await act(async () => root.unmount())
+  })
 })

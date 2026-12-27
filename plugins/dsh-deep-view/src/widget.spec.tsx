@@ -478,6 +478,12 @@ describe('visual overhaul CSS contracts', () => {
     expect(viewStyles).toMatch(/\.dvui-seg button\[aria-pressed=true\] \{ background: transparent;/)
     expect(viewStyles).toMatch(/\.dvui-seg button\[aria-pressed=true\] \{ background:transparent;/)
   })
+  it('caps the composer dock and scrolls only the card body inside it', () => {
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \{[^}]*max-height: min\(45vh, 380px\)[^}]*overflow: hidden/)
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-view > \.dvui-body \{[^}]*overflow-y: auto/)
+    expect(viewStyles).not.toMatch(/\.dvui-root\.dvui-dock \{[^}]*max-height: none/)
+    expect(viewStyles).toContain('.dvui-root.dvui-dock-owned .dvui-view > .dvui-body { display: none; }')
+  })
   it('scrolls flowing edge dashes at a specificity that beats animation:none', () => {
     expect(richStyles).toContain('@keyframes dvui-flow-dash')
     expect(richStyles).toContain('.react-flow__edge-path.dvui-flow-dash { animation:dvui-flow-dash')
