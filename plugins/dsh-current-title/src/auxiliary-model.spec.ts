@@ -335,4 +335,50 @@ describe('dsh-current-title native AuxiliaryModel integration', () => {
       await rt.root.fiber.dispose()
     }
   })
+
+  it('does not bind an auxiliary model slot when another title provider blocks ownership', async () => {
+    const root = new Context()
+    const provide = root.provide.bind(root) as (name: string, value: unknown) => void
+    provide('llm', {
+      isModelInCatalog: vi.fn(async () => false),
+      prepareCall: vi.fn(),
+      resolveCallConfig: vi.fn(),
+    })
+    provide('sessionTitle', {
+      owner: () => 'third-party-provider',
+      register() { throw new Error('slot already occupied by third-party-provider') },
+      get: () => undefined,
+      refresh: async () => undefined,
+    })
+    provide('sessions', { get: () => undefined })
+    provide('loader', { entries: () => [], update: async () => {} })
+    provide('storageDomain', {
+      open: async () => ({
+        table: () => ({ get: () => undefined, put: async () => {} }),
+        close: async () => {},
+      }),
+    })
+    provide('connection', {})
+    provide('webServer', {})
+    provide('agents', { get: () => undefined })
+    provide('sessionProjections', { stateOf: () => undefined })
+    provide('agentDefaultModel', { currentSelection: () => undefined })
+
+    const auxFork = root.plugin(AuxiliaryModel, { model: 'automatic', candidates: DEFAULT_CANDIDATES } as never)
+    await auxFork.await()
+
+    const pluginFork = root.plugin({
+      name: 'current-title-blocked-test',
+      async apply(child: Context) {
+        await apply(child)
+      },
+    })
+    await pluginFork.await()
+    try {
+      expect(root.currentTitle.support.weOwn).toBe(false)
+      expect(root.auxiliaryModel.list()).toEqual([])
+    } finally {
+      await root.fiber.dispose()
+    }
+  })
 })

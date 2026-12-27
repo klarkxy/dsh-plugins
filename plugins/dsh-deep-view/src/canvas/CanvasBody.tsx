@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CardStateStore } from '../client-state.ts'
-import { sessionFileAddress, sessionFileOf, workspaceLocationOf, type WorkspaceLocation } from '../file-address.ts'
+import { isAbsoluteWorkspacePath, sessionFileAddress, sessionFileOf, workspaceLocationOf, type WorkspaceLocation } from '../file-address.ts'
 import { fillComposerDraft, type ComposerActions, type InputSnapshot } from '../draft.ts'
 import { ComposerDraftChoice } from '../draft-fill.tsx'
 import { DvuiRoot } from '../ui.tsx'
@@ -85,7 +85,15 @@ function resolveRelativeCanvasPath(baseFile: string, relativePath: string): stri
     prefix = '/'
     rest = normalizedBase.slice(1)
   }
-  const baseParts = rest.split('/').filter(Boolean)
+  const baseParts: string[] = []
+  for (const seg of rest.split('/')) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') {
+      if (baseParts.length > 0) baseParts.pop()
+    } else {
+      baseParts.push(seg)
+    }
+  }
   baseParts.pop()
   for (const seg of cleanRel.split('/')) {
     if (seg === '' || seg === '.') continue
@@ -506,6 +514,7 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
   const [depRev, setDepRev] = useState(0)
   const prevTargetRef = useRef(`${sessionId}:${address}:${path}`)
   const rootBytesRef = useRef<Uint8Array<ArrayBuffer> | undefined>(undefined)
+  const rootAbsPathRef = useRef<string | undefined>(undefined)
   const packedDepsRef = useRef<Map<string, TrackedDep>>(new Map())
   const extraAliasesRef = useRef<Set<string>>(new Set())
 
@@ -539,7 +548,9 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
         bucket?.delete(trigger)
         if (bucket && bucket.size === 0) inlineRefreshListeners.delete(target)
       })
-      if (subscribeResource) cleanups.push(subscribeResource(target, trigger))
+      const targetFile = sessionFileOf(target)
+      const subscribable = targetFile === undefined || isAbsoluteWorkspacePath(targetFile.path)
+      if (subscribeResource && subscribable) cleanups.push(subscribeResource(target, trigger))
     }
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('focus', trigger)
@@ -554,6 +565,7 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
     if (prevTargetRef.current !== targetKey) {
       prevTargetRef.current = targetKey
       rootBytesRef.current = undefined
+      rootAbsPathRef.current = undefined
       packedDepsRef.current.clear()
       extraAliasesRef.current.clear()
       setWatchedDeps([])
@@ -571,6 +583,11 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
           setState({ status: 'error', message: result.error.message ?? t('canvasFailed') })
           return
         }
+        const rootAbsPath = result.value.absolutePath
+        const rootAbsAddr = rootAbsPath !== undefined
+          ? sessionFileAddress(rootSession, rootAbsPath, rootFile?.hostId)
+          : undefined
+        if (rootAbsPath !== undefined) rootAbsPathRef.current = rootAbsPath
         const nextBytes = result.value.data
         const prevRoot = rootBytesRef.current
         const rootUnchanged = prevRoot !== undefined && bytesEqual(prevRoot, nextBytes)
@@ -578,8 +595,16 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
           rootBytesRef.current = nextBytes
           packedDepsRef.current.clear()
           extraAliasesRef.current.clear()
+          if (rootAbsAddr !== undefined) {
+            extraAliasesRef.current.add(rootAbsAddr)
+            addResource(rootAbsAddr)
+          }
           setState({ status: 'ready', data: nextBytes })
           return
+        }
+        if (rootAbsAddr !== undefined && !extraAliasesRef.current.has(rootAbsAddr)) {
+          extraAliasesRef.current.add(rootAbsAddr)
+          addResource(rootAbsAddr)
         }
         if (packedDepsRef.current.size > 0) {
           const trackedDeps = [...packedDepsRef.current.values()]
@@ -625,7 +650,7 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
       }
     })()
     return () => controller.abort()
-  }, [sessionId, address, path, reloadSeq, revalidateToken, watchTick, readBytes, t])
+  }, [sessionId, address, path, reloadSeq, revalidateToken, watchTick, readBytes, addResource, t])
 
   const readRelated = useCallback<ReadCanvasRelated>(async (targetAddress, relativePath, signal) => {
     const file = sessionFileOf(targetAddress)
@@ -639,8 +664,15 @@ export function InlineCanvasPreview(props: InlineCanvasCardProps): ReactNode {
       extraAliasesRef.current.add(relAddr)
       addResource(relAddr)
     }
-    if (res.ok && res.value.absolutePath !== undefined) {
-      extraAliasesRef.current.add(sessionFileAddress(targetSession, res.value.absolutePath, hostId))
+    const absDepPath = res.ok && res.value.absolutePath !== undefined
+      ? res.value.absolutePath
+      : (rootAbsPathRef.current !== undefined && !isAbsoluteWorkspacePath(baseFile)
+          ? resolveRelativeCanvasPath(rootAbsPathRef.current, relativePath)
+          : undefined)
+    if (absDepPath !== undefined) {
+      const absAddr = sessionFileAddress(targetSession, absDepPath, hostId)
+      extraAliasesRef.current.add(absAddr)
+      addResource(absAddr)
     }
     packedDepsRef.current.set(`${targetSession}:${hostId ?? ''}:${baseFile}:${relativePath}`, {
       targetSession,

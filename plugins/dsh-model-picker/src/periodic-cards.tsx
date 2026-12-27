@@ -487,7 +487,17 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
         Number.isFinite(topInset) && topInset > 0 ? topInset : 0,
         Number.isFinite(marginTop) && marginTop > 0 ? marginTop : 0,
       )
-      const available = Math.floor(triggerRect.top - HOST_TRIGGER_GAP_PX - safeTop)
+      const above = Math.floor(triggerRect.top - HOST_TRIGGER_GAP_PX - safeTop)
+      let available = above
+      if (usesPositionArea) {
+        const marginBottom = Number.parseFloat(computed.marginBottom)
+        const safeBottom = Math.max(
+          12,
+          Number.isFinite(marginBottom) && marginBottom > 0 ? marginBottom : 0,
+        )
+        const below = Math.floor(window.innerHeight - triggerRect.bottom - HOST_TRIGGER_GAP_PX - safeBottom)
+        available = Math.max(above, below)
+      }
       hostMenu.style.setProperty(HOST_MAX_HEIGHT_VAR, `${Math.max(HOST_MIN_HEIGHT_PX, available)}px`)
     }
     syncMaxHeight()

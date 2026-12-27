@@ -1089,6 +1089,8 @@ function createResourceSubscriber(resources: ClientResourcesLike | undefined): S
   }
   if (typeof resources?.source === 'function') {
     return (addr, fn) => {
+      const file = sessionFileOf(addr)
+      if (file !== undefined && !isAbsoluteWorkspacePath(file.path)) return () => {}
       const source = resources.source!(addr)
       let previous: string | undefined
       const observe = () => {

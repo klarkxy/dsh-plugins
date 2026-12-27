@@ -24,7 +24,7 @@ import {
   type WorkspaceFileScope,
 } from './index.ts'
 import { CANVAS_OWNER } from './contracts.ts'
-import { sessionFileOf, workspaceLocationOf } from './file-address.ts'
+import { resolveWorkspacePath, sessionFileOf, workspaceLocationOf } from './file-address.ts'
 import { getWorkspaceImageReader, setWorkspaceImageReader } from './workspace-image.ts'
 
 // Compile-time contract checks against real DSH 0.4.0-rc.1 host and remote-client types.
@@ -526,7 +526,10 @@ describe('DSH 0.4.0-rc.1 real Cordis 4.3 client & TYPERT_REMOTE contract', () =>
     expect(imgResult.ok).toBe(true)
     if (imgResult.ok) expect([...imgResult.value.data]).toEqual([...png])
 
-    // 4. `resources.source(address)` subscription notifies only when version changes after initial baseline.
+    // 4. `resources.source(address)` skips non-absolute paths and notifies only when version changes after initial baseline.
+    const unsubRel = snap.subscribeResource!('dsh-resource://file/session/s-client/sub/demo.html', () => {})
+    expect(resourceListeners.has('dsh-resource://file/session/s-client/sub/demo.html')).toBe(false)
+    unsubRel()
     let watchCount = 0
     resourceSnapshots.set(rootAddress, { status: 'live', value: { version: 'v1' } })
     const unsubscribe = snap.subscribeResource!(rootAddress, () => { watchCount += 1 })
@@ -579,5 +582,18 @@ describe('DSH 0.4.0-rc.1 real Cordis 4.3 client & TYPERT_REMOTE contract', () =>
     expect(calls).toEqual([['s1', 'docs/shot.png', {}]])
 
     await fiber.dispose()
+  })
+
+  it('normalizes dot segments and mixed separators in resolveWorkspacePath across POSIX, Windows, and UNC paths', () => {
+    expect(resolveWorkspacePath('/repo', '.')).toBe('/repo')
+    expect(resolveWorkspacePath('/repo', './')).toBe('/repo')
+    expect(resolveWorkspacePath('/repo/sub', '../other/./a.html')).toBe('/repo/other/a.html')
+    expect(resolveWorkspacePath('/repo', '/abs/sub/../other/a.html')).toBe('/abs/other/a.html')
+    expect(resolveWorkspacePath('C:\\repo\\sub', 'dir/a.html')).toBe('C:\\repo\\sub\\dir\\a.html')
+    expect(resolveWorkspacePath('C:\\repo\\sub', '../other/a.html')).toBe('C:\\repo\\other\\a.html')
+    expect(resolveWorkspacePath('C:/repo/sub', '../other\\a.html')).toBe('C:/repo/other/a.html')
+    expect(resolveWorkspacePath('C:\\repo', '.')).toBe('C:\\repo')
+    expect(resolveWorkspacePath('\\\\server\\share\\proj', '../other/a.html')).toBe('\\\\server\\share\\other\\a.html')
+    expect(resolveWorkspacePath(undefined, 'sub/demo.html')).toBe('sub/demo.html')
   })
 })

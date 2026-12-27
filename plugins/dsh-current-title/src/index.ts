@@ -44,33 +44,42 @@ export async function apply(ctx: Context, config: { locale?: TitleLocaleMode } =
   createModelSettingsChanges(ctx, modelSettingsChangesIdentity(PLUGIN_NAME), PLUGIN_NAME)
   const host = ctx as Host
   const domain = await host.storageDomain.open(titleDomain)
-  const table = domain.table('settings')
-  const locale = isTitleLocaleMode(config.locale) ? config.locale : 'auto'
-  const slot = bindSessionTitleModel(ctx, 'bundle')
-  const service = new CurrentTitleService({
-    plugin: PLUGIN_NAME,
-    logger,
-    onSettingsChanged: revision => notifyModelSettingsChanged(ctx, PLUGIN_NAME, revision),
-    llm: host.llm,
-    slot,
-    host,
-    sessionTitle: host.sessionTitle,
-    loader: host.loader,
-    sessions: host.sessions,
-    store: {
-      load: () => parseTitleSettings(table.get(SETTINGS_KEY)),
-      save: settings => table.put(SETTINGS_KEY, settings),
-    },
-    initialLocale: locale,
-    localePreference: () => hostLocalePreference(host),
-  })
-  await service.start()
-  ctx.provide('currentTitle', service)
-  ctx.effect(() => async () => { await service.dispose(); await domain.close() }, 'current-title.lifecycle')
-  ctx.effect(() => registerHostRpc(
-    host,
-    RPC_CHANNEL,
-    (endpoint, payload, signal) => handleRpc(service, endpoint, payload, signal, logger),
-    { logger },
-  ), 'current-title.rpc')
+  let service: CurrentTitleService | undefined
+  try {
+    const table = domain.table('settings')
+    const locale = isTitleLocaleMode(config.locale) ? config.locale : 'auto'
+    service = new CurrentTitleService({
+      plugin: PLUGIN_NAME,
+      logger,
+      onSettingsChanged: revision => notifyModelSettingsChanged(ctx, PLUGIN_NAME, revision),
+      llm: host.llm,
+      host,
+      sessionTitle: host.sessionTitle,
+      loader: host.loader,
+      sessions: host.sessions,
+      store: {
+        load: () => parseTitleSettings(table.get(SETTINGS_KEY)),
+        save: settings => table.put(SETTINGS_KEY, settings),
+      },
+      initialLocale: locale,
+      localePreference: () => hostLocalePreference(host),
+    })
+    await service.start()
+    if (service.support.weOwn) {
+      service.setSlot(bindSessionTitleModel(ctx, 'bundle'))
+    }
+    const ownedService = service
+    ctx.provide('currentTitle', ownedService)
+    ctx.effect(() => async () => { await ownedService.dispose(); await domain.close() }, 'current-title.lifecycle')
+    ctx.effect(() => registerHostRpc(
+      host,
+      RPC_CHANNEL,
+      (endpoint, payload, signal) => handleRpc(ownedService, endpoint, payload, signal, logger),
+      { logger },
+    ), 'current-title.rpc')
+  } catch (error) {
+    await service?.dispose()
+    await domain.close()
+    throw error
+  }
 }

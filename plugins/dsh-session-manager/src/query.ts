@@ -227,7 +227,7 @@ export async function searchSessions(
         caller.cwd,
         excluded,
         seenIds,
-        request.cursor !== undefined,
+        seenIds.length > 0,
         signal,
       )
       const hitIds = pulled.items.map(hit => hit.sessionId)

@@ -36,14 +36,62 @@ export function isAbsoluteWorkspacePath(path: string): boolean {
   return path.startsWith('/') || isWindowsStylePath(path)
 }
 
-/** Resolve a Workspace-relative path against `cwd`; absolute paths and unknown roots stay as given. */
+/** Normalize `.` / `..` segments and mixed separators while preserving POSIX, Windows drive, or UNC roots. */
+function normalizeWorkspacePath(raw: string, preferredSep?: '/' | '\\'): string {
+  let prefix = ''
+  let sep: '/' | '\\' = preferredSep ?? '/'
+  let rest = raw
+  let absolute = false
+
+  const unc = /^(\\\\|\/\/)([^/\\]+)[/\\]([^/\\]+)(?:[/\\](.*))?$/u.exec(raw)
+  if (unc) {
+    absolute = true
+    sep = preferredSep ?? (unc[1] === '\\\\' ? '\\' : '/')
+    prefix = `${sep}${sep}${unc[2]}${sep}${unc[3]}`
+    rest = unc[4] ?? ''
+  } else {
+    const drive = /^([A-Za-z]:)([/\\])(.*)$/u.exec(raw)
+    if (drive) {
+      absolute = true
+      sep = preferredSep ?? (drive[2] === '\\' ? '\\' : '/')
+      prefix = `${drive[1]}${sep}`
+      rest = drive[3] ?? ''
+    } else if (raw.startsWith('/')) {
+      absolute = true
+      sep = '/'
+      prefix = '/'
+      rest = raw.slice(1)
+    }
+  }
+
+  const stack: string[] = []
+  for (const seg of rest.split(/[/\\]+/u)) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') {
+      if (absolute) {
+        if (stack.length > 0) stack.pop()
+      } else if (stack.length > 0 && stack[stack.length - 1] !== '..') {
+        stack.pop()
+      } else {
+        stack.push('..')
+      }
+    } else {
+      stack.push(seg)
+    }
+  }
+
+  if (unc) return stack.length > 0 ? `${prefix}${sep}${stack.join(sep)}` : prefix
+  if (absolute) return `${prefix}${stack.join(sep)}`
+  return stack.length > 0 ? stack.join(sep) : '.'
+}
+
+/** Resolve a Workspace-relative path against `cwd`; absolute paths and unknown roots stay as given (normalizing `.`/`..` and separators). */
 export function resolveWorkspacePath(cwd: string | undefined, path: string): string {
-  if (isAbsoluteWorkspacePath(path)) return path
+  if (isAbsoluteWorkspacePath(path)) return normalizeWorkspacePath(path)
   if (cwd === undefined || cwd === '') return path
-  const separator = isWindowsStylePath(cwd) && cwd.includes('\\') ? '\\' : '/'
-  const base = cwd.replace(/[/\\]+$/, '')
-  const relative = path.replace(/^(?:\.?[/\\])+/, '')
-  return `${base}${separator}${relative}`
+  const separator: '/' | '\\' = isWindowsStylePath(cwd) && cwd.includes('\\') ? '\\' : '/'
+  const base = cwd.replace(/[/\\]+$/u, '')
+  return normalizeWorkspacePath(`${base}${separator}${path}`, separator)
 }
 
 /** Build the address of a file read through one Session; leading `./` prefixes are dropped. */

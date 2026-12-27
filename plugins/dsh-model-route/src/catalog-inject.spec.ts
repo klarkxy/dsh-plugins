@@ -76,4 +76,20 @@ describe('real Cordis model catalog injection', () => {
       await root.fiber.dispose()
     }
   })
+
+  it('falls back to remote.session without throwing when caller does not inject remote', async () => {
+    const root = new Context()
+    await root.plugin({ apply(ctx) { new Remote(ctx) } })
+    await root.plugin({ apply(ctx) { new Session(ctx) } })
+    let catalog!: Promise<unknown>
+    const client = root.plugin({
+      apply(ctx) { catalog = readModelCatalog(ctx as unknown as ModelCatalogClient) },
+    })
+    try {
+      await client
+      await expect(catalog).resolves.toEqual({ groups: [], failures: [] })
+    } finally {
+      await root.fiber.dispose()
+    }
+  })
 })

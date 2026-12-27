@@ -1497,15 +1497,22 @@ describe('native model pane compatibility', () => {
       ))
       const trigger = document.getElementById('host-trigger-04')!
       trigger.getBoundingClientRect = () => ({
-        left: 450, right: 570, top: 260, bottom: 288, width: 120, height: 28, x: 450, y: 260, toJSON: () => ({}),
+        left: 450, right: 570, top: 500, bottom: 528, width: 120, height: 28, x: 450, y: 500, toJSON: () => ({}),
       })
       await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('resize')) })
       const hostMenu = document.getElementById('host-menu-04')!
       expect(hostMenu.classList.contains('dsh-model-picker-hostMenu')).toBe(true)
       expect(hostMenu.classList.contains('dsh-model-picker-hostMenuAnchored')).toBe(true)
-      // 260 (trigger.top) - 8 (gap) - 40 (marginTop overlay inset) = 212px
-      expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('212px')
+      // Lower-half trigger on 768px viewport: above = 500 - 8 - 40 = 452px > below = 220px
+      expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('452px')
       expect(modelPickerCss).toContain('.dsh-model-picker-hostMenu.dsh-model-picker-hostMenuAnchored[data-model-menu]')
+
+      // Upper-half trigger where space above is tight (92px) uses space below (580px) so flip-block is not clamped to 120px.
+      trigger.getBoundingClientRect = () => ({
+        left: 450, right: 570, top: 140, bottom: 168, width: 120, height: 28, x: 450, y: 140, toJSON: () => ({}),
+      })
+      await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('scroll')) })
+      expect(hostMenu.style.getPropertyValue('--_host-max-h')).toBe('580px')
 
       await act(async () => root.render(
         <div>

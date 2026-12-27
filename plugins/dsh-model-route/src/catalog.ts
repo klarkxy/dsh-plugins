@@ -114,7 +114,7 @@ function readRemoteNamespace<K extends 'models' | 'session'>(
   if (typeof client.get === 'function') {
     const resolved = client.get(`remote.${key}`) as NonNullable<ModelCatalogClient['remote']>[K] | undefined
     if (resolved !== undefined) return resolved
-    const remote = client.remote as Record<symbol, unknown> | undefined
+    const remote = client.get('remote') as Record<symbol, unknown> | undefined
     if (remote && remote[CORDIS_ORIGINAL] !== undefined) return undefined
   }
   try {

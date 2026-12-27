@@ -26,6 +26,7 @@ export interface CurrentTitleHost {
 export class CurrentTitleService {
   private settings: TitleSettings
   private config: GenerateConfig
+  private slot?: AuxiliarySlot
   private claim?: OwnershipClaim
   private nativeSlot?: ReturnType<typeof createNativeTitleSlot>
   private generation = 0
@@ -53,7 +54,12 @@ export class CurrentTitleService {
     const stored = storedSettings(options.store?.load(), options.initialLocale ?? 'auto')
     this.settings = stored
     this.config = defaultGenerateConfig(this.settings.locale)
+    this.slot = options.slot
     this.support = { nativeOwner: null, weOwn: false }
+  }
+
+  setSlot(slot: AuxiliarySlot): void {
+    this.slot = slot
   }
 
   async start(): Promise<void> {
@@ -265,7 +271,7 @@ export class CurrentTitleService {
       )
       const generated = await generateCurrentTitle({
         llm,
-        ...(this.options.slot ? { slot: this.options.slot } : {}),
+        ...(this.slot ? { slot: this.slot } : {}),
         host: this.options.host ?? {},
         config: this.config,
         sessionId: request.session.id,

@@ -687,4 +687,39 @@ describe('ctx.sessionSearch edge cases, partial index visibility, cursor bounds,
       persisted: false,
     })
   })
+
+  it('omits continuation on the first content search page after a title-only page 1 under scope:"both"', async () => {
+    const { ctx, query } = await mountBare()
+    const titled = await liveTestSession(ctx, SessionId('title-page1'), { cwd: OTHER_CWD, createdAt: 10 })
+    setTitle(titled, 'Discovery query')
+    const continuations: Array<boolean | undefined> = []
+    const contentHits = [hit('content-p2'), hit('content-p3')]
+
+    const mockSearch: SessionSearchHost = {
+      capabilities: () => ({ enabled: true, indexedFields: ['prompt'], maxLimit: 10 }),
+      async *stream(q, opts) {
+        continuations.push(opts?.continuation)
+        const excl = new Set<string>(q.excludeSessionIds ?? [])
+        const remaining = contentHits.filter(item => !excl.has(item.sessionId))
+        const page = remaining.slice(0, q.limit ?? 10)
+        if (page.length > 0) yield { type: 'matches', items: page }
+        yield { type: 'done', hasMore: remaining.length > page.length, complete: true }
+      },
+    }
+
+    const page1 = await searchSessions(query, { query: 'discovery', scope: 'both', limit: 1 }, { signal: new AbortController().signal }, config, cursors, () => mockSearch)
+    expect(page1.status).toBe('ok')
+    expect(okItems(page1).map(i => [i.sessionId, i.matchedBy])).toEqual([['title-page1', 'title']])
+    expect(continuations).toEqual([])
+
+    const page2 = await searchSessions(query, { query: 'discovery', scope: 'both', limit: 1, cursor: (page1 as { nextCursor?: string }).nextCursor }, { signal: new AbortController().signal }, config, cursors, () => mockSearch)
+    expect(page2.status).toBe('ok')
+    expect(okItems(page2).map(i => [i.sessionId, i.matchedBy])).toEqual([['content-p2', 'content']])
+    expect(continuations).toEqual([undefined])
+
+    const page3 = await searchSessions(query, { query: 'discovery', scope: 'both', limit: 1, cursor: (page2 as { nextCursor?: string }).nextCursor }, { signal: new AbortController().signal }, config, cursors, () => mockSearch)
+    expect(page3.status).toBe('ok')
+    expect(okItems(page3).map(i => [i.sessionId, i.matchedBy])).toEqual([['content-p3', 'content']])
+    expect(continuations).toEqual([undefined, true])
+  })
 })
