@@ -492,10 +492,11 @@ describe('run trajectory rendering', () => {
     expect(fallbackList?.children).toHaveLength(4)
 
     const fallbackSr = (id: string) => fallbackView.element.querySelector(`.tgr-row-button[data-call-id="${id}"] .tgr-sr-only`)?.textContent ?? null
-    expect(fallbackSr('pa')).toBe('Parallel group item 1 of 2')
-    expect(fallbackSr('sub-1')).toBe('Child of Subtask Inspect code')
-    expect(fallbackSr('pb')).toBe('Branch depth 1, Parallel group item 2 of 2')
+    expect(fallbackSr('pa')).toBe(', Parallel group item 1 of 2')
+    expect(fallbackSr('sub-1')).toBe(', Child of Subtask Inspect code')
+    expect(fallbackSr('pb')).toBe(', Branch depth 1, Parallel group item 2 of 2')
     expect(fallbackSr('pc')).toBeNull()
+    expect(fallbackView.element.querySelector('.tgr-row-button[data-call-id="sub-1"]')?.textContent).toContain('src/a.ts, Child of Subtask Inspect code')
 
     act(() => { fallbackView.root.unmount() })
     mounted = undefined

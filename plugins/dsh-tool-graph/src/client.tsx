@@ -295,7 +295,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
                 <span className="tgr-name" title={rawName}>{toolVerb(row.call.name, locale) || row.id}</span>
                 {text?.summary ? <span className="tgr-sep" aria-hidden="true" /> : null}
                 {text?.summary ? <span className="tgr-arg">{text.summary}</span> : null}
-                {hierarchyText ? <span className="tgr-sr-only">{hierarchyText}</span> : null}
+                {hierarchyText ? <span className="tgr-sr-only">{`${copy.listSeparator}${hierarchyText}`}</span> : null}
                 <span className="tgr-meta">
                   {stats?.added ? <span className="tgr-diff-add">+{stats.added}</span> : null}
                   {stats?.removed ? <span className="tgr-diff-remove">−{stats.removed}</span> : null}
