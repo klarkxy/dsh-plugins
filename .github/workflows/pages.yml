@@ -4,8 +4,6 @@ name: Pages
 # Scheduled and post-publish runs keep versions current without a commit here,
 # including plugins released from other repositories.
 on:
-  push:
-    branches: [main]
   workflow_run:
     workflows: [Publish npm plugins]
     types: [completed]
@@ -24,10 +22,12 @@ concurrency:
 
 jobs:
   deploy:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
