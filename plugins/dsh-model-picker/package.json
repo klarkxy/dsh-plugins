@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-model-picker",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Pick a model and reasoning effort in the composer from periodic-table style cards or a searchable list; other plugins can reuse it.",
   "icon": "./icon.svg",
   "license": "SEE LICENSE IN LICENSE",
@@ -113,6 +113,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "45fc6571a919f1f38e46ef221c08093ca365b278c7adf28d20bf2d0df91339d7"
+    "contentHash": "71dbedf2d1d782f028bfcf1bf8da27cc13612182bbfcb87e66e9ebb956ded314"
   }
 }

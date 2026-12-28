@@ -478,6 +478,20 @@ describe('visual overhaul CSS contracts', () => {
     expect(viewStyles).toMatch(/\.dvui-seg button\[aria-pressed=true\] \{ background: transparent;/)
     expect(viewStyles).toMatch(/\.dvui-seg button\[aria-pressed=true\] \{ background:transparent;/)
   })
+  it('caps the composer dock and scrolls only the card body inside it', () => {
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \{[^}]*max-height: clamp\(200px, 34vh, 300px\)[^}]*overflow: hidden/)
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-view > \.dvui-body \{[^}]*overflow-y: auto/)
+    expect(viewStyles).not.toMatch(/\.dvui-root\.dvui-dock \{[^}]*max-height: none/)
+    expect(viewStyles).toContain('.dvui-root.dvui-dock-owned .dvui-view > .dvui-body { display: none; }')
+  })
+  it('keeps the dock on the transcript column width axis', () => {
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \{[^}]*max-width: var\(--dsh-chat-content-width\)[^}]*margin-inline: auto/)
+    expect(viewStyles).not.toMatch(/\.dvui-root\.dvui-dock \{[^}]*max-width: none/)
+  })
+  it('keeps the dock answer button visible while the card body scrolls', () => {
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-body > \.dvui-stack > \.dvui-actions:last-child \{[^}]*position: sticky[^}]*bottom: 0/)
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-body > \.dvui-actions:last-child \{[^}]*position: sticky[^}]*bottom: 0/)
+  })
   it('scrolls flowing edge dashes at a specificity that beats animation:none', () => {
     expect(richStyles).toContain('@keyframes dvui-flow-dash')
     expect(richStyles).toContain('.react-flow__edge-path.dvui-flow-dash { animation:dvui-flow-dash')
