@@ -219,10 +219,15 @@ export const viewStyles = `
 /* The dock sits above the composer inside a fixed-height column, so a long
    question card would push the transcript out of view. The host's own question
    card caps at min(60vh, 520px) because it replaces the composer; the dock keeps
-   the composer below it, so it takes a smaller cap and makes the card body the
-   only scroll region. Title, dismiss, status and the Continue-first bar stay
-   reachable without scrolling. */
-.dvui-root.dvui-dock { display: flex; flex-direction: column; width: 100%; max-height: min(45vh, 380px); padding: 12px 14px; box-sizing: border-box; border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-stroke); overflow: hidden; --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2); --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2); }
+   the composer below it, so it takes a much smaller cap and makes the card body
+   the only scroll region. Title, dismiss, status and the Continue-first bar stay
+   reachable without scrolling, and the card's last action row sticks to the
+   bottom of the body so the primary answer never hides below the fold.
+   The slot itself is full-width, so the dock takes the transcript column's shared
+   width axis and centers itself: its edges and text then line up with the
+   conversation cards above instead of running to the window edges; an unset
+   axis leaves the cap off and the dock at the slot width. */
+.dvui-root.dvui-dock { display: flex; flex-direction: column; width: 100%; max-width: var(--dsh-chat-content-width); margin-inline: auto; max-height: clamp(200px, 34vh, 300px); padding: 12px 16px; box-sizing: border-box; border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-stroke); overflow: hidden; --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2); --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2); }
 .dvui-root.dvui-dock .dvui-view, .dvui-root .dvui-view.dvui-embedded { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; border-radius: 0; }
 .dvui-root.dvui-dock > * { flex: none; }
 .dvui-root.dvui-dock > .dvui-root { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
@@ -230,6 +235,10 @@ export const viewStyles = `
 .dvui-root.dvui-dock .dvui-view { flex: 0 1 auto; min-height: 0; }
 .dvui-root.dvui-dock .dvui-view > * { flex: none; }
 .dvui-root.dvui-dock .dvui-view > .dvui-body { flex: 1 1 auto; min-height: 0; margin: -4px; padding: 4px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+/* The outermost stack's last action row is the card's answer button. Its negative
+   margin covers the stack gap so nothing scrolls through behind the pinned row. */
+.dvui-root.dvui-dock .dvui-body > .dvui-stack > .dvui-actions:last-child { position: sticky; bottom: 0; z-index: 2; margin-top: -14px; padding-top: 14px; background: var(--dsw-alias-bg-layer-1); }
+.dvui-root.dvui-dock .dvui-body > .dvui-actions:last-child { position: sticky; bottom: 0; z-index: 2; background: var(--dsw-alias-bg-layer-1); }
 /* While the dock owns the unanswered question, every other surface keeps only
    the title and the pointer at the dock: a second full-size copy of the same
    question is what makes the panel read as huge. */
