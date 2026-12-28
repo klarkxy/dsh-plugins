@@ -201,6 +201,11 @@ export function ToolCallView(props: SharedViewProps) {
   const standalone = props.surface === 'standalone' || props.surface === undefined
   const running = props.useSession?.(snapshot => snapshot.running) ?? false
   const editable = standalone || props.surface === 'dock' || (props.surface === 'history' && !running)
+  // While the turn runs and the dock above the composer holds the open question,
+  // that dock renders the only editable copy. Every other surface keeps the title
+  // and a pointer at the dock instead of a second full-size copy of the question.
+  const dockOwned = pending !== undefined && !editable && running && shown?.awaitReply === true
+    && answer === null && status?.state !== 'filled'
   const canAnswer = shown?.awaitReply === true && pending !== undefined && answer === null && status?.state !== 'filled' && editable
   const submit = useCallback((action: string, values: Record<string, unknown>) => {
     if (!pending || !canAnswer || status?.state === 'sending') return
@@ -283,7 +288,7 @@ export function ToolCallView(props: SharedViewProps) {
   }
   const busy = status?.state === 'sending' || status?.state === 'filling'
   const inactive = shown.awaitReply && (!canAnswer || !editable)
-  return <DvuiRoot>
+  return <DvuiRoot className={dockOwned ? 'dvui-dock-owned' : undefined}>
     <WidgetCard title={shown.title} view={shown.view} ButtonComponent={Button}
       onSubmit={canAnswer ? submit : undefined}
       onFillDraft={canAnswer && !pending?.blocking && (props.fillDraft || props.inputActions) ? (action, values) => {
@@ -294,7 +299,7 @@ export function ToolCallView(props: SharedViewProps) {
       onDismiss={canAnswer ? dismiss : undefined} busy={busy}
       settled={answer !== null || inactive} answer={answer} t={viewT(t)} labels={labels} Markdown={ViewMarkdown}
       localOnly={answer === null && shown.interactive && !canAnswer}
-      localNote={pending && !editable && running ? t('waitingDock') : undefined}
+      localNote={dockOwned ? t('waitingDock') : undefined}
       values={sharedValues} onValuesChange={onValuesChange} resolveImage={resolveImage}
       actions={{ copyMarkdown: true }} />
     {status ? <p className={status.state === 'failed' ? 'dvui-tool-error' : 'dvui-status'} role={status.state === 'failed' ? 'alert' : 'status'}>{status.copyKey ? t(status.copyKey) : status.text}</p> : null}

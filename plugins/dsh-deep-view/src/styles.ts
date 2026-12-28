@@ -216,8 +216,24 @@ export const viewStyles = `
 .dvui-root .dvui-chart-copied { position: absolute; top: 2px; right: 36px; font-size: 12px; line-height: 16px; color: var(--dsw-alias-state-success-primary); }
 .dvui-root .dvui-unknown { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .dvui-root .dvui-tool-loading, .dvui-root.dvui-tool-loading { padding: 6px 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
-.dvui-root.dvui-dock { width: 100%; padding: 12px 14px; box-sizing: border-box; border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-stroke); }
+/* The dock sits above the composer inside a fixed-height column, so a long
+   question card would push the transcript out of view. The host's own question
+   card caps at min(60vh, 520px) because it replaces the composer; the dock keeps
+   the composer below it, so it takes a smaller cap and makes the card body the
+   only scroll region. Title, dismiss, status and the Continue-first bar stay
+   reachable without scrolling. */
+.dvui-root.dvui-dock { display: flex; flex-direction: column; width: 100%; max-height: min(45vh, 380px); padding: 12px 14px; box-sizing: border-box; border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-stroke); overflow: hidden; --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2); --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2); }
 .dvui-root.dvui-dock .dvui-view, .dvui-root .dvui-view.dvui-embedded { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; border-radius: 0; }
+.dvui-root.dvui-dock > * { flex: none; }
+.dvui-root.dvui-dock > .dvui-root { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+.dvui-root.dvui-dock > .dvui-root > * { flex: none; }
+.dvui-root.dvui-dock .dvui-view { flex: 0 1 auto; min-height: 0; }
+.dvui-root.dvui-dock .dvui-view > * { flex: none; }
+.dvui-root.dvui-dock .dvui-view > .dvui-body { flex: 1 1 auto; min-height: 0; margin: -4px; padding: 4px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+/* While the dock owns the unanswered question, every other surface keeps only
+   the title and the pointer at the dock: a second full-size copy of the same
+   question is what makes the panel read as huge. */
+.dvui-root.dvui-dock-owned .dvui-view > .dvui-body { display: none; }
 .dvui-root.dvui-activity .dvui-steps .dvui-step[data-status=pending] { display: none; }
 .dvui-root.dvui-activity .dvui-steps .dvui-step[data-status=done] { display: none; }
 .dvui-root.dvui-activity .dvui-title { font-size: 12px; color: var(--dsw-alias-label-tertiary); }
