@@ -35,8 +35,27 @@ jobs:
         id: source
         run: |
           git fetch origin main
-          if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
+          HEAD_SHA="$(git rev-parse HEAD)"
+          REMOTE_SHA="$(git rev-parse origin/main)"
+          if [ "$HEAD_SHA" = "$REMOTE_SHA" ]; then
             echo "current=true" >> "$GITHUB_OUTPUT"
+          elif git merge-base --is-ancestor "$HEAD_SHA" "$REMOTE_SHA"; then
+            bot_only=true
+            commit_count=0
+            while IFS=$'\x1f' read -r author_name author_email subject; do
+              [ -z "$author_name$author_email$subject" ] && continue
+              commit_count=$((commit_count + 1))
+              if [ "$author_name" != "github-actions[bot]" ] || \
+                 [ "$author_email" != "41898282+github-actions[bot]@users.noreply.github.com" ] || \
+                 [ "$subject" != "chore: record npm releases and plugin market index" ]; then
+                bot_only=false
+                break
+              fi
+            done < <(git log --format='%an%x1f%ae%x1f%s' "${HEAD_SHA}..${REMOTE_SHA}")
+            if [ "$bot_only" = "true" ] && [ "$commit_count" -gt 0 ]; then
+              git merge --ff-only origin/main
+              echo "current=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
       - uses: pnpm/action-setup@v4
         if: steps.source.outputs.current == 'true'
@@ -73,7 +92,6 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          pnpm site:market
           node scripts/publish-npm.mjs commit
       - name: Preserve plan and release archives
         if: always() && steps.source.outputs.current == 'true'

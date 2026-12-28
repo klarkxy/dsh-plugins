@@ -270,29 +270,120 @@ export async function publish(root, packer, { lookup = readRegistry, fetcher = f
       if (failures.length) throw new AggregateError(failures, failures.map(error => error.message).join('; '));
     }
 
-    function commit(root) {
-      const { changedFiles } = JSON.parse(readFileSync(join(root, planFile), 'utf8'));
-      if (!changedFiles.length) return;
-      run('git', ['add', '--', ...changedFiles, 'index.json'], root);
-      run('git', ['commit', '-m', 'chore: record npm releases and plugin market index'], root);
-      // Normal fast-forward push: a concurrent human change fails safely, never force-push.
-      run('git', ['push', 'origin', 'HEAD:main'], root);
-    }
+export const releaseCommitMessage = 'chore: record npm releases and plugin market index';
+const verifiedPublicationsFile = '.artifacts/npm-release/verified-publications.json';
 
-    if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-      try {
-        const root = process.cwd();
-        if (process.argv[2] === 'plan') {
-          const args = process.argv.slice(3);
-          if (args.length && (args.shift() !== '--first-release' || !args.length)) throw new Error('Usage: plan [--first-release @klarkxy/dsh-name ...]');
-          await plan(root, args);
-        }
-        else if (process.argv.length !== 3) throw new Error('Usage: node scripts/publish-npm.mjs plan [--first-release NAME ...]|commit|publish');
-        else if (process.argv[2] === 'commit') commit(root);
-        else if (process.argv[2] === 'publish') await publish(root);
-        else throw new Error('Expected plan, commit, or publish');
-      } catch (error) {
-        console.error(error.message);
-        process.exitCode = 1;
+export function isNonFastForwardRejection(error) {
+  const output = `${error?.stderr ?? ''}\n${error?.stdout ?? ''}\n${error?.message ?? ''}`;
+  return /\[rejected\][^\n]*\((?:non-fast-forward|fetch first)\)|Updates were rejected because (?:the remote contains work|the tip of your current branch is behind)/i.test(output);
+}
+
+function replayReleaseMetadata(root, { savedPlan, verifiedPublications, targetRef }) {
+  const stagedFiles = new Set();
+  const planChangedFiles = new Set(savedPlan.changedFiles ?? []);
+
+  for (const release of savedPlan.releases ?? []) {
+    const manifestChangedInPlan =
+      planChangedFiles.has(`${release.directory}/package.json`) ||
+      planChangedFiles.has(`${release.directory}/dsh.plugin.json`);
+    if (!release.publish && !manifestChangedInPlan) continue;
+    const manifestPath = join(root, release.directory, 'package.json');
+    if (!existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    if (manifest.name !== release.name) continue;
+    if (semver.valid(manifest.version) && semver.gt(manifest.version, release.version)) continue;
+    for (const file of writeVersion(root, release)) stagedFiles.add(file);
+  }
+
+  const inventory = discoverPackages(root, { includePrivate: true });
+  const states = readReleaseStates(root, inventory);
+  let statesUpdated = false;
+  for (const item of verifiedPublications) {
+    const entry = states.get(item.name);
+    if (!entry) continue;
+    if (entry.state === 'published') continue;
+    if (entry.state === 'draft') throw new Error(`${item.name}: cannot skip the testing stage`);
+    entry.state = 'published';
+    entry.publication = item.publication;
+    entry.reason = { zh: '已有 npm 发布记录；后续版本按正常更新流程维护。', en: 'Published on npm; subsequent versions follow the normal update workflow.' };
+    statesUpdated = true;
+  }
+  if (statesUpdated) {
+    writeFileSync(join(root, releaseStateFile), JSON.stringify({ schemaVersion: 2, packages: [...states.values()] }, null, 2) + '\n');
+    stagedFiles.add(releaseStateFile);
+    syncStateDocs(root, { inventory, states }, true);
+    stagedFiles.add('README.md');
+    stagedFiles.add('README.en.md');
+  }
+
+  checkLifecycleHistory(root, states, targetRef);
+  return stagedFiles;
+}
+
+export async function commit(root, {
+  remote = 'origin',
+  branch = 'main',
+  maxAttempts = 5,
+  backoffMs = 1_000,
+  wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  updateMarketIndex = dir => run(process.execPath, [join(dir, 'site/market.mjs')], dir),
+} = {}) {
+  const savedPlan = JSON.parse(readFileSync(join(root, planFile), 'utf8'));
+  const verifiedPath = join(root, verifiedPublicationsFile);
+  const verifiedPublications = existsSync(verifiedPath) ? JSON.parse(readFileSync(verifiedPath, 'utf8')) : [];
+  if (!savedPlan.changedFiles?.length && !verifiedPublications.length) return;
+
+  const targetRef = `${remote}/${branch}`;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    run('git', ['fetch', remote, branch], root);
+    run('git', ['reset', '--hard', targetRef], root);
+
+    const stagedFiles = replayReleaseMetadata(root, { savedPlan, verifiedPublications, targetRef });
+    await updateMarketIndex(root);
+    if (existsSync(join(root, 'index.json'))) stagedFiles.add('index.json');
+
+    const filesToStage = [...stagedFiles].filter(file => existsSync(join(root, file)));
+    if (!filesToStage.length) return;
+    run('git', ['add', '--', ...filesToStage], root);
+    if (!run('git', ['diff', '--cached', '--name-only'], root)) return;
+
+    run('git', ['commit', '-m', releaseCommitMessage], root);
+    try {
+      // Normal fast-forward push only; never force-push main.
+      execFileSync('git', ['push', remote, `HEAD:${branch}`], {
+        cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      return;
+    } catch (error) {
+      const detail = `${error?.stderr ?? ''}`.trim() || error.message;
+      if (!isNonFastForwardRejection(error)) {
+        throw new Error(`Failed to push release metadata to ${targetRef}: ${detail}`);
       }
+      if (attempt >= maxAttempts) {
+        throw new Error(
+          `Failed to push release metadata to ${targetRef} after ${maxAttempts} attempts due to concurrent updates (${detail}); .artifacts/npm-release/ has been preserved for recovery.`
+        );
+      }
+      console.warn(`Push to ${targetRef} rejected (non-fast-forward) on attempt ${attempt}/${maxAttempts}; fetching and replaying...`);
+      if (backoffMs > 0) await wait(backoffMs * attempt);
     }
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    const root = process.cwd();
+    if (process.argv[2] === 'plan') {
+      const args = process.argv.slice(3);
+      if (args.length && (args.shift() !== '--first-release' || !args.length)) throw new Error('Usage: plan [--first-release @klarkxy/dsh-name ...]');
+      await plan(root, args);
+    }
+    else if (process.argv.length !== 3) throw new Error('Usage: node scripts/publish-npm.mjs plan [--first-release NAME ...]|commit|publish');
+    else if (process.argv[2] === 'commit') await commit(root);
+    else if (process.argv[2] === 'publish') await publish(root);
+    else throw new Error('Expected plan, commit, or publish');
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,7 @@ import { discoverPackages } from './release-target.mjs';
 import { readReleaseStates, releaseEligibility, releaseStateFile, validateLifecycleTransition, checkLifecycleHistory } from './release-state.mjs';
 import { releaseWorkspace } from './release-workspace.mjs';
 import { packSnapshot } from './release-content.mjs';
-import { plan, preflightReleases, publish, writeVersion } from './publish-npm.mjs';
+import { commit, plan, preflightReleases, publish, releaseCommitMessage, writeVersion } from './publish-npm.mjs';
 import { main, syncStateDocs } from './release-status.mjs';
 
 const archive = Buffer.from('synthetic npm archive');
@@ -385,4 +385,300 @@ test('catalog-aware docs sync renders categorized published plugins and limits l
     assert.match(lifecycleSection, /dsh-extra/);
     assert.doesNotMatch(lifecycleSection, /dsh-base|dsh-kit/);
   }
+});
+
+function gitExec(cwd, args, env = process.env) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+function createRemoteFixture(t, overrides = {}) {
+  const root = fixture(t, overrides);
+  const bare = mkdtempSync(join(tmpdir(), 'dsh-release-bare-'));
+  t.after(() => rmSync(bare, { recursive: true, force: true }));
+  gitExec(bare, ['init', '--bare', '-b', 'main']);
+
+  writeFileSync(join(root, '.gitignore'), '.artifacts/\n');
+  writeFileSync(join(root, 'plugins/dsh-base/dsh.plugin.json'), JSON.stringify({ id: 'dsh-base', displayName: 'Base', version: '1.2.3' }, null, 2) + '\n');
+  mkdirSync(join(root, 'site'), { recursive: true });
+  writeFileSync(join(root, 'site/catalog.json'), JSON.stringify({
+    categories: [{ id: 'workflow', title: { zh: '工作方式', en: 'Workflow' } }],
+    plugins: [{
+      package: '@klarkxy/dsh-base',
+      category: 'workflow',
+      kind: 'plugin',
+      title: { zh: '基础插件', en: 'Base Plugin' },
+      summary: { zh: '基础能力。', en: 'Core feature.' },
+    }],
+  }, null, 2) + '\n');
+  writeFileSync(join(root, 'site/market.mjs'), `
+    import { readFileSync, writeFileSync } from 'node:fs';
+    import { dirname, join, resolve } from 'node:path';
+    import { fileURLToPath } from 'node:url';
+    const here = dirname(fileURLToPath(import.meta.url));
+    const root = resolve(here, '..');
+    const catalog = JSON.parse(readFileSync(join(here, 'catalog.json'), 'utf8'));
+    const plugins = catalog.plugins.map(entry => {
+      const slug = entry.package.replace('@klarkxy/', '');
+      const pkg = JSON.parse(readFileSync(join(root, 'plugins', slug, 'package.json'), 'utf8'));
+      return { package: entry.package, version: pkg.version };
+    });
+    writeFileSync(join(root, 'index.json'), JSON.stringify({ plugins }, null, 2) + '\\n');
+  `);
+  syncStateDocs(root, workspace(root), true);
+  execFileSync(process.execPath, [join(root, 'site/market.mjs')], { cwd: root });
+
+  gitExec(root, ['init', '-b', 'main']);
+  gitExec(root, ['config', 'user.name', 'github-actions[bot]']);
+  gitExec(root, ['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);
+  gitExec(root, ['remote', 'add', 'origin', bare]);
+  gitExec(root, ['add', '.']);
+  gitExec(root, ['commit', '-m', 'Initial baseline']);
+  gitExec(root, ['push', '-u', 'origin', 'main']);
+
+  function clonePeer() {
+    const peer = mkdtempSync(join(tmpdir(), 'dsh-release-peer-'));
+    t.after(() => rmSync(peer, { recursive: true, force: true }));
+    gitExec(peer, ['clone', '-b', 'main', bare, '.']);
+    gitExec(peer, ['config', 'user.name', 'Maintainer']);
+    gitExec(peer, ['config', 'user.email', 'maintainer@example.invalid']);
+    return peer;
+  }
+
+  return { root, bare, clonePeer };
+}
+
+test('commit fetches origin/main, replays versions, lifecycle, docs, and index.json without overwriting concurrent edits', async t => {
+  const { root, bare, clonePeer } = createRemoteFixture(t);
+  update(root, d => { stage(d.packages.find(p => p.name === '@klarkxy/dsh-feature'), 'testing'); });
+  syncStateDocs(root, workspace(root), true);
+  gitExec(root, ['add', '.']);
+  gitExec(root, ['commit', '-m', 'Set dsh-feature to testing']);
+  gitExec(root, ['push', 'origin', 'main']);
+
+  const lookup = async name => name === '@klarkxy/dsh-base'
+    ? { versions: { '1.2.3': { name, version: '1.2.3', dshRelease: { contentHash: 'old-hash' } } }, 'dist-tags': {} }
+    : name === '@klarkxy/dsh-other'
+      ? { versions: { '1.2.3': { name, version: '1.2.3', dshRelease: { contentHash: `plan-${name}` } } }, 'dist-tags': {} }
+      : { versions: {}, 'dist-tags': {} };
+  await plan(root, ['@klarkxy/dsh-feature'], { lookup, packer: fakePack });
+  const harness = publicationHarness(root);
+  harness.options.lookup = async (name, _fetch, version) => {
+    if (name === '@klarkxy/dsh-other') {
+      return { versions: { '1.2.3': { name, version: '1.2.3', dshRelease: { contentHash: `plan-${name}` } } }, 'dist-tags': {} };
+    }
+    return {
+      versions: harness.accepted.has(name) ? { [version]: { name, version, dist: { tarball: 'https://example.invalid/archive', integrity } } } : {},
+      'dist-tags': {},
+      time: { [version]: publication.publishedAt },
+    };
+  };
+  await publish(root, fakePack, harness.options);
+
+  // Concurrent PR merges to origin/main while publish ran.
+  const peer = clonePeer();
+  const basePkgPath = join(peer, 'plugins/dsh-base/package.json');
+  const basePkg = JSON.parse(readFileSync(basePkgPath, 'utf8'));
+  basePkg.description = 'Concurrent PR edit';
+  writeFileSync(basePkgPath, JSON.stringify(basePkg, null, 2) + '\n');
+  const basePluginPath = join(peer, 'plugins/dsh-base/dsh.plugin.json');
+  const basePlugin = JSON.parse(readFileSync(basePluginPath, 'utf8'));
+  basePlugin.displayName = 'Concurrent Base';
+  writeFileSync(basePluginPath, JSON.stringify(basePlugin, null, 2) + '\n');
+  const catalogPath = join(peer, 'site/catalog.json');
+  const catalog = JSON.parse(readFileSync(catalogPath, 'utf8'));
+  catalog.plugins.push({
+    package: '@klarkxy/dsh-other',
+    category: 'workflow',
+    kind: 'plugin',
+    title: { zh: '其他插件', en: 'Other Plugin' },
+    summary: { zh: '新增目录。', en: 'Added concurrently.' },
+  });
+  writeFileSync(catalogPath, JSON.stringify(catalog, null, 2) + '\n');
+  const readmePath = join(peer, 'README.md');
+  writeFileSync(readmePath, readFileSync(readmePath, 'utf8').replace('Original prose.', 'Updated concurrent prose.'));
+  gitExec(peer, ['add', '.']);
+  gitExec(peer, ['commit', '-m', 'Concurrent PR']);
+  gitExec(peer, ['push', 'origin', 'main']);
+
+  await commit(root, { backoffMs: 0 });
+
+  const verify = clonePeer();
+  const finalBasePkg = JSON.parse(readFileSync(join(verify, 'plugins/dsh-base/package.json'), 'utf8'));
+  assert.equal(finalBasePkg.version, '1.2.4');
+  assert.equal(finalBasePkg.dshRelease.contentHash, 'plan-@klarkxy/dsh-base');
+  assert.equal(finalBasePkg.description, 'Concurrent PR edit');
+
+  const finalBasePlugin = JSON.parse(readFileSync(join(verify, 'plugins/dsh-base/dsh.plugin.json'), 'utf8'));
+  assert.equal(finalBasePlugin.version, '1.2.4');
+  assert.equal(finalBasePlugin.displayName, 'Concurrent Base');
+
+  const finalStates = readReleaseStates(verify);
+  assert.equal(finalStates.get('@klarkxy/dsh-feature').state, 'published');
+  assert.deepEqual(finalStates.get('@klarkxy/dsh-feature').publication, publication);
+
+  assert.match(readFileSync(join(verify, 'README.md'), 'utf8'), /^Updated concurrent prose\./);
+  syncStateDocs(verify, workspace(verify));
+
+  const finalIndex = JSON.parse(readFileSync(join(verify, 'index.json'), 'utf8'));
+  assert.deepEqual(finalIndex.plugins, [
+    { package: '@klarkxy/dsh-base', version: '1.2.4' },
+    { package: '@klarkxy/dsh-other', version: '1.2.3' },
+  ]);
+  assert.equal(gitExec(bare, ['log', '-1', '--format=%s', 'main']), releaseCommitMessage);
+  assert.ok(existsSync(join(root, '.artifacts/npm-release/plan.json')));
+  assert.ok(existsSync(join(root, '.artifacts/npm-release/verified-publications.json')));
+});
+
+test('commit preserves newer versions on origin/main, skips removed packages, and skips empty commits', async t => {
+  const { root, bare, clonePeer } = createRemoteFixture(t);
+  const lookup = async name => ({
+    versions: { '1.2.3': { name, version: '1.2.3', dshRelease: { contentHash: 'old-hash' } } },
+    'dist-tags': {},
+  });
+  await plan(root, [], { lookup, packer: fakePack });
+
+  const peer = clonePeer();
+  for (const slug of ['dsh-base', 'dsh-feature']) {
+    const pkgPath = join(peer, `plugins/${slug}/package.json`);
+    const manifest = JSON.parse(readFileSync(pkgPath, 'utf8'));
+    manifest.version = '2.0.0';
+    writeFileSync(pkgPath, JSON.stringify(manifest, null, 2) + '\n');
+  }
+  const basePluginPath = join(peer, 'plugins/dsh-base/dsh.plugin.json');
+  const basePlugin = JSON.parse(readFileSync(basePluginPath, 'utf8'));
+  basePlugin.version = '2.0.0';
+  writeFileSync(basePluginPath, JSON.stringify(basePlugin, null, 2) + '\n');
+
+  // Retire dsh-other concurrently on origin/main.
+  rmSync(join(peer, 'plugins/dsh-other'), { recursive: true, force: true });
+  update(peer, d => { d.packages.find(p => p.name === '@klarkxy/dsh-other').retired = true; });
+  syncStateDocs(peer, workspace(peer), true);
+  execFileSync(process.execPath, [join(peer, 'site/market.mjs')], { cwd: peer });
+  gitExec(peer, ['add', '-A']);
+  gitExec(peer, ['commit', '-m', 'Bump versions to 2.0.0 and retire dsh-other']);
+  gitExec(peer, ['push', 'origin', 'main']);
+  const headBefore = gitExec(bare, ['rev-parse', 'main']);
+
+  await commit(root, { backoffMs: 0 });
+
+  assert.equal(gitExec(bare, ['rev-parse', 'main']), headBefore);
+  const verify = clonePeer();
+  assert.equal(JSON.parse(readFileSync(join(verify, 'plugins/dsh-base/package.json'), 'utf8')).version, '2.0.0');
+  assert.equal(JSON.parse(readFileSync(join(verify, 'plugins/dsh-base/dsh.plugin.json'), 'utf8')).version, '2.0.0');
+  assert.equal(existsSync(join(verify, 'plugins/dsh-other')), false);
+});
+
+test('commit retries after a mid-push non-fast-forward rejection and succeeds on the next attempt', async t => {
+  const { root, clonePeer } = createRemoteFixture(t);
+  const lookup = async name => name === '@klarkxy/dsh-base'
+    ? { versions: { '1.2.3': { name, version: '1.2.3', dshRelease: { contentHash: 'old-hash' } } }, 'dist-tags': {} }
+    : { versions: { '1.2.3': { name, version: '1.2.3', dshRelease: { contentHash: `plan-${name}` } } }, 'dist-tags': {} };
+  await plan(root, [], { lookup, packer: fakePack });
+
+  const peer = clonePeer();
+  let attempts = 0;
+  const waits = [];
+  await commit(root, {
+    maxAttempts: 3,
+    backoffMs: 10,
+    wait: async ms => { waits.push(ms); },
+    updateMarketIndex: dir => {
+      attempts++;
+      execFileSync(process.execPath, [join(dir, 'site/market.mjs')], { cwd: dir });
+      if (attempts === 1) {
+        writeFileSync(join(peer, 'concurrent.txt'), 'landed before push 1\n');
+        gitExec(peer, ['add', 'concurrent.txt']);
+        gitExec(peer, ['commit', '-m', 'Concurrent commit during push race']);
+        gitExec(peer, ['push', 'origin', 'main']);
+      }
+    },
+  });
+
+  assert.equal(attempts, 2);
+  assert.deepEqual(waits, [10]);
+  const verify = clonePeer();
+  assert.equal(readFileSync(join(verify, 'concurrent.txt'), 'utf8'), 'landed before push 1\n');
+  assert.equal(JSON.parse(readFileSync(join(verify, 'plugins/dsh-base/package.json'), 'utf8')).version, '1.2.4');
+});
+
+test('commit stops after maxAttempts on persistent push contention and preserves release artifacts', async t => {
+  const { root, clonePeer } = createRemoteFixture(t);
+  const lookup = async name => name === '@klarkxy/dsh-base'
+    ? { versions: { '1.2.3': { name, version: '1.2.3', dshRelease: { contentHash: 'old-hash' } } }, 'dist-tags': {} }
+    : { versions: { '1.2.3': { name, version: '1.2.3', dshRelease: { contentHash: `plan-${name}` } } }, 'dist-tags': {} };
+  await plan(root, [], { lookup, packer: fakePack });
+
+  const peer = clonePeer();
+  let attempts = 0;
+  const waits = [];
+  await assert.rejects(
+    commit(root, {
+      maxAttempts: 3,
+      backoffMs: 5,
+      wait: async ms => { waits.push(ms); },
+      updateMarketIndex: dir => {
+        attempts++;
+        execFileSync(process.execPath, [join(dir, 'site/market.mjs')], { cwd: dir });
+        writeFileSync(join(peer, `race-${attempts}.txt`), `attempt ${attempts}\n`);
+        gitExec(peer, ['add', `race-${attempts}.txt`]);
+        gitExec(peer, ['commit', '-m', `Concurrent race ${attempts}`]);
+        gitExec(peer, ['push', 'origin', 'main']);
+      },
+    }),
+    /after 3 attempts due to concurrent updates.*\.artifacts\/npm-release\/ has been preserved/is,
+  );
+
+  assert.equal(attempts, 3);
+  assert.deepEqual(waits, [5, 10]);
+  assert.ok(existsSync(join(root, '.artifacts/npm-release/plan.json')));
+});
+
+test('npm-publish workflow step 3 fast-forwards bot-only metadata commits and skips newer human commits', t => {
+  const workflowPath = fileURLToPath(new URL('../.github/workflows/npm-publish.yml', import.meta.url));
+  const workflow = readFileSync(workflowPath, 'utf8');
+  const match = workflow.match(/- name: Skip superseded source\n\s+id: source\n\s+run: \|\n((?:[ \t]{10}.*\n?)+)/);
+  assert.ok(match, 'Expected Skip superseded source step in npm-publish.yml');
+  const stepScript = match[1].replace(/^ {10}/gm, '');
+
+  const runStep = (cwd) => {
+    const outFile = join(cwd, '.github-output.tmp');
+    writeFileSync(outFile, '');
+    execFileSync('bash', ['-euo', 'pipefail', '-c', stepScript], {
+      cwd,
+      env: { ...process.env, GITHUB_OUTPUT: outFile },
+      encoding: 'utf8',
+    });
+    const output = readFileSync(outFile, 'utf8');
+    rmSync(outFile, { force: true });
+    return output;
+  };
+
+  // Case 1: origin/main is ahead only by github-actions[bot] release-metadata commits -> fast-forward and run.
+  const { root: rootBot, bare: bareBot, clonePeer: clonePeerBot } = createRemoteFixture(t);
+  const botPeer = clonePeerBot();
+  gitExec(botPeer, ['config', 'user.name', 'github-actions[bot]']);
+  gitExec(botPeer, ['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);
+  for (let i = 1; i <= 2; i++) {
+    writeFileSync(join(botPeer, 'index.json'), JSON.stringify({ plugins: [], rev: i }) + '\n');
+    gitExec(botPeer, ['add', 'index.json']);
+    gitExec(botPeer, ['commit', '-m', releaseCommitMessage]);
+  }
+  gitExec(botPeer, ['push', 'origin', 'main']);
+
+  const botOutput = runStep(rootBot);
+  assert.match(botOutput, /current=true/);
+  assert.equal(gitExec(rootBot, ['rev-parse', 'HEAD']), gitExec(bareBot, ['rev-parse', 'main']));
+
+  // Case 2: origin/main has a newer human commit -> skip without fast-forwarding.
+  const { root: rootHuman, clonePeer: clonePeerHuman } = createRemoteFixture(t);
+  const beforeSha = gitExec(rootHuman, ['rev-parse', 'HEAD']);
+  const humanPeer = clonePeerHuman();
+  writeFileSync(join(humanPeer, 'feature.txt'), 'human change\n');
+  gitExec(humanPeer, ['add', 'feature.txt']);
+  gitExec(humanPeer, ['commit', '-m', 'feat: human change']);
+  gitExec(humanPeer, ['push', 'origin', 'main']);
+
+  const humanOutput = runStep(rootHuman);
+  assert.equal(humanOutput.trim(), '');
+  assert.equal(gitExec(rootHuman, ['rev-parse', 'HEAD']), beforeSha);
 });
