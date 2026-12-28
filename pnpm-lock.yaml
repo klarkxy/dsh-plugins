@@ -619,6 +619,9 @@ importers:
       '@deepseek-ai/dsh-settings':
         specifier: 0.4.0-rc.1
         version: 0.4.0-rc.1(c96b124ade754b5456a6b7a0a363cc9a)
+      '@deepseek-ai/dsh-tools':
+        specifier: 0.4.0-rc.1
+        version: 0.4.0-rc.1(59c1886f6b6654ef9d58e9751e17972f)
       '@deepseek-ai/schemastery':
         specifier: 3.21.0
         version: 3.21.0
