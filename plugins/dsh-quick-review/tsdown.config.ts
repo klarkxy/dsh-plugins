@@ -27,7 +27,7 @@ export default defineConfig([
     deps: {
       neverBundle: ['react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
       alwaysBundle: [
-        '@klarkxy/dsh-plugin-kit/model-menu', '@klarkxy/dsh-plugin-kit/model-picker',
+        '@klarkxy/dsh-plugin-kit/model-picker',
         '@klarkxy/dsh-plugin-kit/contracts', '@klarkxy/dsh-plugin-kit/client-utils',
         '@klarkxy/dsh-plugin-kit/client-logger', '@klarkxy/dsh-plugin-kit/log-shared',
         '@klarkxy/dsh-plugin-kit/official-ui',
