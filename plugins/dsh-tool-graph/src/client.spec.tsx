@@ -523,6 +523,21 @@ describe('run trajectory rendering', () => {
     expect(nativeSr('sub-1')).toBe('属于 子任务 Inspect code')
     expect(nativeSr('pb')).toBe('分支层级 1，并行组第 2 项，共 2 项')
     expect(nativeSr('pc')).toBeNull()
+
+    act(() => { nativeView.root.unmount() })
+    mounted = undefined
+
+    // An unnamed parent without a summary should not leak its raw callId into child sr-only text.
+    const orphanSub = settled('sub-orphan', 'read', 10, 20, 1, { path: 'src/c.ts' })
+    const unnamedParent = node('up', {
+      ...settled('call_opaque_123', '', 0, 30, 1),
+      call: { name: '', argsRaw: '' },
+      subCalls: [orphanSub],
+    })
+    const unnamedView = render({ node: unnamedParent, useChat: chat(snapFor([unnamedParent])), locale: enLocale })
+    mounted = unnamedView.root
+    const orphanSr = unnamedView.element.querySelector('.tgr-row-button[data-call-id="sub-orphan"] .tgr-sr-only')?.textContent ?? null
+    expect(orphanSr).toBeNull()
   })
 })
 

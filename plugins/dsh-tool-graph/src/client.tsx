@@ -257,10 +257,14 @@ export function ToolGraphNode(props: ToolGraphProps) {
           if (row.lane > 0) hierarchyParts.push(copy.branchDepth(row.lane))
           if (row.call.parentId !== null) {
             const parentRow = rowById.get(row.call.parentId)
-            const parentVerb = parentRow ? (toolVerb(parentRow.call.name, locale) || parentRow.id) : row.call.parentId
-            const parentSummary = parentRow ? texts.get(parentRow.id)?.summary : undefined
-            const parentLabel = parentSummary ? `${parentVerb} ${parentSummary}` : parentVerb
-            hierarchyParts.push(copy.childOf(parentLabel))
+            if (parentRow) {
+              const parentVerb = toolVerb(parentRow.call.name, locale)
+              const parentSummary = texts.get(parentRow.id)?.summary
+              const parentLabel = parentVerb && parentSummary
+                ? `${parentVerb} ${parentSummary}`
+                : (parentVerb || parentSummary)
+              if (parentLabel) hierarchyParts.push(copy.childOf(parentLabel))
+            }
           }
           if (batch && batch.memberIds.length >= 2) {
             const memberIndex = batch.memberIds.indexOf(row.id)
