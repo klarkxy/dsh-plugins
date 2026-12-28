@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import {
   MIRROR_TOOLVIEW_SLOT, NATIVE_TOOLVIEW_SLOT, PLUGIN_NAME,
   copyLocale, toolVerb, trajectoryCopy, type CopyLocale, type TrajectoryCopy,
@@ -222,6 +222,13 @@ export function ToolGraphNode(props: ToolGraphProps) {
     }
     return map
   }, [graph])
+  const rowById = useMemo(() => {
+    const map = new Map<string, GraphRow>()
+    for (const row of graph.rows) {
+      map.set(row.id, row)
+    }
+    return map
+  }, [graph])
 
   if (!selectedRun.leader || graph.rows.length === 0) return null
 
@@ -239,13 +246,27 @@ export function ToolGraphNode(props: ToolGraphProps) {
           <Glyph key={row.id} row={row} cx={laneX(row.lane)} cy={rowAnchor(boxes, index)} />
         ))}
       </svg>
-      <ol className="tgr-rows" ref={listRef} style={{ paddingLeft: `${width}px` }}>
+      <ol className="tgr-rows" ref={listRef} aria-label={copy.timelineLabel} style={{ paddingLeft: `${width}px` }}>
         {graph.rows.map(row => {
           const block = projected.blocks.get(row.id)
           const text = texts.get(row.id)
           const stats = block ? changeStats(block) : undefined
           const batch = row.batchId ? batchById.get(row.batchId) : undefined
           const parallel = row.fork && batch && batch.memberIds.length >= 2 ? batch.memberIds.length : 0
+          const hierarchyParts: string[] = []
+          if (row.lane > 0) hierarchyParts.push(copy.branchDepth(row.lane))
+          if (row.call.parentId !== null) {
+            const parentRow = rowById.get(row.call.parentId)
+            const parentVerb = parentRow ? (toolVerb(parentRow.call.name, locale) || parentRow.id) : row.call.parentId
+            const parentSummary = parentRow ? texts.get(parentRow.id)?.summary : undefined
+            const parentLabel = parentSummary ? `${parentVerb} ${parentSummary}` : parentVerb
+            hierarchyParts.push(copy.childOf(parentLabel))
+          }
+          if (batch && batch.memberIds.length >= 2) {
+            const memberIndex = batch.memberIds.indexOf(row.id)
+            if (memberIndex >= 0) hierarchyParts.push(copy.parallelMember(memberIndex + 1, batch.memberIds.length))
+          }
+          const hierarchyText = hierarchyParts.join(copy.listSeparator)
           const expanded = open.has(row.id)
           const preparing = row.call.preparing === true
           const live = !preparing && row.call.end === null
@@ -274,6 +295,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
                 <span className="tgr-name" title={rawName}>{toolVerb(row.call.name, locale) || row.id}</span>
                 {text?.summary ? <span className="tgr-sep" aria-hidden="true" /> : null}
                 {text?.summary ? <span className="tgr-arg">{text.summary}</span> : null}
+                {hierarchyText ? <span className="tgr-sr-only">{hierarchyText}</span> : null}
                 <span className="tgr-meta">
                   {stats?.added ? <span className="tgr-diff-add">+{stats.added}</span> : null}
                   {stats?.removed ? <span className="tgr-diff-remove">−{stats.removed}</span> : null}
@@ -328,6 +350,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
                   }}
                 >
                   <div className="tgr-native-host">
+                    {hierarchyText ? <span className="tgr-sr-only">{hierarchyText}</span> : null}
                     <NativeToolRow
                       NativeTree={nativeTree}
                       hostProps={hostProps}
@@ -489,12 +512,13 @@ function normalizeLines(lines: readonly DetailLine[]): { text: string; tone?: st
 
 function LineBlock(props: { label: string; lines: readonly DetailLine[]; copy: TrajectoryCopy }) {
   const [all, setAll] = useState(false)
+  const labelId = useId()
   const lines = normalizeLines(props.lines)
   const shown = all ? lines : lines.slice(0, 12)
   return (
     <section className="tgr-detail-section">
-      <div className="tgr-detail-label">{props.label}</div>
-      <div className="tgr-block">{shown.map((line, index) => (
+      <div id={labelId} className="tgr-detail-label">{props.label}</div>
+      <div className="tgr-block" tabIndex={0} role="region" aria-labelledby={labelId}>{shown.map((line, index) => (
         <div key={index} className={line.tone ? `tgr-line-${line.tone}` : undefined}>{line.text || ' '}</div>
       ))}</div>
       {lines.length > 12 ? (
