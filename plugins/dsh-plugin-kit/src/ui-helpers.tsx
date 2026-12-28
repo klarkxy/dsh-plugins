@@ -194,6 +194,12 @@ export type StatusBannerVariant = 'banner' | 'notice' | 'loading' | 'unstyled'
 
 interface StatusBannerBaseProps extends Omit<HTMLAttributes<HTMLElement>, 'title' | 'role'> {
   title?: ReactNode
+  /**
+   * Optional interactive actions (such as retry buttons) rendered as a sibling
+   * outside `role="alert"` / `role="status"` so assistive technologies do not
+   * nest interactive controls inside live regions (WCAG 2.2 SC 4.1.2, SC 4.1.3).
+   */
+  action?: ReactNode
   as?: 'div' | 'p'
   role?: 'status' | 'alert'
   className?: string
@@ -231,6 +237,7 @@ export function StatusBanner(props: StatusBannerProps): ReactNode {
     tone: toneProp,
     variant: variantProp,
     title,
+    action,
     as = 'div',
     role,
     className,
@@ -242,12 +249,24 @@ export function StatusBanner(props: StatusBannerProps): ReactNode {
   const resolvedRole = role ?? (tone === 'danger' ? 'alert' : 'status')
   const classes = cx(bannerClassName(tone, variant), className)
   const hasTitle = hasRenderableContent(title)
+  const hasAction = hasRenderableContent(action)
   const content = (
     <>
       {hasTitle ? <strong className="dsh-ui-banner-title">{title}</strong> : null}
       {children}
     </>
   )
+  if (hasAction) {
+    const message = as === 'p'
+      ? <p role={resolvedRole}>{content}</p>
+      : <div role={resolvedRole}>{content}</div>
+    return (
+      <div {...rest} className={classes}>
+        {message}
+        <div className="dsh-ui-row-wrap">{action}</div>
+      </div>
+    )
+  }
   if (as === 'p') {
     return <p {...rest} className={classes} role={resolvedRole}>{content}</p>
   }
@@ -286,4 +305,47 @@ export function LiveRegion(props: LiveRegionProps): ReactNode {
     return <span {...rest} className={className} role={resolvedRole}>{children}</span>
   }
   return <div {...rest} className={className} role={resolvedRole}>{children}</div>
+}
+
+interface ScrollRegionBaseProps extends Omit<HTMLAttributes<HTMLDivElement>, 'role' | 'tabIndex' | 'aria-label' | 'aria-labelledby'> {
+  className?: string
+  children?: ReactNode
+}
+
+export type ScrollRegionProps =
+  | (ScrollRegionBaseProps & {
+      /** Required accessible name for the scrollable region (WCAG 2.2 SC 2.1.1, Technique G202). */
+      label: string
+      'aria-labelledby'?: string
+    })
+  | (ScrollRegionBaseProps & {
+      label?: undefined
+      'aria-labelledby': string
+    })
+
+/**
+ * Keyboard-focusable scroll container (`tabIndex={0}`, `role="region"`) for
+ * horizontally overflowing tables and wide content so keyboard users can focus
+ * and scroll with arrow keys (WCAG 2.2 SC 2.1.1, Technique G202).
+ */
+export function ScrollRegion(props: ScrollRegionProps): ReactNode {
+  const {
+    label,
+    'aria-labelledby': labelledBy,
+    className,
+    children,
+    ...rest
+  } = props
+  return (
+    <div
+      {...rest}
+      role="region"
+      tabIndex={0}
+      aria-label={label}
+      aria-labelledby={labelledBy}
+      className={className}
+    >
+      {children}
+    </div>
+  )
 }

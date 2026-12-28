@@ -97,7 +97,7 @@ function nativePlaceholderHost() {
 }
 
 describe('continue ghost', () => {
-  it('replaces the shipped placeholder text on an empty composer and fills the draft on Tab', async () => {
+  it('replaces the shipped placeholder text on an empty composer, fills the draft on ArrowRight, and leaves unmodified Tab alone', async () => {
     await useDom(async dom => {
       const setDraft = vi.fn()
       const suggest = vi.fn(async () => ({ ok: true, value: { text: null, seq: 4, fallback: true } }))
@@ -119,31 +119,40 @@ describe('continue ghost', () => {
         const placeholder = dom.window.document.querySelector('[data-composer-placeholder]')!
         expect(suggest).toHaveBeenCalledOnce()
         expect(placeholder.textContent).toBe('继续')
-        // Tab on the composer editor (a text-entry element) fills the draft.
         const editor = dom.window.document.querySelector('[data-composer-input]')!
+        // Unmodified Tab never fills the draft or prevents standard focus movement.
+        const tabEvent = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
         await act(async () => {
-          editor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+          editor.dispatchEvent(tabEvent)
         })
+        expect(tabEvent.defaultPrevented).toBe(false)
+        expect(setDraft).not.toHaveBeenCalled()
+        // ArrowRight on the composer editor (a text-entry element) fills the draft.
+        const rightEvent = new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+        await act(async () => {
+          editor.dispatchEvent(rightEvent)
+        })
+        expect(rightEvent.defaultPrevented).toBe(true)
         expect(setDraft).toHaveBeenCalledWith('继续')
-        // Tab on a non-editable control never fills the draft.
+        // ArrowRight on a non-editable control never fills the draft.
         setDraft.mockClear()
         await act(async () => {
-          placeholder.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+          placeholder.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
         })
         expect(setDraft).not.toHaveBeenCalled()
-        // Tab in some other text field on the page is not stolen either.
+        // ArrowRight in some other text field on the page is not stolen either.
         const foreign = dom.window.document.createElement('textarea')
         dom.window.document.body.appendChild(foreign)
         await act(async () => {
-          foreign.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+          foreign.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
         })
         expect(setDraft).not.toHaveBeenCalled()
-        // An in-progress IME composition on the composer keeps Tab.
+        // An in-progress IME composition on the composer keeps ArrowRight.
         await act(async () => {
-          editor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, isComposing: true }))
+          editor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, isComposing: true }))
         })
         await act(async () => {
-          editor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, keyCode: 229 }))
+          editor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, keyCode: 229 }))
         })
         expect(setDraft).not.toHaveBeenCalled()
       } finally {
@@ -212,7 +221,7 @@ describe('continue ghost', () => {
         const placeholder = dom.window.document.querySelector('[data-composer-placeholder]')!
         expect(placeholder.textContent).toBe('发消息或创建任务')
         await act(async () => {
-          placeholder.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+          placeholder.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
         })
         expect(setDraft).not.toHaveBeenCalled()
       } finally {
@@ -311,7 +320,7 @@ describe('continue ghost', () => {
         expect(placeholder.textContent).toBe('发消息或创建任务')
         await act(async () => { render('', false, 1) })
         expect(placeholder.textContent).toBe('发消息或创建任务')
-        // Tab inside an open dialog is never stolen.
+        // ArrowRight inside an open dialog is never stolen.
         await act(async () => { render('', false) })
         const dialog = dom.window.document.createElement('div')
         dialog.setAttribute('role', 'dialog')
@@ -319,7 +328,7 @@ describe('continue ghost', () => {
         dialog.appendChild(modalEditor)
         dom.window.document.body.appendChild(dialog)
         await act(async () => {
-          modalEditor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+          modalEditor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
         })
         expect(setDraft).not.toHaveBeenCalled()
       } finally {
@@ -370,10 +379,10 @@ describe('continue ghost', () => {
         expect(slotSpan).not.toBeNull()
         expect(slotSpan!.textContent).toBe('继续处理重启验证')
 
-        // Tab still fills the draft via inputActions.
+        // ArrowRight still fills the draft via inputActions.
         const editor = dom.window.document.querySelector('[data-composer-input]')!
         await act(async () => {
-          editor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+          editor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
         })
         expect(setDraft).toHaveBeenCalledWith('继续处理重启验证')
 
@@ -434,7 +443,7 @@ describe('continue ghost', () => {
     })
   })
 
-  it('leaves Tab alone while another placeholder entry outranks the ghost', async () => {
+  it('leaves ArrowRight alone while another placeholder entry outranks the ghost', async () => {
     await useDom(async dom => {
       const { slots, Outlet } = nativePlaceholderHost()
       const bridge = createContinuePlaceholderBridge(slots)
@@ -463,20 +472,20 @@ describe('continue ghost', () => {
         })
         const placeholder = dom.window.document.querySelector('[data-composer-placeholder]')!
         const editor = dom.window.document.querySelector('[data-composer-input]')!
-        const pressTab = () => {
-          const event = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+        const pressRight = () => {
+          const event = new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
           editor.dispatchEvent(event)
           return event
         }
         expect(placeholder.textContent).toBe('先描述你的计划')
-        const hidden = pressTab()
+        const hidden = pressRight()
         expect(hidden.defaultPrevented).toBe(false)
         expect(setDraft).not.toHaveBeenCalled()
 
-        // Once that guidance withdraws, the ghost is visible and Tab accepts it.
+        // Once that guidance withdraws, the ghost is visible and ArrowRight accepts it.
         await act(async () => { stopGuide() })
         expect(placeholder.textContent).toBe('继续处理重启验证')
-        const visible = pressTab()
+        const visible = pressRight()
         expect(visible.defaultPrevented).toBe(true)
         expect(setDraft).toHaveBeenCalledWith('继续处理重启验证')
       } finally {
@@ -514,10 +523,10 @@ describe('continue ghost', () => {
         const span = dom.window.document.querySelector(`[data-slot="${CONTINUE_PLACEHOLDER_SLOT}"]`)
         expect(span).not.toBeNull()
         expect(span!.textContent).toBe('发消息或创建任务')
-        // The ghost is not what the user sees, so Tab keeps moving focus.
-        const tab = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
-        dom.window.document.querySelector('[data-composer-input]')!.dispatchEvent(tab)
-        expect(tab.defaultPrevented).toBe(false)
+        // The ghost is not what the user sees, so ArrowRight is left alone.
+        const right = new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+        dom.window.document.querySelector('[data-composer-input]')!.dispatchEvent(right)
+        expect(right.defaultPrevented).toBe(false)
         expect(setDraft).not.toHaveBeenCalled()
         // Unmounting must not throw NotFoundError: removeChild.
         await act(async () => { renderSlotWrapped(false) })

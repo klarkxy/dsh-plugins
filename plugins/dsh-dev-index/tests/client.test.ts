@@ -74,10 +74,20 @@ describe("Plugins page documentation browser", () => {
     const elements = descendants(loadBrowser("en"));
     const tabs = elements.find(element => Array.isArray(element.props.items));
     expect(tabs?.props.value).toBe("en");
-    expect((tabs?.props.items as Array<{ value: string }>).map(item => item.value)).toEqual(["zh", "en"]);
+    const items = tabs?.props.items as Array<{ value: string; id: string; panelId: string }>;
+    expect(items.map(item => item.value)).toEqual(["zh", "en"]);
+    expect(items.every(item => item.panelId === "dsh-di-panel")).toBe(true);
+    const panel = elements.find(element => element.props.role === "tabpanel");
+    expect(panel?.type).toBe("div");
+    expect(panel?.props.id).toBe("dsh-di-panel");
+    expect(panel?.props["aria-labelledby"]).toBe("dsh-di-lang-en");
+    expect(descendants(panel).some(element => element.type === "iframe" && element.props.id === "dsh-di-frame")).toBe(true);
     expect(elements.some(element => element.props.disabled === true)).toBe(false);
     expect(elements.some(element => element.props.className === "dsh-ui-banner")).toBe(false);
     expect(elements.find(element => element.props.role === "status")?.props.children).toEqual(["Loading documentation…"]);
+
+    const zhPanel = descendants(loadBrowser("zh-CN")).find(element => element.props.role === "tabpanel");
+    expect(zhPanel?.props["aria-labelledby"]).toBe("dsh-di-lang-zh");
   });
 
   it("does not hard-code page spacing or stack two viewport heights", () => {

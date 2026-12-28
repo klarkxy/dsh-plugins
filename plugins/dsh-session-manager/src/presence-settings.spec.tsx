@@ -149,7 +149,7 @@ describe('session manager settings rows', () => {
         await act(async () => { button(dom, '模型生成').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
         expect(patches[1]).toEqual({ continueMode: 'auto' })
         expect(dom.window.document.body.textContent).toContain('复用当前会话模型')
-        expect(dom.window.document.body.textContent).toContain('按 Tab 填入建议')
+        expect(dom.window.document.body.textContent).toContain('按右方向键（→）填入建议')
       } finally {
         await act(async () => { root?.unmount() })
       }
@@ -336,7 +336,29 @@ describe('session manager settings rows', () => {
           root = createRoot(dom.window.document.getElementById('root')!)
           root.render(<ComposerSettings model={unavailable} locale="en" />)
         })
-        expect(dom.window.document.body.textContent).toContain('This runtime cannot complete that action')
+        const alert = dom.window.document.querySelector('[role="alert"]')
+        expect(alert?.textContent).toContain('This runtime cannot complete that action')
+      } finally {
+        await act(async () => { root?.unmount() })
+      }
+    })
+  })
+
+  it('announces loading state with role="status" while configuration is in flight', async () => {
+    await useDom(async dom => {
+      const rpc: PresenceHost['rpc'] = {
+        call: vi.fn(() => new Promise<never>(() => {})),
+      }
+      const pending = createPresenceConfigModel({ rpc })
+      let root: Root | undefined
+      try {
+        await act(async () => {
+          root = createRoot(dom.window.document.getElementById('root')!)
+          root.render(<ComposerSettings model={pending} locale="en" />)
+        })
+        const status = dom.window.document.querySelector('.dsh-ui-loading[role="status"]')
+        expect(status).not.toBeNull()
+        expect(status?.textContent).toBe('Loading')
       } finally {
         await act(async () => { root?.unmount() })
       }

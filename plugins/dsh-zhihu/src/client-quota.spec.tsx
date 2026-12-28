@@ -53,6 +53,7 @@ describe('official quota conservative projection', () => {
     expect(projection.categories[1].metrics[0].value).toBe(0)
     const html = renderToStaticMarkup(<QuotaCharts data={{ Items: [{ APIID: 'creator', RemainingQuota: 12 }] }} />)
     expect(html).toContain('zhihu-quota-table')
+    expect(html).toMatch(/<div[^>]*role="region"[^>]*tabindex="0"[^>]*aria-label="官方免费额度表"[^>]*class="zhihu-quota-scroll"/)
     // The official names stay on the column so the figure still maps to the docs.
     expect(html).toContain('RemainingQuota / TotalQuota')
     expect(html).not.toContain('已用额度（UsedQuota）')

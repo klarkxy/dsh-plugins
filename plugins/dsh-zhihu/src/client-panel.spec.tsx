@@ -27,6 +27,7 @@ function createRpc(options: {
   onScopeSet?: (payload: { scope?: unknown }) => Promise<unknown>
   onQuota?: () => Promise<unknown>
   onSearch?: () => Promise<unknown>
+  onUsage?: () => Promise<unknown>
 } = {}) {
   const calls: Array<{ endpoint: string; payload: unknown }> = []
   const call = vi.fn((channel: string, endpoint: string, payload: unknown) => {
@@ -40,7 +41,9 @@ function createRpc(options: {
         ? options.onQuota()
         : Promise.resolve({ ok: true, value: { version: 1, operation: 'quota', data: {} } })
       case 'policy.status': return Promise.resolve({ ok: true, value: { allowPaid: false } })
-      case 'usage.summary': return Promise.resolve({ ok: true, value: { days: [] } })
+      case 'usage.summary': return options.onUsage
+        ? options.onUsage()
+        : Promise.resolve({ ok: true, value: { days: [] } })
       case 'knowledge.bases': return Promise.resolve({ ok: true, value: { bases: [] } })
       case 'search': return options.onSearch
         ? options.onSearch()
@@ -542,6 +545,29 @@ describe('zhihu accessibility wiring', () => {
       const liveAfter = host.container.querySelector('#zhihu-tabpanel-test [role="status"]')
       expect(liveAfter).toBe(liveBefore)
       expect(liveAfter?.textContent).toBe('搜索完成，共 1 条结果。')
+    } finally {
+      await host.unmount()
+    }
+  })
+
+  it('wraps the usage days table in a keyboard-focusable ScrollRegion with a localized label', async () => {
+    const today = new Date().toISOString().slice(0, 10)
+    const host = await mountPanel({
+      configured: true,
+      rpcOptions: {
+        onUsage: () => Promise.resolve({
+          ok: true,
+          value: { days: [{ date: today, calls: 3, failures: 1, results: 5 }] },
+        }),
+      },
+    })
+    try {
+      await host.clickTab('用量')
+      const region = host.container.querySelector('.zhihu-usage-table-wrap')
+      expect(region).not.toBeNull()
+      expect(region?.getAttribute('role')).toBe('region')
+      expect(region?.getAttribute('tabindex')).toBe('0')
+      expect(region?.getAttribute('aria-label')).toBe('有记录的日期')
     } finally {
       await host.unmount()
     }

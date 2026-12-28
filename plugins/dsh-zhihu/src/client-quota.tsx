@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ScrollRegion } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import { createZhihuClientState } from './client-state.ts'
 import { requestOpenPlatform, type ZhihuOpenPlatformRpc } from './client-open-platform.tsx'
 import { ZhihuButton } from './client-host-ui.tsx'
@@ -165,7 +166,7 @@ export function QuotaCharts({ data }: { data: unknown }) {
   const api = t('接口', 'API')
   return <div className="dsh-ui-stack">
     {metered && <p className="dsh-ui-help">{t('蓝条＝该接口还剩自己上限的多少。各接口上限不同，条长不跨行比较。', 'A bar is what an API has left of its own ceiling. Limits differ per API, so lengths are not comparable across rows.')}</p>}
-    <div className="zhihu-quota-scroll">
+    <ScrollRegion className="zhihu-quota-scroll" label={t('官方免费额度表', 'Official free quota table')}>
       <table className="zhihu-quota-table">
         <thead>
           <tr>
@@ -189,7 +190,7 @@ export function QuotaCharts({ data }: { data: unknown }) {
           </tr>)}
         </tbody>
       </table>
-    </div>
+    </ScrollRegion>
     {categories.filter(category => !category.metrics.length).map((category, index) => <p className="dsh-ui-hint" key={`${category.id}-${index}`}>{t(`${category.label}：额度字段不可用。`, `${category.label}: quota fields unavailable.`)}</p>)}
   </div>
 }

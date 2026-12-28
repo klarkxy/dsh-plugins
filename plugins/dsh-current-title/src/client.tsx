@@ -3,6 +3,7 @@ import type { NativeSurfaceClient } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { createPluginReadGate, registerSessionSettingsItem, useFeatureRefresh, useNativeSeat } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { Button, IconChevronDownOutlineRegular, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
+import { FormField } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { modelSettingsChangesIdentity } from '@klarkxy/dsh-plugin-kit/contracts'
 import { createModelSettingsSubscriber, mountModelSettingsChanges } from '@klarkxy/dsh-plugin-kit/model-settings-client'
@@ -198,6 +199,7 @@ export function TitleSettings(props: {
   const firstTabId = `${controlId}-first`
   const allPanelId = `${controlId}-all-panel`
   const firstPanelId = `${controlId}-first-panel`
+  const cadenceLabelId = `${controlId}-cadence-label`
   const cadenceHintId = `${controlId}-cadence-hint`
 
   function commitSettingsSave(patch: { prompt?: string; cadence?: TitleCadence }, clearPrompt: boolean) {
@@ -339,8 +341,10 @@ export function TitleSettings(props: {
     ) : null}
 
     <div className="dsh-ui-field" data-testid="current-title-cadence">
-      <span className="dsh-ui-label">{text.cadence}</span>
+      <span id={cadenceLabelId} className="dsh-ui-label">{text.cadence}</span>
       <div
+        role="group"
+        aria-labelledby={cadenceLabelId}
         aria-describedby={cadenceHintId}
         onMouseDown={event => { if (dirty.current && !external.current) event.preventDefault() }}
       >
@@ -360,39 +364,42 @@ export function TitleSettings(props: {
       <p className="dsh-ui-help" id={cadenceHintId}>{text.cadenceHint}</p>
     </div>
 
-    <div className="dsh-ui-field" data-testid="current-title-prompt">
-      <div className="ct-prompt-head">
-        <label className="dsh-ui-label" htmlFor={promptId}>{text.prompt}</label>
-        {customized ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ct-reset"
-            disabled={busy || loadingSettings || !status || externalChange}
-            onMouseDown={event => event.preventDefault()}
-            onClick={resetPrompt}
-          >
-            {text.resetPrompt}
-          </Button>
-        ) : null}
-      </div>
-      <textarea
-        id={promptId}
-        className="dsh-ui-textarea ct-prompt"
-        value={displayedPrompt}
-        maxLength={4000}
-        rows={9}
-        disabled={busy || loadingSettings || !status}
-        onChange={event => { dirty.current = true; setPrompt(event.target.value); setNote('') }}
-        onBlur={() => {
-          if (!status || busyRef.current || reading.current || external.current) return
-          const next = promptToSave(prompt, savedPrompt, seat.locale)
-          if (next === undefined) { dirty.current = false; setPrompt(undefined); return }
-          savePrompt(next)
-        }}
-      />
-      <p className="dsh-ui-help">{text.promptHint}</p>
-    </div>
+    <FormField
+      id={promptId}
+      label={text.prompt}
+      testId="current-title-prompt"
+      hint={text.promptHint}
+      labelTrailing={customized ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ct-reset"
+          disabled={busy || loadingSettings || !status || externalChange}
+          onMouseDown={event => event.preventDefault()}
+          onClick={resetPrompt}
+        >
+          {text.resetPrompt}
+        </Button>
+      ) : null}
+    >
+      {field => (
+        <textarea
+          {...field.controlProps}
+          className="dsh-ui-textarea ct-prompt"
+          value={displayedPrompt}
+          maxLength={4000}
+          rows={9}
+          disabled={busy || loadingSettings || !status}
+          onChange={event => { dirty.current = true; setPrompt(event.target.value); setNote('') }}
+          onBlur={() => {
+            if (!status || busyRef.current || reading.current || external.current) return
+            const next = promptToSave(prompt, savedPrompt, seat.locale)
+            if (next === undefined) { dirty.current = false; setPrompt(undefined); return }
+            savePrompt(next)
+          }}
+        />
+      )}
+    </FormField>
 
     {note ? <p role="status" className="dsh-ui-notice">{titleMessage(note, seat.locale)}</p> : null}
     {error ? (

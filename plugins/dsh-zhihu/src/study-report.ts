@@ -804,10 +804,10 @@ export function renderStudyHtml(report: ValidatedStudyReport): string {
       inputs: block.inputs.map(input => ({ id: input.id, value: input.value, unit: input.unit ?? '' })),
     })),
   })
-  const interactive = blocks.map(block => `<section class="zs-block">
+  const interactive = blocks.map((block, blockIndex) => `<section class="zs-block">
     <h3>${escapeHtml(block.title)}</h3>
     <p class="zs-formula"><code>${escapeHtml(block.formula)}</code></p>
-    ${block.inputs.map(input => {
+    ${block.inputs.map((input, inputIndex) => {
       const provenance = input.provenance
       const cited = provenance.kind === 'assumption' ? undefined : report.sources.find(source => source.id === provenance.sourceId)
       const link = provenance.kind === 'assumption' ? '' : htmlLink(cited?.url ?? '', cited?.title ?? provenance.sourceId)
@@ -816,11 +816,14 @@ export function renderStudyHtml(report: ValidatedStudyReport): string {
         : provenance.kind === 'conversion'
           ? `换算假设：${escapeHtml(provenance.note)}（原文 ${escapeHtml(String(provenance.original))} ${escapeHtml(provenance.originalUnit)}）${link}`
           : `来源引文：${escapeHtml(provenance.quote)} ${link}`
-      return `<label class="zs-slider">${escapeHtml(input.label)}
-        <input type="range" min="${input.min}" max="${input.max}" step="${input.step}" value="${input.value}" data-zs-input="${escapeHtml(`${block.id}:${input.id}`)}">
-        <output data-zs-value="${escapeHtml(`${block.id}:${input.id}`)}">${escapeHtml(String(input.value))}${input.unit ? ` ${escapeHtml(input.unit)}` : ''}</output>
-        <small>${basis}</small>
-      </label>`
+      const inputId = `zs-input-${blockIndex}-${inputIndex}`
+      const basisId = `zs-basis-${blockIndex}-${inputIndex}`
+      return `<div class="zs-slider">
+        <label for="${inputId}">${escapeHtml(input.label)}</label>
+        <input id="${inputId}" type="range" min="${input.min}" max="${input.max}" step="${input.step}" value="${input.value}" aria-describedby="${basisId}" data-zs-input="${escapeHtml(`${block.id}:${input.id}`)}">
+        <output for="${inputId}" data-zs-value="${escapeHtml(`${block.id}:${input.id}`)}">${escapeHtml(String(input.value))}${input.unit ? ` ${escapeHtml(input.unit)}` : ''}</output>
+        <small id="${basisId}">${basis}</small>
+      </div>`
     }).join('')}
     <p>${escapeHtml(block.outputLabel)} <output data-zs-result="${escapeHtml(block.id)}">${escapeHtml(String(Math.round(block.initialResult * 1000) / 1000))}${block.outputUnit ? ` ${escapeHtml(block.outputUnit)}` : ''}</output></p>
     <p class="zs-note">结果由本页公式计算，不是新的外部数据。</p>

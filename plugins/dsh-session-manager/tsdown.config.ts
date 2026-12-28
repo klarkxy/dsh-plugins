@@ -68,6 +68,7 @@ export default defineConfig([
       neverBundle: ['react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
       alwaysBundle: [
         '@klarkxy/dsh-plugin-kit/official-ui',
+        '@klarkxy/dsh-plugin-kit/ui-helpers',
         '@klarkxy/dsh-plugin-kit/client-utils',
         '@klarkxy/dsh-plugin-kit/client-logger',
         '@klarkxy/dsh-plugin-kit/log-shared',

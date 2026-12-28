@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { Input, SegmentedTabs, Switch, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { LiveRegion, StatusBanner } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import { DEFAULT_COMPACT_MINUTES, DEFAULT_RECAP_MINUTES, type ConfigPatch, type ConfigView } from './contracts.ts'
 import type { PresenceConfigModel, PresenceConfigSnapshot } from './presence-model.ts'
 import { FREE_CHAT_ROOT } from './styles.ts'
@@ -134,15 +135,40 @@ function useTextSetting<T>(props: {
   }
 }
 
-/** Per-row write status: one line under the controls, only while it has something to say. */
-function SaveStatus(props: { snapshot: PresenceConfigSnapshot; locale: CopyLocale; owns: () => boolean; className?: string }): React.ReactElement | null {
-  const { snapshot, locale } = props
-  if (!props.owns()) return null
-  const extra = props.className ? ` ${props.className}` : ''
-  if (snapshot.saving) return <p className={`dsh-ui-notice${extra}`} role="status">{copy(locale, 'settingsSaving')}</p>
-  if (snapshot.failure) return <p className={`dsh-ui-notice dsh-ui-notice--error${extra}`} role="alert">{failureText(locale, snapshot.failure)}</p>
-  if (snapshot.saved) return <p className={`dsh-ui-notice${extra}`} role="status">{copy(locale, 'settingsSaved')}</p>
-  return null
+const emptyLiveRegionStyle = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  clipPath: 'inset(50%)',
+  margin: 0,
+  padding: 0,
+} as const
+
+/** Per-row write status: persistent LiveRegion for saving/saved notices and StatusBanner for failures. */
+function SaveStatus(props: { snapshot: PresenceConfigSnapshot; locale: CopyLocale; owns: () => boolean; className?: string }): React.ReactElement {
+  const { snapshot, locale, className } = props
+  const owned = props.owns()
+  const statusText = owned && snapshot.saving
+    ? copy(locale, 'settingsSaving')
+    : owned && !snapshot.failure && snapshot.saved
+      ? copy(locale, 'settingsSaved')
+      : ''
+  const noticeClass = statusText
+    ? (className ? `dsh-ui-notice ${className}` : 'dsh-ui-notice')
+    : undefined
+  return (
+    <>
+      <LiveRegion as="p" tone="status" className={noticeClass} style={statusText ? undefined : emptyLiveRegionStyle}>
+        {statusText}
+      </LiveRegion>
+      {owned && snapshot.failure ? (
+        <StatusBanner variant="notice" tone="danger" as="p" className={className}>
+          {failureText(locale, snapshot.failure)}
+        </StatusBanner>
+      ) : null}
+    </>
+  )
 }
 
 /** Shared loading/unavailable body: every row reads the same config snapshot. */
@@ -152,16 +178,23 @@ function useRowGate(props: RowProps): { snapshot: PresenceConfigSnapshot; values
     if (snapshot.phase === 'loading') void props.model.load()
   }, [props.model, snapshot.phase])
   if (snapshot.phase === 'loading') {
-    return { snapshot, gate: <p className="dsh-ui-loading">{copy(props.locale, 'settingsLoading')}</p> }
+    return {
+      snapshot,
+      gate: (
+        <StatusBanner tone="loading" as="p">
+          {copy(props.locale, 'settingsLoading')}
+        </StatusBanner>
+      ) as React.ReactElement,
+    }
   }
   if (snapshot.phase === 'unavailable' || snapshot.values === undefined) {
     return {
       snapshot,
       gate: (
-        <p className="dsh-ui-error" role="alert">
+        <StatusBanner variant="unstyled" tone="danger" as="p" className="dsh-ui-error">
           {snapshot.failure ? failureText(props.locale, snapshot.failure) : copy(props.locale, 'settingsUnavailable')}
-        </p>
-      ),
+        </StatusBanner>
+      ) as React.ReactElement,
     }
   }
   return { snapshot, values: snapshot.values }
@@ -388,9 +421,9 @@ export function AgentActionsSettings(props: RowProps): React.ReactElement {
         />
       </div>
       {snapshot.phase === 'unavailable' ? (
-        <p className="dsh-ui-error dsm-toggle-item-status" role="alert">
+        <StatusBanner variant="unstyled" tone="danger" as="p" className="dsh-ui-error dsm-toggle-item-status">
           {snapshot.failure ? failureText(props.locale, snapshot.failure) : copy(props.locale, 'settingsUnavailable')}
-        </p>
+        </StatusBanner>
       ) : (
         <SaveStatus snapshot={snapshot} locale={props.locale} owns={owns} className="dsm-toggle-item-status" />
       )}

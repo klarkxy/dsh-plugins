@@ -261,4 +261,41 @@ describe('SecretToolView prompt window', () => {
       expect(dom.window.document.body.textContent).toContain('密钥已就绪')
     } finally { await cleanup() }
   })
+
+  it('avoids nested labels, links input hints and errors via aria-describedby, and keeps retry button outside role="alert"', async () => {
+    const call = vi.fn(async (endpoint: string) => {
+      if (endpoint === 'submit') return { ok: false, error: { code: 'stale', message: 'failed' } }
+      if (endpoint === 'cancel') return { ok: false, error: { code: 'x', message: 'failed' } }
+      return { ok: true, value: pendingView }
+    })
+    const { dom, render, button, buttonByAria, cleanup } = domFixture()
+    try {
+      await render(makeView({ call }))
+      // No <label> nested inside another <label>.
+      expect(dom.window.document.querySelector('label label')).toBeNull()
+
+      const input = dom.window.document.querySelector<HTMLInputElement>('input[type="password"]')!
+      const label = dom.window.document.querySelector<HTMLLabelElement>(`label[for="${input.id}"]`)
+      expect(label).not.toBeNull()
+      expect(input.getAttribute('aria-invalid')).toBeNull()
+      const initialDescribedBy = (input.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean)
+      expect(initialDescribedBy.length).toBeGreaterThanOrEqual(1)
+      expect(dom.window.document.getElementById(initialDescribedBy[0]!)?.textContent).toContain(t('valueGoesToHost'))
+
+      // Trigger submit error -> aria-invalid="true" and error linked in aria-describedby.
+      await act(async () => changeValue(input, { target: { value: 'sk-err' } } as never))
+      await act(async () => button('保存并允许本会话使用').click())
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      const errorDescribedBy = (input.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean)
+      expect(errorDescribedBy.some(id => dom.window.document.getElementById(id)?.textContent === t('submitFailed'))).toBe(true)
+
+      // Trigger close decline failure -> retry button sits outside role="alert".
+      await act(async () => buttonByAria('关闭').click())
+      const retryBtn = button('重试')
+      expect(retryBtn).toBeTruthy()
+      expect(retryBtn.closest('[role="alert"], [role="status"]')).toBeNull()
+      const alertNode = dom.window.document.querySelector('[role="alert"]')
+      expect(alertNode?.textContent).toContain(t('cancelFailed'))
+    } finally { await cleanup() }
+  })
 })

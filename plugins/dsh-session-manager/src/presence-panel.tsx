@@ -141,7 +141,8 @@ export interface GhostSlotProps {
 /**
  * Grey inline-completion for an empty composer, IDE style: the shipped
  * placeholder's own text becomes the continuation (native look, zero
- * positioning), and Tab fills it into the draft for a normal send.
+ * positioning), and ArrowRight fills it into the draft for a normal send
+ * without trapping standard Tab focus movement.
  * The rendered element is a hidden anchor; all work happens in effects.
  */
 export function ContinueGhost(props: GhostSlotProps & {
@@ -238,11 +239,12 @@ export function ContinueGhost(props: GhostSlotProps & {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.key !== 'ArrowRight' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
       if (event.isComposing || event.keyCode === 229) return
       const current = latest.current
       if (!current.active) return
-      // Only this composer's editor. Dialogs and every other field keep Tab.
+      // Only this composer's editor. Dialogs and every other field keep ArrowRight,
+      // and unmodified Tab always preserves standard keyboard focus movement.
       // The anchor normally sits in the card. A single page-level card is the
       // fallback when the slot mounts beside it; several cards and no match
       // means leave the key alone.
@@ -256,7 +258,7 @@ export function ContinueGhost(props: GhostSlotProps & {
       const composer = card?.querySelector('[data-composer-input]') ?? null
       if (composer === null || (target !== composer && !composer.contains(target))) return
       // Accept only the ghost the user sees. A higher-priority placeholder
-      // entry, or a placeholder the legacy write cannot reach, keeps Tab.
+      // entry, or a placeholder the legacy write cannot reach, keeps ArrowRight.
       if (card?.querySelector('[data-composer-placeholder]')?.textContent !== current.text) return
       event.preventDefault()
       event.stopPropagation()

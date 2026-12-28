@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react'
+import { FormField } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TitleSettings } from './client.tsx'
 import { createTitleClientMarker } from './marker.ts'
@@ -31,6 +32,9 @@ function descendants(node: unknown): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(descendants)
   if (!node || typeof node !== 'object' || !('props' in node)) return []
   const element = node as ReactElement<Record<string, unknown>>
+  if (element.type === FormField) {
+    return [element, ...descendants((element.type as (props: Record<string, unknown>) => unknown)(element.props))]
+  }
   return [element, ...descendants(element.props.children)]
 }
 afterEach(() => { hooks.cursor = 0; hooks.cells = []; hooks.effects = []; hooks.refresh = () => {} })

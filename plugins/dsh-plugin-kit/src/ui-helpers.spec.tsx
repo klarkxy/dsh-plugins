@@ -2,7 +2,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
-import { FormField, LiveRegion, StatusBanner, useFieldIds } from './ui-helpers.tsx'
+import { FormField, LiveRegion, ScrollRegion, StatusBanner, useFieldIds } from './ui-helpers.tsx'
 
 async function mounted(run: (dom: JSDOM, render: (node: ReactNode) => Promise<void>) => Promise<void>) {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>')
@@ -266,5 +266,92 @@ describe('StatusBanner and LiveRegion', () => {
       await render(<LiveRegion data-testid="live-log" tone="danger" role="log">Stream entry</LiveRegion>)
       expect(dom.window.document.querySelector('[data-testid="live-log"]')?.getAttribute('role')).toBe('log')
     })
+  })
+
+  it('renders StatusBanner action as a sibling outside role="alert" and role="status"', async () => {
+    await mounted(async (dom, render) => {
+      await render(
+        <div>
+          <StatusBanner
+            tone="danger"
+            data-testid="banner-with-action"
+            action={<button type="button">Retry</button>}
+          >
+            Request failed
+          </StatusBanner>
+          <StatusBanner
+            variant="unstyled"
+            tone="info"
+            className="custom-row"
+            data-testid="status-with-action"
+            action={<button type="button">Reload</button>}
+          >
+            Sync paused
+          </StatusBanner>
+          <StatusBanner
+            tone="danger"
+            data-testid="banner-empty-action"
+            action={[null, false, '  ']}
+          >
+            Plain failure
+          </StatusBanner>
+        </div>,
+      )
+      const danger = dom.window.document.querySelector('[data-testid="banner-with-action"]')!
+      const dangerAlert = danger.querySelector('[role="alert"]')!
+      const retryButton = danger.querySelector('button')!
+      expect(danger.getAttribute('role')).toBeNull()
+      expect(danger.className).toBe('dsh-ui-banner dsh-ui-banner--danger')
+      expect(dangerAlert.textContent).toBe('Request failed')
+      expect(retryButton.textContent).toBe('Retry')
+      expect(retryButton.closest('[role="alert"], [role="status"]')).toBeNull()
+
+      const info = dom.window.document.querySelector('[data-testid="status-with-action"]')!
+      const infoStatus = info.querySelector('[role="status"]')!
+      const reloadButton = info.querySelector('button')!
+      expect(info.getAttribute('role')).toBeNull()
+      expect(info.className).toBe('custom-row')
+      expect(infoStatus.textContent).toBe('Sync paused')
+      expect(reloadButton.closest('[role="alert"], [role="status"]')).toBeNull()
+
+      const plain = dom.window.document.querySelector('[data-testid="banner-empty-action"]')!
+      expect(plain.getAttribute('role')).toBe('alert')
+      expect(plain.textContent).toBe('Plain failure')
+    })
+  })
+})
+
+describe('ScrollRegion', () => {
+  it('renders role="region", tabIndex={0}, and accessible name via label or aria-labelledby', async () => {
+    await mounted(async (dom, render) => {
+      await render(
+        <div>
+          <ScrollRegion label="Usage table" className="table-wrap" data-testid="scroll-label">
+            <table><tbody><tr><td>Row 1</td></tr></tbody></table>
+          </ScrollRegion>
+          <h3 id="quota-heading">Quota table</h3>
+          <ScrollRegion aria-labelledby="quota-heading" data-testid="scroll-labelledby">
+            <table><tbody><tr><td>Row 2</td></tr></tbody></table>
+          </ScrollRegion>
+        </div>,
+      )
+      const byLabel = dom.window.document.querySelector('[data-testid="scroll-label"]')!
+      expect(byLabel.getAttribute('role')).toBe('region')
+      expect(byLabel.getAttribute('tabindex')).toBe('0')
+      expect(byLabel.getAttribute('aria-label')).toBe('Usage table')
+      expect(byLabel.className).toBe('table-wrap')
+
+      const byHeading = dom.window.document.querySelector('[data-testid="scroll-labelledby"]')!
+      expect(byHeading.getAttribute('role')).toBe('region')
+      expect(byHeading.getAttribute('tabindex')).toBe('0')
+      expect(byHeading.getAttribute('aria-labelledby')).toBe('quota-heading')
+      expect(byHeading.getAttribute('aria-label')).toBeNull()
+    })
+
+    const missingName: ReactNode = (
+      // @ts-expect-error ScrollRegion requires label or aria-labelledby
+      <ScrollRegion><table /></ScrollRegion>
+    )
+    expect(missingName).toBeDefined()
   })
 })

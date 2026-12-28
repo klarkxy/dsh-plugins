@@ -438,6 +438,12 @@ describe('local study report', () => {
     expect(html).toContain('type="range"')
     expect(html).toContain('假设：用户假设的房间面积')
     expect(html).toContain("default-src 'none'")
+    expect(html).not.toMatch(/<label\b[^>]*>(?:(?!<\/label>)[\s\S])*?<a\b/i)
+    expect(html).toContain('<div class="zs-slider">')
+    expect(html).toContain('<label for="zs-input-0-0">面积</label>')
+    expect(html).toContain('id="zs-input-0-1" type="range"')
+    expect(html).toContain('aria-describedby="zs-basis-0-1"')
+    expect(html).toContain('<small id="zs-basis-0-1">')
     expect((await readdir(written.directory)).sort()).toEqual(['report.html', 'report.json', 'report.md'])
     const unsourced = structuredClone(deepReport)
     unsourced.deep.interactive[0].inputs[1].max = 100

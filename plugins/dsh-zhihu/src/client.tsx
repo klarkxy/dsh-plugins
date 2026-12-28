@@ -22,7 +22,7 @@ import {
   type SegmentedTab,
 } from '@deepseek-ai/dsh-client-ui-primitives';
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { LiveRegion, StatusBanner, useFieldIds } from '@klarkxy/dsh-plugin-kit/ui-helpers'
+import { LiveRegion, ScrollRegion, StatusBanner, useFieldIds } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import { clientText, translator, useHostLocale, useT, useZhihuLocale, ZhihuLocaleContext, type HostLocaleService, type Translate, type ClientText } from './client-locale.ts'
 import { isZhihuToolScope, ZHIHU_CREDENTIAL_REF, ZHIHU_RPC_CHANNEL, type ZhihuRpcResult, type ZhihuToolScope } from './contracts.ts'
 import { createZhihuClientState, type ZhihuClientState } from './client-state.ts'
@@ -1120,7 +1120,7 @@ function UsageSection(props: { rpc: RpcCaller; refreshNonce?: number }): ReactNo
         <h3 className="dsh-ui-heading">
           {t('有记录的日期', 'Days with calls')}
         </h3>
-        <div className="zhihu-usage-table-wrap">
+        <ScrollRegion className="zhihu-usage-table-wrap" label={t('有记录的日期', 'Days with calls')}>
           <table className="zhihu-usage-table">
             <thead>
               <tr>
@@ -1151,7 +1151,7 @@ function UsageSection(props: { rpc: RpcCaller; refreshNonce?: number }): ReactNo
               </tr>)}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       </Fragment> : <p className="dsh-ui-empty">
         {t(`近 ${USAGE_DAYS} 天暂无调用记录。`, `No calls in the last ${USAGE_DAYS} days.`)}
       </p>}

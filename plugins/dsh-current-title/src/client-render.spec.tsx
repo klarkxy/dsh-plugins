@@ -127,11 +127,21 @@ describe('current title settings seat', () => {
       expect(tabs.map(tab => tab.textContent)).toEqual([copy.cadenceAll, copy.cadenceFirst])
       expect(tabs[0]?.getAttribute('aria-selected')).toBe('true')
       expect(cadence.textContent).toContain(copy.cadenceHint)
+      const cadenceGroup = cadence.querySelector('[role="group"]')
+      expect(cadenceGroup).not.toBeNull()
+      const cadenceLabelId = cadenceGroup?.getAttribute('aria-labelledby')
+      const cadenceHintId = cadenceGroup?.getAttribute('aria-describedby')
+      expect(cadenceLabelId && dom.window.document.getElementById(cadenceLabelId)?.textContent).toBe(copy.cadence)
+      expect(cadenceHintId && dom.window.document.getElementById(cadenceHintId)?.textContent).toBe(copy.cadenceHint)
 
       // Full native default prompt pre-filled; Reset button hidden until customized.
       const textarea = promptBlock.querySelector('textarea')!
       expect(textarea.value).toBe(DEFAULT_TITLE_PROMPTS.zh)
       expect(promptBlock.textContent).not.toContain(copy.resetPrompt)
+      const promptLabel = promptBlock.querySelector<HTMLLabelElement>(`label[for="${textarea.id}"]`)
+      expect(promptLabel?.textContent).toBe(copy.prompt)
+      const promptDescribedBy = textarea.getAttribute('aria-describedby')
+      expect(promptDescribedBy && dom.window.document.getElementById(promptDescribedBy)?.textContent).toBe(copy.promptHint)
 
       // Editing reveals Reset to default; clicking it restores the built-in default.
       await act(async () => changeValue(textarea, { target: { value: '自定义提示词 {{date}}' } } as never))

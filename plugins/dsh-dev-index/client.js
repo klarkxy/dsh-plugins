@@ -109,6 +109,7 @@ const css = `
         setLanguage(nextLanguage);
       }
 
+      const activeTabId = language === 'zh' ? 'dsh-di-lang-zh' : 'dsh-di-lang-en';
       const open = h('a', {
         className: 'dsh-di-link',
         href: url, target: '_blank', rel: 'noopener noreferrer',
@@ -128,8 +129,8 @@ const css = `
           value: language,
           onChange: choose,
           items: [
-            { value: 'zh', label: '中文', id: 'dsh-di-lang-zh', panelId: 'dsh-di-frame' },
-            { value: 'en', label: 'English', id: 'dsh-di-lang-en', panelId: 'dsh-di-frame' },
+            { value: 'zh', label: '中文', id: 'dsh-di-lang-zh', panelId: 'dsh-di-panel' },
+            { value: 'en', label: 'English', id: 'dsh-di-lang-en', panelId: 'dsh-di-panel' },
           ],
         }),
         status !== 'slow' && open),
@@ -145,6 +146,11 @@ const css = `
             href: url, target: '_blank', rel: 'noopener noreferrer',
           }, chinese ? '在浏览器中打开' : 'Open in browser'),
           h(Button, { variant: 'outline', size: 'sm', onClick: reload }, chinese ? '重试' : 'Retry'))),
+      h('div', {
+        id: 'dsh-di-panel',
+        role: 'tabpanel',
+        'aria-labelledby': activeTabId,
+      },
       h('iframe', {
         key: `${language}-${revision}`,
         id: 'dsh-di-frame',
@@ -154,7 +160,7 @@ const css = `
         sandbox: 'allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox',
         referrerPolicy: 'no-referrer',
         onLoad: () => setStatus('loaded'),
-      }));
+      })));
     }
 
     return {

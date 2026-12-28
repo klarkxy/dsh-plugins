@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Checkbox, Input as OfficialInput, Modal, StateDot, TextShimmer, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { FormField, StatusBanner } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import { RPC, valueProblem, type PendingView, type SubmitOutcome } from './contracts.ts'
 import { readPendingView, readSubmitOutcome, readToolResult } from './client-wire.ts'
 import { translator, type UiTranslate } from './ui-copy.ts'
@@ -237,50 +238,62 @@ export function SecretPromptDialog(props: {
           {pending.resource ? <dd>{t('resourceLine', { resource: pending.resource })}</dd> : null}
         </dl>
         {pending.requestEnv ? (
-          <label className="sm-grant">
+          <div className="sm-grant">
             <Checkbox checked={grantEnv} onChange={setGrantEnv} label={t('grantEnv', { envKey: pending.envKey })} />
-          </label>
+          </div>
         ) : null}
         {pending.httpOrigin !== undefined ? (
-          <label className="sm-grant">
+          <div className="sm-grant">
             <Checkbox checked={grantHttp} onChange={setGrantHttp} label={t('grantHttp', { httpOrigin: pending.httpOrigin, header })} />
-          </label>
+          </div>
         ) : null}
         {expiryText ? <p className="dsh-ui-hint">{t('expiry', { at: expiryText })}</p> : null}
         <div className="sm-separator" />
-        <div className="dsh-ui-field">
-          <span className="dsh-ui-label" id="sm-secret-input-label">{t('inputLabel')}</span>
-          <OfficialInput
-            // Standard masked field. Never type anything else here — a made-up
-            // input type falls back to plain text and shows the secret.
-            ref={inputRef}
-            type="password"
-            className="sm-input"
-            value={value}
-            placeholder={t('placeholder')}
-            disabled={busy !== null}
-            autoFocus
-            autoComplete="off"
-            aria-labelledby="sm-secret-input-label"
-            onChange={event => { setValue(event.target.value); setFixedError(current => current === 'submit' ? null : current) }}
-          />
-          <p className="dsh-ui-hint">{reuse ? t('reuseHint', { slot: pending.slot }) : t('requiredHint', { slot: pending.slot })}</p>
-          <p className="dsh-ui-hint">{t('valueGoesToHost')}</p>
-          {fixedError === 'submit' ? <p className="dsh-ui-error" role="alert">{t('submitFailed')}</p> : null}
-          {fixedError === 'cancel' && open ? <p className="dsh-ui-error" role="alert">{t('cancelFailed')}</p> : null}
-        </div>
+        <FormField
+          label={t('inputLabel')}
+          hint={<>{reuse ? t('reuseHint', { slot: pending.slot }) : t('requiredHint', { slot: pending.slot })}<br />{t('valueGoesToHost')}</>}
+          error={fixedError === 'submit' ? t('submitFailed') : undefined}
+        >
+          {field => (
+            <OfficialInput
+              // Standard masked field. Never type anything else here — a made-up
+              // input type falls back to plain text and shows the secret.
+              ref={inputRef}
+              {...field.controlProps}
+              type="password"
+              className="sm-input"
+              value={value}
+              placeholder={t('placeholder')}
+              disabled={busy !== null}
+              autoFocus
+              autoComplete="off"
+              onChange={event => { setValue(event.target.value); setFixedError(current => current === 'submit' ? null : current) }}
+            />
+          )}
+        </FormField>
+        {fixedError === 'cancel' && open ? (
+          <StatusBanner variant="unstyled" tone="danger" as="p" className="dsh-ui-error">
+            {t('cancelFailed')}
+          </StatusBanner>
+        ) : null}
       </div>
     </Modal>
     {/* A decline that never reached the Host surfaces on the card itself —
         the dialog may be closed, so hiding the failure here would lie about
         the request being cancelled. */}
     {declineFailed && !open ? (
-      <div className="sm-prompt-row" role="alert">
+      <StatusBanner
+        variant="unstyled"
+        tone="danger"
+        className="sm-prompt-row"
+        action={
+          <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void cancel()}>
+            {busy === 'cancel' ? t('cancelBusy') : t('retry')}
+          </Button>
+        }
+      >
         <span className="dsh-ui-error">{t('cancelFailed')}</span>
-        <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void cancel()}>
-          {busy === 'cancel' ? t('cancelBusy') : t('retry')}
-        </Button>
-      </div>
+      </StatusBanner>
     ) : null}
     </>
   )
