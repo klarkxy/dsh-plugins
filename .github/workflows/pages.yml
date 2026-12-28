@@ -4,6 +4,11 @@ name: Pages
 # Scheduled and post-publish runs keep versions current without a commit here,
 # including plugins released from other repositories.
 on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
   workflow_run:
     workflows: [Publish npm plugins]
     types: [completed]
