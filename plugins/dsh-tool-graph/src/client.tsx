@@ -88,6 +88,31 @@ function boxesEqual(left: readonly RowBox[], right: readonly RowBox[]): boolean 
   return left.every((box, index) => box.top === right[index]?.top && box.height === right[index]?.height && box.anchor === right[index]?.anchor)
 }
 
+function extractHostProps(props: ToolGraphProps): Record<string, unknown> {
+  const {
+    nativeTree: _nativeTree,
+    locale: _locale,
+    onNativeError: _onNativeError,
+    logger: _logger,
+    node: _node,
+    renderSlot: _renderSlot,
+    ...rest
+  } = props
+  return rest
+}
+
+function shallowRecordEqual(left: Record<string, unknown>, right: Record<string, unknown>): boolean {
+  const leftKeys = Object.keys(left)
+  const rightKeys = Object.keys(right)
+  if (leftKeys.length !== rightKeys.length) return false
+  for (let index = 0; index < leftKeys.length; index++) {
+    const key = leftKeys[index]!
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false
+    if (!Object.is(left[key], right[key])) return false
+  }
+  return true
+}
+
 function soloMember(node: ToolGraphProps['node']): RunMember[] {
   const root = node.data?.root
   return root ? [{ key: node.key, root, location: locationOf(node) }] : []
@@ -130,10 +155,12 @@ export function ToolGraphNode(props: ToolGraphProps) {
     }
     return map
   }, [graph, projected, cwd])
-  const hostProps = useMemo(() => {
-    const { nativeTree: _nativeTree, locale: _locale, onNativeError: _onNativeError, logger: _logger, ...rest } = props
-    return rest
-  }, [props])
+  const hostPropsRef = useRef<Record<string, unknown> | undefined>(undefined)
+  const nextHostProps = extractHostProps(props)
+  if (!hostPropsRef.current || !shallowRecordEqual(hostPropsRef.current, nextHostProps)) {
+    hostPropsRef.current = nextHostProps
+  }
+  const hostProps = hostPropsRef.current
   const renderToolview = useCallback<SlotRenderFn>(
     (slotKey, owner, opts) => {
       if (slotKey === NATIVE_TOOLVIEW_SLOT && renderSlot) {
@@ -169,48 +196,134 @@ export function ToolGraphNode(props: ToolGraphProps) {
     })
   })
   const openKey = [...open].join('|')
-  useLayoutEffect(() => {
+  const hasList = selectedRun.leader && graph.rows.length > 0
+  const measureMetaRef = useRef({
+    logger,
+    rowCount: graph.rows.length,
+    useNative: nativeTree !== undefined,
+  })
+  measureMetaRef.current = {
+    logger,
+    rowCount: graph.rows.length,
+    useNative: nativeTree !== undefined,
+  }
+  const observerRef = useRef<ResizeObserver | null>(null)
+  const observedChildrenRef = useRef<Set<Element>>(new Set())
+  const rafIdRef = useRef<number | null>(null)
+  const microtaskScheduledRef = useRef(false)
+  const microtaskTokenRef = useRef(0)
+
+  const cancelScheduledMeasure = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafIdRef.current)
+      }
+      rafIdRef.current = null
+    }
+    if (microtaskScheduledRef.current) {
+      microtaskTokenRef.current += 1
+      microtaskScheduledRef.current = false
+    }
+  }, [])
+
+  const measure = useCallback(() => {
+    cancelScheduledMeasure()
     const list = listRef.current
     if (!list) return
-    const measure = () => {
-      if (logger) {
-        const burst = recordBurst(measureBurstRef.current, MEASURE_BURST_THRESHOLD)
-        if (burst !== null) {
-          logger.warn('layout.measure_burst', 'ToolGraphNode ResizeObserver measured unusually frequently within 1s.', undefined, {
-            count: burst,
-            rowCount: graph.rows.length,
-            useNative: nativeTree !== undefined,
-          })
+    const { logger: currentLogger, rowCount, useNative } = measureMetaRef.current
+    if (currentLogger) {
+      const burst = recordBurst(measureBurstRef.current, MEASURE_BURST_THRESHOLD)
+      if (burst !== null) {
+        currentLogger.warn('layout.measure_burst', 'ToolGraphNode ResizeObserver measured unusually frequently within 1s.', undefined, {
+          count: burst,
+          rowCount,
+          useNative,
+        })
+      }
+    }
+    const next = Array.from(list.children).map(child => {
+      const row = child as HTMLElement
+      const header = row.querySelector('[data-disclosure-header], [data-disclosure-row], .tgr-row-button')
+      let anchor = Math.min(row.offsetHeight / 2, ROW_HEIGHT / 2)
+      if (header instanceof HTMLElement) {
+        const rowRect = row.getBoundingClientRect()
+        const headerRect = header.getBoundingClientRect()
+        if (headerRect.height > 0 && rowRect.height > 0) {
+          anchor = (headerRect.top - rowRect.top) + headerRect.height / 2
+        } else if (header.offsetHeight > 0) {
+          anchor = header.offsetHeight / 2
         }
       }
-      const next = Array.from(list.children).map(child => {
-        const row = child as HTMLElement
-        const header = row.querySelector('[data-disclosure-header], [data-disclosure-row], .tgr-row-button')
-        let anchor = Math.min(row.offsetHeight / 2, ROW_HEIGHT / 2)
-        if (header instanceof HTMLElement) {
-          const rowRect = row.getBoundingClientRect()
-          const headerRect = header.getBoundingClientRect()
-          if (headerRect.height > 0 && rowRect.height > 0) {
-            anchor = (headerRect.top - rowRect.top) + headerRect.height / 2
-          } else if (header.offsetHeight > 0) {
-            anchor = header.offsetHeight / 2
-          }
-        }
-        return {
-          top: row.offsetTop,
-          height: row.offsetHeight,
-          anchor,
-        }
+      return {
+        top: row.offsetTop,
+        height: row.offsetHeight,
+        anchor,
+      }
+    })
+    setMeasured(prev => prev && boxesEqual(prev, next) ? prev : next)
+  }, [cancelScheduledMeasure])
+
+  const scheduleMeasure = useCallback(() => {
+    if (rafIdRef.current !== null || microtaskScheduledRef.current) return
+    if (typeof requestAnimationFrame === 'function') {
+      rafIdRef.current = requestAnimationFrame(() => {
+        rafIdRef.current = null
+        measure()
       })
-      setMeasured(prev => prev && boxesEqual(prev, next) ? prev : next)
+      return
     }
-    measure()
-    if (typeof ResizeObserver !== 'function') return
-    const observer = new ResizeObserver(measure)
+    const token = ++microtaskTokenRef.current
+    microtaskScheduledRef.current = true
+    queueMicrotask(() => {
+      if (microtaskTokenRef.current !== token) return
+      microtaskScheduledRef.current = false
+      measure()
+    })
+  }, [measure])
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!hasList || !list || typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(scheduleMeasure)
+    observerRef.current = observer
     observer.observe(list)
-    for (const child of Array.from(list.children)) observer.observe(child as Element)
-    return () => observer.disconnect()
-  }, [graph, openKey, logger, nativeTree])
+    return () => {
+      cancelScheduledMeasure()
+      observer.disconnect()
+      observerRef.current = null
+      observedChildrenRef.current.clear()
+    }
+  }, [hasList, scheduleMeasure, cancelScheduledMeasure])
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const observer = observerRef.current
+    if (!hasList || !list || !observer) return
+    const observed = observedChildrenRef.current
+    const currentChildren = new Set<Element>()
+    for (let child = list.firstElementChild; child !== null; child = child.nextElementSibling) {
+      currentChildren.add(child)
+      if (!observed.has(child)) {
+        observer.observe(child)
+        observed.add(child)
+      }
+    }
+    if (observed.size !== currentChildren.size) {
+      for (const prevChild of observed) {
+        if (!currentChildren.has(prevChild)) {
+          if (typeof observer.unobserve === 'function') {
+            observer.unobserve(prevChild)
+          }
+          observed.delete(prevChild)
+        }
+      }
+    }
+  }, [graph, hasList])
+
+  useLayoutEffect(() => {
+    if (!hasList || !listRef.current) return
+    measure()
+  }, [hasList, graph.rows.length, openKey, nativeTree, measure])
   const boxes = useMemo(() => boxesFor(graph.rows.length, measured), [graph.rows.length, measured])
   const height = boxes.length === 0 ? 0 : boxes[boxes.length - 1]!.top + boxes[boxes.length - 1]!.height
   const width = railWidth(graph.laneCount)
