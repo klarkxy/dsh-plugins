@@ -1734,9 +1734,18 @@ describe('PeriodicCardMenu overlay and provider listbox accessibility', () => {
       const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
       expect(dialog).not.toBeNull()
       expect(dialog.contains(document.activeElement)).toBe(true)
-      const radioItems = [...dialog.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-      expect(radioItems.length).toBeGreaterThan(0)
-      expect(radioItems.every(item => item.closest('[role="menu"]') !== null)).toBe(true)
+      const menuRegion = dialog.querySelector<HTMLElement>('.dsh-model-picker-menuRegion')!
+      expect(menuRegion.getAttribute('role')).toBe('group')
+      expect(menuRegion.getAttribute('aria-label')).toBe('Model')
+      expect(dialog.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0)
+      expect(dialog.querySelectorAll('[role="menu"]')).toHaveLength(0)
+
+      const cardBodies = [...dialog.querySelectorAll<HTMLButtonElement>('.dsh-model-picker-cardBody')]
+      expect(cardBodies.length).toBeGreaterThan(0)
+      expect(cardBodies.every(body => body.tagName === 'BUTTON' && body.type === 'button')).toBe(true)
+      expect(cardBodies.every(body => body.hasAttribute('aria-pressed'))).toBe(true)
+      // Selected model has effort="high", so the effort-less card body itself is not pressed.
+      expect(cardBodies[0]!.getAttribute('aria-pressed')).toBe('false')
 
       await act(async () => {
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
@@ -1746,6 +1755,220 @@ describe('PeriodicCardMenu overlay and provider listbox accessibility', () => {
     } finally {
       await env.done(root)
     }
+  })
+
+  it('uses native pressed buttons for leading chips and inline cards, and keeps rename input outside button', async () => {
+    const env = jsdomEnv()
+    const root = mount(env.dom)
+    const { document } = env.dom.window
+    const { directory } = makeDirectory({
+      groups: periodicGroups,
+      current: { provider: 'google', model: 'gemini-4-neon' },
+    })
+    try {
+      await act(async () => root.render(
+        <ModelPicker
+          {...kit}
+          choices={choices}
+          selected={{ provider: 'google', model: 'gemini-4-neon' }}
+          onPick={() => {}}
+          leading={[
+            { id: 'auto', label: 'Auto', selected: true },
+            { id: 'fast', label: 'Fast', selected: false },
+          ]}
+          onPickLeading={() => {}}
+          efforts={[{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }]}
+          selectedEffort=""
+          onPickEffort={() => {}}
+        />,
+      ))
+      await env.click(document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!)
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+      const chips = [...dialog.querySelectorAll<HTMLButtonElement>('.dsh-model-picker-leadingChip')]
+      expect(chips).toHaveLength(2)
+      expect(chips.map(chip => chip.getAttribute('aria-pressed'))).toEqual(['true', 'false'])
+      expect(chips.every(chip => chip.getAttribute('role') === null)).toBe(true)
+      const activeBody = dialog.querySelector<HTMLButtonElement>('[data-card-key="gemini-4-neon"] .dsh-model-picker-cardBody')!
+      expect(activeBody.tagName).toBe('BUTTON')
+      expect(activeBody.getAttribute('aria-pressed')).toBe('true')
+
+      // Rename puts the input outside any button element.
+      const actionsBtn = dialog.querySelector<HTMLButtonElement>('[data-card-key="gemini-4-neon"] .dsh-model-picker-cardActionsBtn')!
+      await env.click(actionsBtn)
+      const renameItem = [...dialog.querySelectorAll<HTMLButtonElement>('.dsh-model-picker-cardMenu button[role="menuitem"]')]
+        .find(btn => btn.textContent === 'Rename short name')!
+      await env.click(renameItem)
+      const input = dialog.querySelector<HTMLInputElement>('.dsh-model-picker-shortInput')!
+      expect(input).not.toBeNull()
+      expect(input.closest('button')).toBeNull()
+
+      // Inline mode also has no orphaned menuitemradio roles.
+      await act(async () => root.render(
+        <NativeModelCardsPane
+          directory={directory as never}
+          select={vi.fn() as never}
+          available
+          load={vi.fn()}
+          locked={false}
+          t={pickerCopy('en')}
+          reportFailure={vi.fn()}
+        />,
+      ))
+      const inlinePanel = document.querySelector<HTMLElement>('.dsh-model-picker-periodicInline')!
+      expect(inlinePanel.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0)
+      const inlineRegion = inlinePanel.querySelector<HTMLElement>('.dsh-model-picker-menuRegion')!
+      expect(inlineRegion.getAttribute('role')).toBeNull()
+      const inlineBodies = [...inlinePanel.querySelectorAll<HTMLButtonElement>('.dsh-model-picker-cardBody')]
+      expect(inlineBodies.length).toBeGreaterThan(0)
+      expect(inlineBodies.every(body => body.tagName === 'BUTTON' && body.hasAttribute('aria-pressed'))).toBe(true)
+    } finally {
+      await env.done(root)
+    }
+  })
+
+  it('opens card actions menu from visible button, supports roving focus, and restores focus on Escape and selection', async () => {
+    const env = jsdomEnv()
+    const root = mount(env.dom)
+    const { document, KeyboardEvent } = env.dom.window
+    try {
+      await act(async () => root.render(
+        <ModelPicker
+          {...kit}
+          choices={choices}
+          selected={{ provider: 'google', model: 'gemini-4-neon' }}
+          onPick={() => {}}
+          efforts={[{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }]}
+          selectedEffort="high"
+          onPickEffort={() => {}}
+        />,
+      ))
+      await env.click(document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!)
+      const card = document.querySelector<HTMLElement>('[data-card-key="grok-4.6"]')!
+      const actionsBtn = card.querySelector<HTMLButtonElement>('.dsh-model-picker-cardActionsBtn')!
+      expect(actionsBtn).not.toBeNull()
+      expect(actionsBtn.getAttribute('aria-label')).toBe('Card actions')
+      expect(actionsBtn.getAttribute('aria-haspopup')).toBe('menu')
+      expect(actionsBtn.getAttribute('aria-expanded')).toBe('false')
+
+      await env.click(actionsBtn)
+      expect(actionsBtn.getAttribute('aria-expanded')).toBe('true')
+      const menu = document.querySelector<HTMLElement>('.dsh-model-picker-cardMenu[role="menu"]')!
+      expect(menu).not.toBeNull()
+      const enabledItems = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')]
+      expect(enabledItems.length).toBeGreaterThan(2)
+      expect(document.activeElement).toBe(enabledItems[0])
+
+      await act(async () => { keyDown(menu, 'ArrowDown') })
+      expect(document.activeElement).toBe(enabledItems[1])
+      await act(async () => { keyDown(menu, 'End') })
+      expect(document.activeElement).toBe(enabledItems.at(-1))
+      await act(async () => { keyDown(menu, 'Home') })
+      expect(document.activeElement).toBe(enabledItems[0])
+      await act(async () => { keyDown(menu, 'ArrowUp') })
+      expect(document.activeElement).toBe(enabledItems.at(-1))
+
+      // Escape closes the card menu without closing the outer dialog and restores focus to actionsBtn.
+      await act(async () => {
+        menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      expect(document.querySelector('.dsh-model-picker-cardMenu')).toBeNull()
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+      expect(actionsBtn.getAttribute('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(actionsBtn)
+
+      // Selecting an action closes the menu and restores focus to actionsBtn.
+      await env.click(actionsBtn)
+      const menu2 = document.querySelector<HTMLElement>('.dsh-model-picker-cardMenu[role="menu"]')!
+      const moveEarlier = [...menu2.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+        .find(btn => btn.textContent === 'Move earlier')!
+      await env.click(moveEarlier)
+      expect(document.querySelector('.dsh-model-picker-cardMenu')).toBeNull()
+      expect(document.activeElement).toBe(
+        document.querySelector<HTMLButtonElement>('[data-card-key="grok-4.6"] .dsh-model-picker-cardActionsBtn'),
+      )
+    } finally {
+      await env.done(root)
+    }
+  })
+
+  it('reorders cards step-by-step within partitions and preserves non-visible slots when filtered', async () => {
+    const env = jsdomEnv({ prefs: { favorites: ['grok-4.6', 'grok-4.7'] } })
+    const root = mount(env.dom)
+    const { document } = env.dom.window
+    const extraChoices: ModelMenuChoice[] = [
+      ...choices,
+      { provider: 'deepseek', model: 'deepseek-v4.1-flash', label: 'DeepSeek / DeepSeek V4.1 Flash', providerLabel: 'DeepSeek', efforts: [] },
+    ]
+    try {
+      await act(async () => root.render(
+        <ModelPicker
+          {...kit}
+          choices={extraChoices}
+          selected={{ provider: 'google', model: 'gemini-4-neon' }}
+          onPick={() => {}}
+          efforts={[{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }]}
+          selectedEffort="high"
+          onPickEffort={() => {}}
+        />,
+      ))
+      await env.click(document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!)
+      const cardKeys = () => [...document.querySelectorAll<HTMLElement>('.dsh-model-picker-card')]
+        .map(el => el.getAttribute('data-card-key'))
+      const openActions = async (key: string) => {
+        const btn = document.querySelector<HTMLButtonElement>(`[data-card-key="${key}"] .dsh-model-picker-cardActionsBtn`)!
+        await env.click(btn)
+        return document.querySelector<HTMLElement>('.dsh-model-picker-cardMenu')!
+      }
+      const itemByText = (menu: HTMLElement, text: string) =>
+        [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')].find(btn => btn.textContent === text)!
+
+      // Initial partitioned order: [fav: grok-4.6, grok-4.7] | [regular: gemini-4-neon, deepseek-v4.1-flash]
+      expect(cardKeys()).toEqual(['grok-4.6', 'grok-4.7', 'gemini-4-neon', 'deepseek-v4.1-flash'])
+
+      // Last favorite cannot move later into the non-favorite partition, but can move earlier.
+      let menu = await openActions('grok-4.7')
+      expect(itemByText(menu, 'Move earlier').disabled).toBe(false)
+      expect(itemByText(menu, 'Move later').disabled).toBe(true)
+      await env.click(itemByText(menu, 'Move earlier'))
+      expect(cardKeys()).toEqual(['grok-4.7', 'grok-4.6', 'gemini-4-neon', 'deepseek-v4.1-flash'])
+
+      // First non-favorite cannot move earlier into the favorite partition, but can move later.
+      menu = await openActions('gemini-4-neon')
+      expect(itemByText(menu, 'Move earlier').disabled).toBe(true)
+      expect(itemByText(menu, 'Move later').disabled).toBe(false)
+      await env.click(itemByText(menu, 'Move later'))
+      expect(cardKeys()).toEqual(['grok-4.7', 'grok-4.6', 'deepseek-v4.1-flash', 'gemini-4-neon'])
+
+      // Filtering to only 'grok' hides non-favorites; moving 'grok-4.6' earlier keeps non-favorites in place.
+      const filter = document.querySelector<HTMLInputElement>('.dsh-model-picker-filter input')!
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(env.dom.window.HTMLInputElement.prototype, 'value')!.set!
+        setter.call(filter, 'grok')
+        filter.dispatchEvent(new env.dom.window.Event('input', { bubbles: true }))
+      })
+      expect(cardKeys()).toEqual(['grok-4.7', 'grok-4.6'])
+      menu = await openActions('grok-4.6')
+      await env.click(itemByText(menu, 'Move earlier'))
+      expect(cardKeys()).toEqual(['grok-4.6', 'grok-4.7'])
+
+      // Clear filter: non-favorite order remained untouched.
+      await env.click(document.querySelector<HTMLButtonElement>('.dsh-model-picker-filterClear')!)
+      expect(cardKeys()).toEqual(['grok-4.6', 'grok-4.7', 'deepseek-v4.1-flash', 'gemini-4-neon'])
+    } finally {
+      await env.done(root)
+    }
+  })
+
+  it('enforces >= 24x24 target sizes and official focus rings in modelPickerCss', () => {
+    expect(modelPickerCss).toMatch(/\.dsh-model-picker-filter\s*\{[^}]*height:\s*28px;[^}]*padding-right:\s*28px;/)
+    expect(modelPickerCss).toMatch(/\.dsh-model-picker-filterClear\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/)
+    expect(modelPickerCss).toMatch(/\.dsh-model-picker-provBtn\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/)
+    expect(modelPickerCss).toMatch(/\.dsh-model-picker-cardActionsBtn\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/)
+    expect(modelPickerCss).toMatch(/\.dsh-model-picker-effortCell\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/)
+    expect(modelPickerCss).toContain('.dsh-model-picker-cardActionsBtn:focus-visible')
+    expect(modelPickerCss).toContain('.dsh-model-picker-provBtn:focus-visible')
+    expect(modelPickerCss).toContain('.dsh-model-picker-effortCell:focus-visible')
+    expect(modelPickerCss).toContain('.dsh-model-picker-cardBody:focus-visible')
   })
 
   it('supports ArrowUp, ArrowDown, Home, End, Escape, and focus restoration on the provider listbox', async () => {

@@ -61,6 +61,8 @@ export interface PeriodicCopy {
   readonly menuFavorite: string
   readonly menuUnfavorite: string
   readonly menuMoveFirst: string
+  readonly menuMovePrev: string
+  readonly menuMoveNext: string
   readonly menuMoveLast: string
   readonly menuRename: string
   readonly menuResetShort: string
@@ -121,6 +123,8 @@ export function periodicCopy(locale: string | undefined): PeriodicCopy {
         menuFavorite: '收藏',
         menuUnfavorite: '取消收藏',
         menuMoveFirst: '移到最前',
+        menuMovePrev: '向前移动',
+        menuMoveNext: '向后移动',
         menuMoveLast: '移到最后',
         menuRename: '修改简称',
         menuResetShort: '恢复默认简称',
@@ -152,6 +156,8 @@ export function periodicCopy(locale: string | undefined): PeriodicCopy {
         menuFavorite: 'Favorite',
         menuUnfavorite: 'Unfavorite',
         menuMoveFirst: 'Move to front',
+        menuMovePrev: 'Move earlier',
+        menuMoveNext: 'Move later',
         menuMoveLast: 'Move to end',
         menuRename: 'Rename short name',
         menuResetShort: 'Restore default short name',
@@ -228,6 +234,7 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
   const contextMenuRef = useRef<HTMLDivElement | null>(null)
   const cardElsRef = useRef(new Map<string, HTMLElement>())
   const provTriggerRefs = useRef(new Map<string, HTMLButtonElement>())
+  const actionTriggerRefs = useRef(new Map<string, HTMLButtonElement>())
   const provListboxRef = useRef<HTMLDivElement | null>(null)
   /* Last committed grid layout (key order + grid-relative rects) for FLIP. */
   const layoutRef = useRef<{ keys: readonly string[]; rects: Map<string, { x: number; y: number }> }>(
@@ -326,20 +333,33 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
     if (open) filterInputRef.current?.focus({ preventScroll: true })
   }, [open])
 
-  const dismissCardState = (): boolean => {
-    if (contextMenu !== null) { setContextMenu(null); return true }
+  const closeContextMenu = (restoreFocus: boolean): void => {
+    const key = contextMenu?.key
+    setContextMenu(null)
+    if (restoreFocus && key) {
+      const trigger = actionTriggerRefs.current.get(key)
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+      else filterInputRef.current?.focus({ preventScroll: true })
+    }
+  }
+
+  const dismissCardState = (): 'trigger' | 'filter' | false => {
+    if (contextMenu !== null) {
+      closeContextMenu(true)
+      return 'trigger'
+    }
     if (editingKey !== null) {
       editingCancelledRef.current = true
       setEditingKey(null)
-      return true
+      return 'filter'
     }
     if (openMenuKey !== null) {
       const trigger = provTriggerRefs.current.get(openMenuKey)
       setOpenMenuKey(null)
       trigger?.focus({ preventScroll: true })
-      return true
+      return 'trigger'
     }
-    if (query !== '') { setQuery(''); return true }
+    if (query !== '') { setQuery(''); return 'filter' }
     return false
   }
 
@@ -646,10 +666,11 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
         return
       }
       if (event.key === 'Escape') {
-        if (!dismissCardState()) return
+        const dismissed = dismissCardState()
+        if (!dismissed) return
         event.preventDefault()
         event.stopPropagation()
-        filterInputRef.current?.focus({ preventScroll: true })
+        if (dismissed === 'filter') filterInputRef.current?.focus({ preventScroll: true })
       } else {
         onTypeKey(event.nativeEvent)
       }
@@ -768,7 +789,7 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
           {menuHeader ? <div className="dsh-model-picker-periodicHeader">{menuHeader}</div> : null}
 
           <div
-            role={inline ? undefined : 'menu'}
+            role={inline ? undefined : 'group'}
             aria-label={inline ? undefined : modelLabel}
             className="dsh-model-picker-menuRegion"
           >
@@ -778,8 +799,7 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                   <button
                     key={item.id}
                     type="button"
-                    role="menuitemradio"
-                    aria-checked={item.selected === true}
+                    aria-pressed={item.selected === true}
                     disabled={gated}
                     className={`dsh-model-picker-leadingChip${item.selected ? ' dsh-model-picker-leadingChipActive' : ''}`}
                     onClick={() => { if (!gated) onPickLeading?.(item.id) }}
@@ -900,26 +920,64 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                           ? <span className="dsh-model-picker-fav" aria-label={copy.favoriteMark}>★</span>
                           : null}
                       </span>
-                      <button
-                        ref={el => {
-                          if (el) provTriggerRefs.current.set(card.canonicalKey, el)
-                          else provTriggerRefs.current.delete(card.canonicalKey)
-                        }}
-                        type="button"
-                        className="dsh-model-picker-provBtn"
-                        data-open={isMenuOpen ? '' : undefined}
-                        disabled={gated}
-                        title={`${providerCaption(route, card.routes)} · ${copy.providerTriggerTitle}`}
-                        aria-haspopup="listbox"
-                        aria-expanded={isMenuOpen}
-                        onClick={event => {
-                          event.stopPropagation()
-                          setOpenMenuKey(prev => (prev === card.canonicalKey ? null : card.canonicalKey))
-                        }}
-                      >
-                        <span className="dsh-model-picker-provText">{providerCaption(route, card.routes)}</span>
-                        <span className="dsh-model-picker-provCaret" aria-hidden="true">▾</span>
-                      </button>
+                      <span className="dsh-model-picker-cardHeadActions">
+                        <button
+                          ref={el => {
+                            if (el) provTriggerRefs.current.set(card.canonicalKey, el)
+                            else provTriggerRefs.current.delete(card.canonicalKey)
+                          }}
+                          type="button"
+                          className="dsh-model-picker-provBtn"
+                          data-open={isMenuOpen ? '' : undefined}
+                          disabled={gated}
+                          title={`${providerCaption(route, card.routes)} · ${copy.providerTriggerTitle}`}
+                          aria-haspopup="listbox"
+                          aria-expanded={isMenuOpen}
+                          onClick={event => {
+                            event.stopPropagation()
+                            setContextMenu(null)
+                            setOpenMenuKey(prev => (prev === card.canonicalKey ? null : card.canonicalKey))
+                          }}
+                        >
+                          <span className="dsh-model-picker-provText">{providerCaption(route, card.routes)}</span>
+                          <span className="dsh-model-picker-provCaret" aria-hidden="true">▾</span>
+                        </button>
+                        <button
+                          ref={el => {
+                            if (el) actionTriggerRefs.current.set(card.canonicalKey, el)
+                            else actionTriggerRefs.current.delete(card.canonicalKey)
+                          }}
+                          type="button"
+                          className="dsh-model-picker-cardActionsBtn"
+                          data-open={contextMenu?.key === card.canonicalKey ? '' : undefined}
+                          disabled={gated}
+                          title={copy.contextMenuLabel}
+                          aria-label={copy.contextMenuLabel}
+                          aria-haspopup="menu"
+                          aria-expanded={contextMenu?.key === card.canonicalKey}
+                          onClick={event => {
+                            event.stopPropagation()
+                            if (gated || editingKey !== null) return
+                            cancelPendingPick()
+                            setOpenMenuKey(null)
+                            if (contextMenu?.key === card.canonicalKey) {
+                              setContextMenu(null)
+                              return
+                            }
+                            const panel = panelRef.current
+                            if (!panel) return
+                            const panelRect = panel.getBoundingClientRect()
+                            const btnRect = event.currentTarget.getBoundingClientRect()
+                            setContextMenu({
+                              key: card.canonicalKey,
+                              x: btnRect.left - panelRect.left,
+                              y: btnRect.bottom - panelRect.top + 4,
+                            })
+                          }}
+                        >
+                          <span aria-hidden="true">⋯</span>
+                        </button>
+                      </span>
                     </div>
 
                     {isMenuOpen ? (
@@ -971,39 +1029,8 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                       </div>
                     ) : null}
 
-                    <div
-                      className="dsh-model-picker-cardBody"
-                      role="menuitemradio"
-                      aria-checked={isActive && activeEffort === ''}
-                      aria-disabled={gated || undefined}
-                      tabIndex={gated ? -1 : 0}
-                      title={copy.cardBodyTitle}
-                      onClick={event => {
-                        // The rename double-click lands on the symbol line;
-                        // its first click holds the pick for the double-click
-                        // window so renaming never selects the model. Clicks
-                        // anywhere else on the body pick immediately.
-                        if (gated || isEditing) return
-                        setOpenMenuKey(null)
-                        if (event.detail > 1) { cancelPendingPick(); return }
-                        const target = event.target
-                        if (target instanceof Element && target.closest('.dsh-model-picker-symbolLine')) {
-                          schedulePendingPick(route)
-                          return
-                        }
-                        cancelPendingPick()
-                        onPickCard({ provider: route.provider, model: route.model }, undefined)
-                      }}
-                      onKeyDown={event => {
-                        if (gated || isEditing) return
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault()
-                          cancelPendingPick()
-                          onPickCard({ provider: route.provider, model: route.model }, undefined)
-                        }
-                      }}
-                    >
-                      {isEditing ? (
+                    {isEditing ? (
+                      <div className="dsh-model-picker-cardBody dsh-model-picker-cardBodyEditing">
                         <input
                           type="text"
                           className="dsh-model-picker-shortInput"
@@ -1026,8 +1053,43 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                             }
                           }}
                         />
-                      ) : (
-                        <div
+                        <span className="dsh-model-picker-full" title={card.fullNameTitle}>{card.fullName}</span>
+                        {card.priceLabel || card.officialPriceLabel ? (
+                          <span className="dsh-model-picker-price">
+                            {card.officialPriceLabel
+                              ? <span className="dsh-model-picker-priceOfficial">{card.officialPriceLabel}</span>
+                              : null}
+                            {card.priceLabel
+                              ? <span className="dsh-model-picker-priceActual">{localizeCardPrice(card.priceLabel, locale)}</span>
+                              : null}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="dsh-model-picker-cardBody"
+                        aria-pressed={isActive && activeEffort === ''}
+                        disabled={gated}
+                        title={copy.cardBodyTitle}
+                        onClick={event => {
+                          // The rename double-click lands on the symbol line;
+                          // its first click holds the pick for the double-click
+                          // window so renaming never selects the model. Clicks
+                          // anywhere else on the body pick immediately.
+                          if (gated) return
+                          setOpenMenuKey(null)
+                          if (event.detail > 1) { cancelPendingPick(); return }
+                          const target = event.target
+                          if (target instanceof Element && target.closest('.dsh-model-picker-symbolLine')) {
+                            schedulePendingPick(route)
+                            return
+                          }
+                          cancelPendingPick()
+                          onPickCard({ provider: route.provider, model: route.model }, undefined)
+                        }}
+                      >
+                        <span
                           className="dsh-model-picker-symbolLine"
                           title={copy.shortEditTitle}
                           onDoubleClick={event => {
@@ -1046,20 +1108,20 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                           >{card.short}</span>
                           {card.version ? <span className="dsh-model-picker-ver">{card.version}</span> : null}
                           {card.suffix ? <span className="dsh-model-picker-suffix">{card.suffix}</span> : null}
-                        </div>
-                      )}
-                      <div className="dsh-model-picker-full" title={card.fullNameTitle}>{card.fullName}</div>
-                      {card.priceLabel || card.officialPriceLabel ? (
-                        <div className="dsh-model-picker-price">
-                          {card.officialPriceLabel
-                            ? <span className="dsh-model-picker-priceOfficial">{card.officialPriceLabel}</span>
-                            : null}
-                          {card.priceLabel
-                            ? <span className="dsh-model-picker-priceActual">{localizeCardPrice(card.priceLabel, locale)}</span>
-                            : null}
-                        </div>
-                      ) : null}
-                    </div>
+                        </span>
+                        <span className="dsh-model-picker-full" title={card.fullNameTitle}>{card.fullName}</span>
+                        {card.priceLabel || card.officialPriceLabel ? (
+                          <span className="dsh-model-picker-price">
+                            {card.officialPriceLabel
+                              ? <span className="dsh-model-picker-priceOfficial">{card.officialPriceLabel}</span>
+                              : null}
+                            {card.priceLabel
+                              ? <span className="dsh-model-picker-priceActual">{localizeCardPrice(card.priceLabel, locale)}</span>
+                              : null}
+                          </span>
+                        ) : null}
+                      </button>
+                    )}
 
                     {route.efforts.length > 0 ? (
                       <div
@@ -1109,34 +1171,38 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
               onClick={event => event.stopPropagation()}
               onContextMenu={event => event.preventDefault()}
               onKeyDown={event => {
-                const menu = contextMenuRef.current
-                if (!menu) return
-                const items = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')]
-                if (items.length === 0) return
-                const current = items.indexOf(document.activeElement as HTMLButtonElement)
-                if (event.key === 'ArrowDown') {
+                if (event.ctrlKey || event.metaKey || event.altKey) return
+                if (event.key === 'Escape') {
                   event.preventDefault()
-                  items[(current + 1) % items.length]?.focus()
-                } else if (event.key === 'ArrowUp') {
-                  event.preventDefault()
-                  items[(current - 1 + items.length) % items.length]?.focus()
-                } else if (event.key === 'Home') {
-                  event.preventDefault()
-                  items[0]?.focus()
-                } else if (event.key === 'End') {
-                  event.preventDefault()
-                  items[items.length - 1]?.focus()
+                  event.stopPropagation()
+                  closeContextMenu(true)
+                  return
                 }
+                const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+                const result = handleRovingFocusKeyDown(event, items, { orientation: 'vertical', loop: true })
+                if (result.handled) event.stopPropagation()
               }}
             >
               {(() => {
                 const card = contextCard
-                const run = (action: () => void) => (): void => {
+                const run = (action: () => void, options?: { restoreFocus?: boolean }) => (): void => {
+                  const shouldRestore = options?.restoreFocus !== false
                   setContextMenu(null)
                   if (!gated) action()
+                  if (shouldRestore) {
+                    const trigger = actionTriggerRefs.current.get(card.canonicalKey)
+                    if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+                    else filterInputRef.current?.focus({ preventScroll: true })
+                  }
                 }
                 const isFirst = fullArrangedKeys[0] === card.canonicalKey
                 const isLast = fullArrangedKeys[fullArrangedKeys.length - 1] === card.canonicalKey
+                const partitionKeys = visibleCards
+                  .filter(item => item.favorite === card.favorite)
+                  .map(item => item.canonicalKey)
+                const partitionIndex = partitionKeys.indexOf(card.canonicalKey)
+                const canMovePrev = partitionIndex > 0
+                const canMoveNext = partitionIndex >= 0 && partitionIndex < partitionKeys.length - 1
                 const canCopyId = typeof navigator !== 'undefined'
                   && typeof navigator.clipboard?.writeText === 'function'
                 return <>
@@ -1147,6 +1213,24 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                     })))}
                   >
                     {card.favorite ? copy.menuUnfavorite : copy.menuFavorite}
+                  </MenuItemButton>
+                  <MenuItemButton
+                    disabled={!canMovePrev}
+                    onSelect={run(() => onPrefsChange(prev => ({
+                      ...prev,
+                      order: mergeSubsetOrder(fullArrangedKeys, moveCardKey(partitionKeys, card.canonicalKey, 'prev')),
+                    })))}
+                  >
+                    {copy.menuMovePrev}
+                  </MenuItemButton>
+                  <MenuItemButton
+                    disabled={!canMoveNext}
+                    onSelect={run(() => onPrefsChange(prev => ({
+                      ...prev,
+                      order: mergeSubsetOrder(fullArrangedKeys, moveCardKey(partitionKeys, card.canonicalKey, 'next')),
+                    })))}
+                  >
+                    {copy.menuMoveNext}
                   </MenuItemButton>
                   <MenuItemButton
                     disabled={isFirst}
@@ -1172,7 +1256,7 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                       editingCancelledRef.current = false
                       setEditingKey(card.canonicalKey)
                       setEditingDraft(card.short)
-                    })}
+                    }, { restoreFocus: false })}
                   >
                     {copy.menuRename}
                   </MenuItemButton>
