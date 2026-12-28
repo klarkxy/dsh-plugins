@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="440" viewBox="0 0 960 440" role="img" aria-label="@klarkxy/dsh-model-route 模型路由与共享选择菜单架构图">
+  <title>@klarkxy/dsh-model-route 模型路由与共享选择菜单架构图</title>
+  <desc>三层架构展示 @klarkxy/dsh-model-route 统一契约：第一层支持插件通过 Zod 或 Schemastery 声明「供应商 + 模型名称 + 思考强度」标准三元组；第二层核心提供路由归一化与识别、按供应商分组的共享模型目录（含加载/错误/重试反馈）以及可与模型选择器协同升级的共享菜单；第三层服务于模型选择器、子代理、自动标题、会话管理、Git 提交与插件共享库。</desc>
   <defs>
     <style>
       .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }

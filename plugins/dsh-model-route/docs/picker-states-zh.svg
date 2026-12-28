@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="350" viewBox="0 0 960 350" role="img" aria-label="共享模型选择菜单交互与状态反馈示意">
+  <title>共享模型选择菜单交互与状态反馈示意</title>
+  <desc>三态示意展示共享选模菜单体验：1. 入口面板展示模型与思考强度行，支持方向键切换、Enter 确认、Esc 返回及可选离散思考强度滑块；2. 分组搜索列表支持模糊检索模型与供应商，提供跟随宿主默认模型选项与价格信息；3. 加载、错误与重试状态展示同步中提示与一键重试按钮，异常时保留原配置不丢失。</desc>
   <defs>
     <style>
       .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }

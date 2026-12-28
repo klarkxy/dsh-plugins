@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1040" height="430" viewBox="0 0 1040 430" role="img" aria-label="自动标题跟随任务与手动命名锁定流程">
+  <title>自动标题跟随任务与手动命名锁定流程</title>
+  <desc>双轨流程图展示自动标题如何按「月日 | 类型 | 摘要」格式管理会话标题。轨道一（自动更新模式）：第 1 轮生成「0903 | 排查 | 登录回调失败」，第 2 轮任务转向后实时刷新为「0903 | 修复 | Token 刷新竞态」，采用最低思考强度并自动跳过子代理会话。轨道二（手动命名锁定）：手动改名为「发布前联调清单」后，后续多轮消息不会覆盖该标题，需要时可在「设置 → 会话管理 → 自动标题」中点击重新生成。</desc>
   <defs>
     <style>
       .t { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif; }
@@ -76,7 +78,7 @@
       <rect x="0" y="0" width="276" height="80" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
       <text x="14" y="24" class="t" font-size="11" font-weight="600" fill="#64748b">继续发送多轮消息</text>
       <text x="14" y="45" class="t" font-size="13" fill="#334155">“检查环境变量、再补一个冒烟测试”</text>
-      <text x="14" y="67" class="t" font-size="12" font-weight="600" fill="#059669">→ 标题保持「发布前联调清单」不变</text>
+      <text x="14" y="67" class="t" font-size="12" font-weight="600" fill="#047857">→ 标题保持「发布前联调清单」不变</text>
     </g>
 
     <!-- Arrow 2 -->

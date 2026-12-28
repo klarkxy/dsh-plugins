@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520" role="img" aria-label="@klarkxy/dsh-plugin-kit shared architecture diagram">
+  <title>@klarkxy/dsh-plugin-kit Shared Architecture Diagram</title>
+  <desc>Layered architecture diagram showing feature plugins (Auto Title, Session Manager, Git Commit, Deep View, Secret Manager, New API, DSH Docs, Zhihu) built on @klarkxy/dsh-plugin-kit core capabilities: Shared Session Settings, Official UI &amp; Theme Tokens, Optional Model Picker Hook, Diagnostic Logging, Storage/RPC/CLI Helpers, and Subagent Session Detection, running atop the DeepSeek Harness Host alongside @klarkxy/dsh-model-route.</desc>
   <defs>
     <style>
       .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }

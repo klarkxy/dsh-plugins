@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520" role="img" aria-label="@klarkxy/dsh-plugin-kit 共享架构图">
+  <title>@klarkxy/dsh-plugin-kit 共享架构图</title>
+  <desc>分层架构图展示上层功能插件（自动标题、会话管理、Git 提交、Deep View、密钥管理器、New API、DSH 文档、知乎等）如何依托 @klarkxy/dsh-plugin-kit 提供的共享「会话管理」设置页、官方 UI 主题适配、可选模型选择器接入、诊断日志、存储/RPC/CLI 辅助与子代理会话识别模块，运行在 DeepSeek Harness 宿主与 @klarkxy/dsh-model-route 之上。</desc>
   <defs>
     <style>
       .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }

@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="390" viewBox="0 0 960 390" role="img" aria-label="DSH Docs Creator mode read-only tools workflow">
+  <title>DSH Docs Creator Mode Read-Only Tools Workflow</title>
+  <desc>Workflow of the read-only Creator mode toolchain. Available only in Creator mode (hidden in other modes), the agent accesses two tools: dsh_docs (search and paginated fetch over official Chinese and English DeepSeek Harness docs) and dsh_plugins (search klarkxy catalog, npm, or GitHub repos, fetch_npm metadata, and fetch_github commit specs). Safety boundaries enforce no auto-installs, zero stored tokens, and clean request cancellation on unload.</desc>
   <defs>
     <style>
       .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }

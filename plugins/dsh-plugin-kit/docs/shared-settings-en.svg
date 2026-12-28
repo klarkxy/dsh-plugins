@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 0 960 330" role="img" aria-label="Standalone mounting and shared settings section diagram">
+  <title>Standalone Mounting and Shared Settings Section Diagram</title>
+  <desc>Diagram showing how Auto Title, Session Manager, and future plugins each work standalone without cross-plugin dependencies while contributing ordered rows into a single deduplicated DSH Settings → Session Management section mounted by @klarkxy/dsh-plugin-kit.</desc>
   <defs>
     <style>
       .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }

@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1040" height="480" viewBox="0 0 1040 480" role="img" aria-label="Session Manager six core capabilities overview">
+  <title>Session Manager Six Core Capabilities Overview</title>
+  <desc>Six core capabilities of Session Manager: 1. Cross-Dir Agent Tools (list, search, read_session across repos with conversation, handoff, and detail views); 2. Temp Workspace &amp; Defaults (one-click Temporary Workspace and persisted preset/permission/mode defaults); 3. Suggestions &amp; Auto-Continue (Tab-fill hints and Off/Cautious/Bold auto-resume up to 1-10 times); 4. Welcome Back &amp; Compaction (recap after 15 min idle, prompt-cache expiry hint after 60 min); 5. Edit &amp; Resend + Menus (inline branch edits, archiving old versions, right-click sidebar menus); 6. Silent Runtime Guards (effort inheritance on compaction, long-run progress nudges, stalled stream recovery).</desc>
   <defs>
     <style>
       .t { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif; }

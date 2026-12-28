@@ -8,7 +8,7 @@ A per-session DeepSeek Harness preset that removes limits on what the model answ
 
 > ⚠ **Known Risk: Using this preset may get your account banned.** This risk is highlighted in red on the preset card; decide for yourself before opting in on any session.
 
-![Selecting Unrestricted mode demo](docs/demo.gif)
+![Selecting Unrestricted mode from the new-session preset menu with the red account-ban risk notice visible](docs/demo.gif)
 
 ## Scope, Runtime Reinforcement & Tool Budgets
 

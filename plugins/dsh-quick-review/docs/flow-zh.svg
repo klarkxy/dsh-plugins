@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1040" height="320" viewBox="0 0 1040 320" role="img" aria-label="快速评审工作流">
+  <title>快速评审只读工作流闭环</title>
+  <desc>四步只读评审闭环：1. 点击头部「评审」单独选择评审模型、可选填写关注点并预览本会话改动范围；2. 在锁定只读权限预设的隔离会话中检查本会话改动（无记录时回退未提交改动）；3. 在右侧边栏评审标签页实时查看流式结果并自由追问，不污染主对话；4. 首轮结论自动回传主会话供直接修复，追问后也可按需点击「再次发回」。</desc>
   <defs>
     <style>
       .t { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif; }

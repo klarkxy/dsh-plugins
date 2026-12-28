@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" role="img" aria-label="klarkxy DeepSeek Harness plugin ecosystem overview">
+  <title>klarkxy DeepSeek Harness Plugin Ecosystem Overview</title>
+  <desc>Overview of klarkxy's DeepSeek Harness plugins organized into four categories: How the Agent Works &amp; UI (Deep View, Tool Graph, Sidebar Layout, Font, Secret Manager, Git Commit, Prompt Override, Unrestricted), Sessions &amp; Memory (Session Manager, Auto Title, Context Cleaner, Quick Review), Models &amp; the Web (Model Picker, New API Gateway, Subagents, Zhihu), and Plugin Development (DSH Docs with read-only dsh_docs and dsh_plugins tools). Dependent plugins automatically install shared libraries @klarkxy/dsh-plugin-kit and @klarkxy/dsh-model-route.</desc>
   <defs>
     <style>
       .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }

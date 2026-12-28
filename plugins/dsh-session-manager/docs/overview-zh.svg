@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1040" height="480" viewBox="0 0 1040 480" role="img" aria-label="会话管理六大核心能力总览">
+  <title>会话管理六大核心能力总览</title>
+  <desc>总览会话管理的六大核心能力：1. 跨目录会话工具（list / search / read_session 跨项目检索与多视图阅读）；2. 临时工作区与记忆（一键创建临时工作区并记住默认预设/权限/模式）；3. 续写建议与自动续跑（空输入框 Tab 续写与关闭/谨慎/奔放三档自动续跑）；4. 欢迎回来与压缩建议（离开 15 分钟提供摘要、60 分钟提示缓存失效与压缩建议）；5. 编辑重发与快捷操作（原位编辑消息并分支重答、侧栏右键菜单）；6. 长回合无感守护（压缩继承思考强度、静默工具播报引导与心跳卡死自动恢复）。</desc>
   <defs>
     <style>
       .t { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif; }

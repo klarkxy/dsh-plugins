@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 0 960 330" role="img" aria-label="独立启用与共享设置页协同示意">
+  <title>独立启用与共享设置页协同示意</title>
+  <desc>展示自动标题、会话管理及其他参与插件如何在零跨插件依赖的情况下独立安装使用，并按插槽顺序向 @klarkxy/dsh-plugin-kit 统一挂载的「DSH 设置 → 会话管理」入口贡献设置项，同时安装多个插件时自动去重不产生重复页面。</desc>
   <defs>
     <style>
       .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }

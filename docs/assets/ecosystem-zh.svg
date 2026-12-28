@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" role="img" aria-label="klarkxy DeepSeek Harness 插件生态总览">
+  <title>klarkxy DeepSeek Harness 插件生态总览</title>
+  <desc>展示 klarkxy 的 DeepSeek Harness 插件生态四大分类：工作方式与界面增强（Deep View、工具轨迹、侧栏布局、字体、密钥管理器、Git 提交、提示词优化、破限）、会话与工作区管理（会话管理、自动标题、上下文面板清理、快速评审）、模型与外部知识（模型选择器、New API 网关、子代理、知乎）以及插件开发与文档检索（DSH 文档及只读 dsh_docs 与 dsh_plugins 工具）。依赖插件会自动安装共享底座 @klarkxy/dsh-plugin-kit 与 @klarkxy/dsh-model-route。</desc>
   <defs>
     <style>
       .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }

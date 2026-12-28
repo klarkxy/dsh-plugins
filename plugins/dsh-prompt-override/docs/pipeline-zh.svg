@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 280" width="980" height="280" role="img" aria-label="提示词优化生效优先级与本地覆盖控制示意">
+  <title>提示词优化生效优先级与本地覆盖控制示意</title>
+  <desc>三层优先级示意：最高优先为宿主与安全规则（计划模式、权限审批、沙箱及 minimal Preset），始终压过插件与本地配置；次优先为本地覆盖配置（支持按 core、tools、devContext、coreText 与 sections[name] 细粒度替换或删除，损坏时安全回落）；默认层为插件内置增强，安装并重启后对所有会话与子代理生效。</desc>
   <defs>
     <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>

@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 480" width="980" height="480" role="img" aria-label="Prompt Override before and after comparison">
+  <title>Prompt Override Before and After Comparison</title>
+  <desc>Comparison between Native DSH system prompts and Prompt Override. Before: one-line identity, no general working contract, terse isolated tool rules, and per-turn DSH self-dev notes even in unrelated projects. After (zero config across all sessions): inserts a structured working contract, upgrades built-in file and shell tool guidance while keeping native tool schemas and other plugins untouched, and smartly prunes DSH self-dev notes in normal workspaces while preserving them in DSH-development presets.</desc>
   <defs>
     <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
@@ -44,7 +46,7 @@
   <line x1="424" y1="270" x2="500" y2="270" stroke="#2563eb" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
   <rect x="424" y="224" width="76" height="34" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
   <text x="462" y="239" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#1d4ed8">Zero Config</text>
-  <text x="462" y="253" text-anchor="middle" class="sans" font-size="10" fill="#3b82f6">All sessions</text>
+  <text x="462" y="253" text-anchor="middle" class="sans" font-size="10" fill="#1d4ed8">All sessions</text>
 
   <!-- Right Panel -->
   <rect x="510" y="88" width="442" height="364" rx="14" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.8"/>
@@ -55,13 +57,13 @@
   <text x="542" y="164" class="sans" font-size="13" font-weight="700" fill="#1e3a8a">+ Inserted Working Contract</text>
   <text x="542" y="184" class="sans" font-size="11.5" fill="#334155">Understand first · Infer intent · Minimal diffs · Verify changes</text>
   <text x="542" y="202" class="sans" font-size="11.5" fill="#334155">Honest reporting · Confirm risks · Parallel tools · User's language</text>
-  <text x="542" y="218" class="sans" font-size="11" font-weight="600" fill="#059669">✓ Host plan mode, permissions &amp; presets always take precedence</text>
+  <text x="542" y="218" class="sans" font-size="11" font-weight="600" fill="#047857">✓ Host plan mode, permissions &amp; presets always take precedence</text>
 
   <rect x="526" y="236" width="410" height="84" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
   <text x="542" y="258" class="sans" font-size="13" font-weight="700" fill="#1e3a8a">✎ Upgraded Built-in Tool Guidance</text>
   <text x="542" y="278" class="sans" font-size="11.5" fill="#334155">Rewrites read / write / edit / glob / grep for accuracy &amp; speed</text>
   <text x="542" y="296" class="sans" font-size="11.5" fill="#334155">Appends shell discipline to bash / pwsh; disabled tools stay hidden</text>
-  <text x="542" y="312" class="sans" font-size="11" font-weight="600" fill="#059669">✓ Native tool schemas &amp; other plugins' prompts stay untouched</text>
+  <text x="542" y="312" class="sans" font-size="11" font-weight="600" fill="#047857">✓ Native tool schemas &amp; other plugins' prompts stay untouched</text>
 
   <rect x="526" y="330" width="410" height="102" rx="10" fill="#ecfdf5" stroke="#86efac" stroke-width="1.3"/>
   <text x="542" y="352" class="sans" font-size="13" font-weight="700" fill="#065f46">✂ Smart DSH Dev-Notes Pruning</text>

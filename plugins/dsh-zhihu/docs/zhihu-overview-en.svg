@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="410" viewBox="0 0 960 410" role="img" aria-label="Zhihu plugin scopes, study pipeline, and quota protection">
+  <title>Zhihu Plugin Tool Scopes, Study Pipeline, and Quota Protection</title>
+  <desc>Overview of the Zhihu plugin's three live-switchable tool scopes (Tier 1 Search: zhihu_research for Zhihu/web search, hot list, and Zhida; Tier 2 Research: adds zhihu_study and zhihu_study_report with max 6 upstream calls; Tier 3 All: adds knowledge base, creator analytics, and local draft validation using separate publisher credentials), the bounded evidence-to-report pipeline (zhihu_study → Model Synthesis → zhihu_study_report exporting HTML/Markdown/JSON), and default free-quota cost protection (allowPaid: false, pre-flight checks, short-term cache, no hidden retries).</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b"/>

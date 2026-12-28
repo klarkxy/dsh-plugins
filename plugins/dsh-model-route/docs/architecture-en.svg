@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="440" viewBox="0 0 960 440" role="img" aria-label="@klarkxy/dsh-model-route unified model-route contract diagram">
+  <title>@klarkxy/dsh-model-route Unified Model-Route Contract Architecture</title>
+  <desc>Three-layer architecture for @klarkxy/dsh-model-route. Layer 1 (Schema Declaration): plugins declare standard Provider ID, Model ID, and optional Reasoning Effort fields via Zod or Schemastery schemas. Layer 2 (Core): provides route normalization and detection, a shared provider-grouped model catalog with loading/error/retry states, and a searchable shared picker menu that upgrades when Model Picker is active. Layer 3 (Consuming Plugins): shared by Model Picker, Subagents, Auto Title, Sessions, Git Commit, and Plugin Kit.</desc>
   <defs>
     <style>
       .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }

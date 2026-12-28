@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="320" viewBox="0 0 960 320" role="img" aria-label="New API 网关接入流程">
+  <title>New API 网关接入流程</title>
+  <desc>四步流程展示 New API 站点动态桥接为原生模型提供商：1. 使用个人访问令牌（PAT）与用户 ID 添加站点；2. 自动同步余额、公告与分组倍率，支持搜索模型、按需覆盖能力与测试密钥；3. 勾选分组后自动复用或签发 dsh-auto-&lt;group&gt; 令牌并存入宿主凭据；4. 在会话选模器中直接使用带价格徽标的原生提供商，停用插件时自动干净注销。</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b"/>

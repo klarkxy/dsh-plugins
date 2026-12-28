@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="320" viewBox="0 0 960 320" role="img" aria-label="New API Gateway workflow">
+  <title>New API Gateway Workflow</title>
+  <desc>Four-step workflow bridging New API sites to native DSH providers: 1. Add a New API site with a Personal Access Token (PAT) and User ID; 2. Sync live balance, announcements, and group ratios, search models, and override context/vision/reasoning capabilities; 3. Tick groups to automatically create or reuse a remote dsh-auto-&lt;group&gt; token stored in host credentials; 4. Use the dynamically registered native provider directly in the model picker with price badges, cleanly unloaded on disable.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b"/>

@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="390" viewBox="0 0 960 390" role="img" aria-label="DSH 文档 Creator 模式只读工具工作流">
+  <title>DSH 文档 Creator 模式只读工具工作流</title>
+  <desc>展示仅在 Creator 模式下向智能体开放的只读工具链：dsh_docs 支持按标题、分类或路径搜索并分段读取中英 DeepSeek Harness 官方文档；dsh_plugins 支持在安装前检索 klarkxy 目录、npm 与 GitHub 候选插件并核对精确版本与 commit 引用。安全边界保证不自动安装、不存储凭据，并在卸载前安全排空取消请求。</desc>
   <defs>
     <style>
       .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }

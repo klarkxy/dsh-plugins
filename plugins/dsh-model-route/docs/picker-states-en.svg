@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="350" viewBox="0 0 960 350" role="img" aria-label="Shared model picker menu interactions and status feedback diagram">
+  <title>Shared Model Picker Menu Interactions and Status States</title>
+  <desc>Three-state diagram of the shared model picker menu: 1. Root Pane displays Model and Reasoning rows with full keyboard support (Up/Down navigation, Enter to pick, Esc to step back) and optional inline reasoning slider; 2. Grouped Searchable List filters models and providers with a Follow host default option and price metadata; 3. Loading, Error &amp; Retry states show catalog sync progress or a Retry action while keeping the saved route intact.</desc>
   <defs>
     <style>
       .f { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif; }

@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="410" viewBox="0 0 960 410" role="img" aria-label="知乎插件工具档位与调研工作流">
+  <title>知乎插件工具档位与调研工作流</title>
+  <desc>展示知乎插件三档可实时切换的工具分级（搜索档 zhihu_research、调研档增加 zhihu_study 与 zhihu_study_report 且单次最多 6 次上游请求、全部档增加知识库与草稿校验并使用独立发布助手凭据）、有预算取证报告生成流程（采集证据包 → 模型综合分析 → 导出本地 HTML/Markdown/JSON 报告），以及默认开启的免费额度保护（allowPaid: false、低额度预检、短时缓存复用、不自动重试）。</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b"/>

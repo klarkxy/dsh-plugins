@@ -6,7 +6,7 @@
 
 Collect and manage secrets outside chat: values go straight to the local Host without entering the conversation, models only receive `secret://<slot>` references, and permissions are scoped per session to shell env vars or exact HTTPS origins.
 
-![Secret Manager interactive demo](docs/demo.gif)
+![Masked Secret Manager modal collecting a credential out of chat and granting scoped shell or HTTPS session access](docs/demo.gif)
 
 ## Security Boundary & Defense-in-Depth
 

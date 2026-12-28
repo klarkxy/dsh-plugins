@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 540" width="980" height="540" role="img" aria-label="密钥管理器安全边界与三层纵深防护示意图">
+  <title>密钥管理器安全边界与三层纵深防护示意图</title>
+  <desc>两部分安全架构：第一部分（密钥录入与按会话授权）展示智能体发起 request_secret 请求后，用户通过专用掩码弹窗将密钥直存本机宿主（永不进入对话），模型仅收到 secret://&lt;slot&gt; 引用与独立的非持久 Shell 环境变量或 secret_http 精确来源授权（不继承给子代理、约 1 小时过期、支持随时收回）；第二部分（宿主默认三层防泄漏守卫）包括本机凭据文件遮蔽、索密与明文参数拦截，以及工具结果写入历史前的 [REDACTED:...] 兜底脱敏。</desc>
   <defs>
     <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
@@ -102,5 +104,5 @@
   <text x="666" y="429" class="sans" font-size="13" font-weight="700" fill="#0f172a">工具结果兜底脱敏</text>
   <text x="666" y="451" class="sans" font-size="12" fill="#475569">工具返回值写入会话历史前，自动</text>
   <text x="666" y="469" class="sans" font-size="12" fill="#475569">抹除已授权值与常见令牌格式</text>
-  <text x="666" y="487" class="mono" font-size="11" fill="#059669">[REDACTED:...]</text>
+  <text x="666" y="487" class="mono" font-size="11" fill="#047857">[REDACTED:...]</text>
 </svg>

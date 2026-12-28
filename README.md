@@ -10,15 +10,15 @@ klarkxy 的 DeepSeek Harness（DSH）插件集合，可前往[插件站点](http
 
 | [**Deep View 智能界面**](plugins/dsh-deep-view/README.md) · 正文内流式卡片与交互图表 | [**工具轨迹**](plugins/dsh-tool-graph/README.md) · Git 式并行工具调用轨迹图 |
 | --- | --- |
-| ![Deep View 智能界面演示](plugins/dsh-deep-view/docs/streaming-skeleton.gif) | ![工具轨迹演示](plugins/dsh-tool-graph/docs/demo.gif) |
+| ![逐行 deepui-lang 流式生成卡片：骨架占位并在定义到达后原位替换为图表与卡片](plugins/dsh-deep-view/docs/streaming-skeleton.gif) | ![工具轨迹交互过程：点击展开搜索参数、子任务提示词、红绿编辑差异与命令输出](plugins/dsh-tool-graph/docs/demo.gif) |
 | [**模型选择器**](plugins/dsh-model-picker/README.md) · 元素周期表式选模卡片与思考强度 | [**New API 网关**](plugins/dsh-newapi/README.md) · 余额、分组倍率同步与原生提供商 |
-| ![模型选择器演示](plugins/dsh-model-picker/docs/model-picker-demo.gif) | ![New API 网关演示](plugins/dsh-newapi/docs/newapi-demo.gif) |
+| ![元素周期表式模型卡片：直选思考强度、切换合并供应商、打字实时筛选与右键管理](plugins/dsh-model-picker/docs/model-picker-demo.gif) | ![New API 网关设置页：同步余额、勾选分组、查看价格徽标与按需覆盖模型能力](plugins/dsh-newapi/docs/newapi-demo.gif) |
 | [**侧栏布局**](plugins/dsh-sidebar-layout/README.md) · 常规 / 抽屉 / 正文三模式切换 | [**字体**](plugins/dsh-font/README.md) · 自定义界面、对话、代码与终端字体 |
-| ![侧栏布局演示](plugins/dsh-sidebar-layout/docs/demo.gif) | ![字体设置演示](plugins/dsh-font/docs/demo.gif) |
+| ![右键右侧面板标签页在常规、抽屉遮罩与正文 IDE 式布局之间实时切换](plugins/dsh-sidebar-layout/docs/demo.gif) | ![设置中的字体面板：实时切换字体预设、步进调整字号并一键恢复默认](plugins/dsh-font/docs/demo.gif) |
 | [**密钥管理器**](plugins/dsh-secret-manager/README.md) · 对话外安全收集密钥与会话隔离 | [**会话管理**](plugins/dsh-session-manager/README.md) · 跨目录会话检索、临时工作区与续写 |
-| ![密钥管理器演示](plugins/dsh-secret-manager/docs/demo.gif) | ![会话管理演示](plugins/dsh-session-manager/docs/workspace-picker.gif) |
+| ![掩码弹窗在对话外录入或复用密钥，并按会话勾选 Shell 环境变量或精确 HTTPS 来源授权](plugins/dsh-secret-manager/docs/demo.gif) | ![新建会话的工作区选择器打开临时工作区并在多个项目目录间切换](plugins/dsh-session-manager/docs/workspace-picker.gif) |
 | [**子代理**](plugins/dsh-model-hub/README.md) · 子代理模型名单、思考强度与顶栏路线追踪 | [**DSH 文档**](plugins/dsh-dev-index/README.md) · 插件页内嵌中英官方文档与只读工具 |
-| ![子代理配置演示](plugins/dsh-model-hub/docs/model-hub-settings.gif) | ![DSH 文档演示](plugins/dsh-dev-index/docs/demo-zh.gif) |
+| ![子代理设置页添加可用模型、配置思考强度、填写任务倾向并开启子代理选模](plugins/dsh-model-hub/docs/model-hub-settings.gif) | ![插件页内嵌 DSH 文档浏览器检索官方文档并在中英文之间切换](plugins/dsh-dev-index/docs/demo-zh.gif) |
 
 ## 安装
 

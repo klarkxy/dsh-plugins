@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 280" width="980" height="280" role="img" aria-label="Prompt Override precedence and customization diagram">
+  <title>Prompt Override Precedence and Customization Diagram</title>
+  <desc>Three-tier precedence pipeline for Prompt Override: 1. Host &amp; Safety Policies (plan mode, approvals, sandbox, and minimal preset) always outrank plugin changes; 2. Local Overrides (core, tools, devContext, coreText, sections[name]) allow replacing or dropping specific sections safely; 3. Plugin Defaults provide the working contract, upgraded file/shell guidance, and automatic devContext pruning for all sessions and subagents.</desc>
   <defs>
     <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>

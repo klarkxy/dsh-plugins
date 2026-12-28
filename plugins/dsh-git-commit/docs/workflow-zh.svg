@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 430" width="980" height="430" role="img" aria-label="Git 提交工作流示意图">
+  <title>Git 提交分组工作流示意图</title>
+  <desc>三阶段流程展示对话右上角「提交」功能：阶段一汇总工作区全部已暂存、未暂存与未跟踪改动（如 src/auth.ts、src/auth.spec.ts、styles/theme.css 与 docs/guide.md）；阶段二由模型按实时差异拆分逻辑分组，规划失败时默认安全取消（也可开启单提交回退）；阶段三按分组创建干净的本地提交且绝不自动推送。规划模型按「已保存的提交规划模型 → 当前对话模型 → 默认对话模型」顺序解析。</desc>
   <defs>
     <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
@@ -26,15 +28,15 @@
   <text x="44" y="148" class="sans" font-size="12" fill="#64748b">已暂存 + 未暂存 + 未跟踪文件</text>
 
   <rect x="44" y="162" width="216" height="30" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="56" y="182" class="mono" font-size="12" font-weight="700" fill="#d97706">M</text>
+  <text x="56" y="182" class="mono" font-size="12" font-weight="700" fill="#b45309">M</text>
   <text x="76" y="182" class="mono" font-size="12" fill="#1e293b">src/auth.ts</text>
 
   <rect x="44" y="198" width="216" height="30" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="56" y="218" class="mono" font-size="12" font-weight="700" fill="#059669">A</text>
+  <text x="56" y="218" class="mono" font-size="12" font-weight="700" fill="#047857">A</text>
   <text x="76" y="218" class="mono" font-size="12" fill="#1e293b">src/auth.spec.ts</text>
 
   <rect x="44" y="234" width="216" height="30" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="56" y="254" class="mono" font-size="12" font-weight="700" fill="#d97706">M</text>
+  <text x="56" y="254" class="mono" font-size="12" font-weight="700" fill="#b45309">M</text>
   <text x="76" y="254" class="mono" font-size="12" fill="#1e293b">styles/theme.css</text>
 
   <rect x="44" y="270" width="216" height="30" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>

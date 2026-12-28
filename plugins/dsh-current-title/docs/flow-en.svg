@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1040" height="430" viewBox="0 0 1040 430" role="img" aria-label="Auto Title tracking current task vs manual rename lock">
+  <title>Auto Title Task Tracking and Manual Rename Lock Flow</title>
+  <desc>Two-track workflow showing how Auto Title formats session titles as MMDD | Type | Summary. Track 1 (Auto-Track): Turn 1 generates "0903 | Debug | Login callback 500"; when Turn 2 shifts the task, the title refreshes to "0903 | Fix | Token refresh race" using lowest reasoning effort while skipping subagent sessions. Track 2 (Manual Lock): once you manually rename a session to "Release Checklist", subsequent messages never overwrite it, and you can click Regenerate in Settings → Session Management → Auto Title anytime.</desc>
   <defs>
     <style>
       .t { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif; }
@@ -68,7 +70,7 @@
       <rect x="0" y="0" width="276" height="80" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
       <text x="14" y="24" class="t" font-size="11" font-weight="600" fill="#64748b">More messages follow</text>
       <text x="14" y="45" class="t" font-size="12.5" fill="#334155">"Check env vars &amp; add a smoke test"</text>
-      <text x="14" y="67" class="t" font-size="12" font-weight="600" fill="#059669">→ Keeps "Release Checklist" intact</text>
+      <text x="14" y="67" class="t" font-size="12" font-weight="600" fill="#047857">→ Keeps "Release Checklist" intact</text>
     </g>
 
     <path d="M640 94 H674 M667 88 L674 94 L667 100" fill="none" stroke="#10b981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>

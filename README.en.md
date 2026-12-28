@@ -10,15 +10,15 @@ DeepSeek Harness (DSH) plugins by klarkxy — browse the [plugin site](https://k
 
 | [**Deep View**](plugins/dsh-deep-view/README.en.md) · Streaming cards, charts & interactive UI | [**Tool Graph**](plugins/dsh-tool-graph/README.en.md) · Git-style parallel tool trajectory |
 | --- | --- |
-| ![Deep View demo](plugins/dsh-deep-view/docs/streaming-skeleton.gif) | ![Tool Graph demo](plugins/dsh-tool-graph/docs/demo.gif) |
+| ![Line-by-line deepui-lang streaming: shape-matched skeletons settle into charts and cards as definitions arrive](plugins/dsh-deep-view/docs/streaming-skeleton.gif) | ![Interactive tool trajectory expanding search parameters, subtask prompts, colour-coded edit diffs, and test output](plugins/dsh-tool-graph/docs/demo.gif) |
 | [**Model Picker**](plugins/dsh-model-picker/README.en.md) · Periodic-table cards & reasoning effort | [**New API Gateway**](plugins/dsh-newapi/README.en.md) · Balance, group ratios & native providers |
-| ![Model Picker demo](plugins/dsh-model-picker/docs/model-picker-demo.gif) | ![New API Gateway demo](plugins/dsh-newapi/docs/newapi-demo.gif) |
+| ![Periodic-table model cards with reasoning effort cells, merged provider switching, live typing filter, and right-click actions](plugins/dsh-model-picker/docs/model-picker-demo.gif) | ![New API Gateway settings syncing account balance, toggling groups, showing price badges, and overriding model capabilities](plugins/dsh-newapi/docs/newapi-demo.gif) |
 | [**Sidebar Layout**](plugins/dsh-sidebar-layout/README.en.md) · Push, drawer & body-swap layouts | [**Font**](plugins/dsh-font/README.en.md) · Custom UI, chat, code & terminal typography |
-| ![Sidebar Layout demo](plugins/dsh-sidebar-layout/docs/demo.gif) | ![Font settings demo](plugins/dsh-font/docs/demo.gif) |
+| ![Switching right-panel layouts from the tab context menu between Push, Drawer overlay, and Body IDE-swap modes](plugins/dsh-sidebar-layout/docs/demo.gif) | ![Settings Font panel switching typography presets, stepping UI/code sizes, and resetting live](plugins/dsh-font/docs/demo.gif) |
 | [**Secret Manager**](plugins/dsh-secret-manager/README.en.md) · Out-of-chat secrets & session scope | [**Session Manager**](plugins/dsh-session-manager/README.en.md) · Cross-repo search, temp workspace & resume |
-| ![Secret Manager demo](plugins/dsh-secret-manager/docs/demo.gif) | ![Session Manager demo](plugins/dsh-session-manager/docs/workspace-picker.gif) |
+| ![Masked Secret Manager modal collecting a credential out of chat and granting scoped shell or HTTPS session access](plugins/dsh-secret-manager/docs/demo.gif) | ![New-session workspace picker opening a Temporary Workspace and switching across project directories](plugins/dsh-session-manager/docs/workspace-picker.gif) |
 | [**Subagents**](plugins/dsh-model-hub/README.en.md) · Subagent model allowlist, effort & route tracking | [**DSH Docs**](plugins/dsh-dev-index/README.en.md) · In-app bilingual docs & Creator read-only tools |
-| ![Subagents demo](plugins/dsh-model-hub/docs/model-hub-settings.gif) | ![DSH Docs demo](plugins/dsh-dev-index/docs/demo-en.gif) |
+| ![Subagents settings adding allowed models, choosing reasoning effort, entering task tendencies, and enabling subagent routing](plugins/dsh-model-hub/docs/model-hub-settings.gif) | ![In-app DSH Docs browser searching official documentation pages and switching between English and Chinese](plugins/dsh-dev-index/docs/demo-en.gif) |
 
 ## Install
 
