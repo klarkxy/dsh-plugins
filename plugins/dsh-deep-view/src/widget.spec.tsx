@@ -484,6 +484,10 @@ describe('visual overhaul CSS contracts', () => {
     expect(viewStyles).not.toMatch(/\.dvui-root\.dvui-dock \{[^}]*max-height: none/)
     expect(viewStyles).toContain('.dvui-root.dvui-dock-owned .dvui-view > .dvui-body { display: none; }')
   })
+  it('keeps the dock on the transcript column width axis', () => {
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \{[^}]*max-width: var\(--dsh-chat-content-width, 100%\)[^}]*margin-inline: auto/)
+    expect(viewStyles).not.toMatch(/\.dvui-root\.dvui-dock \{[^}]*max-width: none/)
+  })
   it('keeps the dock answer button visible while the card body scrolls', () => {
     expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-body > \.dvui-stack > \.dvui-actions:last-child \{[^}]*position: sticky[^}]*bottom: 0/)
     expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-body > \.dvui-actions:last-child \{[^}]*position: sticky[^}]*bottom: 0/)
