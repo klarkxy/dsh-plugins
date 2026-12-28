@@ -31,14 +31,6 @@ export const CONFIG_READ_ENDPOINT = 'config.read'
 export const CONFIG_WRITE_ENDPOINT = 'config.write'
 export const AUTO_CONTINUE_STATUS_ENDPOINT = 'autocontinue.status'
 export const AUTO_CONTINUE_UPDATE_ENDPOINT = 'autocontinue.update'
-/** This plugin's rows inside the shared Session Management settings list. */
-export const SESSION_SETTINGS_ITEMS = [
-  { id: 'session-manager.composer', order: 60 },
-  { id: 'session-manager.auto-continue', order: 62 },
-  { id: 'session-manager.return', order: 64 },
-  { id: 'session-manager.agent-actions', order: 68 },
-] as const
-
 /** Stable feature id stamped on `read_session` handoff summarization calls. */
 export const FEATURE_HANDOFF = 'session-manager.handoff'
 

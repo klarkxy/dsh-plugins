@@ -22,6 +22,11 @@ export function recentDayKeys(count: number, now: Date = new Date()): string[] {
   return days
 }
 
+/** The host's own calendar day — the key its daily counters are written under. */
+export function todayKey(now: Date = new Date()): string {
+  return dayKey(now)
+}
+
 /** Daily counters for zhihu tool executions (search/global search/hot list/ask/knowledge). `results` accumulates returned items on successful calls. */
 export type ZhihuDailyUsage = {
   date: string

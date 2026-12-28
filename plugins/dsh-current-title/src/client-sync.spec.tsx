@@ -107,6 +107,98 @@ describe('Title settings invalidation', () => {
     })
   })
 
+  it('sends a queued cadence with the revision the save before it returned', async () => {
+    const save = deferred(); const writes: unknown[] = []
+    const call = vi.fn(async (_channel, endpoint, payload) => {
+      if (endpoint === 'settings') {
+        writes.push(payload)
+        if (writes.length === 1) return save.promise
+        return ok({ ...status(3, 'first-prompt', 'Edited').settings })
+      }
+      return ok(status(1, 'all-prompts', 'Saved prompt'))
+    })
+    await mount(async (dom, render) => {
+      await render(call)
+      const textarea = dom.window.document.querySelector('textarea')!
+      await act(async () => changeValue(textarea, { target: { value: 'Edited' } } as never))
+      await act(async () => blurElement(textarea))
+      // The tab is clicked while that save is in flight, so it is queued; the
+      // flush runs in the same microtask as the save's own status store.
+      const firstTab = [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'First message only')!
+      await act(async () => { firstTab.click() })
+      expect(writes).toEqual([{ prompt: 'Edited', expectedRevision: 1 }])
+      await act(async () => save.resolve(ok({ ...status(2, 'all-prompts', 'Edited').settings })))
+      // Revision 2 is what the server just returned: the queued write is the
+      // user's own change, not a stale one.
+      expect(writes).toEqual([
+        { prompt: 'Edited', expectedRevision: 1 },
+        { cadence: 'first-prompt', expectedRevision: 2 },
+      ])
+      // The server's answer to that write carries the cadence, so the tab
+      // shows what was saved.
+      expect(selectedCadence(dom)).toBe('First message only')
+    })
+  })
+
+  it('reads again after a reconnect with no session selected', async () => {
+    let current = status(1, 'all-prompts')
+    const call = vi.fn(async () => ok(current))
+    await mount(async (dom, render, _notify, _fail, reconnect) => {
+      await render(call)
+      current = status(2, 'first-prompt')
+      // The feature refresh is disabled without a session, so the connection
+      // generation is the only thing that can start this read.
+      await reconnect()
+      expect(call).toHaveBeenCalledTimes(2)
+      expect(selectedCadence(dom)).toBe('First message only')
+    })
+  })
+
+  it('keeps a refused cadence and re-sends it from the retry button', async () => {
+    const writes: unknown[] = []
+    let refuse = true
+    const call = vi.fn(async (_channel, endpoint, payload) => {
+      if (endpoint === 'settings') {
+        writes.push(payload)
+        if (refuse) return { ok: false, error: { message: '设置已更新，请刷新后重试。' } }
+        return ok({ revision: 2, locale: 'auto', prompt: '', model: { provider: '', model: '' }, cadence: 'first-prompt' })
+      }
+      return ok(status(1, 'all-prompts', ''))
+    })
+    await mount(async (dom, render) => {
+      await render(call)
+      const firstTab = [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'First message only')!
+      await act(async () => { firstTab.click() })
+      expect(writes).toEqual([{ cadence: 'first-prompt', expectedRevision: 1 }])
+      expect(selectedCadence(dom)).toBe('Every message')
+      const retry = [...dom.window.document.querySelectorAll('button')].find(button => button.textContent === 'Retry')!
+      refuse = false
+      await act(async () => { retry.click() })
+      // The retry re-reads and then re-sends the cadence the user chose; the
+      // choice is not lost with the failed request.
+      expect(writes).toEqual([
+        { cadence: 'first-prompt', expectedRevision: 1 },
+        { cadence: 'first-prompt', expectedRevision: 1 },
+      ])
+      expect(selectedCadence(dom)).toBe('First message only')
+      expect(dom.window.document.body.textContent).not.toContain('Settings changed')
+    })
+  })
+
+  it('keeps the prompt editable while a background read runs', async () => {
+    const call = vi.fn(async () => ok(status(1, 'all-prompts', 'Saved prompt')))
+    await mount(async (dom, render, notify) => {
+      await render(call)
+      const textarea = dom.window.document.querySelector('textarea')!
+      await act(async () => changeValue(textarea, { target: { value: 'My draft' } } as never))
+      await notify()
+      // The read settles, but a draft keeps the box enabled so the caret stays.
+      // A draft holds the read back as a conflict, so the box is never disabled.
+      expect(textarea.disabled).toBe(false)
+      expect(textarea.value).toBe('My draft')
+    })
+  })
+
   it('queues read invalidation and ignores a replaced client read failure', async () => {
     const first = deferred(); let reads = 0
     const call = vi.fn(async () => ++reads === 1 ? first.promise : ok(status(2, 'first-prompt')))

@@ -24,7 +24,7 @@
 dsh plugin --profile web add @klarkxy/dsh-newapi
 ```
 
-把 `web` 换成你的 profile 名，安装后重启 profile 即可在「设置 → New API」中使用。
+把 `web` 换成你的 profile 名，安装后重启 profile 即可在「插件 → New API 网关 → 设置」中使用。
 
 ## 快速上手
 

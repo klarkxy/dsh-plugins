@@ -3,39 +3,59 @@ import { modelSettingsChangesIdentity } from '@klarkxy/dsh-plugin-kit/contracts'
 import { CAST_WATCH_NAMESPACES, type CastApi } from './client-cast.tsx'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { apply, inject, SubagentModelsPage } from './client.tsx'
+import { apply, BUNDLE, SubagentModelsPage } from './client.tsx'
 import { subagentCatalogCopy } from './client-subagent-catalog.tsx'
 
 const catalog = { groups: [{ id: 'p', name: 'Provider', models: [{ id: 'one', name: 'One' }] }] }
 const cast = { enabled: false, revision: 0, tendencyRevision: 0, routes: [] }
+const bundleSubject = (name: string, enabled = true) => ({ kind: 'bundle', pkg: { name, enabled, rows: [] } })
 
 describe('subagent model settings', () => {
-  it('contains only the subagent model editor', () => {
+  it('contains only the subagent model editor, without a second page heading', () => {
     const html = renderToStaticMarkup(createElement(SubagentModelsPage, {
       locale: 'zh-CN',
       api: { getCast: async () => cast, modelCatalog: async () => catalog },
     }))
-    expect(html).toContain('aria-label="子代理"')
+    // The root is an unlabelled panel that fills the host column.
+    expect(html.startsWith('<div class="dsh-model-hub dsh-ui-panel" data-testid="model-hub-settings">')).toBe(true)
+    expect(html).not.toContain('aria-label="子代理"')
     expect(html).toContain('添加模型')
     expect(html).not.toContain('字段总览')
     expect(html).not.toContain('运行中的子代理')
   })
 
-  it('keeps the section id stable and uses the short localized label', async () => {
+  it('registers one plugin-page settings entry under the bundle name and nothing in the Settings list', async () => {
     const waiting: Array<() => void> = []
-    const registered: Array<{ options: { id?: string; name?: string; label?: () => string } }> = []
+    const injected: string[] = []
+    const registered: Array<{ options: { name: string; id?: string; inject?: () => { api: CastApi; locale: unknown } }; render: (props: never) => unknown }> = []
     const cleanup: Array<() => void | Promise<void>> = []
     await apply({
-      slots: { inject: (_name: string, fn: () => void) => waiting.push(fn), register: (options: { name: string }) => { if (options.name === 'settings.section') registered.push({ options }) } },
+      slots: {
+        inject: (name: string, fn: () => void) => { injected.push(name); waiting.push(fn); return () => {} },
+        register: (options: { name: string; id?: string; inject?: () => { api: CastApi; locale: unknown } }, render: (props: never) => unknown) => { registered.push({ options, render }); return () => {} },
+      },
       connection: { rpc: { call: async () => ({ ok: true, value: [] }) } },
       remote: { session: { modelCatalog: async () => ({ ok: true, value: catalog }) }, $mount: async () => async () => {} },
       effect: (callback: () => () => void | Promise<void>) => { cleanup.push(callback()) },
       inject: () => ({ dispose() {} }), locale: 'en',
       sessions: { refreshProjections: async () => {} }, uiWorkspace: { openSession: () => {} }, sidebarRight: { openResource: () => {} },
     })
+    // No Settings-list seat is ever waited for.
+    expect(injected).not.toContain('settings.section')
     waiting.forEach(fn => fn())
-    expect(registered[0]?.options).toMatchObject({ id: 'model-hub', order: 180 })
-    expect(registered[0]?.options.label?.()).toBe('Subagents')
+    const settings = registered.filter(entry => entry.options.name === 'plugins.bundle.settings')
+    expect(settings).toHaveLength(1)
+    expect(settings[0]!.options.id).toBe(BUNDLE)
+    // The host composes the business face into the entry's props.
+    expect(Object.keys(settings[0]!.options.inject!()).sort()).toEqual(['api', 'locale'])
+    const render = settings[0]!.render
+    const own = renderToStaticMarkup(createElement(render as never, { subject: bundleSubject(BUNDLE), ...settings[0]!.options.inject!() } as never))
+    expect(own).toContain('data-testid="model-hub-settings"')
+    // Another bundle's page, a row page, an item page and a switched-off
+    // bundle show nothing at all.
+    for (const subject of [bundleSubject('@klarkxy/dsh-other'), { kind: 'row', pkg: { name: BUNDLE }, row: { rowId: 'row' } }, { kind: 'item', id: 'item' }, bundleSubject(BUNDLE, false)]) {
+      expect(renderToStaticMarkup(createElement(render as never, { subject, ...settings[0]!.options.inject!() } as never))).toBe('')
+    }
     for (const dispose of cleanup.reverse()) await dispose()
   })
 
@@ -60,9 +80,10 @@ describe('subagent model settings', () => {
     let api!: CastApi
     apply({
       slots: {
-        inject(name: string, run: () => void) { if (name === 'settings.section') run() },
+        inject(name: string, run: () => void) { if (name === 'plugins.bundle.settings') run() },
         register(options: { inject?: () => { api: CastApi } }) { if (options.inject) api = options.inject().api },
       },
+      effect: (run: () => unknown) => { void run() },
       connection: { rpc: { call: async () => ({ ok: true, value: cast }) } },
       locale: 'en',
       inject(_deps: string[], run: (scope: unknown) => void) {

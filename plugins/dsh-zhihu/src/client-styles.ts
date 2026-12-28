@@ -4,8 +4,8 @@ import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
  * The shared contract paints this page: the type tiers, the card, the field,
  * the banners, the empty state, the focus ring and every control's own recipe.
  * What is left here is only the geometry the contract does not cover — the
- * reading width of the settings page, two inline SVG charts, the quota matrix and
- * the day table.
+ * plugin-page row rules, two inline SVG charts, the quota matrix and the day
+ * table.
  *
  * Nothing below declares a colour of its own beyond naming a host token for a
  * feature the primitives have no equivalent for (a destructive hover, an inset
@@ -20,6 +20,14 @@ export const zhihuClientStyles = `${officialUiCss('zhihu-panel')}
 .zhihu-panel {
 /* The tab strip is a primitive; this only places it in the page column. */
 .zhihu-tabs { margin: 0; }
+
+/* --- Plugin-page rows. Each block of the open tab panel is one row of the
+ * entry: the host hairline separates the rows, and the last row drops it
+ * because the host draws its own rule for the component list below. --- */
+&.zhihu-settings-embed [role="tabpanel"] > :not(:last-child) {
+  padding-bottom: 16px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
 
 /* --- Fields. The official Input is an inline-flex wrapper, so a form-width
  * field states that width once instead of per call site. --- */
@@ -48,9 +56,7 @@ export const zhihuClientStyles = `${officialUiCss('zhihu-panel')}
 }
 .zhihu-ask-content { white-space: pre-wrap; }
 
-/* --- Open platform. The section is the last block of its tab, so it keeps a
- * trailing hairline; the response is the official JsonTree inspector. --- */
-.zhihu-open-platform { padding-bottom: 16px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
+/* --- Open platform. The response is the official JsonTree inspector. --- */
 .zhihu-open-platform-quota > legend { padding: 0 8px 0 0; }
 
 /* --- Usage. The stat tiles are a grid and the day list is a table, neither of
@@ -72,6 +78,9 @@ export const zhihuClientStyles = `${officialUiCss('zhihu-panel')}
 .zhihu-usage-table th:first-child,
 .zhihu-usage-table td:first-child { text-align: start; }
 .zhihu-usage-table th { color: var(--dsw-alias-label-tertiary); font-weight: 500; }
+/* The table ends the entry when the usage tab is open, so its last row drops
+ * the hairline the host draws below the entry. */
+.zhihu-usage-table tr:last-child > * { border-bottom: none; }
 
 /* --- Usage chart. Inline SVG cannot read a CSS module, so the bars and their
  * axis carry their own geometry and take every colour from a host token. --- */

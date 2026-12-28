@@ -10,11 +10,11 @@ vi.mock('@klarkxy/dsh-plugin-kit/model-settings-client', async (importOriginal) 
   }
 })
 
-import { SESSION_SETTINGS_ITEM_SLOT } from '@klarkxy/dsh-plugin-kit/contracts'
+import { PLUGIN_PAGE_SETTINGS_SLOT } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { apply } from './client.tsx'
 import { TITLE_CLIENT_SERVICE } from './contracts.ts'
 
-it('mounts the changes service before subscribing, registers the settings seat and provides the marker', () => {
+it('mounts the changes service before subscribing, waits on the plugin-page seat and provides the marker', () => {
   wiring.calls.length = 0
   const provided: string[] = []
   const slotKeys: string[] = []
@@ -44,13 +44,9 @@ it('mounts the changes service before subscribing, registers the settings seat a
   apply(rootCtx as never)
   // The subscriber must come after the mount it resolves through.
   expect(wiring.calls).toEqual(['mount', 'subscribe'])
-  // The row waits on the shared child slot; the shared page service waits on
-  // the section seat through the root-bound slots face.
-  expect(slotKeys).toContain(SESSION_SETTINGS_ITEM_SLOT)
-  expect(slotKeys).toContain('root:settings.section')
-  expect(slotKeys).not.toContain(`root:${SESSION_SETTINGS_ITEM_SLOT}`)
-  expect(slotKeys).not.toContain('settings.general.item')
-  expect(slotKeys).not.toContain('settings.models.footer')
-  expect(slotKeys).not.toContain('root:settings.models.footer')
+  // The entry waits on the Plugins page seat only; nothing goes into the
+  // host's Settings list, and no root-owned seat is touched.
+  expect(slotKeys).toEqual([PLUGIN_PAGE_SETTINGS_SLOT])
+  expect(slotKeys.filter(key => key.startsWith('root:'))).toEqual([])
   expect(provided).toContain(TITLE_CLIENT_SERVICE)
 })

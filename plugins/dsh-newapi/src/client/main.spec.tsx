@@ -1,11 +1,16 @@
 import { act, type ReactNode } from 'react'
 import { change as changeValue } from '@dsh-test/react-events'
+import { SlotCore, type StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { OFFICIAL_THEME_TOKEN_NAMES } from '@klarkxy/dsh-plugin-kit/official-ui'
+import { PLUGIN_PAGE_SETTINGS_SLOT, type PluginPageSettingsProps } from '@klarkxy/dsh-plugin-kit/client-utils'
 import type { GroupTokenStatus, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.ts'
-import { GROUP_MODEL_PREVIEW, MODEL_CATALOG_COLLAPSE_AFTER, MODEL_TAG_PREVIEW, NewApiSettingsPage, compactTokens, draftInt, filterModels, newapiScopedCss, syncStatusLabel, tokenStatusLabel } from './main.tsx'
+import {
+  ALERT_PREVIEW, CHANGELOG_LIMIT, GROUP_MODEL_PREVIEW, IDLE_POLL_MS, MODEL_CATALOG_COLLAPSE_AFTER, MODEL_TAG_PREVIEW, PLUGIN_NAME, SYNC_POLL_MS,
+  NewApiSettingsPage, apply, assertResultOk, compactTokens, draftInt, filterModels, fmtTime, localizeError, newapiScopedCss, relayOriginError, stableSnapshot, syncStatusLabel, tokenStatusLabel,
+} from './main.tsx'
 
 function model(id: string, patch: Partial<MergedModelCatalogItem> = {}): MergedModelCatalogItem {
   return {
@@ -93,6 +98,44 @@ async function settle() {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
 }
 
+interface Reply { ok: boolean; value?: unknown; error?: { message?: string } }
+
+/** A client whose endpoints answer from handlers; an unlisted endpoint succeeds with `{}`. */
+function rpcClient(locale: string, handlers: Record<string, (payload: unknown) => Reply | Promise<Reply>> = {}) {
+  const calls: Array<{ endpoint: string; payload: unknown }> = []
+  const client = {
+    locale: { getSnapshot: () => ({ active: locale }) },
+    connection: { rpc: { call: async (_channel: string, endpoint: string, payload: unknown) => {
+      calls.push({ endpoint, payload })
+      return handlers[endpoint]?.(payload) ?? { ok: true, value: {} }
+    } } },
+  }
+  return { client, calls }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+/** Advance fake timers inside act, so React sees every state update the timers cause. */
+async function tick(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+}
+
+function alertText(document: Document): string {
+  return [...document.querySelectorAll('[role="alert"]')].map(node => node.textContent ?? '').join('\n')
+}
+
+function successText(document: Document): string {
+  return document.querySelector('.dsh-ui-banner--success')?.textContent ?? ''
+}
+
+function buttons(document: Document, label: string): HTMLButtonElement[] {
+  return [...document.querySelectorAll('button')].filter(node => node.textContent === label) as HTMLButtonElement[]
+}
+
 describe('settings copy', () => {
   it('localizes sync and token status instead of showing the raw enum', () => {
     expect(syncStatusLabel(true, 'idle', 1)).toBe('已同步')
@@ -151,9 +194,98 @@ describe('settings copy', () => {
     expect(newapiScopedCss).toContain('.newapi-group-models')
     expect(newapiScopedCss).toContain('.newapi-check.newapi-group-check span')
   })
+
+  it('maps the host\'s own failure strings and leaves anything else alone', () => {
+    expect(localizeError(true, 'site disabled')).toBe('站点已停用，请先启用站点。')
+    expect(localizeError(false, 'site disabled')).toBe('The site is disabled; enable it first.')
+    expect(localizeError(false, 'site not found: lab')).toBe('The site no longer exists.')
+    expect(localizeError(true, 'group is not available: vip')).toBe('分组「vip」在站点上已不可用。')
+    expect(localizeError(true, 'upstream said no')).toBe('upstream said no')
+    expect(assertResultOk({ ok: true })).toBeUndefined()
+    expect(() => assertResultOk({ ok: false, error: 'HTTP 401' })).toThrow('HTTP 401')
+    expect(() => assertResultOk({ ok: false })).toThrow('Request failed')
+  })
+
+  it('validates the relay origin inline', () => {
+    expect(relayOriginError('', true)).toBeUndefined()
+    expect(relayOriginError('https://relay.example.com', true)).toBeUndefined()
+    expect(relayOriginError('relay.example.com', true)).toContain('http(s)')
+    expect(relayOriginError('ftp://relay.example.com', false)).toContain('http and https')
+    expect(relayOriginError('https://relay.example.com/v1', true)).toContain('origin')
+    expect(relayOriginError('https://user@relay.example.com', false)).toContain('origin')
+  })
+
+  it('keeps the previous objects when a poll changed nothing', () => {
+    const before = snapshot([site(), site({ siteId: 'other', siteName: 'Other' })])
+    expect(stableSnapshot(before, JSON.parse(JSON.stringify(before)) as NewapiStateSnapshot)).toBe(before)
+    const next = stableSnapshot(before, snapshot([site({ lastSyncAt: 2 }), site({ siteId: 'other', siteName: 'Other' })]))
+    expect(next).not.toBe(before)
+    expect(next.sites[0]).not.toBe(before.sites[0])
+    expect(next.sites[1]).toBe(before.sites[1])
+  })
 })
 
 describe('New API settings page', () => {
+  /** The host half apply() sees: a real SlotCore ledger behind the slot
+   * service, and an effect that keeps each disposer for unload. */
+  function mountApply() {
+    const core = new SlotCore()
+    const injected: string[] = []
+    const registrations: Array<{ spec: Record<string, unknown>; render: unknown }> = []
+    const disposers: Array<(() => void) | void> = []
+    const ctx = {
+      effect(run: () => (() => void) | void) {
+        const dispose = run()
+        disposers.push(dispose)
+        return dispose
+      },
+      slots: {
+        inject(key: string, callback: () => unknown) {
+          injected.push(key)
+          if (!core.specDynamic(key)) return () => {}
+          const dispose = callback()
+          return () => { if (typeof dispose === 'function') dispose() }
+        },
+        register(spec: Record<string, unknown>, render: unknown) {
+          registrations.push({ spec, render })
+          return core.register(spec as never, render as never)
+        },
+      },
+    }
+    return { core, injected, registrations, ctx, unload() { for (const dispose of [...disposers].reverse()) dispose?.() } }
+  }
+
+  it('registers its settings on its own Plugins page and nowhere else', () => {
+    const mounted = mountApply()
+    const host = mounted.core.register({ name: 'root', children: { [PLUGIN_PAGE_SETTINGS_SLOT]: { kind: 'list', scope: 'root' } } }, () => null)
+    apply(mounted.ctx as never)
+    // One entry, registered through the kit helper on the Plugins page seat.
+    expect(mounted.injected).toEqual([PLUGIN_PAGE_SETTINGS_SLOT])
+    const entries: readonly StoredEntry[] = mounted.core.entriesOfSlot(PLUGIN_PAGE_SETTINGS_SLOT)
+    expect(entries.map(entry => entry.options.id)).toEqual([PLUGIN_NAME])
+    // Nothing in the host's Settings list.
+    for (const seat of ['settings.section', 'settings.general.item', 'settings.models.footer', 'settings.section.icon']) {
+      expect(mounted.injected).not.toContain(seat)
+      expect(mounted.registrations.some(entry => entry.spec.name === seat)).toBe(false)
+    }
+    const render = entries[0]!.component as (props: PluginPageSettingsProps) => unknown
+    // Another bundle's page, a row page and a switched-off bundle render nothing.
+    expect(render({ subject: { kind: 'bundle', pkg: { name: '@klarkxy/dsh-other', enabled: true } } })).toBeNull()
+    expect(render({ subject: { kind: 'row', pkg: { name: PLUGIN_NAME } } })).toBeNull()
+    expect(render({ subject: { kind: 'bundle', pkg: { name: PLUGIN_NAME, enabled: false } } })).toBeNull()
+    // The host composes the entry's props; the plugin reads nothing from them.
+    const own = render({ subject: { kind: 'bundle', pkg: { name: PLUGIN_NAME, enabled: true } } }) as { type: (props: PluginPageSettingsProps) => { type: unknown; props: { client: unknown } }; props: PluginPageSettingsProps }
+    expect(own).not.toBeNull()
+    // The entry is the plugin's own settings page, handed the plugin's client.
+    const page = own.type(own.props)
+    expect(page.type).toBe(NewApiSettingsPage)
+    expect(page.props.client).toBe(mounted.ctx)
+    // Unloading the plugin leaves no entry behind.
+    mounted.unload()
+    expect(mounted.core.entriesOfSlot(PLUGIN_PAGE_SETTINGS_SLOT)).toEqual([])
+    host()
+  })
+
   it('groups a site into labeled sections and asks before remove', async () => {
     const { client, calls } = clientFor('zh-CN', snapshot([site()]))
     const { dom, render, button, cleanup } = domFixture()
@@ -162,6 +294,13 @@ describe('New API settings page', () => {
       await settle()
       await settle()
       const body = visibleText(dom.window.document)
+      const root = dom.window.document.querySelector('[data-testid="newapi-settings"]')!
+      // The host owns the page title; the entry is a plain panel with no heading of its own.
+      expect(root.tagName).toBe('DIV')
+      expect(root.className).toBe('dsh-newapi-root dsh-ui-panel')
+      expect(root.getAttribute('aria-label')).toBeNull()
+      expect(root.querySelector('h2')).toBeNull()
+      expect(body).not.toContain('New API 网关')
       expect(body).toContain('已同步')
       expect(body).toContain('使用缓存')
       expect(body).toContain('$1.50')

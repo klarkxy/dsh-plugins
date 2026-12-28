@@ -7,17 +7,15 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useSyncExternalStore, useCallback, type ReactNode } from 'react'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { LOCALE, PLUGIN_ID, RPC_CHANNEL } from './contracts.ts'
+import { registerPluginPageSettings } from '@klarkxy/dsh-plugin-kit/client-utils'
+import { LOCALE, RPC_CHANNEL } from './contracts.ts'
 import { secretClientStyles } from './client-styles.ts'
 import { SecretToolView } from './client-prompt.tsx'
 import { SecretManagerSettings } from './client-settings.tsx'
-import { translator, uiEn, uiZh, type UiTranslate } from './ui-copy.ts'
+import { translator, uiEn, uiZh } from './ui-copy.ts'
 
 export const name = 'dsh-secret-manager-client'
 export const inject = ['slots', 'connection', 'locale', 'uiWorkspace', 'uiSession'] as const
-
-/** Nav order between Zhihu (160) and Model Hub (180). */
-const SLOT_ORDER = 170
 
 type SlotHandle = {
   inject(key: string, callback: () => unknown): () => void
@@ -94,7 +92,6 @@ export function apply(ctx: Context): void {
 
   let locale: HostLocaleService | undefined
   try { locale = client.locale } catch { locale = undefined }
-  const localeOf = () => (String(locale?.getSnapshot?.().active ?? 'zh').startsWith('zh') ? 'zh' : 'en')
 
   const rpc = {
     call: async (channel: string, endpoint: string, payload: unknown, signal?: AbortSignal) => {
@@ -136,36 +133,10 @@ export function apply(ctx: Context): void {
       }),
     }, SecretToolView)), 'secret-manager.toolview')
 
-  ctx.effect(() => client.slots.inject('settings.section', () => [
-    client.slots.register({
-      name: 'settings.section',
-      id: PLUGIN_ID,
-      order: SLOT_ORDER,
-      label: () => translator(localeOf())('sectionLabel'),
-    }, () => <SettingsRoot call={callEndpoint} client={client} locale={locale} />),
-    // The nav icon lives on its own seat: it appears only while the icon slot
-    // is declared and carries the same id/order as its section.
-    client.slots.inject('settings.section.icon', () =>
-      client.slots.register({ name: 'settings.section.icon', id: PLUGIN_ID, order: SLOT_ORDER, priority: SLOT_ORDER }, SecretSectionIcon)),
-  ]), 'secret-manager.settings')
-}
-
-/** Line icon matching the shared settings-nav convention (client-utils). */
-function SecretSectionIcon(props: { size?: number; active?: boolean }): ReactNode {
-  return (
-    <svg
-      aria-hidden="true"
-      width={props.size ?? 16}
-      height={props.size ?? 16}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1}
-      strokeLinecap="round"
-      strokeLinejoin="round">
-      <path d="M8 1.75 13.25 3.8v3.4c0 3.05-2.1 5.5-5.25 7.05C4.85 12.7 2.75 10.25 2.75 7.2V3.8L8 1.75Z" />
-      <circle cx="8" cy="6.75" r="1.6" />
-      <path d="M8 8.35v2.4" />
-    </svg>
-  )
+  // The settings live on this plugin's own Plugins page (the bundle page's
+  // Settings tab); the kit helper renders the entry only while this bundle's
+  // page is the open one and the bundle is enabled.
+  ctx.effect(() => registerPluginPageSettings(ctx, { bundle: '@klarkxy/dsh-secret-manager' }, () => (
+    <SettingsRoot call={callEndpoint} client={client} locale={locale} />
+  )), 'secret-manager.settings')
 }

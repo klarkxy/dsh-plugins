@@ -40,6 +40,30 @@ function roundUsd(value: number): number {
 
 export { formatCompactUsd } from '../pricing-format.js'
 
+/**
+ * Re-apply the UI override tier to one already-merged catalog item. Used when the catalog
+ * cannot be rebuilt (no stored pricing input and no site snapshot): a saved override must
+ * still show up at once instead of waiting for the next sync. Mirrors the `modelMeta` tier
+ * of {@link buildMergedCatalog}; clearing an override needs the base merge, so it is left to
+ * a rebuild.
+ */
+export function applyManualModelMeta(item: MergedModelCatalogItem, meta: ManualModelMeta | undefined): MergedModelCatalogItem {
+  if (!meta) return item
+  const reasoning = meta.reasoning ?? item.reasoning
+  return {
+    ...item,
+    contextWindow: meta.contextWindow ?? item.contextWindow,
+    maxOutputTokens: meta.maxOutputTokens ?? item.maxOutputTokens,
+    inputModalities: meta.inputModalities ?? item.inputModalities,
+    toolCall: meta.toolCall ?? item.toolCall,
+    reasoning,
+    reasoningEfforts: reasoning
+      ? meta.reasoningEfforts ?? (item.reasoningEfforts.length > 0 ? item.reasoningEfforts : ['low', 'medium', 'high'])
+      : [],
+    metadataSource: 'modelMeta',
+  }
+}
+
 function usableRate(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 }

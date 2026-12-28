@@ -14,13 +14,13 @@ Use Zhihu as a research source and draft assistant in DeepSeek Harness: three-ti
 
 ![Zhihu 3-tier tool scopes, budgeted evidence-to-report pipeline, and free-quota protection](docs/zhihu-overview-en.svg)
 
-| Settings (Dark · All Scope) | Usage & Free-Quota Shield |
+| Plugins page, Settings tab (Dark · All Scope) | Usage & Free-Quota Shield |
 | --- | --- |
 | ![Dark theme Settings tab: Access Secret, 3-tier tool scope, and publisher credentials](docs/zhihu-settings-dark.png) | ![Usage tab: free-quota call protection and local call counters](docs/zhihu-usage.png) |
 
 ## Tool Scopes at a Glance
 
-Switch model-visible tools live in **Settings → Zhihu → Settings** (defaults to **Search**):
+Switch model-visible tools live in **Plugins → Zhihu → Settings**, on the **Credentials** tab (defaults to **Search**):
 
 | Scope | Model Capabilities |
 | --- | --- |
@@ -34,7 +34,7 @@ Switch model-visible tools live in **Settings → Zhihu → Settings** (defaults
 dsh plugin --profile web add @klarkxy/dsh-zhihu
 ```
 
-Replace `web` with your profile name and restart (always use the full `@klarkxy/dsh-zhihu` package name). Follow the 3-step guide in **Settings → Zhihu** to set your `Access Secret`; for drafts/images, add credentials from the [Zhihu publishing assistant](https://www.zhihu.com/playground/zhihu-publisher) (pasting the full authorization block auto-extracts both fields).
+Replace `web` with your profile name and restart (always use the full `@klarkxy/dsh-zhihu` package name). Follow the 3-step guide in **Plugins → Zhihu → Settings** to set your `Access Secret`; for drafts/images, add credentials from the [Zhihu publishing assistant](https://www.zhihu.com/playground/zhihu-publisher) (pasting the full authorization block auto-extracts both fields).
 
 ## Limits
 

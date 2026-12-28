@@ -12,7 +12,7 @@
  * `renderFactorySlot` is a framework-composed prop, never a context: the
  * component a plugin registers into any slot receives it automatically, but
  * the plugin must pass it down to whichever child renders the menu (or to the
- * render callback handed to registerSessionSettingsItem).
+ * render callback handed to registerPluginPageSettings).
  *
  * The Factory manages its own open state; a consumer's `open`/`onOpenChange`
  * pair belongs to the fallback menu only and must not be fed to both.

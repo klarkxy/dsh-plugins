@@ -31,7 +31,11 @@ async function mount(credentials: Credentials) {
   }))
   await act(async () => root.render(<ZhihuSyncCredentials credentials={{ describe, set, unset }} />))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-  const input = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+  // Fields are named by their visible label span (aria-labelledby), never a duplicate aria-label.
+  const input = (label: string) => {
+    const id = [...container.querySelectorAll<HTMLElement>('.dsh-ui-label')].find(node => node.textContent === label)!.id
+    return [...container.querySelectorAll<HTMLInputElement>('input')].find(node => node.getAttribute('aria-labelledby') === id)!
+  }
   const save = async (label: string) => {
     const field = input(label).closest('.dsh-ui-field')!
     await act(async () => [...field.querySelectorAll('button')].find(node => node.textContent === '保存')!.click())
@@ -88,10 +92,13 @@ describe('publisher credentials', () => {
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
       const labels = [...container.querySelectorAll('.dsh-ui-label')].map(node => node.textContent)
       expect(labels).toEqual(['App Secret', 'App Key'])
-      const input = container.querySelector<HTMLInputElement>('input[aria-label="App Secret"]')
-      await act(async () => changeValue(input!, { target: { value: '说明 ZHIHU_OPENAPI_APP_KEY:"klarkxy"; ZHIHU_OPENAPI_APP_SECRET:"quoted-secret"' } }))
-      expect(container.querySelector<HTMLInputElement>('input[aria-label="App Key"]')!.value).toBe('klarkxy')
-      expect(input!.value).toBe('quoted-secret')
+      const input = (label: string) => {
+        const id = [...container.querySelectorAll<HTMLElement>('.dsh-ui-label')].find(node => node.textContent === label)!.id
+        return [...container.querySelectorAll<HTMLInputElement>('input')].find(node => node.getAttribute('aria-labelledby') === id)!
+      }
+      await act(async () => changeValue(input('App Secret'), { target: { value: '说明 ZHIHU_OPENAPI_APP_KEY:"klarkxy"; ZHIHU_OPENAPI_APP_SECRET:"quoted-secret"' } }))
+      expect(input('App Key').value).toBe('klarkxy')
+      expect(input('App Secret').value).toBe('quoted-secret')
       // 写两项的按钮单独标出来。
       const both = [...container.querySelectorAll('button')].find(node => node.textContent === '保存两项')!
       expect(both).toBeTruthy()
@@ -101,8 +108,8 @@ describe('publisher credentials', () => {
         [{ ref: ZHIHU_APP_SECRET_REF, value: 'quoted-secret' }],
       ])
       // 单个「保存」只写自己那一项。
-      await act(async () => changeValue(input!, { target: { value: 'another-secret' } }))
-      const field = input!.closest('.dsh-ui-field')!
+      await act(async () => changeValue(input('App Secret'), { target: { value: 'another-secret' } }))
+      const field = input('App Secret').closest('.dsh-ui-field')!
       await act(async () => [...field.querySelectorAll('button')].find(node => node.textContent === '保存')!.click())
       expect(set.mock.calls.slice(2)).toEqual([
         [{ ref: ZHIHU_APP_SECRET_REF, value: 'another-secret' }],
@@ -134,12 +141,17 @@ describe('publisher credentials', () => {
       await act(async () => root.render(<ZhihuSyncCredentials credentials={{ describe, set, unset }} />))
       // 凭据状态是异步读回来的：等一次宏任务，字段才渲染出来。
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-      const input = container.querySelector<HTMLInputElement>('input[aria-label="App Key"]')
-      expect(input).not.toBeNull()
-      expect(input!.type).toBe('text')
-      expect(container.querySelector<HTMLInputElement>('input[aria-label="App Secret"]')!.type).toBe('password')
-      await act(async () => changeValue(input!, { target: { value: 'my-token' } }))
-      const field = input!.closest('.dsh-ui-field')!
+      const input = (label: string) => {
+        const id = [...container.querySelectorAll<HTMLElement>('.dsh-ui-label')].find(node => node.textContent === label)!.id
+        return [...container.querySelectorAll<HTMLInputElement>('input')].find(node => node.getAttribute('aria-labelledby') === id)
+      }
+      expect(input('App Key')).toBeTruthy()
+      expect(input('App Key')!.type).toBe('text')
+      expect(input('App Secret')!.type).toBe('password')
+      // The visible label names the field; no duplicate aria-label rides along.
+      expect(input('App Key')!.hasAttribute('aria-label')).toBe(false)
+      await act(async () => changeValue(input('App Key')!, { target: { value: 'my-token' } }))
+      const field = input('App Key')!.closest('.dsh-ui-field')!
       await act(async () => [...field.querySelectorAll('button')].find(node => node.textContent === '保存')!.click())
       expect(set).toHaveBeenCalledWith({ ref: ZHIHU_APP_KEY_REF, value: 'my-token' })
 
@@ -217,21 +229,72 @@ describe('publisher credentials', () => {
     }
   })
 
-  it('refuses authorization text it cannot parse instead of storing the whole block', async () => {
+  it('keeps authorization text it cannot parse in the field, says so, and refuses to store it', async () => {
     const ui = await mount({
       key: { configured: false, writable: true },
       secret: { configured: false, writable: true },
     })
     try {
-      // 有凭据标记但格式不受支持：整段原文不能落进密钥框。
+      // 有凭据标记但格式不受支持：原文留在输入框里（不悄悄吞掉），但绝不会被当成凭据写进去。
       await ui.type('App Secret', 'ZHIHU_OPENAPI_APP_KEY=klarkxy')
-      expect(ui.input('App Secret').value).toBe('')
+      expect(ui.input('App Secret').value).toBe('ZHIHU_OPENAPI_APP_KEY=klarkxy')
       expect(ui.input('App Key').value).toBe('')
-      expect(ui.container.querySelector('.dsh-ui-error')?.textContent).toContain('ZHIHU_OPENAPI_APP_KEY')
+      const message = ui.container.querySelector('.dsh-ui-error')?.textContent
+      expect(message).toContain('ZHIHU_OPENAPI_APP_KEY')
+      expect(message).toContain('不会保存')
+      const saveButton = [...ui.input('App Secret').closest('.dsh-ui-field')!.querySelectorAll('button')]
+        .find(node => node.textContent === '保存') as HTMLButtonElement
+      expect(saveButton.disabled).toBe(true)
       await ui.save('App Secret')
       expect(ui.set).not.toHaveBeenCalled()
+      // 改掉这段文字后，字段恢复正常：可以保存，错误也消失。
+      await ui.type('App Secret', 'plain-secret')
+      expect(ui.container.querySelector('.dsh-ui-error')).toBeNull()
+      await ui.save('App Secret')
+      expect(ui.set).toHaveBeenCalledWith({ ref: ZHIHU_APP_SECRET_REF, value: 'plain-secret' })
     } finally {
       await ui.unmount()
+    }
+  })
+
+  it('clears the saved draft and says only one was saved when the second write fails', async () => {
+    const ui = await mount({
+      key: { configured: false, writable: true },
+      secret: { configured: false, writable: true },
+    })
+    try {
+      await ui.type('App Secret', GRANT)
+      ui.set.mockImplementationOnce(async () => ({ ok: true as const, value: {} }))
+      ui.set.mockImplementationOnce(async () => ({ ok: false as const, error: { code: 'internal', message: '写入失败', details: {} } }))
+      await ui.saveBoth()
+      expect(ui.set.mock.calls).toEqual([
+        [{ ref: ZHIHU_APP_KEY_REF, value: 'klarkxy' }],
+        [{ ref: ZHIHU_APP_SECRET_REF, value: 'quoted-secret' }],
+      ])
+      // 第一项已落库：它的草稿离开输入框；失败的那项留在原处。
+      expect(ui.input('App Key').value).toBe('')
+      expect(ui.input('App Secret').value).toBe('quoted-secret')
+      expect(ui.container.querySelector('.dsh-ui-notice')?.textContent).toContain('只保存了其中一项')
+      expect(ui.container.querySelector('.dsh-ui-error')?.textContent).toContain('写入失败')
+      // 配对已结束：再点只重试失败的那一项。
+      expect([...ui.container.querySelectorAll('button')].some(node => node.textContent === '保存两项')).toBe(false)
+      await ui.save('App Secret')
+      expect(ui.set.mock.calls.at(-1)).toEqual([{ ref: ZHIHU_APP_SECRET_REF, value: 'quoted-secret' }])
+    } finally {
+      await ui.unmount()
+    }
+  })
+
+  it('keeps a field id unique per mount so two mounted copies never share one', async () => {
+    const first = await mount({ key: { configured: false, writable: true }, secret: { configured: false, writable: true } })
+    const second = await mount({ key: { configured: false, writable: true }, secret: { configured: false, writable: true } })
+    try {
+      const ids = [...first.container.querySelectorAll('[id]'), ...second.container.querySelectorAll('[id]')].map(node => node.id)
+      expect(ids.length).toBeGreaterThan(0)
+      expect(new Set(ids).size).toBe(ids.length)
+    } finally {
+      await second.unmount()
+      await first.unmount()
     }
   })
 
@@ -267,7 +330,7 @@ describe('publisher credentials', () => {
         const input = ui.input(label)
         const describedBy = input.getAttribute('aria-describedby')
         expect(describedBy).toBeTruthy()
-        const target = ui.container.querySelector(`#${describedBy}`)
+        const target = ui.container.querySelector(`[id="${describedBy}"]`)
         expect(target?.tagName).toBe('P')
         expect(target?.className).toContain('dsh-ui-hint')
       }

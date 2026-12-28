@@ -16,7 +16,7 @@ import {
 import { NewApiSecretStore } from './host/secrets.js'
 import { GroupTokenManager } from './host/token-manager.js'
 import { ModelsDevCatalog } from './host/models-dev.js'
-import { buildMergedCatalog } from './host/sync-engine.js'
+import { applyManualModelMeta, buildMergedCatalog } from './host/sync-engine.js'
 import { DebouncedBalanceTracker } from './host/billing.js'
 import { applyAccessEvent, sameAccessState, scopeLabel, type AccessEvent } from './access.js'
 import { SiteCatalogWatcher, siteDataDir, type NormalizedSitePayload } from './host/watcher.js'
@@ -228,8 +228,15 @@ export class NewApiRuntime {
    * site (network / timeout / 5xx) still accepts the token so the user is not stuck.
    */
   async verifyReplacementPat(input: { baseUrl: string; relayBaseUrl?: string; userId: string; pat: string }): Promise<void> {
+    return this.probePat(input, '新令牌未保存，原令牌仍在使用。')
+  }
+
+  /**
+   * Probe a PAT with the read-only routes before it is stored. `kept` says what the caller
+   * did not do, so every rejection names the consequence.
+   */
+  private async probePat(input: { baseUrl: string; relayBaseUrl?: string; userId: string; pat: string }, kept: string): Promise<void> {
     const client = new NewApiClient({ ...input, userAgent: 'dsh-newapi/0.1' })
-    const kept = '新令牌未保存，原令牌仍在使用。'
     try {
       const self = await client.getUserSelf(AbortSignal.timeout(10_000))
       if (typeof self.id === 'number' && String(self.id) !== input.userId.replace(/^0+(?=\d)/, '')) {
@@ -265,7 +272,8 @@ export class NewApiRuntime {
     for (const record of Object.values(site.groupProviders)) {
       if (rows.has(record.group)) continue
       rows.set(record.group, {
-        name: record.group, description: record.group, ratio: 0, enabled: record.enabled,
+        // The site no longer lists this group, so its ratio is unknown: 0 would read as a free price.
+        name: record.group, description: record.group, ratio: 0, available: false, enabled: record.enabled,
         providerId: record.providerId, credentialRef: record.credentialRef, tokenStatus: record.tokenStatus,
         ...(record.lastError ? { lastError: record.lastError } : {}),
       })
@@ -613,8 +621,11 @@ export class NewApiRuntime {
     if (!input.pat?.trim()) throw new Error('PAT is required')
     if (this.state.sites.some(site => site.baseUrl === baseUrl && site.userId === userId)) throw new Error('site already exists')
     const id = this.generateSiteId(baseUrl, userId, input.alias)
+    const relayBaseUrl = normalizeRelayBaseUrl(input.relayBaseUrl)
+    // Probe before the credential is written: a rejected PAT must not leave a stored site behind.
+    await this.probePat({ baseUrl, relayBaseUrl, userId, pat: input.pat.trim() }, '站点未保存。')
     const site: NewapiSite = {
-      id, providerId: toProviderRouteId(id), baseUrl, relayBaseUrl: normalizeRelayBaseUrl(input.relayBaseUrl), userId,
+      id, providerId: toProviderRouteId(id), baseUrl, relayBaseUrl, userId,
       alias: input.alias?.trim() || undefined, enabled: true, disabledModels: [], modelMeta: {}, groupProviders: {}, createdAt: Date.now(), updatedAt: Date.now(),
     }
     await this.secrets.writePat(id, input.pat.trim())
@@ -637,7 +648,11 @@ export class NewApiRuntime {
     const storedPat = nextPat ? await this.secrets.readPat(site.id) : undefined
     const patChanged = Boolean(nextPat && nextPat !== storedPat)
     if (patChanged) await this.verifyReplacementPat({ baseUrl: nextBaseUrl, relayBaseUrl: nextRelayBaseUrl, userId: nextUserId, pat: nextPat! })
-    const endpointChanged = nextBaseUrl !== site.baseUrl || nextRelayBaseUrl !== site.relayBaseUrl || nextUserId !== site.userId
+    const originChanged = nextBaseUrl !== site.baseUrl || nextUserId !== site.userId
+    const endpointChanged = originChanged || nextRelayBaseUrl !== site.relayBaseUrl
+    // The details form only renames the site or moves inference to another origin: the management
+    // side (base URL, user, token) is untouched, so its catalog, balance and notice stay valid.
+    const detailsOnly = input.enabled === undefined && !originChanged && !patChanged
     let keysEvicted = false
     const evictGroupKeys = async () => {
       if (keysEvicted) return
@@ -674,6 +689,19 @@ export class NewApiRuntime {
         patMasked: await this.maskedPat(site.id),
         ...(patChanged ? { lastError: undefined } : {}),
       })
+    } else if (detailsOnly) {
+      // Patching beats an empty snapshot whose groups all read as unavailable until the resync lands.
+      const catalog = this.catalogs.get(site.id)
+      if (catalog) catalog.displayName = site.alias || site.baseUrl
+      this.patchSnapshot(site.id, {
+        siteName: site.alias || site.baseUrl,
+        relayBaseUrl: site.relayBaseUrl,
+        access: site.access ? clone(site.access) : undefined,
+        ...(keysEvicted ? { groups: this.groupViews(site, catalog?.usableGroups ?? []) } : {}),
+      })
+      await this.reconcileSiteProfiles(site)
+      // A new relay origin evicted the group keys, and only a sync re-provisions them.
+      if (keysEvicted) void this.syncSite(site.id)
     } else {
       this.patchSnapshot(site.id, this.emptySnapshot(site, { enabled: true, patMasked: await this.maskedPat(site.id) }))
       void this.syncSite(site.id)
@@ -918,7 +946,15 @@ export class NewApiRuntime {
       })
       await this.reconcileSiteProfiles(site)
     } else {
-      this.patchSnapshot(siteId, { modelMeta: clone(site.modelMeta) })
+      // Without a rebuildable catalog the snapshot still carries the old model, so a saved
+      // override would stay invisible until the next sync: patch the affected model in place.
+      const previous = this.snapshots.get(siteId)
+      const models = previous?.catalog?.models
+      const patched = models?.map(item => (item.bareModel === model ? applyManualModelMeta(item, site.modelMeta[model]) : item))
+      this.patchSnapshot(siteId, {
+        modelMeta: clone(site.modelMeta),
+        ...(patched ? { catalog: { ...previous!.catalog, models: patched } } : {}),
+      })
     }
   }
 }

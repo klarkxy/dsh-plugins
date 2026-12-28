@@ -98,16 +98,21 @@ export function readSecretEntry(value: unknown): SecretEntry | undefined {
   }
 }
 
-/** `list` resolves to `{ entries: [...] }`; a foreign row fails the whole page. */
-export function readListOutcome(value: unknown): NonNullable<ReturnType<typeof readSecretEntry>>[] | undefined {
+/**
+ * `list` resolves to `{ entries: [...] }`. A row the contract does not cover is
+ * skipped and counted instead of failing the whole page: one unreadable entry
+ * must not hide every other stored slot.
+ */
+export function readListOutcome(value: unknown): { entries: NonNullable<ReturnType<typeof readSecretEntry>>[]; skipped: number } | undefined {
   if (!isRecord(value) || !Array.isArray(value.entries)) return undefined
   const entries: NonNullable<ReturnType<typeof readSecretEntry>>[] = []
+  let skipped = 0
   for (const row of value.entries) {
     const entry = readSecretEntry(row)
-    if (!entry) return undefined
+    if (!entry) { skipped += 1; continue }
     entries.push(entry)
   }
-  return entries
+  return { entries, skipped }
 }
 
 /** A persisted `request_secret` tool result mirrors its presentation metadata. */

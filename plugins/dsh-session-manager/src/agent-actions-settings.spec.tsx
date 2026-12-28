@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it, vi } from 'vitest'
 import { createPresenceConfigModel, type PresenceHost } from './presence-model.ts'
-import { AgentActionsSettings } from './settings-panel.tsx'
+import { SessionManagerSettings } from './settings-panel.tsx'
 import { CONFIG_READ_ENDPOINT, CONFIG_WRITE_ENDPOINT, type ConfigView } from './contracts.ts'
 
 async function useDom(run: (dom: JSDOM) => Promise<void>): Promise<void> {
@@ -77,6 +77,13 @@ function click(dom: JSDOM, element: HTMLElement): void {
   element.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
 }
 
+/** The switch's group in the entry, by the test id its row has always carried. */
+function group(dom: JSDOM): HTMLElement {
+  const found = dom.window.document.querySelector<HTMLElement>('[data-testid="session-manager-agent-actions-settings-item"]')
+  if (!found) throw new Error('missing agent actions group')
+  return found
+}
+
 describe('agent action settings', () => {
   it('shows the self-fork switch off by default and saves only its own field', async () => {
     await useDom(async dom => {
@@ -89,12 +96,13 @@ describe('agent action settings', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<AgentActionsSettings model={model} locale="zh" />)
+          root.render(<SessionManagerSettings model={model} locale="zh" />)
         })
+        // A plain group of the entry: no fold, no row of its own.
         expect(dom.window.document.querySelector('details')).toBeNull()
-        expect(dom.window.document.querySelector('[data-testid="session-manager-agent-actions-settings-item"]')).not.toBeNull()
+        expect(group(dom).querySelector('h4')!.textContent).toBe('允许自我 fork')
         expect(switchRow(dom, '允许自我 fork').getAttribute('aria-checked')).toBe('false')
-        expect(dom.window.document.body.textContent).toContain('独立分支')
+        expect(group(dom).textContent).toContain('独立分支')
 
         await act(async () => { click(dom, switchRow(dom, '允许自我 fork')) })
         expect(patches).toEqual([{ allowSelfFork: true }])
@@ -118,10 +126,8 @@ describe('agent action settings', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<AgentActionsSettings model={model} locale="zh" />)
+          root.render(<SessionManagerSettings model={model} locale="zh" />)
         })
-        expect(dom.window.document.querySelector('details')).toBeNull()
-        expect(dom.window.document.querySelector('[data-testid="session-manager-agent-actions-settings-item"]')).not.toBeNull()
         expect(switchRow(dom, '允许自我 fork').getAttribute('aria-checked')).toBe('false')
       } finally {
         await act(async () => { root?.unmount() })
@@ -135,10 +141,8 @@ describe('agent action settings', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<AgentActionsSettings model={model} locale="zh" />)
+          root.render(<SessionManagerSettings model={model} locale="zh" />)
         })
-        expect(dom.window.document.querySelector('details')).toBeNull()
-        expect(dom.window.document.querySelector('[data-testid="session-manager-agent-actions-settings-item"]')).not.toBeNull()
         expect(switchRow(dom, '允许自我 fork').getAttribute('aria-checked')).toBe('false')
       } finally {
         await act(async () => { root?.unmount() })
@@ -161,20 +165,18 @@ describe('agent action settings', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<AgentActionsSettings model={model} locale="zh" />)
+          root.render(<SessionManagerSettings model={model} locale="zh" />)
         })
         await act(async () => { click(dom, switchRow(dom, '允许自我 fork')) })
-        // The write failed, so the row shows the failure instead of a saved
+        // The write failed, so the group shows the failure instead of a saved
         // notice, and the switch stays off.
-        expect(dom.window.document.body.textContent).toContain('无法确认')
-        expect(dom.window.document.body.textContent).not.toContain('已保存')
-        expect(dom.window.document.querySelector('details')).toBeNull()
-        expect(dom.window.document.querySelector('[data-testid="session-manager-agent-actions-settings-item"]')).not.toBeNull()
+        expect(group(dom).textContent).toContain('无法确认')
+        expect(group(dom).textContent).not.toContain('已保存')
         expect(switchRow(dom, '允许自我 fork').getAttribute('aria-checked')).toBe('false')
 
         // Retrying succeeds.
         await act(async () => { click(dom, switchRow(dom, '允许自我 fork')) })
-        expect(dom.window.document.body.textContent).toContain('已保存')
+        expect(group(dom).textContent).toContain('已保存')
         expect(switchRow(dom, '允许自我 fork').getAttribute('aria-checked')).toBe('true')
       } finally {
         await act(async () => { root?.unmount() })

@@ -24,7 +24,7 @@ Connect New API sites to DeepSeek Harness: sync balance, model catalogs, and gro
 dsh plugin --profile web add @klarkxy/dsh-newapi
 ```
 
-Replace `web` with your profile name and restart the profile to open **Settings → New API**.
+Replace `web` with your profile name and restart the profile to open **Plugins → New API Gateway → Settings**.
 
 ## Quick Start
 

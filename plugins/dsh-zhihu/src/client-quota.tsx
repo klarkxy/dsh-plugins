@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { createZhihuClientState } from './client-state.ts'
 import { requestOpenPlatform, type ZhihuOpenPlatformRpc } from './client-open-platform.tsx'
 import { ZhihuButton } from './client-host-ui.tsx'
@@ -195,7 +195,7 @@ export function QuotaCharts({ data }: { data: unknown }) {
 }
 
 export function ZhihuQuotaSection({ rpc, refreshNonce = 0 }: { rpc: ZhihuOpenPlatformRpc; refreshNonce?: number }) {
-  const state = useRef(createZhihuClientState()).current
+  const [state] = useState(createZhihuClientState)
   const [snapshot, setSnapshot] = useState<{ data: Record<string, unknown>; timestamp: string } | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<ClientText>('')
@@ -218,7 +218,7 @@ export function ZhihuQuotaSection({ rpc, refreshNonce = 0 }: { rpc: ZhihuOpenPla
   useEffect(() => { refresh(); return () => state.cancel() }, [refresh, state, refreshNonce])
   const title = t('官方免费额度', 'Official free quota')
   return <section className="dsh-ui-stack" aria-label={title}>
-    <h3 className="dsh-ui-heading">{title}</h3>
+    <h4 className="dsh-ui-heading">{title}</h4>
     <p className="dsh-ui-hint">{t('额度由知乎返回，本机不补零、不推算费用。', 'Quotas are returned by Zhihu; nothing is zero-filled locally and no cost is inferred.')}</p>
     {loading && <div className="dsh-ui-actions">
       <ZhihuButton onClick={() => { state.cancel(); setLoading(false); setError(['已取消；晚到的结果将被丢弃。', 'Cancelled; a late response will be discarded.']) }}>{t('取消请求', 'Cancel')}</ZhihuButton>

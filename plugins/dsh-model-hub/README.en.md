@@ -24,7 +24,7 @@ Configure allowed models, reasoning effort, and task tendencies for new DeepSeek
 dsh plugin --profile web add @klarkxy/dsh-model-hub
 ```
 
-Replace `web` with your profile name and restart the profile to open **Settings → Subagents**.
+Replace `web` with your profile name and restart the profile to open **Plugins → Subagents → Settings**.
 
 ## Key Capabilities
 

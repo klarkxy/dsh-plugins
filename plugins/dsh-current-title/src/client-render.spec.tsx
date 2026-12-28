@@ -1,14 +1,13 @@
 import { Context } from '@deepseek-ai/cordis'
 import { change as changeValue } from '@dsh-test/react-events'
-import { SESSION_SETTINGS_ITEM_SLOT, SESSION_SETTINGS_SECTION_ID } from '@klarkxy/dsh-plugin-kit/contracts'
-import { useNativeSeat } from '@klarkxy/dsh-plugin-kit/client-utils'
+import { PLUGIN_PAGE_SETTINGS_SLOT, useNativeSeat } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { act, type ReactElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_TITLE_PROMPTS } from './contracts.ts'
-import { TitleSettings, TitleSettingsItem, apply } from './client.tsx'
+import { TitleSettings, apply } from './client.tsx'
 import { titleCopy } from './client-work.ts'
 import { createTitleClientMarker } from './marker.ts'
 
@@ -48,7 +47,7 @@ async function pluginScopedContext(client: ReturnType<typeof fakeClient>) {
 }
 
 describe('current title settings seat', () => {
-  it('renders in the settings section without reading a Cordis context', async () => {
+  it('renders on the plugin page without reading a Cordis context', async () => {
     const client = fakeClient()
     const html = renderToString(<TitleSettings client={client as never} marker={createTitleClientMarker()} />)
     expect(html).toContain('data-testid="current-title-settings"')
@@ -185,54 +184,46 @@ describe('current title settings seat', () => {
     }
   })
 
-  it('never hands the plugin context to the component and registers only its Session Management row', () => {
-    let view: (() => ReactElement) | undefined
+  it('registers one plugin-page settings entry and never hands the plugin context to it', () => {
+    let view: ((props: { subject?: unknown }) => ReactElement | null) | undefined
     const registered: unknown[] = []
-    const services = new Map<string, unknown>()
-    const root = {
-      slots: {
-        inject: (_key: string, callback: () => unknown) => { callback(); return () => {} },
-        register: (spec: unknown) => { registered.push(spec); return () => {} },
-      },
-      get: (name: string) => services.get(name),
-      provide: (name: string, value: unknown) => {
-        services.set(name, value)
-        return () => { if (services.get(name) === value) services.delete(name) }
-      },
-      inject: () => ({ dispose() {} }),
-      root: undefined as unknown,
-    }
-    root.root = root
+    const injected: string[] = []
     apply({
       provide() {},
       effect: (fn: () => unknown) => { fn() },
       inject: (_deps: string[], callback: (scope: unknown) => void) => callback({ remote: { $mount: async () => async () => {} }, effect() {} }),
       slots: {
-        inject: (_key: string, callback: () => unknown) => { callback(); return () => {} },
-        register: (spec: unknown, render: () => ReactElement) => {
+        inject: (key: string, callback: () => unknown) => { injected.push(key); callback(); return () => {} },
+        register: (spec: unknown, render: (props: { subject?: unknown }) => ReactElement | null) => {
           registered.push(spec)
-          const row = spec as { name?: string; id?: string }
-          if (row.name === SESSION_SETTINGS_ITEM_SLOT && row.id === 'current-title') view = render
+          view = render
           return () => {}
         },
       },
-      root,
       connection: { rpc: { call: async () => ({ ok: true, value: {} }) } },
       locale: { getSnapshot: () => ({ active: 'zh' }), subscribe: () => () => {} },
     } as never)
-    expect(registered).toEqual([
-      expect.objectContaining({ name: 'settings.section', id: SESSION_SETTINGS_SECTION_ID, order: 30 }),
-      { name: SESSION_SETTINGS_ITEM_SLOT, id: 'current-title', order: 70 },
-      { name: 'settings.section.icon', id: SESSION_SETTINGS_SECTION_ID, order: 70, priority: 70 },
-    ])
-    const element = view!()
-    expect(element.type).toBe(TitleSettingsItem)
-    expect(element.props).toHaveProperty('client')
-    expect(element.props).toHaveProperty('marker')
-    expect(element.props).not.toHaveProperty('owner')
+    // One entry on the Plugins page seat, keyed by the bundle name, and
+    // nothing at all in the host's Settings list.
+    expect(injected).toEqual([PLUGIN_PAGE_SETTINGS_SLOT])
+    expect(registered).toEqual([{ name: PLUGIN_PAGE_SETTINGS_SLOT, id: '@klarkxy/dsh-current-title' }])
+    const element = view!({ subject: { kind: 'bundle', pkg: { name: '@klarkxy/dsh-current-title', enabled: true } } })!
+    // The registered entry is the kit's own wrapper around this plugin's
+    // component; the wrapper hands the host's props through untouched.
+    expect(typeof element.type).toBe('function')
+    const settings = (element.type as (props: unknown) => ReactElement)(element.props)
+    expect(settings.type).toBe(TitleSettings)
+    // The plugin's own component receives the client and marker from the
+    // apply closure, and never a Cordis context.
+    expect(settings.props).toHaveProperty('client')
+    expect(settings.props).toHaveProperty('marker')
+    expect(settings.props).toHaveProperty('subscribeSettings')
+    expect(settings.props).not.toHaveProperty('owner')
+    // Another plugin's page shows nothing of this entry.
+    expect(view!({ subject: { kind: 'bundle', pkg: { name: '@klarkxy/dsh-zhihu', enabled: true } } })).toBeNull()
   })
 
-  it('mounts the settings body on first expand and keeps it mounted after collapsing', async () => {
+  it('renders the whole entry un-collapsed: no details row, no extra click, no duplicate title', async () => {
     const dom = new JSDOM('<div id="root"></div>')
     const previous = new Map<string, unknown>()
     for (const [key, value] of Object.entries({
@@ -246,17 +237,51 @@ describe('current title settings seat', () => {
     try {
       const client = fakeClient()
       client.connection.rpc.call = async () => ({ ok: true, value: { settings: { revision: 1, prompt: '', model: { provider: '', model: '' }, cadence: 'all-prompts' } } })
-      await act(async () => { root.render(<TitleSettingsItem client={client as never} marker={createTitleClientMarker()} />) })
-      const details = dom.window.document.querySelector('details')!
-      expect(details.open).toBe(false)
-      expect(dom.window.document.querySelector('[data-testid="current-title-settings"]')).toBeNull()
-      expect(details.querySelector('summary')!.textContent).toContain(titleCopy.zh.label)
-      expect(details.querySelector('summary')!.textContent).toContain(titleCopy.zh.groupHint)
-      await act(async () => { details.open = true; details.dispatchEvent(new dom.window.Event('toggle')) })
+      await act(async () => { root.render(<TitleSettings client={client as never} marker={createTitleClientMarker()} />) })
       await act(async () => { await Promise.resolve() })
-      expect(dom.window.document.querySelector('[data-testid="current-title-settings"]')).not.toBeNull()
-      await act(async () => { details.open = false; details.dispatchEvent(new dom.window.Event('toggle')) })
-      expect(dom.window.document.querySelector('[data-testid="current-title-settings"]')).not.toBeNull()
+      const entry = dom.window.document.querySelector('[data-testid="current-title-settings"]')!
+      // The host hero already shows the plugin name: a plain panel root, no
+      // collapsible row, no heading and no page-level label repeating it.
+      expect(dom.window.document.querySelector('details')).toBeNull()
+      expect(entry.tagName).toBe('DIV')
+      expect(entry.className).toContain('ct-root')
+      expect(entry.className).toContain('dsh-ui-panel')
+      expect(entry.querySelector('h1, h2, h3, h4')).toBeNull()
+      expect(entry.getAttribute('aria-label')).toBeNull()
+      // Every field is visible without an extra click.
+      expect(entry.querySelector('[data-testid="current-title-cadence"]')).not.toBeNull()
+      expect(entry.querySelector('[data-testid="current-title-prompt"]')).not.toBeNull()
+      expect(entry.textContent).not.toContain(titleCopy.zh.label)
+    } finally {
+      await act(async () => root.unmount())
+      dom.window.close()
+      for (const [key, value] of previous) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+    }
+  })
+
+  it('locks the cadence tabs and hides the prompt until the settings arrive', async () => {
+    const dom = new JSDOM('<div id="root"></div>')
+    const previous = new Map<string, unknown>()
+    for (const [key, value] of Object.entries({
+      window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement,
+      Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true,
+    })) {
+      previous.set(key, (globalThis as Record<string, unknown>)[key])
+      Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+    }
+    const root = createRoot(dom.window.document.getElementById('root')!)
+    try {
+      const client = fakeClient()
+      client.connection.rpc.call = () => new Promise<never>(() => {})
+      await act(async () => root.render(<TitleSettings client={client as never} marker={createTitleClientMarker()} />))
+      // A click before the status arrives has nothing to save against.
+      const tabs = [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      expect(tabs).toHaveLength(2)
+      expect(tabs.every(tab => tab.disabled)).toBe(true)
+      expect(dom.window.document.querySelector('textarea')!.disabled).toBe(true)
+      // The dead panels are gone: a screen reader must not be told about two
+      // empty tab panels.
+      expect(dom.window.document.querySelectorAll('[role="tabpanel"]')).toHaveLength(0)
     } finally {
       await act(async () => root.unmount())
       dom.window.close()

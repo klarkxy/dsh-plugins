@@ -11,7 +11,7 @@ import { executeZhihuResearchAction, type ZhihuResearchAction } from './tool-def
 import { listZhihuKnowledgeBases, uploadZhihuKnowledgeFile, ZHIHU_KNOWLEDGE_UPLOAD_MAX_BYTES } from './zhihu-knowledge.ts'
 import { type ZhihuClientOptions, type ZhihuSearchExecuted, ZhihuSearchError } from './zhihu-client.ts'
 import { ZhihuResponseCache } from './response-cache.ts'
-import { createZhihuUsageRecorder, resolveDays, zhihuUsageDomainSpec, type ZhihuUsageRecorder } from './usage.ts'
+import { createZhihuUsageRecorder, resolveDays, todayKey, zhihuUsageDomainSpec, type ZhihuUsageRecorder } from './usage.ts'
 import { ZHIHU_RPC_CHANNEL, ZHIHU_CREDENTIAL_REF, ZHIHU_SEARCH_EVENT, isZhihuToolScope, type ZhihuRpcResult, type ZhihuToolScope } from './contracts.ts'
 import { createMemoryZhihuToolScopeStore, createZhihuToolScopeStore, zhihuSettingsDomainSpec, type ZhihuToolScopeStore } from './tool-scope.ts'
 import { registerHostRpc, type HostRpcContext } from './host-rpc.ts'
@@ -26,7 +26,7 @@ export type ZhihuService = {
   call(endpoint: string, payload: unknown, signal: AbortSignal): Promise<ZhihuRpcResult>
   run<T>(execute: (signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T>
   dispose(): Promise<void>
-  usageSummary(days: unknown): Promise<{ days: unknown[] }>
+  usageSummary(days: unknown): Promise<{ days: unknown[]; today: string }>
   toolOptions: ZhihuClientOptions & { onExecuted: (event: ZhihuSearchExecuted) => void }
   syncCall?: (endpoint: string, payload: unknown, signal: AbortSignal, caller: 'ui' | 'tool') => Promise<unknown>
   toolScope(): ZhihuToolScope
@@ -86,7 +86,7 @@ export function createZhihuService(
   }
   const service = {
     toolOptions: { ...clientOptions, onExecuted: record },
-    async usageSummary(days: unknown) { await pendingUsage; return { days: await usage.read(resolveDays(days)) } },
+  async usageSummary(days: unknown) { await pendingUsage; return { days: await usage.read(resolveDays(days)), today: todayKey() } },
     async call(endpoint: string, payload: unknown, signal: AbortSignal): Promise<ZhihuRpcResult> {
       if (signal.aborted) return fail('cancelled', '请求已取消')
       const startedAt = Date.now()
@@ -103,7 +103,9 @@ export function createZhihuService(
           if (!isZhihuToolScope(body.scope)) return fail('bad-request', '未知的工具档位。')
           return { ok: true, value: { scope: await toolScopeStore.set(body.scope) } }
         }
-        if (endpoint === 'usage.summary') { await pendingUsage; return { ok: true, value: { days: await usage.read(resolveDays(body.days)) } } }
+        // `today` is the host's day key, so a browser in another time zone still
+        // reads the day its counters were written under.
+        if (endpoint === 'usage.summary') { await pendingUsage; return { ok: true, value: { days: await usage.read(resolveDays(body.days)), today: todayKey() } } }
         logger?.debug('call.started', 'Executing Zhihu operation.', { endpoint, operation: operation ?? null })
         const query = typeof body.query === 'string' ? body.query : ''
         if (['search', 'global.search', 'ask', 'knowledge.search'].includes(endpoint) && (!query.trim() || query.length > 4000)) {
@@ -235,7 +237,7 @@ export async function apply(ctx: Context, config: ZhihuCallPolicyOptions = {}): 
   const sync = createZhihuSyncService(syncDomain.table('drafts'), {
     resolveCredentials: async () => {
       const [key, secret] = await Promise.all(ZHIHU_SYNC_CREDENTIAL_REFS.map(ref => host.credentials.resolve(credentialRef(ref))))
-      if (!key?.value.trim() || !secret?.value.trim()) throw new ZhihuSyncServiceError('sync-credentials-missing', '请在「设置 → 知乎」中填写发布 App Key 和 App Secret。')
+      if (!key?.value.trim() || !secret?.value.trim()) throw new ZhihuSyncServiceError('sync-credentials-missing', '请在「插件 → 知乎 → 设置」中填写发布 App Key 和 App Secret。')
       return { appKey: key.value.trim(), appSecret: secret.value.trim() }
     },
   })

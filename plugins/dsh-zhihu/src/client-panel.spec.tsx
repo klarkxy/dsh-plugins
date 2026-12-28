@@ -24,15 +24,21 @@ function createCredentials(configured: boolean, describe?: () => Promise<unknown
 
 function createRpc(options: {
   scope?: ZhihuToolScope
+  onScopeGet?: () => Promise<unknown>
   onScopeSet?: (payload: { scope?: unknown }) => Promise<unknown>
   onQuota?: () => Promise<unknown>
   onSearch?: () => Promise<unknown>
+  usage?: { days: unknown[]; today?: string }
 } = {}) {
   const calls: Array<{ endpoint: string; payload: unknown }> = []
-  const call = vi.fn((channel: string, endpoint: string, payload: unknown) => {
+  const signals = new Map<string, AbortSignal | undefined>()
+  const call = vi.fn((channel: string, endpoint: string, payload: unknown, signal?: AbortSignal) => {
     calls.push({ endpoint, payload })
+    signals.set(endpoint, signal)
     switch (endpoint) {
-      case 'tools.scope.get': return Promise.resolve({ ok: true, value: { scope: options.scope ?? 'search' } })
+      case 'tools.scope.get': return options.onScopeGet
+        ? options.onScopeGet()
+        : Promise.resolve({ ok: true, value: { scope: options.scope ?? 'search' } })
       case 'tools.scope.set': return options.onScopeSet
         ? options.onScopeSet(payload as { scope?: unknown })
         : Promise.resolve({ ok: true, value: { scope: (payload as { scope?: unknown }).scope } })
@@ -40,7 +46,7 @@ function createRpc(options: {
         ? options.onQuota()
         : Promise.resolve({ ok: true, value: { version: 1, operation: 'quota', data: {} } })
       case 'policy.status': return Promise.resolve({ ok: true, value: { allowPaid: false } })
-      case 'usage.summary': return Promise.resolve({ ok: true, value: { days: [] } })
+      case 'usage.summary': return Promise.resolve({ ok: true, value: options.usage ?? { days: [] } })
       case 'knowledge.bases': return Promise.resolve({ ok: true, value: { bases: [] } })
       case 'search': return options.onSearch
         ? options.onSearch()
@@ -48,7 +54,7 @@ function createRpc(options: {
       default: return Promise.resolve({ ok: true, value: {} })
     }
   })
-  return { call, calls }
+  return { call, calls, signals }
 }
 
 const endpointsOf = (rpc: Rpc, endpoint: string) => rpc.calls.filter(entry => entry.endpoint === endpoint).length
@@ -73,18 +79,27 @@ async function mountPanel(options: {
   const rpc = createRpc({ scope: options.scope, ...options.rpcOptions })
   await act(async () => root.render(<ZhihuSettingsRoot rpc={{ call: rpc.call }} credentials={credentials} />))
   await flush()
-  const tab = (label: string) => [...container.querySelectorAll<HTMLElement>('[role="tab"]')]
-    .find(node => node.textContent === label && node.id.startsWith('zhihu-tab-'))
+  // Ids are per-mount (useId), so every lookup goes through roles and relations.
+  const tab = (label: string) => [...container.querySelectorAll<HTMLElement>('.zhihu-tabs [role="tab"]')]
+    .find(node => node.textContent === label)
   const clickTab = async (label: string) => {
     const target = tab(label)
     expect(target, `tab ${label}`).toBeTruthy()
     await act(async () => target!.click())
     await flush()
   }
-  const scopeTab = (id: string) => container.querySelector<HTMLElement>(`#zhihu-tool-scope-${id}`)!
+  const openPanel = () => container.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!
+  const openPanelKey = () => openPanel().id.replace(/^.*-tabpanel-/, '')
+  const panelFor = (label: string) => {
+    const controls = tab(label)?.getAttribute('aria-controls')
+    return controls ? container.querySelector<HTMLElement>(`[id="${controls}"]`) : null
+  }
+  const scopeTab = (id: string) => [...container.querySelectorAll<HTMLElement>('[role="tab"]')]
+    .find(node => node.getAttribute('aria-controls')?.endsWith(`-${id}-panel`))!
+  const secretInput = () => container.querySelector<HTMLInputElement>('[data-testid="zhihu-access-secret"]')!
   const button = (label: string) => [...container.querySelectorAll('button')].find(node => node.textContent === label)
   return {
-    container, root, credentials, rpc, tab, clickTab, scopeTab, button,
+    container, root, credentials, rpc, tab, clickTab, openPanel, openPanelKey, panelFor, scopeTab, secretInput, button,
     text: () => container.textContent ?? '',
     async unmount() {
       await act(async () => root.unmount())
@@ -100,6 +115,8 @@ describe('zhihu settings panel tool scope state', () => {
     try {
       expect(endpointsOf(host.rpc, 'tools.scope.get')).toBe(1)
       expect(host.scopeTab('research').getAttribute('aria-selected')).toBe('true')
+      // The read is cancellable: unmounting aborts it.
+      expect(host.rpc.signals.get('tools.scope.get')?.aborted).toBe(false)
     } finally {
       await host.unmount()
     }
@@ -114,6 +131,7 @@ describe('zhihu settings panel tool scope state', () => {
     try {
       await act(async () => { host.scopeTab('full').click() })
       expect(endpointsOf(host.rpc, 'tools.scope.set')).toBe(1)
+      expect(host.rpc.signals.get('tools.scope.set')?.aborted).toBe(false)
       expect(host.scopeTab('full').getAttribute('aria-selected')).toBe('true')
       expect(host.scopeTab('search').hasAttribute('disabled')).toBe(true)
       await act(async () => { resolveSet({ ok: true, value: { scope: 'full' } }) })
@@ -147,6 +165,33 @@ describe('zhihu settings panel tool scope state', () => {
   })
 })
 
+describe('zhihu settings panel tool scope lifetime', () => {
+  it('aborts a pending scope write on unmount and never settles state after it', async () => {
+    let resolveSet!: (value: unknown) => void
+    const host = await mountPanel({
+      scope: 'search',
+      rpcOptions: { onScopeSet: () => new Promise(resolve => { resolveSet = resolve }) },
+    })
+    await act(async () => { host.scopeTab('full').click() })
+    const signal = host.rpc.signals.get('tools.scope.set')
+    expect(signal?.aborted).toBe(false)
+    const container = host.container
+    await host.unmount()
+    expect(signal?.aborted).toBe(true)
+    // A late answer would set state on an unmounted panel; React would warn.
+    const errors: unknown[] = []
+    const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args) })
+    try {
+      await act(async () => { resolveSet({ ok: true, value: { scope: 'full' } }) })
+      await flush()
+      expect(errors).toEqual([])
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
 describe('zhihu settings panel tab visibility', () => {
   it('shows the knowledge tab and the publisher credentials only in the full scope', async () => {
     const full = await mountPanel({ scope: 'full' })
@@ -167,6 +212,19 @@ describe('zhihu settings panel tab visibility', () => {
     }
   })
 
+  it('still reaches the publisher credentials when the scope read failed', async () => {
+    const host = await mountPanel({ rpcOptions: { onScopeGet: () => Promise.resolve({ ok: false, error: { code: 'internal', message: 'boom' } }) } })
+    try {
+      expect(host.text()).toContain('工具档位不可用')
+      expect(host.tab('知识库')).toBeUndefined()
+      // The scope no longer decides what exists, so the credentials stay reachable.
+      expect(host.text()).toContain('知乎发布助手')
+      expect(host.container.querySelector('input[type="password"]')).not.toBeNull()
+    } finally {
+      await host.unmount()
+    }
+  })
+
   it('jumps back to settings when the scope leaves full while the knowledge tab is open', async () => {
     let resolveSet!: (value: unknown) => void
     const host = await mountPanel({
@@ -175,14 +233,14 @@ describe('zhihu settings panel tab visibility', () => {
     })
     try {
       await host.clickTab('知识库')
-      expect(host.container.querySelector('[role="tabpanel"]:not([hidden])')?.id).toBe('zhihu-tabpanel-knowledge')
+      expect(host.openPanelKey()).toBe('knowledge')
       // The control lives in the settings panel, which stays mounted while
       // hidden; clicking it exercises the same invariant an external change would.
       await act(async () => { host.scopeTab('research').click() })
       await flush()
-      expect(host.container.querySelector('[role="tabpanel"]:not([hidden])')?.id).toBe('zhihu-tabpanel-settings')
+      expect(host.openPanelKey()).toBe('settings')
       expect(host.tab('知识库')).toBeUndefined()
-      expect(host.container.querySelector('#zhihu-tabpanel-knowledge')).toBeNull()
+      expect(host.panelFor('知识库')).toBeNull()
     } finally {
       await host.unmount()
     }
@@ -192,23 +250,23 @@ describe('zhihu settings panel tab visibility', () => {
     const host = await mountPanel({ scope: 'full', configured: false })
     try {
       await host.clickTab('知识库')
-      expect(host.container.querySelector('#zhihu-tabpanel-knowledge')).not.toBeNull()
+      expect(host.panelFor('知识库')).not.toBeNull()
       await act(async () => { host.scopeTab('search').click() })
       await flush()
       // Saving the key lifts the secret gate; nothing outside the scope may mount behind it.
-      const input = host.container.querySelector<HTMLInputElement>('input[aria-label="Access Secret"]')!
+      const input = host.secretInput()
       await act(async () => changeValue(input, { target: { value: 'fake-key' } }))
       await act(async () => host.button('保存')!.click())
       await flush()
       expect(host.credentials.state.configured).toBe(true)
       expect(endpointsOf(host.rpc, 'knowledge.bases')).toBe(0)
-      expect(host.container.querySelector('#zhihu-tabpanel-knowledge')).toBeNull()
-      expect(host.container.querySelector('[aria-labelledby="zhihu-tab-knowledge"]')).toBeNull()
+      expect(host.panelFor('知识库')).toBeNull()
+      expect(host.panelFor('知识库')).toBeNull()
       // Widening again brings the tab back, and its panel waits for a click.
       await act(async () => { host.scopeTab('full').click() })
       await flush()
       expect(host.tab('知识库')).toBeTruthy()
-      expect(host.container.querySelector('#zhihu-tabpanel-knowledge')).toBeNull()
+      expect(host.panelFor('知识库')).toBeNull()
       expect(endpointsOf(host.rpc, 'knowledge.bases')).toBe(0)
       await host.clickTab('知识库')
       expect(endpointsOf(host.rpc, 'knowledge.bases')).toBe(1)
@@ -275,7 +333,7 @@ describe('zhihu panel unified missing-secret state', () => {
       expect(go).toBeTruthy()
       await act(async () => go!.click())
       await flush()
-      expect(host.container.querySelector('[role="tabpanel"]:not([hidden])')?.id).toBe('zhihu-tabpanel-settings')
+      expect(host.openPanelKey()).toBe('settings')
     } finally {
       await host.unmount()
     }
@@ -348,10 +406,45 @@ describe('zhihu settings access secret card', () => {
     }
   })
 
+  it('refuses a secret the server would not accept as a token, without writing it', async () => {
+    const host = await mountPanel({ configured: false })
+    try {
+      const input = host.secretInput()
+      // The server's looksLikeToken accepts 8 to 256 characters; a shorter or
+      // longer secret would be stored and shown as saved while every request
+      // failed with token-missing.
+      for (const [value, message] of [
+        ['1234567', '密钥长度应为 8–256 个字符。'],
+        ['x'.repeat(257), '密钥长度应为 8–256 个字符。'],
+      ] as const) {
+        await act(async () => changeValue(input, { target: { value } }))
+        const error = host.container.querySelector('.dsh-ui-error')
+        expect(error?.textContent).toBe(message)
+        // Live-typing validation stays polite.
+        expect(error?.getAttribute('role')).toBe('status')
+        expect((host.button('保存') as HTMLButtonElement).disabled).toBe(true)
+        await act(async () => host.button('保存')!.click())
+        await flush()
+        expect(host.credentials.set).not.toHaveBeenCalled()
+      }
+      // The bounds themselves are accepted and written.
+      for (const value of ['12345678', 'x'.repeat(256)]) {
+        await act(async () => changeValue(input, { target: { value } }))
+        expect(host.container.querySelector('.dsh-ui-error')).toBeNull()
+        await act(async () => host.button('保存')!.click())
+        await flush()
+        expect(host.credentials.set).toHaveBeenLastCalledWith({ ref: ZHIHU_CREDENTIAL_REF, value })
+      }
+      expect(host.credentials.set).toHaveBeenCalledTimes(2)
+    } finally {
+      await host.unmount()
+    }
+  })
+
   it('orders save before clear and verifies the key automatically after saving', async () => {
     const host = await mountPanel({ configured: false })
     try {
-      const input = host.container.querySelector<HTMLInputElement>('input[aria-label="Access Secret"]')!
+      const input = host.secretInput()
       await act(async () => changeValue(input, { target: { value: 'fake-key' } }))
       const footer = host.container.querySelector('.dsh-ui-form-footer')!
       const labels = [...footer.querySelectorAll('button')].map(node => node.textContent)
@@ -378,8 +471,8 @@ describe('zhihu settings access secret card', () => {
         rpcOptions: { onQuota: () => Promise.resolve({ ok: false, error: { code: 'upstream', message: '诊断信息', details } }) },
       })
       try {
-        const input = host.container.querySelector<HTMLInputElement>('input[aria-label="Access Secret"]')!
-        await act(async () => changeValue(input, { target: { value: 'bad-key' } }))
+        const input = host.secretInput()
+        await act(async () => changeValue(input, { target: { value: 'bad-key-1234' } }))
         await act(async () => host.button('保存')!.click())
         await flush()
         const result = host.container.querySelector('[data-testid="zhihu-verify-result"]')
@@ -398,7 +491,7 @@ describe('zhihu settings access secret card', () => {
       rpcOptions: { onQuota: () => Promise.resolve({ ok: false, error: { code: 'network', message: 'network：连接超时' } }) },
     })
     try {
-      const input = host.container.querySelector<HTMLInputElement>('input[aria-label="Access Secret"]')!
+      const input = host.secretInput()
       await act(async () => changeValue(input, { target: { value: 'some-key' } }))
       await act(async () => host.button('保存')!.click())
       await flush()
@@ -436,7 +529,14 @@ describe('zhihu settings access secret card', () => {
 
 describe('zhihu usage tab composition', () => {
   it('shows call protection, one shared refresh and structured stat cards', async () => {
-    const host = await mountPanel({ configured: true })
+    // The window ends on the server's day, which need not be the browser's.
+    const host = await mountPanel({
+      configured: true,
+      rpcOptions: { usage: { today: '2026-09-15', days: [
+        { date: '2026-09-14', calls: 2, failures: 0, results: 6 },
+        { date: '2026-09-15', calls: 7, failures: 1, results: 8 },
+      ] } },
+    })
     try {
       await host.clickTab('用量')
       expect(host.text()).toContain('调用保护')
@@ -444,6 +544,9 @@ describe('zhihu usage tab composition', () => {
       expect(host.text()).toContain('官方免费额度')
       expect(host.text()).toContain('本机调用统计')
       expect(host.text()).toContain('本机记录，不是知乎账单')
+      // "Today" follows the server's day key, not the browser's clock.
+      const cards = [...host.container.querySelectorAll('[data-testid="zhihu-usage-card"]')]
+      expect(cards[0].querySelector('.zhihu-usage-figure')?.textContent).toBe('7次')
       const quotaBefore = endpointsOf(host.rpc, 'quota')
       const usageBefore = endpointsOf(host.rpc, 'usage.summary')
       const refresh = host.button('刷新')
@@ -482,19 +585,24 @@ describe('zhihu accessibility wiring', () => {
   it('links Access Secret input to its hint and draftFailure error via aria-describedby and aria-invalid', async () => {
     const host = await mountPanel({ configured: false })
     try {
-      const input = host.container.querySelector<HTMLInputElement>('input[aria-label="Access Secret"]')!
+      const input = host.secretInput()
       expect(input.getAttribute('aria-invalid')).toBeNull()
       const initialDescribedBy = (input.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean)
       expect(initialDescribedBy).toHaveLength(1)
-      expect(host.container.querySelector(`#${initialDescribedBy[0]}`)?.className).toContain('dsh-ui-hint')
+      expect(host.container.querySelector(`[id="${initialDescribedBy[0]}"]`)?.className).toContain('dsh-ui-hint')
+      // The visible label names the input; it carries no duplicate aria-label.
+      const label = host.container.querySelector<HTMLElement>(`[id="${input.getAttribute('aria-labelledby')}"]`)
+      expect(label?.textContent).toBe('Access Secret')
+      expect(input.hasAttribute('aria-label')).toBe(false)
 
       await act(async () => changeValue(input, { target: { value: '   ' } }))
       expect(input.getAttribute('aria-invalid')).toBe('true')
       const invalidDescribedBy = (input.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean)
       expect(invalidDescribedBy).toHaveLength(2)
-      const errorEl = host.container.querySelector(`#${invalidDescribedBy[1]}`)
+      const errorEl = host.container.querySelector(`[id="${invalidDescribedBy[1]}"]`)
       expect(errorEl?.className).toContain('dsh-ui-error')
-      expect(errorEl?.getAttribute('role')).toBe('alert')
+      // Live-typing validation is polite: it must not fire an alert on every keystroke.
+      expect(errorEl?.getAttribute('role')).toBe('status')
       expect(errorEl?.textContent).toContain('空白字符')
     } finally {
       await host.unmount()
@@ -506,7 +614,7 @@ describe('zhihu accessibility wiring', () => {
     try {
       await host.clickTab('知识库')
       await flush()
-      const fileInput = host.container.querySelector<HTMLInputElement>('#zhihu-kb-file')!
+      const fileInput = host.container.querySelector<HTMLInputElement>('input[type="file"]')!
       const file = new File(['hello'], 'notes.md', { type: 'text/markdown' })
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] })
       await act(async () => {
@@ -533,13 +641,13 @@ describe('zhihu accessibility wiring', () => {
     })
     try {
       await host.clickTab('测试')
-      const liveBefore = host.container.querySelector('#zhihu-tabpanel-test [role="status"]')
+      const liveBefore = host.openPanel().querySelector('[role="status"]')
       expect(liveBefore).not.toBeNull()
       const queryInput = host.container.querySelector<HTMLInputElement>('[data-testid="zhihu-query"]')!
       await act(async () => changeValue(queryInput, { target: { value: 'vitest' } }))
       await act(async () => host.container.querySelector<HTMLButtonElement>('[data-testid="zhihu-search"]')!.click())
       await flush()
-      const liveAfter = host.container.querySelector('#zhihu-tabpanel-test [role="status"]')
+      const liveAfter = host.openPanel().querySelector('[role="status"]')
       expect(liveAfter).toBe(liveBefore)
       expect(liveAfter?.textContent).toBe('搜索完成，共 1 条结果。')
     } finally {

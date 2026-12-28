@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
-import { Input, SegmentedTabs, Switch, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Input, SegmentedTabs, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DEFAULT_COMPACT_MINUTES, DEFAULT_RECAP_MINUTES, type ConfigPatch, type ConfigView } from './contracts.ts'
 import type { PresenceConfigModel, PresenceConfigSnapshot } from './presence-model.ts'
 import { FREE_CHAT_ROOT } from './styles.ts'
@@ -22,6 +22,13 @@ function autoMaxOf(text: string): number | undefined {
 interface RowProps {
   model: PresenceConfigModel
   locale: CopyLocale
+}
+
+/** What a group reads from the entry: the shared snapshot, the stored values
+ * and the model that owns the write queue. */
+interface GroupProps extends RowProps {
+  values: ConfigView
+  snapshot: PresenceConfigSnapshot
 }
 
 function copy(locale: CopyLocale, key: UiTextKey): string {
@@ -145,39 +152,39 @@ function SaveStatus(props: { snapshot: PresenceConfigSnapshot; locale: CopyLocal
   return null
 }
 
-/** Shared loading/unavailable body: every row reads the same config snapshot. */
+/** The entry's one loading/unavailable body: every group reads the same config snapshot. */
 function useRowGate(props: RowProps): { snapshot: PresenceConfigSnapshot; values?: ConfigView; gate?: React.ReactElement } {
   const snapshot = useSyncExternalStore(props.model.subscribe, props.model.getSnapshot, props.model.getSnapshot)
   useEffect(() => {
     if (snapshot.phase === 'loading') void props.model.load()
   }, [props.model, snapshot.phase])
-  if (snapshot.phase === 'loading') {
-    return { snapshot, gate: <p className="dsh-ui-loading">{copy(props.locale, 'settingsLoading')}</p> }
-  }
-  if (snapshot.phase === 'unavailable' || snapshot.values === undefined) {
+  // Known values are never replaced by a gate: a failed background refresh
+  // records its failure without taking the controls away.
+  if (snapshot.values === undefined) {
     return {
       snapshot,
       gate: (
-        <p className="dsh-ui-error" role="alert">
-          {snapshot.failure ? failureText(props.locale, snapshot.failure) : copy(props.locale, 'settingsUnavailable')}
-        </p>
+        snapshot.phase === 'loading'
+          ? <p className="dsh-ui-loading">{copy(props.locale, 'settingsLoading')}</p>
+          : <p className="dsh-ui-error" role="alert">
+            {snapshot.failure ? failureText(props.locale, snapshot.failure) : copy(props.locale, 'settingsUnavailable')}
+          </p>
       ),
     }
   }
   return { snapshot, values: snapshot.values }
 }
 
-/** 输入框建议 / Composer suggestion row. */
-export function ComposerSettings(props: RowProps): React.ReactElement {
-  const { snapshot, values, gate } = useRowGate(props)
+/** 输入框建议 / Composer suggestion group body. */
+export function ComposerSettings(props: GroupProps): React.ReactElement {
+  const { snapshot, values } = props
   const { send, owns } = useConfigPatch(props.model)
   const tabsId = useId()
   const field = useTextSetting<string>({
-    stored: values?.continueText ?? '',
+    stored: values.continueText,
     parse: draft => ({ value: draft.trim(), draft: draft.trim() }),
     send: useCallback(value => send({ continueText: value }), [send]),
   })
-  if (gate !== undefined || values === undefined) return gate ?? <></>
   const fixedPanelId = `${tabsId}-fixed-panel`
   const autoPanelId = `${tabsId}-auto-panel`
   return (
@@ -229,20 +236,19 @@ export function ComposerSettings(props: RowProps): React.ReactElement {
   )
 }
 
-/** 自动继续 / Auto-continue row. */
-export function AutoContinueSettings(props: RowProps): React.ReactElement {
-  const { snapshot, values, gate } = useRowGate(props)
+/** 自动继续 / Auto-continue group body. */
+export function AutoContinueSettings(props: GroupProps): React.ReactElement {
+  const { snapshot, values } = props
   const { send, owns } = useConfigPatch(props.model)
   const errorId = useId()
   const field = useTextSetting<number>({
-    stored: String(values?.autoContinueMax ?? ''),
+    stored: String(values.autoContinueMax),
     parse: draft => {
       const value = autoMaxOf(draft)
       return value === undefined ? undefined : { value, draft: String(value) }
     },
     send: useCallback(value => send({ autoContinueMax: value }), [send]),
   })
-  if (gate !== undefined || values === undefined) return gate ?? <></>
   return (
     <div className="dsm-settings">
       <div className="dsm-feature">
@@ -266,7 +272,8 @@ export function AutoContinueSettings(props: RowProps): React.ReactElement {
 }
 
 /** One return-feature block: a switch row and its gated "away for N minutes" input. */
-function ThresholdBlock(props: RowProps & {
+function ThresholdBlock(props: {
+  locale: CopyLocale
   field: 'recapMinutes' | 'compactMinutes'
   titleKey: 'recapEnabledLabel' | 'compactEnabledLabel'
   hintKey: 'recapEnabledHint' | 'compactEnabledHint'
@@ -328,15 +335,14 @@ function ThresholdBlock(props: RowProps & {
   )
 }
 
-/** 回到会话时 / When you return row. */
-export function ReturnSettings(props: RowProps): React.ReactElement {
-  const { snapshot, values, gate } = useRowGate(props)
+/** 回到会话时 / When you return group body. */
+export function ReturnSettings(props: GroupProps): React.ReactElement {
+  const { snapshot, values } = props
   const { send, owns } = useConfigPatch(props.model)
-  if (gate !== undefined || values === undefined) return gate ?? <></>
   return (
     <div className="dsm-settings">
       <ThresholdBlock
-        {...props}
+        locale={props.locale}
         field="recapMinutes"
         titleKey="recapEnabledLabel"
         hintKey="recapEnabledHint"
@@ -345,7 +351,7 @@ export function ReturnSettings(props: RowProps): React.ReactElement {
         send={send}
       />
       <ThresholdBlock
-        {...props}
+        locale={props.locale}
         field="compactMinutes"
         titleKey="compactEnabledLabel"
         hintKey="compactEnabledHint"
@@ -360,72 +366,58 @@ export function ReturnSettings(props: RowProps): React.ReactElement {
 
 /**
  * Direct toggle row for self-fork (`允许自我 fork` / `Allow self-fork`).
- * Rendered directly in the Session Management list matching native row styling
- * instead of wrapping a single switch inside a collapsible accordion.
+ * The entry's heading already names the switch, so the row carries its hint.
  */
-export function AgentActionsSettings(props: RowProps): React.ReactElement {
-  const snapshot = useSyncExternalStore(props.model.subscribe, props.model.getSnapshot, props.model.getSnapshot)
+export function AgentActionsSettings(props: GroupProps): React.ReactElement {
   const { send, owns } = useConfigPatch(props.model)
-  useEffect(() => {
-    if (snapshot.phase === 'loading') void props.model.load()
-  }, [props.model, snapshot.phase])
-  const values = snapshot.phase === 'ready' ? snapshot.values : undefined
   return (
-    <div
-      className={`${FREE_CHAT_ROOT} dsm-item dsm-toggle-item`}
-      data-testid="session-manager-agent-actions-settings-item"
-    >
-      <div className="dsm-toggle-item-row">
-        <span className="dsm-toggle-item-text">
-          <span className="dsm-item-title">{copy(props.locale, 'allowSelfForkLabel')}</span>
-          <span className="dsm-item-desc">{copy(props.locale, 'allowSelfForkHint')}</span>
-        </span>
+    <div className="dsm-settings">
+      <div className="dsh-ui-toggle-row">
+        <span className="dsh-ui-hint">{copy(props.locale, 'allowSelfForkHint')}</span>
         <Switch
           label={copy(props.locale, 'allowSelfForkLabel')}
-          checked={values?.allowSelfFork === true}
-          disabled={values === undefined}
+          checked={props.values.allowSelfFork}
           onChange={next => { send({ allowSelfFork: next }) }}
         />
       </div>
-      {snapshot.phase === 'unavailable' ? (
-        <p className="dsh-ui-error dsm-toggle-item-status" role="alert">
-          {snapshot.failure ? failureText(props.locale, snapshot.failure) : copy(props.locale, 'settingsUnavailable')}
-        </p>
-      ) : (
-        <SaveStatus snapshot={snapshot} locale={props.locale} owns={owns} className="dsm-toggle-item-status" />
-      )}
+      <SaveStatus snapshot={props.snapshot} locale={props.locale} owns={owns} />
     </div>
   )
 }
 
 /**
- * One collapsible row in the shared Session Management section: a named
- * details group. The body mounts on the first expand only — opening the page
- * must not fire every feature's config reads — and stays mounted afterwards
- * so collapsing never drops an in-progress text draft.
+ * The plugin's settings on its own Plugins page (the bundle page's Settings
+ * tab): one entry, four always-visible groups. Nothing hides behind a click —
+ * this page is the settings' only home — and the whole entry shares one
+ * loading state, because every group reads the same config snapshot.
  */
-export function SessionSettingsDetails(props: {
-  testId: string
-  titleKey: UiTextKey
-  descKey: UiTextKey
-  locale: CopyLocale
-  children?: React.ReactNode
-}): React.ReactElement {
-  const [visited, setVisited] = useState(false)
+export function SessionManagerSettings(props: RowProps): React.ReactElement {
+  const { snapshot, values, gate } = useRowGate(props)
+  if (values === undefined) {
+    return <div className={`${FREE_CHAT_ROOT} dsh-ui-panel`}>{gate}</div>
+  }
+  const group: GroupProps = { model: props.model, locale: props.locale, values, snapshot }
   return (
-    <details
-      className={`${FREE_CHAT_ROOT} dsm-item`}
-      data-testid={props.testId}
-      onToggle={event => { if ((event.currentTarget as HTMLDetailsElement).open) setVisited(true) }}
-    >
-      <summary className="dsm-item-summary">
-        <span>
-          <span className="dsm-item-title">{copy(props.locale, props.titleKey)}</span>
-          <span className="dsm-item-desc">{copy(props.locale, props.descKey)}</span>
-        </span>
-        <IconChevronDownOutlineRegular className="dsm-item-chevron" aria-hidden="true" />
-      </summary>
-      {visited ? <div className="dsm-item-body">{props.children}</div> : null}
-    </details>
+    <div className={`${FREE_CHAT_ROOT} dsh-ui-panel`}>
+      <div className="dsm-group" data-testid="session-manager-composer-settings-item">
+        <h4 className="dsh-ui-heading">{copy(props.locale, 'composerGroupTitle')}</h4>
+        <p className="dsh-ui-hint">{copy(props.locale, 'composerGroupHint')}</p>
+        <ComposerSettings {...group} />
+      </div>
+      <div className="dsm-group" data-testid="session-manager-auto-continue-settings-item">
+        <h4 className="dsh-ui-heading">{copy(props.locale, 'autoContinueGroup')}</h4>
+        <p className="dsh-ui-hint">{copy(props.locale, 'autoContinueGroupHint')}</p>
+        <AutoContinueSettings {...group} />
+      </div>
+      <div className="dsm-group" data-testid="session-manager-return-settings-item">
+        <h4 className="dsh-ui-heading">{copy(props.locale, 'returnGroupTitle')}</h4>
+        <p className="dsh-ui-hint">{copy(props.locale, 'returnGroupHint')}</p>
+        <ReturnSettings {...group} />
+      </div>
+      <div className="dsm-group" data-testid="session-manager-agent-actions-settings-item">
+        <h4 className="dsh-ui-heading">{copy(props.locale, 'allowSelfForkLabel')}</h4>
+        <AgentActionsSettings {...group} />
+      </div>
+    </div>
   )
 }

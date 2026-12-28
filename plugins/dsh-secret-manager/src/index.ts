@@ -471,6 +471,7 @@ export function createRpc(runtime: SecretRuntime) {
     if (endpoint === RPC.revoke) {
       if (!isSlot(payload.slot)) return fail('bad-request', 'slot is required')
       if (payload.sessionId !== undefined && !isBoundedId(payload.sessionId)) return fail('bad-request', 'sessionId must be a bounded identifier')
+      if (signal.aborted) return fail('cancelled', 'The request was cancelled')
       const revoked = grants.revoke(payload.slot, typeof payload.sessionId === 'string' ? payload.sessionId : undefined)
       log?.info('secret.revoked', 'Session authorization revoked.', { slot: payload.slot, revoked })
       return ok<RevokeOutcome>({ revoked })

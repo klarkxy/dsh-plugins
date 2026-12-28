@@ -12,6 +12,7 @@ type Harness = {
   root: ReturnType<typeof createRoot>
   tabs: () => HTMLElement[]
   tab: (id: string) => HTMLElement
+  hint: () => HTMLElement
 }
 
 async function renderSection(props: {
@@ -39,7 +40,10 @@ async function renderSection(props: {
     container,
     root,
     tabs: () => [...container.querySelectorAll<HTMLElement>('[role="tab"]')],
-    tab: (id: string) => container.querySelector<HTMLElement>(`#zhihu-tool-scope-${id}`)!,
+    // Ids are per-mount (useId), so a segment is found through the panel it controls.
+    tab: (id: string) => [...container.querySelectorAll<HTMLElement>('[role="tab"]')]
+      .find(node => node.getAttribute('aria-controls')?.endsWith(`-${id}-panel`))!,
+    hint: () => container.querySelector<HTMLElement>('.zhihu-tool-scope-hint:not([hidden])')!,
   }
 }
 
@@ -58,9 +62,10 @@ describe('zhihu tool scope controlled section', () => {
       expect(host.tab('research').getAttribute('aria-selected')).toBe('true')
       expect(host.tab('full').getAttribute('aria-selected')).toBe('false')
       expect(host.container.textContent).toContain('模型可用的工具')
-      expect(host.container.textContent).toContain('调研：另加深度研究、观察、近况速览和报告导出。')
-      expect(host.container.textContent).not.toContain('搜索：知乎/全网搜索')
-      expect(host.container.textContent).not.toContain('全部：另加知识库检索')
+      expect(host.hint().textContent).toBe('调研：另加深度研究、观察、近况速览和报告导出。')
+      // One hint per scope sits in the DOM; only the selected scope's is shown.
+      expect(host.container.querySelectorAll('.zhihu-tool-scope-hint')).toHaveLength(3)
+      expect(host.container.querySelectorAll('.zhihu-tool-scope-hint:not([hidden])')).toHaveLength(1)
     } finally {
       await unmount(host)
     }
@@ -73,8 +78,8 @@ describe('zhihu tool scope controlled section', () => {
     ] as const) {
       const host = await renderSection({ scope })
       try {
-        expect(host.container.textContent).toContain(hint)
-        expect(host.container.textContent).not.toContain(absent)
+        expect(host.hint().textContent).toBe(hint)
+        expect(host.container.querySelectorAll('.zhihu-tool-scope-hint:not([hidden])')).toHaveLength(1)
       } finally {
         await unmount(host)
       }
@@ -84,8 +89,8 @@ describe('zhihu tool scope controlled section', () => {
   it('punctuates the English hint line in English', async () => {
     const host = await renderSection({ scope: 'search', locale: 'en' })
     try {
-      expect(host.container.querySelector('.zhihu-tool-scope-hint')?.textContent).toBe('Search: Zhihu/web search, hot list, and Zhida answers.')
-      expect(host.container.textContent).not.toMatch(/[a-zA-Z]+：/)
+      expect(host.hint().textContent).toBe('Search: Zhihu/web search, hot list, and Zhida answers.')
+      expect(host.hint().textContent).not.toMatch(/[a-zA-Z]+：/)
     } finally {
       await unmount(host)
     }
@@ -110,6 +115,24 @@ describe('zhihu tool scope controlled section', () => {
       expect(host.tab('search').hasAttribute('disabled')).toBe(true)
       expect(host.tab('full').hasAttribute('disabled')).toBe(true)
     } finally {
+      await unmount(host)
+    }
+  })
+
+  it('gives every segment the hint element it claims to control, uniquely per mount', async () => {
+    const host = await renderSection({ scope: 'full' })
+    const other = await renderSection({ scope: 'search' })
+    try {
+      for (const id of ['search', 'research', 'full']) {
+        const controls = host.tab(id).getAttribute('aria-controls')!
+        expect(host.container.querySelector(`[id="${controls}"]`)?.className).toContain('zhihu-tool-scope-hint')
+      }
+      // Two mounted copies never share an id.
+      const ids = [...host.container.querySelectorAll('[id]'), ...other.container.querySelectorAll('[id]')].map(node => node.id)
+      expect(ids.length).toBeGreaterThan(0)
+      expect(new Set(ids).size).toBe(ids.length)
+    } finally {
+      await unmount(other)
       await unmount(host)
     }
   })

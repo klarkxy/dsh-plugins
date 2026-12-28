@@ -90,7 +90,7 @@ export function clientText(text: ClientText, t: Translate): string {
   const separator = text.indexOf('：')
   if (separator > 0 && /^[a-z-]+$/.test(text.slice(0, separator))) {
     const code = text.slice(0, separator)
-    if (code === 'token-missing') return t('未配置有效的知乎 Access Secret，请到设置页配置。', 'A valid Zhihu Access Secret is missing. Configure it on the Settings tab.')
+    if (code === 'token-missing') return t('未配置有效的知乎 Access Secret，请到「插件 → 知乎 → 设置」配置。', 'A valid Zhihu Access Secret is missing. Configure it in Plugins → Zhihu → Settings.')
     const detail = text.slice(separator + 1)
     return `${code}: ${diagnosticText(detail, t)}`
   }

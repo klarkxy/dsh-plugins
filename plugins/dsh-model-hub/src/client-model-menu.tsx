@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { modelMenuEffortLabel, modelMenuEffortOptions, modelMenuShortName, normalizeModelRoute, parseModelMenuChoices, type ModelRoute } from '@klarkxy/dsh-model-route'
 import { ModelMenu } from '@klarkxy/dsh-model-route/ui'
@@ -14,19 +14,22 @@ export interface FieldMenuText {
  * One detected field's standard editor: the same ModelMenu every marked field gets.
  *
  * `display: 'short'` shows only the model name on the trigger; the accessible
- * name and the title keep the full provider/model route so two providers that
- * ship the same model name stay distinguishable. Picking another model keeps
- * the current reasoning effort when the new model advertises it, so switching a
- * route does not silently reset the user's choice.
+ * name starts with that text and the title keeps the full provider/model route
+ * so two providers that ship the same model name stay distinguishable. Picking
+ * another model keeps the current reasoning effort when the new model
+ * advertises it, so switching a route does not silently reset the user's
+ * choice. `purpose` names what the control does, for a control that can show
+ * the same model as a row beside it.
  */
-export function FieldMenu({ t, catalog, current, disabled, label, allowFollow = true, followLabel, reasoningEffort = true, display = 'full', onSet, renderFactorySlot }: {
+export function FieldMenu({ t, catalog, current, disabled, allowFollow = true, followLabel, purpose, reasoningEffort = true, display = 'full', onSet, renderFactorySlot }: {
   t: FieldMenuText
   catalog: unknown
   current: ModelRoute | undefined
   disabled: boolean
-  label: string
   allowFollow?: boolean
   followLabel?: string
+  /** What this control does; appended to the accessible name while it shows a selected model. */
+  purpose?: string
   reasoningEffort?: boolean
   display?: 'full' | 'short'
   onSet: (route: ModelRoute) => void
@@ -35,17 +38,38 @@ export function FieldMenu({ t, catalog, current, disabled, label, allowFollow = 
 }) {
   const [open, setOpen] = useState(false)
   useEffect(() => { if (disabled) setOpen(false) }, [disabled])
+  /* The menu portals to document.body, while the host only hides the settings
+   * panel when another tab is selected. An open menu would keep floating over
+   * the page, so it closes as soon as its trigger stops being visible. */
+  const rootRef = useRef<HTMLSpanElement | null>(null)
+  useEffect(() => {
+    if (!open || typeof IntersectionObserver !== 'function') return
+    const root = rootRef.current
+    if (!root) return
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => !entry.isIntersecting)) setOpen(false)
+    })
+    observer.observe(root)
+    return () => { observer.disconnect() }
+  }, [open])
   const route = normalizeModelRoute(current)
   const follow = !route.provider || !route.model
   const choices = useMemo(() => parseModelMenuChoices(catalog, follow ? undefined : route), [catalog, follow, route.provider, route.model])
   const selected = follow ? undefined : choices.find(choice => choice.provider === route.provider && choice.model === route.model)
   const efforts = follow || !reasoningEffort ? [] : modelMenuEffortOptions(selected, route.reasoningEffort || '')
   const menuLabel = follow ? followLabel || t('follow') : selected?.label ?? `${route.provider} / ${route.model}`
-  /* The full route stays in the accessible name and the tooltip; the button
-   * itself may show only the model name. */
+  /* The full route stays in the tooltip; the button itself may show only the
+   * model name. */
   const routeLabel = follow ? menuLabel : `${route.provider} / ${route.model}`
-  const accessible = label === routeLabel ? routeLabel : `${label}: ${routeLabel}`
   const currentLabel = display === 'short' && !follow ? (selected ? modelMenuShortName(selected) : route.model) : menuLabel
+  /* WCAG 2.5.3: the accessible name starts with the text the button shows, and
+   * the full route follows it so two providers that ship the same model name
+   * stay distinguishable. A control that can show the same model as a row (the
+   * add picker, right after it added one) appends its purpose, so the page
+   * never offers two buttons under one name. While the trigger already shows
+   * that purpose (nothing selected) the name is left as it is. */
+  const named = currentLabel === routeLabel ? routeLabel : `${currentLabel} (${routeLabel})`
+  const accessible = purpose && purpose !== named ? `${named} · ${purpose}` : named
   const selectedEffort = efforts.find(item => item.id === (route.reasoningEffort || ''))
   const effortName = selectedEffort ? modelMenuEffortLabel(selectedEffort, t.language) : undefined
   const anchor = useModelMenuAnchor(accessible, routeLabel, () => setOpen(false))
@@ -64,7 +88,9 @@ export function FieldMenu({ t, catalog, current, disabled, label, allowFollow = 
   const pickWithEffort = (picked: { provider: string; model: string }, effort: string | undefined): void => {
     onSet({ provider: picked.provider, model: picked.model, ...(effort ? { reasoningEffort: effort } : {}) })
   }
-  return renderModelPicker(renderFactorySlot, {
+  /* One wrapper owns the visibility observer for both the shared picker and the
+   * fallback menu. */
+  return <span ref={rootRef}>{renderModelPicker(renderFactorySlot, {
     locale: t.language,
     disabled,
     onOpenChange: next => setOpen(next && !disabled),
@@ -119,7 +145,7 @@ export function FieldMenu({ t, catalog, current, disabled, label, allowFollow = 
     emptyLabel={t('noModels')}
     clearSearchLabel={t('clearSearch')}
   />,
-  })
+  })}</span>
 }
 
 

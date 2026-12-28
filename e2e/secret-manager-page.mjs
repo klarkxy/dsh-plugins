@@ -99,9 +99,13 @@ const localeService = {
 const rpcCalls = []
 window.rpcCalls = rpcCalls
 
-const seats = new Set(['tool.call.toolview', 'settings.section', 'settings.section.icon'])
-let sectionSpec
-let sectionRender
+// The plugin's settings live on its own Plugins page: one entry in the host's
+// `plugins.bundle.settings` list. The host renders that list on every bundle
+// page and hands each entry the open page's subject.
+const seats = new Set(['tool.call.toolview', 'plugins.bundle.settings'])
+const BUNDLE = PLUGIN_ID
+let settingsSpec
+let settingsRender
 let toolSpec
 let toolRender
 
@@ -163,9 +167,9 @@ const api = {
       return run()
     },
     register(options, render) {
-      if (options.name === 'settings.section') {
-        sectionSpec = options
-        sectionRender = render
+      if (options.name === 'plugins.bundle.settings') {
+        settingsSpec = options
+        settingsRender = render
       }
       if (options.name === 'tool.call.toolview') {
         toolSpec = options
@@ -179,8 +183,8 @@ const api = {
 await apply(api)
 
 window.seatInfo = () => ({
-  section: sectionSpec
-    ? { name: sectionSpec.name, id: sectionSpec.id, order: sectionSpec.order }
+  section: settingsSpec
+    ? { name: settingsSpec.name, id: settingsSpec.id, order: settingsSpec.order }
     : null,
   tool: toolSpec
     ? { name: toolSpec.name, key: toolSpec.key, locale: toolSpec.locale }
@@ -192,10 +196,29 @@ window.seatInfo = () => ({
 // render into it.
 const root = createRoot(document.getElementById('root'))
 
+// The host's composed props for the entry: its framework shares, then the
+// owner props with the open page's subject.
+const subject = enabled => ({ kind: 'bundle', pkg: { name: BUNDLE, enabled, rows: [] } })
+
 window.mountSettings = () => {
-  if (!sectionRender) throw new Error('settings section not registered')
+  if (!settingsRender) throw new Error('settings entry not registered')
   root.render(
-    React.createElement(sectionRender, { close: () => {} }),
+    React.createElement(settingsRender, { subject: subject(true) }),
+  )
+}
+
+// Another plugin's page, and this bundle switched off, render nothing.
+window.mountForeignSettings = () => {
+  if (!settingsRender) throw new Error('settings entry not registered')
+  root.render(
+    React.createElement(settingsRender, { subject: { kind: 'bundle', pkg: { name: '@klarkxy/dsh-other', enabled: true, rows: [] } } }),
+  )
+}
+
+window.mountDisabledSettings = () => {
+  if (!settingsRender) throw new Error('settings entry not registered')
+  root.render(
+    React.createElement(settingsRender, { subject: subject(false) }),
   )
 }
 
