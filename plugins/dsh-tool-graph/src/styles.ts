@@ -176,7 +176,7 @@ export const styles = `
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
-.tgr-root .tgr-block:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.tgr-root .tgr-block:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 .tgr-root .tgr-block div { min-height: 18px; }
 .tgr-root .tgr-line-add {
   padding: 0 6px;
