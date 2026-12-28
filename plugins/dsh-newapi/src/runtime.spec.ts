@@ -269,6 +269,134 @@ describe('runtime persisted state', () => {
     expect(merged.models[0].groups[0].inputUsdPer1M).toBe(2)
   })
 
+  it('prices tiered_expr models from billing_expr instead of the stale model_ratio', () => {
+    // Zoo-style rows: model_ratio 37.5 is a legacy leftover; the expression is authoritative.
+    const item = (model_name: string, billing_expr: string | undefined, extra: Record<string, unknown> = {}) => ({
+      model_name, quota_type: 0, model_ratio: 37.5, completion_ratio: 1, model_price: 0,
+      billing_mode: 'tiered_expr', ...(billing_expr !== undefined ? { billing_expr } : {}),
+      enable_groups: ['opencode'], supported_endpoint_types: ['openai'], ...extra,
+    })
+    const merged = buildMergedCatalog({
+      siteId: 'site', providerId: 'newapi-site', userDefaultGroup: 'opencode', userGroups: null,
+      pricing: {
+        data: [
+          item('fixed-token', 'tier("base", p * 2 + c * 10 + cr * 0.2)'),
+          item('fixed-per-call', 'tier("standard", fixed(0.02))'),
+          item('constant-per-call', 'tier("per_call", 60000)'),
+          item('dynamic-time', 'weekday("Asia/Shanghai") >= 1 ? tier("peak", p * 0.3 + c * 1.2) : tier("off_peak", p * 0.15 + c * 0.6)'),
+          item('redacted', undefined, { billing_expr_redacted: true }),
+          item('no-expr', undefined),
+        ],
+        group_ratio: { opencode: 0.1 }, usable_group: { opencode: 'OpenCode' },
+      } as never,
+    })
+    const byId = Object.fromEntries(merged.models.map(model => [model.bareModel, model.groups[0]]))
+
+    // Fixed token rates scale by the group ratio, not by the stale 37.5 ratio.
+    expect(byId['fixed-token']).toMatchObject({
+      billingMode: 'tiered_expr', expressionState: 'fixed', groupRatio: 0.1,
+      inputUsdPer1M: 0.2, outputUsdPer1M: 1, cacheReadUsdPer1M: 0.02,
+    })
+    expect(byId['fixed-token']?.inputUsdPer1M).not.toBe(7.5)
+    expect(pickerPriceBadge(byId['fixed-token']!)).toBe('$0.2/$1.0')
+    expect(formatModelPriceTooltip(true, { bareModel: 'fixed-token', displayName: 'fixed-token' } as never, byId['fixed-token']!)).toContain('输入 $0.2 / 1M')
+    expect(formatModelPriceTooltip(true, { bareModel: 'fixed-token', displayName: 'fixed-token' } as never, byId['fixed-token']!)).toContain('表达式计价')
+
+    expect(byId['fixed-per-call']).toMatchObject({ billingMode: 'tiered_expr', expressionState: 'fixed', quotaType: 1, perCallUsd: 0.002 })
+    expect(pickerPriceBadge(byId['fixed-per-call']!)).toBe('$0.002/call')
+    expect(byId['constant-per-call']).toMatchObject({ billingMode: 'tiered_expr', expressionState: 'fixed', quotaType: 1, perCallUsd: 0.006 })
+
+    // Dynamic and undisclosed expressions must never fall back to the legacy ratio price.
+    for (const id of ['dynamic-time', 'redacted', 'no-expr']) {
+      expect(byId[id]?.billingMode).toBe('tiered_expr')
+      expect(byId[id]?.inputUsdPer1M).toBeUndefined()
+      expect(byId[id]?.outputUsdPer1M).toBeUndefined()
+      expect(isFreeGroupPricing(byId[id]!)).toBe(false)
+    }
+    expect(byId['dynamic-time']?.expressionState).toBe('dynamic')
+    expect(byId['redacted']?.expressionState).toBe('unavailable')
+    expect(byId['no-expr']?.expressionState).toBe('unavailable')
+    expect(pickerPriceBadge(byId['dynamic-time']!)).toBe('Dynamic pricing')
+    expect(pickerPriceBadge(byId['redacted']!)).toBe('No fixed price')
+    expect(byId['dynamic-time']?.badgeLabel).toContain('动态计价')
+    expect(byId['redacted']?.badgeLabel).toContain('未公开计价')
+    expect(formatModelPriceTooltip(true, { bareModel: 'dynamic-time', displayName: 'dynamic-time' } as never, byId['dynamic-time']!)).toContain('动态计价')
+    expect(formatModelPriceTooltip(false, { bareModel: 'redacted', displayName: 'redacted' } as never, byId['redacted']!)).toContain('did not disclose')
+  })
+
+  it('keeps legacy ratio pricing for rows without billing_mode', () => {
+    const ratioRow = computeGroupPricing({
+      group: 'default', description: 'Default', groupRatio: 0.5,
+      item: { model_name: 'legacy', quota_type: 0, model_ratio: 1, completion_ratio: 2, enable_groups: ['default'] } as never,
+    })
+    expect(ratioRow).toMatchObject({ billingMode: 'ratio', inputUsdPer1M: 1, outputUsdPer1M: 2 })
+    // An expression row with a zero group ratio stays free without parsing.
+    const freeExpr = computeGroupPricing({
+      group: 'free', description: 'Free', groupRatio: 0,
+      item: { model_name: 'expr-free', quota_type: 0, billing_mode: 'tiered_expr', billing_expr: 'tier("base", p * 2 + c * 10)', enable_groups: ['free'] } as never,
+    })
+    expect(freeExpr).toMatchObject({ billingMode: 'tiered_expr', expressionState: 'fixed', inputUsdPer1M: 0, outputUsdPer1M: 0 })
+    expect(isFreeGroupPricing(freeExpr)).toBe(true)
+  })
+
+  it('alerts on billing_expr changes and ignores inert ratio noise on expression rows', () => {
+    const exprModel = (billing_expr: string, model_ratio = 37.5) => ({
+      model_name: 'deepseek', quota_type: 0 as const, model_ratio, completion_ratio: 1, model_price: 0,
+      billing_mode: 'tiered_expr' as const, billing_expr,
+      enable_groups: ['default'], supported_endpoint_types: ['openai'],
+    })
+    const ctx = { siteId: 'site', siteName: 'site', enabledModels: ['deepseek'] }
+    const base = exprModel('tier("base", p * 2 + c * 10)')
+    // Legacy ratio field changed while the expression is identical: no alert.
+    expect(diffSnapshots(
+      { noticeContent: '', groups: [], models: [base] },
+      { noticeContent: '', groups: [], models: [exprModel('tier("base", p * 2 + c * 10)', 50)] },
+      ctx,
+    )).toEqual([])
+    // The expression itself changed: price move surfaces as pricing_changed.
+    const raised = diffSnapshots(
+      { noticeContent: '', groups: [], models: [base] },
+      { noticeContent: '', groups: [], models: [exprModel('tier("base", p * 4 + c * 20)')] },
+      ctx,
+    )
+    const event = raised.find(row => row.kind === 'pricing_changed')
+    expect(event?.severity).toBe('active')
+    expect(event?.summary).toContain('表达式计费')
+    expect((event?.details as { new: { billing_expr: string } }).new.billing_expr).toContain('p * 4')
+    // Disclosing a previously redacted expression also alerts.
+    const redacted = diffSnapshots(
+      { noticeContent: '', groups: [], models: [{ ...base, billing_expr: undefined }] },
+      { noticeContent: '', groups: [], models: [base] },
+      ctx,
+    )
+    expect(redacted.find(row => row.kind === 'pricing_changed')?.summary).toContain('表达式计费')
+  })
+  it('keeps expression pricing through the persisted snapshot and offline restore', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'newapi-runtime-'))
+    await writeFile(join(dir, 'sites.json'), JSON.stringify({ version: 1, sites: [row] }))
+    await new SiteCatalogWatcher(dir, 'default').commitAndDiff({
+      siteId: 'default', siteName: 'offline', quotaPerUnit: 500000,
+      payload: {
+        noticeContent: '',
+        groups: [{ name: 'default', ratio: 0.1, description: 'Default' }],
+        models: [
+          { model_name: 'expr-fixed', quota_type: 0, model_ratio: 37.5, completion_ratio: 1, model_price: 0, billing_mode: 'tiered_expr', billing_expr: 'tier("base", p * 2 + c * 10)', enable_groups: ['default'], supported_endpoint_types: ['openai'] },
+          { model_name: 'expr-redacted', quota_type: 0, model_ratio: 37.5, completion_ratio: 1, model_price: 0, billing_mode: 'tiered_expr', enable_groups: ['default'], supported_endpoint_types: ['openai'] },
+        ],
+      },
+      enabledModels: ['expr-fixed', 'expr-redacted'],
+    })
+    const credentials = memoryCredentials()
+    const first = new NewApiRuntime(fakeCtx(credentials) as never, options, dir)
+    await first.secrets.writePat('default', 'nap_test_secret')
+    const runtime = new NewApiRuntime(fakeCtx(credentials) as never, options, dir)
+    await runtime.load()
+    const byId = Object.fromEntries((runtime.catalogs.get('default')?.models ?? []).map(model => [model.bareModel, model.groups[0]]))
+    expect(byId['expr-fixed']).toMatchObject({ billingMode: 'tiered_expr', expressionState: 'fixed', inputUsdPer1M: 0.2, outputUsdPer1M: 1 })
+    expect(byId['expr-redacted']).toMatchObject({ billingMode: 'tiered_expr', expressionState: 'unavailable' })
+    expect(byId['expr-redacted']?.inputUsdPer1M).toBeUndefined()
+    runtime.dispose()
+  })
   it('uses the models.dev display name and keeps the gateway id as bareModel', () => {
     const merged = buildMergedCatalog({
       siteId: 'site', providerId: 'newapi-site', userDefaultGroup: 'default', userGroups: null,

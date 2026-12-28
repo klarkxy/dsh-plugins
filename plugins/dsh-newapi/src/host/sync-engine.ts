@@ -1,10 +1,13 @@
 import type {
+  BillingMode,
+  ExpressionPricingState,
   ManualModelMeta,
   MergedModelCatalogItem,
   NormalizedGroupPricing,
   ReasoningEffortLevel,
   SupportedModality,
 } from '../protocol.js'
+import { parseBillingExpr } from '../billing-expr.js'
 import { formatCompactUsd } from '../pricing-format.js'
 import type {
   NewApiGroupDescriptor,
@@ -52,11 +55,29 @@ export function formatGroupBadgeLabel(pricing: {
   group: string
   groupRatio: number
   quotaType: 0 | 1
+  billingMode?: BillingMode
+  expressionState?: ExpressionPricingState
   inputUsdPer1M?: number
   outputUsdPer1M?: number
   perCallUsd?: number
 }): string {
   const ratioStr = `${Number(pricing.groupRatio.toFixed(3))}x`
+  if (pricing.billingMode === 'tiered_expr') {
+    if (pricing.expressionState === 'dynamic') return `${pricing.group} · ${ratioStr} · 动态计价`
+    if (pricing.expressionState === 'unavailable') return `${pricing.group} · ${ratioStr} · 未公开计价`
+    if (pricing.quotaType === 1) {
+      if (pricing.groupRatio === 0 || pricing.perCallUsd === 0) return `${pricing.group} · 免费/次`
+      if (pricing.perCallUsd === undefined) return `${pricing.group} · ${ratioStr}`
+      return `${pricing.group} · ${ratioStr} · ${formatCompactUsd(pricing.perCallUsd)}/次`
+    }
+    if (pricing.groupRatio === 0 || (pricing.inputUsdPer1M === 0 && pricing.outputUsdPer1M === 0)) {
+      return `${pricing.group} · ${ratioStr} · 免费`
+    }
+    if (pricing.inputUsdPer1M === undefined && pricing.outputUsdPer1M === undefined) {
+      return `${pricing.group} · ${ratioStr}`
+    }
+    return `${pricing.group} · ${ratioStr} · ${formatUsdOrDash(pricing.inputUsdPer1M)}/${formatUsdOrDash(pricing.outputUsdPer1M)}`
+  }
   if (pricing.quotaType === 1) {
     if (pricing.groupRatio === 0 || pricing.perCallUsd === 0) {
       return `${pricing.group} · 免费/次`
@@ -72,7 +93,6 @@ export function formatGroupBadgeLabel(pricing: {
   }
   return `${pricing.group} · ${ratioStr} · ${formatUsdOrDash(pricing.inputUsdPer1M)}/${formatUsdOrDash(pricing.outputUsdPer1M)}`
 }
-
 export function isChatCapablePricingItem(item: NewApiRawPricingItem): boolean {
   const name = item.model_name?.trim()
   if (!name) return false
@@ -106,6 +126,12 @@ export function computeGroupPricing(params: {
   const quotaType: 0 | 1 = item.quota_type === 1 ? 1 : 0
   const rg = Number.isFinite(groupRatio) ? groupRatio : 1
 
+  // New API `tiered_expr` billing ignores legacy model_ratio/model_price entirely;
+  // settlement evaluates billing_expr and multiplies by the group ratio.
+  if (item.billing_mode === 'tiered_expr') {
+    return computeExpressionGroupPricing({ group, description, groupRatio: rg, item })
+  }
+
   if (quotaType === 1) {
     const modelPrice = usableRate(item.model_price)
     const perCallUsd = modelPrice === undefined ? undefined : roundUsd(modelPrice * rg)
@@ -114,6 +140,7 @@ export function computeGroupPricing(params: {
       description,
       groupRatio: rg,
       quotaType: 1,
+      billingMode: 'ratio',
       ...(perCallUsd !== undefined ? { perCallUsd } : {}),
       badgeLabel: formatGroupBadgeLabel({
         group,
@@ -148,6 +175,7 @@ export function computeGroupPricing(params: {
     description,
     groupRatio: rg,
     quotaType: 0,
+    billingMode: 'ratio',
     ...(inputUsdPer1M !== undefined ? { inputUsdPer1M } : {}),
     ...(outputUsdPer1M !== undefined ? { outputUsdPer1M } : {}),
     cacheRatio,
@@ -162,6 +190,87 @@ export function computeGroupPricing(params: {
   }
 }
 
+/**
+ * Price an expression-billed (`tiered_expr`) model from its disclosed `billing_expr`.
+ * Coefficients in v1 expressions are USD per 1M tokens (or USD per request via
+ * `fixed()`), and the group ratio multiplies the result just like settlement does.
+ */
+function computeExpressionGroupPricing(params: {
+  group: string
+  description: string
+  groupRatio: number
+  item: NewApiRawPricingItem
+}): NormalizedGroupPricing {
+  const { group, description, groupRatio, item } = params
+  const rg = groupRatio
+  const parsed = item.billing_expr_redacted && !item.billing_expr?.trim()
+    ? { kind: 'unavailable' as const }
+    : parseBillingExpr(item.billing_expr)
+
+  if (parsed.kind === 'per_call') {
+    const perCallUsd = roundUsd(parsed.perCallUsd * rg)
+    return {
+      group,
+      description,
+      groupRatio: rg,
+      quotaType: 1,
+      billingMode: 'tiered_expr',
+      expressionState: 'fixed',
+      perCallUsd,
+      badgeLabel: formatGroupBadgeLabel({
+        group,
+        groupRatio: rg,
+        quotaType: 1,
+        billingMode: 'tiered_expr',
+        expressionState: 'fixed',
+        perCallUsd,
+      }),
+    }
+  }
+
+  if (parsed.kind === 'token') {
+    const inputUsdPer1M = parsed.inputUsdPer1M === undefined ? undefined : roundUsd(parsed.inputUsdPer1M * rg)
+    const outputUsdPer1M = parsed.outputUsdPer1M === undefined ? undefined : roundUsd(parsed.outputUsdPer1M * rg)
+    const cacheReadUsdPer1M = parsed.cacheReadUsdPer1M === undefined ? undefined : roundUsd(parsed.cacheReadUsdPer1M * rg)
+    return {
+      group,
+      description,
+      groupRatio: rg,
+      quotaType: 0,
+      billingMode: 'tiered_expr',
+      expressionState: 'fixed',
+      ...(inputUsdPer1M !== undefined ? { inputUsdPer1M } : {}),
+      ...(outputUsdPer1M !== undefined ? { outputUsdPer1M } : {}),
+      ...(cacheReadUsdPer1M !== undefined ? { cacheReadUsdPer1M } : {}),
+      badgeLabel: formatGroupBadgeLabel({
+        group,
+        groupRatio: rg,
+        quotaType: 0,
+        billingMode: 'tiered_expr',
+        expressionState: 'fixed',
+        inputUsdPer1M,
+        outputUsdPer1M,
+      }),
+    }
+  }
+
+  const expressionState: ExpressionPricingState = parsed.kind === 'dynamic' ? 'dynamic' : 'unavailable'
+  return {
+    group,
+    description,
+    groupRatio: rg,
+    quotaType: 0,
+    billingMode: 'tiered_expr',
+    expressionState,
+    badgeLabel: formatGroupBadgeLabel({
+      group,
+      groupRatio: rg,
+      quotaType: 0,
+      billingMode: 'tiered_expr',
+      expressionState,
+    }),
+  }
+}
 function parseNewApiItemMeta(item: NewApiRawPricingItem): Partial<ManualModelMeta> {
   const out: Partial<ManualModelMeta> = {}
 

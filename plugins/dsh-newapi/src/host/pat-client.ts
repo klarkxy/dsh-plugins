@@ -63,6 +63,10 @@ export interface NewApiRawPricingItem {
   supported_endpoint_types?: string[]
   description?: string
   tags?: string
+  /** Expression-based billing (QuantumNous/new-api pkg/billingexpr). */
+  billing_mode?: string
+  billing_expr?: string
+  billing_expr_redacted?: boolean
   /** Upstream QuantumNous/new-api #5931 metadata fields */
   function_tags?: string | string[]
   max_prompt_tokens?: number

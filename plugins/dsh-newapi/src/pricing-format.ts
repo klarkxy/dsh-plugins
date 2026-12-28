@@ -16,6 +16,7 @@ export function formatCompactUsd(value: number): string {
 
 export function isFreeGroupPricing(pricing: NormalizedGroupPricing): boolean {
   if (pricing.groupRatio === 0) return true
+  if (pricing.expressionState === 'dynamic' || pricing.expressionState === 'unavailable') return false
   if (pricing.quotaType === 1) return pricing.perCallUsd === 0
   return pricing.inputUsdPer1M === 0 && pricing.outputUsdPer1M === 0
 }
@@ -25,6 +26,8 @@ export function pickerPriceBadge(pricing: NormalizedGroupPricing): string {
   if (pricing.groupRatio === 0) {
     return pricing.quotaType === 1 ? '$0/call' : '$0'
   }
+  if (pricing.expressionState === 'dynamic') return 'Dynamic pricing'
+  if (pricing.expressionState === 'unavailable') return 'No fixed price'
   if (pricing.quotaType === 1) {
     if (pricing.perCallUsd === undefined) return 'No fixed price'
     return `${formatCompactUsd(pricing.perCallUsd)}/call`
@@ -59,6 +62,18 @@ export function formatModelPriceTooltip(zh: boolean, model: MergedModelCatalogIt
     ? model.bareModel
     : `${catalogModelDisplayName(model)} (${model.bareModel})`
   const lines = [title]
+  if (pricing.expressionState === 'dynamic') {
+    lines.push(zh
+      ? '按表达式动态计价：价格随上下文长度、时段或请求参数变化，无固定单价'
+      : 'Expression-priced: rate varies by context length, time window or request parameters; no fixed list price')
+    lines.push(zh ? `分组倍率 ×${Number(pricing.groupRatio.toFixed(3))}` : `Group ratio ×${Number(pricing.groupRatio.toFixed(3))}`)
+    return lines.join('\n')
+  }
+  if (pricing.expressionState === 'unavailable') {
+    lines.push(zh ? '站点未公开计费表达式，无法给出稳定标价' : 'Site did not disclose the billing expression; no stable list price')
+    lines.push(zh ? `分组倍率 ×${Number(pricing.groupRatio.toFixed(3))}` : `Group ratio ×${Number(pricing.groupRatio.toFixed(3))}`)
+    return lines.join('\n')
+  }
   if (pricing.quotaType === 1) {
     if (pricing.groupRatio === 0 || pricing.perCallUsd === 0) {
       lines.push(zh ? '免费 · $0 / 次' : 'Free · $0 / call')
@@ -84,6 +99,9 @@ export function formatModelPriceTooltip(zh: boolean, model: MergedModelCatalogIt
   else lines.push(zh ? '输出价格未披露固定值' : 'Output price is not a disclosed fixed rate')
   if (pricing.cacheReadUsdPer1M !== undefined) {
     lines.push(zh ? `缓存读取 ${formatCompactUsd(pricing.cacheReadUsdPer1M)} / 1M` : `Cache read ${formatCompactUsd(pricing.cacheReadUsdPer1M)} / 1M`)
+  }
+  if (pricing.billingMode === 'tiered_expr') {
+    lines.push(zh ? `表达式计价 · 已含分组倍率 ×${Number(pricing.groupRatio.toFixed(3))}` : `Expression-priced · group ratio ×${Number(pricing.groupRatio.toFixed(3))} included`)
   }
   return lines.join('\n')
 }
