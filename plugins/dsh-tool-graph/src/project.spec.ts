@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { argsRecord, callText, changeStats, displayPath, editDiff, projectRun, type ToolBlock } from './project.ts'
+import { argsRecord, callText, changeStats, compareEdit, displayPath, editDiff, projectRun, type ToolBlock } from './project.ts'
 
 function call(name: string, args: Record<string, unknown>, extra: Partial<ToolBlock> = {}): ToolBlock {
   return { kind: 'tool-result', call: { name, argsRaw: JSON.stringify(args) }, callTime: 1, time: 2, content: [], ...extra }
@@ -97,11 +97,22 @@ describe('row summaries and change stats', () => {
 })
 
 describe('disjoint edits', () => {
+  it('shares a comparison without mutating it and bounds the matrix at 40,000 cells', () => {
+    const middle = 'same\n'.repeat(198)
+    const before = 'first\n' + middle + 'last'
+    const after = 'changed\n' + middle + 'updated'
+    const comparison = compareEdit(before, after)
+    expect(comparison).toMatchObject({ added: 2, removed: 2 })
+    expect(editDiff(comparison)).toEqual(editDiff(comparison))
+    expect(comparison.matches).toHaveLength(198)
+    expect(compareEdit(before, after + '\nextra').matches).toHaveLength(0)
+  })
+
   it('counts only changed lines, including with repeated context and CRLF', () => {
     const oldString = 'first\r\nkeep\r\nkeep\r\nlast\r\n'
     const newString = 'one\nkeep\nkeep\ntwo\n'
     expect(changeStats(call('edit', { oldString, newString }))).toEqual({ added: 2, removed: 2 })
-    expect(editDiff(oldString, newString).map(line => line.kind)).toEqual([
+    expect(editDiff(compareEdit(oldString, newString)).map(line => line.kind)).toEqual([
       'remove', 'add', 'context', 'context', 'remove', 'add',
     ])
     expect(changeStats(call('edit', { oldString, newString: oldString }))).toBeUndefined()
@@ -111,7 +122,7 @@ describe('disjoint edits', () => {
 
   it('strips shared outer context before the matrix budget and bounds large replacements', () => {
     const padding = 'same\n'.repeat(1000)
-    expect(editDiff(padding + 'a\nb\nc', padding + 'x\nb\nz').filter(line => line.kind === 'context')).toHaveLength(1)
+    expect(editDiff(compareEdit(padding + 'a\nb\nc', padding + 'x\nb\nz')).filter(line => line.kind === 'context')).toHaveLength(1)
     const old_string = 'old\n'.repeat(5000) + 'keep\nend'
     const new_string = 'new\n'.repeat(5000) + 'keep\nlast'
     expect(changeStats(call('edit', { old_string, new_string }))).toEqual({ added: 5002, removed: 5002 })

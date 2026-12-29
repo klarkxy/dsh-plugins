@@ -383,7 +383,7 @@ function lcsMatches(oldMid: readonly string[], newMid: readonly string[]): Array
   return matches
 }
 
-export function editDiff(oldText: unknown, newText: unknown): EditLine[] {
+export function compareEdit(oldText: unknown, newText: unknown) {
   const oldLines = splitLines(oldText)
   const newLines = splitLines(newText)
   let start = 0
@@ -397,11 +397,14 @@ export function editDiff(oldText: unknown, newText: unknown): EditLine[] {
   const before = oldLines.slice(start, oldEnd)
   const after = newLines.slice(start, newEnd)
   const matches = lcsMatches(before, after)
+  return { before, after, matches, added: after.length - matches.length, removed: before.length - matches.length }
+}
+
+export function editDiff({ before, after, matches }: ReturnType<typeof compareEdit>): EditLine[] {
   const lines: EditLine[] = []
   let i = 0
   let j = 0
-  matches.push([before.length, after.length])
-  for (const [oldIndex, newIndex] of matches) {
+  for (const [oldIndex, newIndex] of [...matches, [before.length, after.length] as const]) {
     while (i < oldIndex) lines.push({ kind: 'remove', text: before[i++]! })
     while (j < newIndex) lines.push({ kind: 'add', text: after[j++]! })
     if (oldIndex < before.length) {
@@ -535,18 +538,12 @@ function patchTargets(patch: string, cwd: string | undefined): string[] {
 }
 
 /** Small edit statistics shown on the row; zero sides are omitted by the renderer. */
-export function changeStats(block: ToolBlock): ChangeStats | undefined {
+export function changeStats(block: ToolBlock, edit?: ReturnType<typeof compareEdit>): ChangeStats | undefined {
   const name = toolNameOf(block)
   const args = argsRecord(block)
   if (!args) return undefined
   if (name === 'edit') {
-    const diff = editDiff(args.old_string ?? args.oldString, args.new_string ?? args.newString)
-    let added = 0
-    let removed = 0
-    for (const line of diff) {
-      if (line.kind === 'add') added++
-      if (line.kind === 'remove') removed++
-    }
+    const { added, removed } = edit ?? compareEdit(args.old_string ?? args.oldString, args.new_string ?? args.newString)
     return added || removed ? { added, removed } : undefined
   }
   if (name === 'write') {
