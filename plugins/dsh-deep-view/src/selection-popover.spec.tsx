@@ -47,7 +47,7 @@ describe('selection gesture admission', () => {
   it('admits only a gesture that carries selected text', () => {
     const gesture = (trigger: string, text: string | null) => ({ trigger, hasSelection: text !== null, readText: () => text })
     expect(admitsSelection(gesture('selection', 'text'))).toBe(true)
-    expect(admitsSelection(gesture('contextmenu', 'text'))).toBe(true)
+    expect(admitsSelection(gesture('contextmenu', 'text'))).toBe(false)
     expect(admitsSelection(gesture('contextmenu', null))).toBe(false)
     expect(admitsSelection(gesture('selection', '  '))).toBe(false)
     expect(admitsSelection(gesture('pointer', 'text'))).toBe(false)

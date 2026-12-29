@@ -15,7 +15,7 @@ export type SelectionGesture = { trigger: string; hasSelection: boolean; readTex
 
 /** Admit a gesture only when it carries text the user actually selected. */
 export function admitsSelection(request: SelectionGesture): boolean {
-  if (request.trigger !== 'selection' && request.trigger !== 'contextmenu') return false
+  if (request.trigger !== 'selection' || !request.hasSelection) return false
   const text = request.readText()
   return text !== null && text.trim() !== ''
 }

@@ -91,6 +91,19 @@ describe('cards in the final reply', () => {
     expect(document.querySelector('[data-deep-view-reply]')?.textContent).toContain('Second')
     await act(async () => root.unmount())
   })
+  it('does not mount the inactive form while the dock handoff is pending', async () => {
+    const one = card('checking')
+    let finish!: (value: unknown) => void
+    const call = vi.fn(() => new Promise<unknown>(resolve => { finish = resolve }))
+    const p = props([one], call)
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<ToolCallStatus sessionId="session" callId="checking" phase="result"
+      block={one} t={p.t} store={p.store} call={call} useSession={p.useSession} />))
+    expect(document.querySelector('.dvui-body')).toBeNull()
+    await act(async () => finish({ ok: true, value: null }))
+    expect(document.querySelector('.dvui-body')).not.toBeNull()
+    await act(async () => root.unmount())
+  })
   it('moves the only editable answer card into the dock and submits once', async () => {
     const one = card('one')
     const call = vi.fn(async (endpoint: string) => endpoint === 'pending'
@@ -105,7 +118,8 @@ describe('cards in the final reply', () => {
     const dock = document.querySelector('.dvui-dock')!
     const button = dock.querySelector('button.dvui-option') as HTMLButtonElement
     expect(button.disabled).toBe(false)
-    expect(document.querySelectorAll('.dvui-view:not(.dvui-settled)')).toHaveLength(1)
+    expect(document.querySelectorAll('.dvui-body')).toHaveLength(1)
+    expect(dock.querySelector('.dvui-body')).not.toBeNull()
     await act(async () => button.click())
     await act(async () => (dock.querySelector('button.dvui-submit') as HTMLButtonElement).click())
     expect(call.mock.calls.filter(([endpoint]) => endpoint === 'reply')).toHaveLength(1)
@@ -291,6 +305,8 @@ describe('cards in the final reply', () => {
     for (let reload = 0; reload < 2; reload += 1) {
       const root = createRoot(document.getElementById('root')!)
       await act(async () => root.render(<ReplyView {...p} />))
+      expect(document.querySelector('.dvui-body')).toBeNull()
+      await act(async () => document.querySelector<HTMLButtonElement>('.dvui-settled-bar')!.click())
       expect((document.querySelector('input[type=number]') as HTMLInputElement).value).toBe('6')
       expect(document.querySelector('.dvui-metric-value')?.textContent).toBe('12')
       expect(document.querySelector('[aria-label=selected]')?.closest('.dvui-option')?.textContent).toBe('Two')
@@ -334,6 +350,8 @@ describe('cards in the final reply', () => {
     const inline = [...document.querySelectorAll('.dvui-root')].find(element => !element.closest('.dvui-dock') && element.querySelector(':scope > .dvui-view'))!
     expect(inline.classList.contains('dvui-dock-owned')).toBe(true)
     expect(inline.querySelector('.dvui-local-note')?.textContent).toBe('waitingDock')
+    expect(inline.querySelector('.dvui-body')).toBeNull()
+    expect(inline.querySelector('.dvui-option')).toBeNull()
     expect(dock.querySelector('.dvui-dock-owned')).toBeNull()
     expect(dock.querySelector('button.dvui-option')).not.toBeNull()
     // The transcript copy grows back once the dock no longer shows the card.

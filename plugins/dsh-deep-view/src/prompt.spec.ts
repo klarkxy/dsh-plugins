@@ -43,8 +43,9 @@ describe('model-facing Deep View protocols', () => {
     }
   })
 
-  it('keeps the always-injected prompt under 9 KB and avoids duplicating it inside the skill', () => {
-    expect(Buffer.byteLength(DEEP_VIEW_PROMPT, 'utf8')).toBeLessThanOrEqual(9000)
+  it('keeps both resident sections under 4.5 KB and delegates advanced details', () => {
+    expect(Buffer.byteLength(DEEP_VIEW_POLICY + DEEP_VIEW_PROMPT, 'utf8')).toBeLessThan(4500)
+    expect(DEEP_VIEW_PROMPT).not.toContain('flow: "forward"')
     expect(DEEP_VIEW_SKILL).not.toContain(DEEP_VIEW_PROMPT)
     expect(DEEP_VIEW_SKILL).not.toContain('### When to use Deep View')
   })
@@ -74,7 +75,6 @@ describe('model-facing Deep View protocols', () => {
     expect(DEEP_VIEW_SKILL).toContain('Sandbox runtime SDK')
     expect(DEEP_VIEW_SKILL).toContain('dv-btn')
     for (const expected of ['when', 'State(', 'Action(', 'currency', 'compact', 'dv-height', 'getState', 'setState', '.dv-c-blue', '.dv-svg-label']) {
-      expect(DEEP_VIEW_PROMPT, expected).toContain(expected)
       expect(DEEP_VIEW_SKILL, expected).toContain(expected)
     }
     for (const text of [DEEP_VIEW_POLICY, DEEP_VIEW_PROMPT, DEEP_VIEW_SKILL]) {
@@ -98,16 +98,16 @@ describe('model-facing Deep View protocols', () => {
     expect(DEEP_VIEW_PROMPT).not.toContain(tick + 'interval' + tick)
     expect(DEEP_VIEW_SKILL).toContain('click-to-select categories')
     for (const token of ['--dsw-alias-bg-base', '--dsw-alias-bg-layer-1', '--dsw-alias-label-primary', '--dsw-alias-label-secondary', '--dsw-alias-border-l2', '--dsw-alias-brand-primary']) {
-      expect(DEEP_VIEW_PROMPT).toContain(token)
+      expect(DEEP_VIEW_SKILL).toContain(token)
     }
     for (const cls of ['dv-card', 'dv-btn', 'dv-table']) {
-      expect(DEEP_VIEW_PROMPT).toContain(cls)
+      expect(DEEP_VIEW_SKILL).toContain(cls)
     }
     expect(DEEP_VIEW_PROMPT).not.toContain('.dsh/deep-view/')
   })
 
   it('keeps the inline card example script parseable', () => {
-    const bodies = [...DEEP_VIEW_PROMPT.matchAll(/```deepui-html\n([\s\S]*?)\n```/g)].map(match => match[1]!)
+    const bodies = [...DEEP_VIEW_SKILL.matchAll(/```deepui-html\n([\s\S]*?)\n```/g)].map(match => match[1]!)
     expect(bodies.length).toBeGreaterThan(0)
     const scripts = bodies.flatMap(body => [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]!))
     expect(scripts.length).toBeGreaterThan(0)
@@ -128,7 +128,7 @@ describe('model-facing Deep View protocols', () => {
     }
   })
 
-  it('provides architecture, comparison, and recalculating estimate examples', () => {
+  it('provides concise architecture and recalculating estimate examples', () => {
     const views = examples(DEEP_VIEW_PROMPT).map(body => compileDeepUi(body))
     expect(views.every(res => res.state === 'complete')).toBe(true)
     const hasSlider = (node: unknown): boolean => Boolean(node && typeof node === 'object' && ((node as { type?: string }).type === 'slider' || ((node as { children?: unknown[] }).children?.some(hasSlider) ?? false)))
