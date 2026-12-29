@@ -72,10 +72,10 @@ describe('normalizeView', () => {
       const [gateway, database] = shownFlow.view.nodes ?? []
       expect(gateway).toMatchObject({ id: 'api_gw', tone: 'success' })
       expect(database).toMatchObject({ id: 'db_main', tone: 'bad' })
-      // The layered layout places a two-node chain left to right.
+      // The layered layout places a two-node chain top to bottom.
       expect(typeof gateway?.x).toBe('number')
       expect(typeof gateway?.y).toBe('number')
-      expect(database!.x!).toBeGreaterThan(gateway!.x!)
+      expect(database!.y!).toBeGreaterThan(gateway!.y!)
       expect(shownFlow.view.edges?.[0]).toMatchObject({ source: 'api_gw', target: 'db_main', label: 'SQL' })
     }
   })

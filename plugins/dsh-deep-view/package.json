@@ -95,7 +95,6 @@
   "dependencies": {
     "@dagrejs/dagre": "^3.1.4",
     "@klarkxy/dsh-plugin-kit": "workspace:*",
-    "@xyflow/react": "12.12.1",
     "jsonrepair": "3.15.0",
     "mafs": "0.21.0",
     "maplibre-gl": "6.18.0",

@@ -73,9 +73,9 @@ describe('dagre flow layout', () => {
     })
   }
 
-  it('flows left to right by default and top to bottom on request', () => {
+  it('flows top to bottom by default and left to right on request', () => {
     const edges = [['a', 'b'], ['b', 'c'], ['c', 'd']].map(([source, target]) => ({ source, target }))
-    for (const [direction, axis] of [[undefined, 'x'], ['LR', 'x'], ['TB', 'y']] as const) {
+    for (const [direction, axis] of [[undefined, 'y'], ['LR', 'x'], ['TB', 'y']] as const) {
       const view = shown({ type: 'flow', id: 'pick', nodes: nodes(4), edges, ...(direction === undefined ? {} : { direction }) })
       const map = byId(placed(view))
       for (const edge of edges) {
