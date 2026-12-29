@@ -449,7 +449,60 @@ describe('visual overhaul CSS contracts', () => {
   it('keeps the dock answer button visible while the card body scrolls', () => {
     expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-body > \.dvui-stack > \.dvui-actions:last-child \{[^}]*position: sticky[^}]*bottom: 0/)
     expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-body > \.dvui-actions:last-child \{[^}]*position: sticky[^}]*bottom: 0/)
-    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-view > \.dvui-body \{[^}]*scroll-padding-bottom: 56px/)
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-view > \.dvui-body \{[^}]*scroll-padding-bottom: var\(--_dvui-dock-scroll-pad-bottom, 56px\)/)
+  })
+  it('syncs --_dvui-dock-scroll-pad-bottom from sticky .dvui-actions height and clears it without sticky actions', async () => {
+    const callbacks: Array<() => void> = []
+    const observed = new Set<Element>()
+    const prevResizeObserver = globalThis.ResizeObserver
+    class MockResizeObserver {
+      private cb: () => void
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = () => cb([], this as unknown as ResizeObserver)
+        callbacks.push(this.cb)
+      }
+      observe(el: Element) { observed.add(el) }
+      unobserve(el: Element) { observed.delete(el) }
+      disconnect() { observed.clear() }
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+    const root = createRoot(document.getElementById('root')!)
+    try {
+      const readOnlyView = { type: 'text' as const, text: 'Progress details' }
+      await act(async () => root.render(<WidgetCard title="Progress" view={readOnlyView} labels={labels} scrollableBody />))
+      expect((document.querySelector('.dvui-body') as HTMLElement).style.getPropertyValue('--_dvui-dock-scroll-pad-bottom')).toBe('0px')
+
+      const formView = {
+        type: 'stack' as const,
+        children: [
+          { type: 'toggle' as const, id: 'flag', label: 'Flag', value: false },
+          { type: 'submit' as const, id: 'go', label: 'Use these assumptions and continue generating the implementation plan' },
+        ],
+      }
+      await act(async () => root.render(<WidgetCard title="Plan" view={formView} labels={labels} onSubmit={vi.fn()} onFillDraft={vi.fn()} scrollableBody />))
+      const body = document.querySelector('.dvui-body') as HTMLElement
+      const actions = document.querySelector('.dvui-actions') as HTMLElement
+      expect(observed.has(actions)).toBe(true)
+
+      let actionsHeight = 46
+      vi.spyOn(actions, 'getBoundingClientRect').mockImplementation(() => ({
+        x: 0, y: 0, top: 0, left: 0, right: 360, bottom: actionsHeight, width: 360, height: actionsHeight, toJSON: () => ({}),
+      }))
+      await act(async () => { callbacks.forEach(cb => cb()) })
+      expect(body.style.getPropertyValue('--_dvui-dock-scroll-pad-bottom')).toBe('56px')
+
+      // Simulate buttons wrapping onto two rows in a narrow 390px dock.
+      actionsHeight = 86
+      await act(async () => { callbacks.forEach(cb => cb()) })
+      expect(body.style.getPropertyValue('--_dvui-dock-scroll-pad-bottom')).toBe('96px')
+
+      // Inline cards (scrollableBody=false) do not write the dock CSS variable.
+      await act(async () => root.render(<WidgetCard title="Inline" view={formView} labels={labels} onSubmit={vi.fn()} onFillDraft={vi.fn()} />))
+      expect((document.querySelector('.dvui-body') as HTMLElement).style.getPropertyValue('--_dvui-dock-scroll-pad-bottom')).toBe('')
+    } finally {
+      await act(async () => root.unmount())
+      vi.stubGlobal('ResizeObserver', prevResizeObserver)
+    }
   })
   it('styles focusable card bodies with the official focus ring and inset offset in the dock', () => {
     expect(viewStyles).toMatch(/\.dvui-root button:focus-visible[^}]*\.dvui-root \.dvui-body:focus-visible \{[^}]*outline:/)

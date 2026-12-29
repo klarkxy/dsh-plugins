@@ -233,7 +233,7 @@ export const viewStyles = `
 .dvui-root.dvui-dock > .dvui-root > * { flex: none; }
 .dvui-root.dvui-dock .dvui-view { flex: 0 1 auto; min-height: 0; }
 .dvui-root.dvui-dock .dvui-view > * { flex: none; }
-.dvui-root.dvui-dock .dvui-view > .dvui-body { flex: 1 1 auto; min-height: 0; margin: -4px; padding: 4px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scroll-padding-bottom: 56px; }
+.dvui-root.dvui-dock .dvui-view > .dvui-body { flex: 1 1 auto; min-height: 0; margin: -4px; padding: 4px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scroll-padding-bottom: var(--_dvui-dock-scroll-pad-bottom, 56px); }
 /* The outermost stack's last action row is the card's answer button. Its negative
    margin covers the stack gap so nothing scrolls through behind the pinned row. */
 .dvui-root.dvui-dock .dvui-body > .dvui-stack > .dvui-actions:last-child { position: sticky; bottom: 0; z-index: 2; margin-top: -14px; padding-top: 14px; background: var(--dsw-alias-bg-layer-1); }

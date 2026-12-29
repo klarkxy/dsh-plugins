@@ -865,8 +865,69 @@ export function LegacyViewCard({ legacy, t = english, children }: { legacy: Lega
   </div>
 }
 
+const DOCK_SCROLL_PADDING_CLEARANCE = 10
+
+function findStickyActions(body: HTMLElement): HTMLElement | null {
+  const last = body.lastElementChild
+  if (!last) return null
+  if (last.classList.contains('dvui-actions')) return last as HTMLElement
+  if (last.classList.contains('dvui-stack')) {
+    const stackLast = last.lastElementChild
+    if (stackLast && stackLast.classList.contains('dvui-actions')) return stackLast as HTMLElement
+  }
+  return null
+}
+
+function useDockScrollPadding(bodyRef: React.RefObject<HTMLDivElement | null>, active: boolean) {
+  useEffect(() => {
+    const body = bodyRef.current
+    if (!active || !body) return undefined
+    let observedSticky: HTMLElement | null = null
+    let resizeObserver: ResizeObserver | undefined
+    const sync = () => {
+      const sticky = findStickyActions(body)
+      if (sticky !== observedSticky) {
+        if (observedSticky) resizeObserver?.unobserve(observedSticky)
+        observedSticky = sticky
+        if (observedSticky) resizeObserver?.observe(observedSticky)
+      }
+      if (!sticky) {
+        if (body.style.getPropertyValue('--_dvui-dock-scroll-pad-bottom') !== '0px') {
+          body.style.setProperty('--_dvui-dock-scroll-pad-bottom', '0px')
+        }
+        return
+      }
+      const height = Math.ceil(sticky.getBoundingClientRect().height || sticky.offsetHeight)
+      if (height > 0) {
+        const next = `${height + DOCK_SCROLL_PADDING_CLEARANCE}px`
+        if (body.style.getPropertyValue('--_dvui-dock-scroll-pad-bottom') !== next) {
+          body.style.setProperty('--_dvui-dock-scroll-pad-bottom', next)
+        }
+      } else if (body.style.getPropertyValue('--_dvui-dock-scroll-pad-bottom') !== '') {
+        body.style.removeProperty('--_dvui-dock-scroll-pad-bottom')
+      }
+    }
+    const win = body.ownerDocument.defaultView
+    const ResizeObs = typeof ResizeObserver === 'function' ? ResizeObserver : win?.ResizeObserver
+    if (typeof ResizeObs === 'function') {
+      resizeObserver = new ResizeObs(sync)
+      resizeObserver.observe(body)
+    }
+    const MutationObs = typeof MutationObserver === 'function' ? MutationObserver : win?.MutationObserver
+    const mutationObserver = typeof MutationObs === 'function' ? new MutationObs(sync) : undefined
+    mutationObserver?.observe(body, { childList: true, subtree: true })
+    sync()
+    return () => {
+      resizeObserver?.disconnect()
+      mutationObserver?.disconnect()
+      body.style.removeProperty('--_dvui-dock-scroll-pad-bottom')
+    }
+  }, [bodyRef, active])
+}
+
 export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onDismiss, busy = false, settled = false, closed = false, embedded = false, answer = null, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, localOnly = false, localNote, ButtonComponent, values, onValuesChange, skeletons, streaming = false, resolveImage, actions, scrollableBody = false }: WidgetCardProps) {
   const titleId = useId()
+  const bodyRef = useRef<HTMLDivElement | null>(null)
   const scopeRef = useRef<((name: string) => unknown) | undefined>(undefined)
   const [note, setNote] = useState<string | undefined>()
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -897,6 +958,7 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onD
   const showBody = !collapsible || expanded
   const [visited, setVisited] = useState(showBody)
   useEffect(() => { if (showBody) setVisited(true) }, [showBody])
+  useDockScrollPadding(bodyRef, scrollableBody && (showBody || visited))
   const toolsOnlyHead = !title && !onDismiss && copyable
   return <div className={`dvui-view ${framed ? 'dvui-framed' : 'dvui-bare'}${selfFramed ? ' dvui-bare-inline' : ''}${settled ? ' dvui-settled' : ''}${closed ? ' dvui-closed' : ''}${embedded ? ' dvui-embedded' : ''}${collapsible && !expanded ? ' dvui-collapsed' : ''}`} data-dvui-streaming={streaming ? '' : undefined} role="group" aria-labelledby={title && showBody ? titleId : undefined} aria-label={title && showBody ? undefined : title || t('View')} aria-busy={busy || undefined}>
     {collapsible && answer ? <button type="button" className="dvui-settled-bar" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
@@ -906,7 +968,7 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onD
     </button> : null}
     {(showBody || visited) && <>
       {showHead ? <div className={`dvui-head${toolsOnlyHead ? ' dvui-head-tools-only' : ''}`}>{title ? <p className="dvui-title" id={titleId}>{title}</p> : null}{copyable ? <button type="button" className="dvui-icon-action" aria-label={t('Copy as Markdown table')} onClick={copyMarkdown}><CopyIcon /></button> : null}{onDismiss ? <button type="button" className="dvui-dismiss" aria-label={t('Dismiss view')} onClick={onDismiss} disabled={busy}>×</button> : null}</div> : null}
-      <div className="dvui-body" tabIndex={scrollableBody ? 0 : undefined} role={scrollableBody ? 'region' : undefined} aria-labelledby={scrollableBody && title ? titleId : undefined} aria-label={scrollableBody && !title ? t('View') : undefined}><WidgetView view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} ask={ask} settled={settled} closed={closed} answer={answer} busy={busy} ButtonComponent={ButtonComponent} t={t} labels={labels} Markdown={Markdown} values={values} onValuesChange={onValuesChange} skeletons={skeletons} resolveImage={resolveImage} scopeRef={scopeRef} /></div>
+      <div ref={bodyRef} className="dvui-body" tabIndex={scrollableBody ? 0 : undefined} role={scrollableBody ? 'region' : undefined} aria-labelledby={scrollableBody && title ? titleId : undefined} aria-label={scrollableBody && !title ? t('View') : undefined}><WidgetView view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} ask={ask} settled={settled} closed={closed} answer={answer} busy={busy} ButtonComponent={ButtonComponent} t={t} labels={labels} Markdown={Markdown} values={values} onValuesChange={onValuesChange} skeletons={skeletons} resolveImage={resolveImage} scopeRef={scopeRef} /></div>
       {note ? <p className="dvui-card-note" role="status">{note}</p> : null}
       {(localOnly || closed) && hasType(view, ANSWER_TYPES) ? <p className="dvui-local-note" role="note">{localNote ?? t('Local preview only; this card does not send an answer.')}</p> : null}
     </>}
