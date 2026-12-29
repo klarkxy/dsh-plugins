@@ -233,7 +233,7 @@ export const viewStyles = `
 .dvui-root.dvui-dock > .dvui-root > * { flex: none; }
 .dvui-root.dvui-dock .dvui-view { flex: 0 1 auto; min-height: 0; }
 .dvui-root.dvui-dock .dvui-view > * { flex: none; }
-.dvui-root.dvui-dock .dvui-view > .dvui-body { flex: 1 1 auto; min-height: 0; margin: -4px; padding: 4px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.dvui-root.dvui-dock .dvui-view > .dvui-body { flex: 1 1 auto; min-height: 0; margin: -4px; padding: 4px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scroll-padding-bottom: 56px; }
 /* The outermost stack's last action row is the card's answer button. Its negative
    margin covers the stack gap so nothing scrolls through behind the pinned row. */
 .dvui-root.dvui-dock .dvui-body > .dvui-stack > .dvui-actions:last-child { position: sticky; bottom: 0; z-index: 2; margin-top: -14px; padding-top: 14px; background: var(--dsw-alias-bg-layer-1); }
@@ -278,7 +278,8 @@ export const viewStyles = `
 .dvui-root .dvui-canvas-errors-list { margin: 0; padding: 0 0 0 18px; color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary)); font-size: 12px; line-height: 18px; }
 .dvui-root .dvui-canvas-errors-list li { overflow-wrap: anywhere; white-space: pre-wrap; }
 .dvui-root .dvui-canvas-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.dvui-root button:focus-visible,.dvui-root a:focus-visible,.dvui-root input:focus-visible,.dvui-root textarea:focus-visible,.dvui-root summary:focus-visible,.dvui-root .dvui-chart-svg:focus-visible { ${officialFocus()}; }
+.dvui-root button:focus-visible,.dvui-root a:focus-visible,.dvui-root input:focus-visible,.dvui-root textarea:focus-visible,.dvui-root summary:focus-visible,.dvui-root .dvui-chart-svg:focus-visible,.dvui-root .dvui-body:focus-visible { ${officialFocus()}; }
+.dvui-root.dvui-dock .dvui-view > .dvui-body:focus-visible { outline-offset: -2px; }
 @media (hover: hover) { .dvui-root .dvui-tools:not(:focus-within):not([data-open]) { opacity: 0; } .dvui-root .dvui-chart:hover .dvui-tools { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .dvui-root * { transition: none !important; } }
 @keyframes dvui-card-in { from { opacity:0 } to { opacity:1 } }

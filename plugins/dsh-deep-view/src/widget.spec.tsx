@@ -449,6 +449,40 @@ describe('visual overhaul CSS contracts', () => {
   it('keeps the dock answer button visible while the card body scrolls', () => {
     expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-body > \.dvui-stack > \.dvui-actions:last-child \{[^}]*position: sticky[^}]*bottom: 0/)
     expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-body > \.dvui-actions:last-child \{[^}]*position: sticky[^}]*bottom: 0/)
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-view > \.dvui-body \{[^}]*scroll-padding-bottom: 56px/)
+  })
+  it('styles focusable card bodies with the official focus ring and inset offset in the dock', () => {
+    expect(viewStyles).toMatch(/\.dvui-root button:focus-visible[^}]*\.dvui-root \.dvui-body:focus-visible \{[^}]*outline:/)
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-view > \.dvui-body:focus-visible \{[^}]*outline-offset: -2px/)
+  })
+  it('makes .dvui-body a focusable named region only when scrollableBody is true', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const simpleView = { type: 'text' as const, text: 'Progress details' }
+
+    await act(async () => root.render(<WidgetCard title="Inline Card" view={simpleView} labels={labels} />))
+    const inlineBody = document.querySelector('.dvui-body')!
+    expect(inlineBody.getAttribute('tabindex')).toBeNull()
+    expect(inlineBody.getAttribute('role')).toBeNull()
+    expect(inlineBody.getAttribute('aria-labelledby')).toBeNull()
+    expect(inlineBody.getAttribute('aria-label')).toBeNull()
+
+    await act(async () => root.render(<WidgetCard title="Dock Card" view={simpleView} labels={labels} scrollableBody />))
+    const titledBody = document.querySelector('.dvui-body')!
+    const titleId = document.querySelector('.dvui-title')?.id
+    expect(titleId).toBeTruthy()
+    expect(titledBody.getAttribute('tabindex')).toBe('0')
+    expect(titledBody.getAttribute('role')).toBe('region')
+    expect(titledBody.getAttribute('aria-labelledby')).toBe(titleId)
+    expect(titledBody.getAttribute('aria-label')).toBeNull()
+
+    await act(async () => root.render(<WidgetCard view={simpleView} labels={labels} scrollableBody />))
+    const untitledBody = document.querySelector('.dvui-body')!
+    expect(untitledBody.getAttribute('tabindex')).toBe('0')
+    expect(untitledBody.getAttribute('role')).toBe('region')
+    expect(untitledBody.getAttribute('aria-labelledby')).toBeNull()
+    expect(untitledBody.getAttribute('aria-label')).toBe('View')
+
+    await act(async () => root.unmount())
   })
   it('animates only explicitly moving SVG paths when motion is allowed', () => {
     expect(richStyles).toMatch(/@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.dvui-root \.dvui-flow-link\[data-motion\]/)

@@ -63,6 +63,8 @@ export type WidgetCardProps = {
   resolveImage?: (src: string) => Promise<string | undefined>
   /** Title-bar affordances. */
   actions?: WidgetCardActions
+  /** Make the card body keyboard-focusable as a named scroll region (e.g. inside the capped composer dock). */
+  scrollableBody?: boolean
   /** @deprecated Numeric values always render immediately. */
   noMotion?: boolean
 }
@@ -863,7 +865,7 @@ export function LegacyViewCard({ legacy, t = english, children }: { legacy: Lega
   </div>
 }
 
-export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onDismiss, busy = false, settled = false, closed = false, embedded = false, answer = null, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, localOnly = false, localNote, ButtonComponent, values, onValuesChange, skeletons, streaming = false, resolveImage, actions }: WidgetCardProps) {
+export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onDismiss, busy = false, settled = false, closed = false, embedded = false, answer = null, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, localOnly = false, localNote, ButtonComponent, values, onValuesChange, skeletons, streaming = false, resolveImage, actions, scrollableBody = false }: WidgetCardProps) {
   const titleId = useId()
   const scopeRef = useRef<((name: string) => unknown) | undefined>(undefined)
   const [note, setNote] = useState<string | undefined>()
@@ -904,7 +906,7 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onD
     </button> : null}
     {(showBody || visited) && <>
       {showHead ? <div className={`dvui-head${toolsOnlyHead ? ' dvui-head-tools-only' : ''}`}>{title ? <p className="dvui-title" id={titleId}>{title}</p> : null}{copyable ? <button type="button" className="dvui-icon-action" aria-label={t('Copy as Markdown table')} onClick={copyMarkdown}><CopyIcon /></button> : null}{onDismiss ? <button type="button" className="dvui-dismiss" aria-label={t('Dismiss view')} onClick={onDismiss} disabled={busy}>×</button> : null}</div> : null}
-      <div className="dvui-body"><WidgetView view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} ask={ask} settled={settled} closed={closed} answer={answer} busy={busy} ButtonComponent={ButtonComponent} t={t} labels={labels} Markdown={Markdown} values={values} onValuesChange={onValuesChange} skeletons={skeletons} resolveImage={resolveImage} scopeRef={scopeRef} /></div>
+      <div className="dvui-body" tabIndex={scrollableBody ? 0 : undefined} role={scrollableBody ? 'region' : undefined} aria-labelledby={scrollableBody && title ? titleId : undefined} aria-label={scrollableBody && !title ? t('View') : undefined}><WidgetView view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} ask={ask} settled={settled} closed={closed} answer={answer} busy={busy} ButtonComponent={ButtonComponent} t={t} labels={labels} Markdown={Markdown} values={values} onValuesChange={onValuesChange} skeletons={skeletons} resolveImage={resolveImage} scopeRef={scopeRef} /></div>
       {note ? <p className="dvui-card-note" role="status">{note}</p> : null}
       {(localOnly || closed) && hasType(view, ANSWER_TYPES) ? <p className="dvui-local-note" role="note">{localNote ?? t('Local preview only; this card does not send an answer.')}</p> : null}
     </>}
