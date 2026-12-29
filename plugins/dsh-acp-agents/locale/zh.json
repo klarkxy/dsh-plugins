@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ACP Agents",
+    "description": "把兼容 ACP 的外部命令行智能体接入为 DeepSeek Harness 的模型路由。"
+  }
+}

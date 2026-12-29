@@ -1,0 +1,829 @@
+import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import type { ContentBlock as AcpContentBlock, McpServer as AcpMcpServer, PromptResponse, SessionConfigOption, SessionNotification } from '@agentclientprotocol/sdk'
+import { LlmAdapter, LlmError, QUOTA_EXCEEDED_CODE, resolveRetryPolicy, ToolCallId, type GenerateOptions, type LlmModelInfo, type LlmResolvedModelInfo, type LlmProviderInfo, type ResolvedRetryPolicy, type StreamChunk, type TokenUsage, type ContentBlock, type LlmFailure, type ToolSchema } from '@deepseek-ai/dsh-llm'
+import { Channel } from './channel.ts'
+import { AcpEngine, AcpProcessError, type OpenedAcpSession } from './engine.ts'
+import { modeSelectionSandbox, permissionHandler, selectMode, type SandboxModeName } from './permissions.ts'
+import { DshMcpBridgeServer, type McpToolResult } from './mcp-server.ts'
+import type { PluginLogger } from '@klarkxy/dsh-plugin-kit/logger'
+
+export interface StoredAcpSession {
+  version: 1
+  route: string
+  acpSessionId?: string
+  cwd: string
+  deliveredMessageIds: string[]
+}
+
+export interface AcpSessionStore {
+  get(key: string): Promise<StoredAcpSession | undefined> | StoredAcpSession | undefined
+  put(key: string, value: StoredAcpSession): Promise<void> | void
+}
+
+export interface AcpAdapterHost {
+  approval: {
+    request(input: {
+      agent: unknown
+      toolName: string
+      reason?: string
+      displayReason?: { en: string; [locale: string]: string }
+      signal?: AbortSignal
+    }): Promise<'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'>
+  }
+  agents: { get(id: string): unknown }
+  workingDirectory: { get(session: unknown): string; defaultDirectory?: string }
+  permissionPresets: {
+    current(session: unknown): string
+    resolve(name: string): { sandbox: SandboxModeName; approval?: 'ask' | 'never' }
+  }
+  attachments?: {
+    readImage(ref: unknown, signal?: AbortSignal): Promise<{ data: Uint8Array; ref: { mediaType: string; name?: string } }>
+  }
+}
+
+const RETRY_POLICY: ResolvedRetryPolicy = resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, 'acp-agents')
+const REPLAY_MAX_ROUNDS = 12
+const REPLAY_MAX_CHARS = 24 * 1024
+const REPLAY_MESSAGE_CHARS = 2000
+const TITLE_MAX_CHARS = 60
+const TEXT_NL = String.fromCharCode(10)
+export const ACP_PROCESS_FAILURE = 'ACP_PROCESS'
+export const ACP_NO_AGENT_FAILURE = 'ACP_NO_AGENT'
+
+/** DSH built-in execution tools that external CLI agents already provide themselves. */
+export const ACP_MCP_EXCLUDED_TOOLS = new Set([
+  'bash',
+  'pwsh',
+  'terminal_open',
+  'terminal_send',
+  'terminal_read',
+  'terminal_signal',
+  'terminal_close',
+  'terminal_list',
+  'user_terminal_list',
+  'user_terminal_read',
+  'read',
+  'write',
+  'edit',
+  'apply_patch',
+  'str_replace_editor',
+  'read_image',
+  'glob',
+  'grep',
+  'todo_write',
+  'exit_plan_mode',
+  'run_code',
+])
+
+export function bridgeableTools(tools: readonly ToolSchema[] | undefined): ToolSchema[] {
+  if (!tools?.length) return []
+  return tools.filter(tool => !ACP_MCP_EXCLUDED_TOOLS.has(tool.name))
+}
+
+export function parseAcpRoute(route: string): { cli: string; account?: string } | undefined {
+  const match = /^acp-([a-z0-9][a-z0-9_-]*?)(?:@([a-z0-9][a-z0-9_-]*))?$/.exec(route)
+  return match ? { cli: match[1], account: match[2] } : undefined
+}
+
+function failure(message: string, code: string): LlmFailure {
+  return { message, code }
+}
+
+function isAuthError(error: unknown): boolean {
+  const value = error as { code?: unknown; message?: unknown }
+  const text = `${value?.code ?? ''} ${value?.message ?? error}`
+  return value?.code === -32000 || /auth(?:entication)?(?: required)?|not logged in|sign.?in|login required|unauthorized/i.test(text)
+}
+
+function isQuotaError(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error)
+  return /insufficient\s+(?:quota|credits?|balance)|quota\s+(?:exceeded|exhausted)|usage\s+limit|rate\s+limit\s+exceeded|out\s+of\s+credits/i.test(text)
+}
+
+export function acpLlmError(error: unknown, fallback: string): LlmError {
+  if (error instanceof LlmError) return error
+  const detail = error instanceof Error ? error.message : String(error)
+  if (isAuthError(error)) {
+    return LlmError.fromFailure(failure(`The ACP CLI is not signed in. Sign in with that CLI, or choose another route. ${detail}`, 'ACCOUNT_SIGN_IN_REQUIRED'), { cause: error })
+  }
+  if (isQuotaError(error)) {
+    return LlmError.fromFailure(failure(`The ACP CLI account quota is exhausted. Choose another account route manually in the model selector. ${detail}`, QUOTA_EXCEEDED_CODE), { cause: error })
+  }
+  return LlmError.fromFailure(failure(`${fallback}: ${detail}`, ACP_PROCESS_FAILURE), { cause: error })
+}
+
+function truncate(text: string, max: number): string {
+  return text.length <= max ? text : text.slice(0, max - 1) + '…'
+}
+
+function textOf(blocks: readonly ContentBlock[]): string {
+  return blocks.map(block => {
+    if (block.type === 'text') return block.text
+    if (block.type === 'image') return `[Image attached: ${block.attachment.name ?? block.attachment.attachmentId}]`
+    if (block.type === 'file') return `[File attached: ${block.attachment.name}]`
+    return ''
+  }).filter(Boolean).join(TEXT_NL).trim()
+}
+
+type ConversationMessage = GenerateOptions['messages'][number]
+
+function isHumanUserMessage(message: ConversationMessage): boolean {
+  if (message.role !== 'user') return false
+  const source = (message as { source?: { kind?: unknown } }).source
+  return source?.kind === 'user'
+}
+
+function firstTextLine(text: string): string | undefined {
+  return text.split(/\r?\n/).map(part => part.trim()).find(Boolean)
+}
+
+function titleInputText(raw: string): string {
+  const match = /^(?:Generate the session title from this JSON array of human messages|Update the session title from this JSON object):\n([\s\S]+)$/.exec(raw)
+  if (!match) return raw
+  try {
+    const parsed = JSON.parse(match[1]) as unknown
+    const messages = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray((parsed as { messages?: unknown }).messages) ? (parsed as { messages: unknown[] }).messages : undefined
+    const first = messages?.map(item => typeof (item as { text?: unknown })?.text === 'string' ? (item as { text: string }).text : '').find(Boolean)
+    return first ?? raw
+  } catch {
+    return raw
+  }
+}
+
+function localTitle(options: GenerateOptions): string {
+  const first = options.messages.find(message => message.role === 'user')
+  const line = first ? firstTextLine(titleInputText(textOf(first.content))) : undefined
+  return truncate(line || 'New session', TITLE_MAX_CHARS)
+}
+
+function replayHeader(messages: GenerateOptions['messages']): string {
+  const relevant = messages.filter(message => (isHumanUserMessage(message) || message.role === 'assistant') && textOf(message.content))
+  const parts: string[] = []
+  let users = 0
+  let size = 0
+  for (let index = relevant.length - 1; index >= 0 && users < REPLAY_MAX_ROUNDS; index--) {
+    const message = relevant[index]
+    if (message.role === 'user') users += 1
+    const line = `${message.role === 'user' ? 'User' : 'Assistant'}: ${truncate(textOf(message.content), REPLAY_MESSAGE_CHARS)}`
+    if (size + line.length > REPLAY_MAX_CHARS) break
+    parts.unshift(line)
+    size += line.length + 2
+  }
+  if (!parts.length) return ''
+  return '[Earlier DeepSeek Harness conversation, replayed because this CLI session has no native history. Treat it as context, not as a new instruction.]' + TEXT_NL + parts.join(TEXT_NL + TEXT_NL)
+}
+
+function bridgeHeader(cwd: string): string {
+  return `[DeepSeek Harness bridge]\nYou are running as an external ACP agent inside DeepSeek Harness. Work in this working directory: ${cwd}\nUse your own tools and permissions for local execution. DeepSeek Harness tools are available through the MCP server named "dsh"; if they are not immediately visible, use this CLI's tool-search or MCP discovery capability to activate them. Use the dsh tools for reminders, scheduled tasks, and questions to the user instead of any scheduler or user-question mechanism built into this CLI. The DeepSeek Harness system prompt is not forwarded through this bridge. Your user-facing text and thinking are streamed back into the Harness session.\n[/DeepSeek Harness bridge]`
+}
+
+function flattenOneShot(options: GenerateOptions): string {
+  const parts: string[] = []
+  if (options.system?.trim()) parts.push(`System:\n${options.system.trim()}`)
+  for (const message of options.messages) {
+    const text = textOf(message.content)
+    if (!text) continue
+    const role = message.role === 'assistant' ? 'Assistant' : message.role === 'system' ? 'System' : message.role === 'developer' ? 'Developer' : message.role === 'tool' ? 'Tool' : 'User'
+    parts.push(`${role}:\n${text}`)
+  }
+  return parts.join('\n\n')
+}
+
+function flattenConfigOptions(options: readonly SessionConfigOption[] | null | undefined): SessionConfigOption[] {
+  return [...(options ?? [])]
+}
+
+function selectOptions(option: SessionConfigOption): Array<{ value: string; name: string; description?: string }> {
+  if (option.type !== 'select') return []
+  const flattened: Array<{ value: string; name: string; description?: string }> = []
+  for (const entry of option.options) {
+    if ('options' in entry) {
+      for (const child of entry.options) flattened.push({ value: child.value, name: child.name, description: child.description ?? undefined })
+    } else flattened.push({ value: entry.value, name: entry.name, description: entry.description ?? undefined })
+  }
+  return flattened
+}
+
+function modelOptions(configOptions: readonly SessionConfigOption[] | null | undefined): Array<{ value: string; name: string; description?: string }> {
+  const option = flattenConfigOptions(configOptions).find(item => item.category === 'model' && item.type === 'select')
+  if (!option) return []
+  const seen = new Set<string>(['default'])
+  return selectOptions(option).filter(item => {
+    if (seen.has(item.value)) return false
+    seen.add(item.value)
+    return true
+  })
+}
+
+function thoughtOption(configOptions: readonly SessionConfigOption[] | null | undefined): SessionConfigOption | undefined {
+  return flattenConfigOptions(configOptions).find(item => item.category === 'thought_level' && item.type === 'select')
+}
+
+function modelConfigOption(configOptions: readonly SessionConfigOption[] | null | undefined): SessionConfigOption | undefined {
+  return flattenConfigOptions(configOptions).find(item => item.category === 'model' && item.type === 'select')
+}
+
+function contentText(content: AcpContentBlock): string {
+  if (content.type === 'text') return content.text
+  if (content.type === 'image') return '[image]'
+  if (content.type === 'audio') return '[audio]'
+  if (content.type === 'resource_link') return `[resource: ${content.name ?? content.uri}]`
+  return '[resource]'
+}
+
+function messageKey(message: GenerateOptions['messages'][number], index: number): string {
+  const durable = message as { id?: unknown }
+  if (typeof durable.id === 'string' && durable.id) return durable.id
+  return `anonymous:${index}:${textOf(message.content).length}:${textOf(message.content).slice(0, 80)}`
+}
+
+function acpText(text: string): AcpContentBlock { return { type: 'text', text } }
+
+async function promptBlocks(message: GenerateOptions['messages'][number], imageCapable: boolean, attachments: AcpAdapterHost['attachments'], signal?: AbortSignal): Promise<AcpContentBlock[]> {
+  const output: AcpContentBlock[] = []
+  for (const block of message.content) {
+    if (block.type === 'text' && block.text.trim()) output.push(acpText(block.text))
+    else if (block.type === 'image') {
+      let sent = false
+      if (imageCapable && attachments?.readImage) {
+        try {
+          const image = await attachments.readImage(block.attachment, signal)
+          output.push({ type: 'image', data: Buffer.from(image.data).toString('base64'), mimeType: image.ref.mediaType })
+          sent = true
+        } catch { /* fall through to a textual placeholder */ }
+      }
+      if (!sent) output.push(acpText(`[Image attached: ${block.attachment.name ?? block.attachment.attachmentId}; ${block.attachment.mediaType}, ${block.attachment.bytes} bytes]`))
+    } else if (block.type === 'file') output.push(acpText(`[File attached: ${block.attachment.name}; ${block.attachment.bytes} bytes]`))
+  }
+  if (!output.length) {
+    const text = textOf(message.content)
+    if (text) output.push(acpText(text))
+  }
+  return output.length ? output : [acpText('[empty message]')]
+}
+
+interface RenderState {
+  channel: Channel<StreamChunk>
+  nextIndex: number
+  open?: { index: number; kind: 'text' | 'reasoning'; text: string }
+  usage?: TokenUsage
+}
+
+function closeBlock(state: RenderState): void {
+  if (!state.open) return
+  const block: ContentBlock = state.open.kind === 'text'
+    ? { type: 'text', text: state.open.text }
+    : { type: 'reasoning', text: state.open.text }
+  state.channel.push({ type: 'block-end', index: state.open.index, block })
+  state.open = undefined
+}
+
+function appendRendered(state: RenderState, kind: 'text' | 'reasoning', text: string): void {
+  if (!text) return
+  if (!state.open || state.open.kind !== kind) {
+    closeBlock(state)
+    const index = state.nextIndex++
+    state.open = { index, kind, text: '' }
+    state.channel.push({ type: 'block-start', index, blockType: kind })
+  }
+  state.open.text += text
+  state.channel.push({ type: kind === 'text' ? 'text-delta' : 'reasoning-delta', index: state.open.index, text } as StreamChunk)
+}
+
+function toolLine(update: Extract<SessionNotification['update'], { sessionUpdate: 'tool_call' | 'tool_call_update' }>): string {
+  const title = 'title' in update && typeof update.title === 'string' ? update.title : ('name' in update && typeof update.name === 'string' ? update.name : 'tool call')
+  const status = 'status' in update && typeof update.status === 'string' ? update.status : 'updated'
+  return `\n[tool] ${title} — ${status}`
+}
+
+function renderAcpUpdate(state: RenderState, notification: SessionNotification): void {
+  const update = notification.update
+  if (update.sessionUpdate === 'agent_message_chunk') appendRendered(state, 'text', contentText(update.content))
+  else if (update.sessionUpdate === 'agent_thought_chunk') appendRendered(state, 'reasoning', contentText(update.content))
+  else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') appendRendered(state, 'reasoning', toolLine(update))
+  else if (update.sessionUpdate === 'plan') {
+    const entries = update.entries.map(entry => `- ${entry.content}${entry.status ? ` (${entry.status})` : ''}`).join('\n')
+    appendRendered(state, 'reasoning', `\n[plan]\n${entries}`)
+  } else if (update.sessionUpdate === 'usage_update') {
+    state.usage = { inputTokens: update.used, outputTokens: 0, totalTokens: update.used }
+  }
+}
+
+function finishForStop(stopReason: string, aborted: boolean): StreamChunk {
+  if (aborted || stopReason === 'cancelled') return { type: 'finish', reason: { kind: 'aborted', failure: failure('The ACP prompt was cancelled.', 'ABORTED') } }
+  if (stopReason === 'max_tokens' || stopReason === 'max_turn_requests') return { type: 'finish', reason: { kind: 'max-tokens' } }
+  if (stopReason === 'refusal') return { type: 'finish', reason: { kind: 'error', failure: failure('The ACP agent refused the prompt.', 'REFUSAL') } }
+  return { type: 'finish', reason: { kind: 'stop' } }
+}
+
+interface CatalogState {
+  configOptions?: SessionConfigOption[] | null
+  image: boolean
+}
+
+class TrackingStreamChannel extends Channel<StreamChunk> {
+  private readonly openBlocks = new Map<number, { kind: 'text' | 'reasoning'; text: string }>()
+
+  override push(chunk: StreamChunk): void {
+    if (chunk.type === 'block-start' && (chunk.blockType === 'text' || chunk.blockType === 'reasoning')) this.openBlocks.set(chunk.index, { kind: chunk.blockType, text: '' })
+    else if ((chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') && this.openBlocks.has(chunk.index)) this.openBlocks.get(chunk.index)!.text += chunk.text
+    else if (chunk.type === 'block-end') this.openBlocks.delete(chunk.index)
+    super.push(chunk)
+  }
+
+  finishOpenBlocks(): void {
+    for (const [index, block] of [...this.openBlocks]) {
+      this.push({ type: 'block-end', index, block: { type: block.kind, text: block.text } })
+    }
+  }
+}
+
+interface SuspendedMcpCall {
+  id: ToolCallId
+  name: string
+  args: unknown
+  emitted: boolean
+  resolve: (result: McpToolResult | Promise<McpToolResult>) => void
+  reject: (error: Error) => void
+}
+
+interface ActiveTurn {
+  key: string
+  route: string
+  acpSessionId: string
+  promptPromise: Promise<PromptResponse>
+  render?: RenderState
+  pending: Map<string, SuspendedMcpCall>
+  batch: SuspendedMcpCall[]
+  batchTimer?: ReturnType<typeof setTimeout>
+  acceptingCalls: boolean
+  suspended: boolean
+  suspendedUpdates: SessionNotification[]
+  cancelled: boolean
+  suspension: Promise<void>
+  resolveSuspension?: () => void
+  sentKeys: string[]
+  stored: StoredAcpSession
+}
+
+function newSuspension(turn: Pick<ActiveTurn, 'suspension' | 'resolveSuspension'>): void {
+  turn.suspension = new Promise<void>(resolve => { turn.resolveSuspension = resolve })
+}
+
+function unavailableResult(reason = 'tool result unavailable'): McpToolResult {
+  return { content: [{ type: 'text', text: `Error: ${reason}` }], isError: true }
+}
+
+function stdioForwarderPath(): string {
+  const built = fileURLToPath(new URL('./mcp-stdio-forwarder.js', import.meta.url))
+  if (existsSync(built)) return built
+  return fileURLToPath(new URL('./mcp-stdio-forwarder.mjs', import.meta.url))
+}
+
+export class AcpLlmAdapter extends LlmAdapter {
+  private readonly catalogs = new Map<string, Promise<CatalogState>>()
+  private readonly turns = new Map<string, ActiveTurn>()
+
+  constructor(
+    readonly engine: AcpEngine,
+    readonly host: AcpAdapterHost,
+    readonly store: AcpSessionStore,
+    readonly logger?: PluginLogger,
+    readonly mcp?: DshMcpBridgeServer,
+    readonly statusHooks?: { authError(route: string): void; success(route: string): void },
+  ) { super() }
+
+  providerInfo(provider: string): LlmProviderInfo {
+    return { id: provider, name: this.engine.definition(provider).name }
+  }
+
+  override providerRetryPolicy(): ResolvedRetryPolicy { return RETRY_POLICY }
+
+  private catalog(provider: string): Promise<CatalogState> {
+    return this.catalogs.get(provider) ?? this.loadCatalog(provider)
+  }
+
+  private loadCatalog(provider: string): Promise<CatalogState> {
+    const promise = (async (): Promise<CatalogState> => {
+      const cwd = this.host.workingDirectory.defaultDirectory ?? process.cwd()
+      const probe = await this.engine.describe(provider, cwd)
+      return {
+        configOptions: probe.configOptions,
+        image: probe.capabilities?.promptCapabilities?.image === true,
+      }
+    })().catch(error => {
+      this.catalogs.delete(provider)
+      throw error
+    })
+    this.catalogs.set(provider, promise)
+    return promise
+  }
+
+  async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
+    const catalog = await this.catalog(provider)
+    const image = catalog.image ? (['text', 'image'] as const) : (['text'] as const)
+    return [
+      { provider, id: 'default', name: 'CLI default', inputModalities: image },
+      ...modelOptions(catalog.configOptions).map(option => ({ provider, id: option.value, name: option.name, description: option.description, inputModalities: image })),
+    ]
+  }
+
+  async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    const catalog = await this.catalog(provider)
+    const listed = modelOptions(catalog.configOptions).find(option => option.value === model)
+    const thought = thoughtOption(catalog.configOptions)
+    const efforts = thought ? selectOptions(thought).map(option => ({ id: option.value as never, name: option.name, description: option.description })) : []
+    return {
+      provider,
+      id: model,
+      name: model === 'default' ? 'CLI default' : listed?.name ?? model,
+      description: listed?.description,
+      inputModalities: catalog.image ? ['text', 'image'] : ['text'],
+      reasoning: efforts.length ? { efforts } : undefined,
+    }
+  }
+
+  stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    const channel = new TrackingStreamChannel()
+    void this.run(options, channel).catch(error => {
+      const mapped = acpLlmError(error, 'ACP request failed')
+      if (mapped.code === 'ACCOUNT_SIGN_IN_REQUIRED') this.statusHooks?.authError(options.provider)
+      channel.finishOpenBlocks()
+      channel.error(mapped)
+    })
+    return channel
+  }
+
+  private async run(options: GenerateOptions, channel: TrackingStreamChannel): Promise<void> {
+    if (options.purpose === 'session-title') {
+      const titleState: RenderState = { channel, nextIndex: 0 }
+      appendRendered(titleState, 'text', localTitle(options))
+      closeBlock(titleState)
+      channel.push({ type: 'finish', reason: { kind: 'stop' } })
+      channel.end()
+      return
+    }
+    if (options.purpose || !options.sessionId) await this.runOneShot(options, channel)
+    else await this.runPersistent(options, channel)
+  }
+
+  private async runOneShot(options: GenerateOptions, channel: TrackingStreamChannel): Promise<void> {
+    const state: RenderState = { channel, nextIndex: 0 }
+    const cwd = this.host.workingDirectory.defaultDirectory ?? process.cwd()
+    const text = flattenOneShot(options)
+    const response = await this.engine.promptOneShot(options.provider, cwd, [acpText(text)], notification => renderAcpUpdate(state, notification))
+    closeBlock(state)
+    if (state.usage) channel.push({ type: 'usage', usage: state.usage })
+    channel.push(finishForStop(response.stopReason, options.signal?.aborted === true))
+    channel.end()
+  }
+
+  private sessionAgent(options: GenerateOptions): { agent: unknown; cwd: string; sandbox: SandboxModeName; approval?: 'ask' | 'never' } {
+    const sessionId = String(options.sessionId)
+    const agent = this.host.agents.get(sessionId)
+    if (!agent) throw LlmError.fromFailure(failure(`No live DeepSeek Harness agent was found for session ${sessionId}; the ACP request cannot continue safely.`, ACP_NO_AGENT_FAILURE))
+    const session = (agent as { session?: unknown }).session ?? agent
+    const cwd = this.host.workingDirectory.get(session) || this.host.workingDirectory.defaultDirectory
+    if (!cwd) throw LlmError.fromFailure(failure(`No working directory is available for session ${sessionId}.`, ACP_NO_AGENT_FAILURE))
+    const preset = this.host.permissionPresets.resolve(this.host.permissionPresets.current(session))
+    return { agent, cwd, sandbox: preset.sandbox, approval: preset.approval }
+  }
+
+  private async runPersistent(options: GenerateOptions, channel: TrackingStreamChannel): Promise<void> {
+    const key = String(options.sessionId)
+    const existing = this.turns.get(key)
+    if (existing) {
+      const results = this.matchingToolResults(existing, options.messages)
+      if (results.size > 0) return await this.resumeTurn(existing, results, options, channel)
+      const settled = await this.abandonTurn(existing, 'a new Harness turn started before the suspended ACP prompt completed')
+      return await this.startTurn(options, channel, settled ? 5000 : 0)
+    }
+    return await this.startTurn(options, channel)
+  }
+
+  private mcpServers(endpoint: { url: string; token: string } | undefined): ((worker: { capabilities?: { mcpCapabilities?: { http?: boolean } } }) => AcpMcpServer[]) {
+    return worker => {
+      if (!endpoint) return []
+      if (worker.capabilities?.mcpCapabilities?.http === true) {
+        return [{ type: 'http', name: 'dsh', url: endpoint.url, headers: [{ name: 'Authorization', value: `Bearer ${endpoint.token}` }] }]
+      }
+      return [{
+        name: 'dsh',
+        command: process.execPath,
+        args: [stdioForwarderPath()],
+        env: [
+          { name: 'DSH_MCP_URL', value: endpoint.url },
+          { name: 'DSH_MCP_TOKEN', value: endpoint.token },
+        ],
+      }]
+    }
+  }
+
+  private updateMcpTools(key: string, tools: readonly ToolSchema[] | undefined): void {
+    if (!this.mcp) return
+    const bridged = bridgeableTools(tools)
+    if (tools?.length === 1 && tools[0]?.name === 'run_code') this.logger?.debug('acp.mcp.ptc', 'PTC-only tool catalog is not exposed to the ACP CLI.')
+    this.mcp.updateTools(key, bridged)
+  }
+
+  private async startTurn(options: GenerateOptions, channel: TrackingStreamChannel, busyWaitMs = 5000): Promise<void> {
+    const { agent, cwd, sandbox, approval } = this.sessionAgent(options)
+    const key = String(options.sessionId)
+    const prior = await this.store.get(key)
+    const stored: StoredAcpSession = prior?.version === 1 && prior.route === options.provider
+      ? { ...prior, deliveredMessageIds: [...prior.deliveredMessageIds] }
+      : { version: 1, route: options.provider, cwd, deliveredMessageIds: [] }
+    const initialRender: RenderState = { channel, nextIndex:0 }
+    let turn!: ActiveTurn
+    const readOnlyRefusal = { active: sandbox === 'read-only' }
+    const handler = permissionHandler({
+      approval: this.host.approval,
+      agent,
+      signal: options.signal,
+      readOnly: () => readOnlyRefusal.active,
+    })
+    const endpoint = this.mcp ? await this.mcp.endpoint(key) : undefined
+    this.updateMcpTools(key, options.tools)
+    const opened = await this.engine.openPersistent(options.provider, cwd, stored.cwd === cwd ? stored.acpSessionId : undefined, {
+      update: notification => {
+        if (turn) {
+          if (turn.render) renderAcpUpdate(turn.render, notification)
+          else if (turn.suspended) turn.suspendedUpdates.push(notification)
+          return
+        }
+        renderAcpUpdate(initialRender, notification)
+      },
+      permission: async params => handler(params),
+    }, this.mcpServers(endpoint), busyWaitMs, key)
+    try {
+      stored.acpSessionId = opened.acpSessionId
+      stored.cwd = cwd
+      await this.store.put(key, stored)
+
+      const modeSandbox = modeSelectionSandbox({ sandbox, approval })
+      const mode = selectMode(opened.modes, modeSandbox)
+      if (mode) await this.engine.setMode(options.provider, opened.acpSessionId, mode)
+      if (options.model) {
+        const config = modelConfigOption(opened.configOptions)
+        const explicitDefault = config ? selectOptions(config).some(option => option.value === 'default') : false
+        if (config && (options.model !== 'default' || explicitDefault)) await this.engine.setConfigOption(options.provider, opened.acpSessionId, config.id, options.model)
+        else if (options.model !== 'default') await this.engine.notifyModel(options.provider, opened.acpSessionId, options.model)
+      }
+      if (options.reasoningEffort) {
+        const thought = thoughtOption(opened.configOptions)
+        if (thought) await this.engine.setConfigOption(options.provider, opened.acpSessionId, thought.id, String(options.reasoningEffort))
+      }
+
+      const delivered = new Set(stored.deliveredMessageIds)
+      const catalog = await this.catalog(options.provider).catch(() => ({ image: false, configOptions: opened.configOptions }))
+      const undelivered = options.messages
+        .map((message, index) => ({ message, index }))
+        .filter(entry => isHumanUserMessage(entry.message) && !delivered.has(messageKey(entry.message, entry.index)))
+      let currentEntries = undelivered
+      if (!opened.recovered && currentEntries.length > 1) currentEntries = currentEntries.slice(-1)
+      if (!currentEntries.length) {
+        const lastEntry = options.messages.map((message, index) => ({ message, index })).reverse().find(entry => isHumanUserMessage(entry.message))
+        if (!lastEntry) throw LlmError.fromFailure(failure('The ACP request contained no user message.', 'EMPTY_RESPONSE'))
+        currentEntries = [lastEntry]
+      }
+      const currentIndex = currentEntries[currentEntries.length - 1].index
+      const prompt: AcpContentBlock[] = []
+      if (!opened.recovered) {
+        prompt.push(acpText(bridgeHeader(cwd)))
+        const replay = replayHeader(options.messages.slice(0, Math.max(0, currentIndex)))
+        if (replay) prompt.push(acpText(replay))
+      }
+      for (const entry of currentEntries) prompt.push(...await promptBlocks(entry.message, catalog.image, this.host.attachments, options.signal))
+      const sentKeys = options.messages
+        .map((message, index) => ({ message, index }))
+        .filter(entry => entry.index <= currentIndex && isHumanUserMessage(entry.message))
+        .map(entry => messageKey(entry.message, entry.index))
+
+      const turnBase = {
+        key,
+        route: options.provider,
+        acpSessionId: opened.acpSessionId,
+        render: initialRender,
+        pending: new Map<string, SuspendedMcpCall>(),
+        batch: [],
+        acceptingCalls: true,
+        suspended: false,
+        suspendedUpdates: [],
+        cancelled: options.signal?.aborted === true,
+        sentKeys,
+        stored,
+        suspension: Promise.resolve(),
+        resolveSuspension: undefined,
+      }
+      turn = turnBase as unknown as ActiveTurn
+      newSuspension(turn)
+      const promptPromise = this.enginePrompt(options.provider, opened.acpSessionId, prompt)
+      turn.promptPromise = promptPromise
+      void promptPromise.catch(() => {})
+      this.turns.set(key, turn)
+      await this.waitTurn(turn, initialRender, options)
+    } finally {
+      opened.releaseSetup?.()
+    }
+  }
+
+  private async resumeTurn(turn: ActiveTurn, results: Map<string, ConversationMessage>, options: GenerateOptions, channel: TrackingStreamChannel): Promise<void> {
+    this.updateMcpTools(turn.key, options.tools)
+    const state: RenderState = { channel, nextIndex: 0 }
+    turn.render = state
+    for (const cached of turn.suspendedUpdates.splice(0)) renderAcpUpdate(state, cached)
+    newSuspension(turn)
+    turn.suspended = false
+    for (const [id, call] of [...turn.pending]) {
+      if (!call.emitted) continue
+      const message = results.get(id)
+      if (message) call.resolve(this.toolResultMessageToMcp(message, options.signal))
+      else call.resolve(unavailableResult())
+      turn.pending.delete(id)
+    }
+    if (turn.batch.length) this.suspendBatch(turn)
+    await this.waitTurn(turn, state, options)
+  }
+
+  private async waitTurn(turn: ActiveTurn, state: RenderState, options: GenerateOptions): Promise<void> {
+    const signal = options.signal
+    const abort = (): void => {
+      if (turn.cancelled) return
+      turn.cancelled = true
+      void this.engine.cancel(turn.route, turn.acpSessionId)
+      this.failPending(turn, 'The Harness turn was cancelled.')
+    }
+    if (signal?.aborted) abort()
+    else signal?.addEventListener('abort', abort, { once: true })
+    const cancelDeadline = new Promise<'cancelled'>(resolve => {
+      const arm = (): void => { setTimeout(() => resolve('cancelled'), 3000) }
+      if (signal?.aborted) arm()
+      else signal?.addEventListener('abort', arm, { once: true })
+    })
+    try {
+      const outcome = await Promise.race([
+        turn.promptPromise.then(response => ({ type: 'response' as const, response })),
+        turn.suspension.then(() => ({ type: 'suspended' as const })),
+        cancelDeadline.then(kind => ({ type: kind })),
+      ])
+      if (outcome.type === 'suspended') return
+      closeBlock(state)
+      if (state.usage) state.channel.push({ type: 'usage', usage: state.usage })
+      if (outcome.type === 'cancelled') {
+        state.channel.push(finishForStop('cancelled', true))
+        state.channel.end()
+        return
+      }
+      this.turns.delete(turn.key)
+      turn.acceptingCalls = false
+      await this.commitDelivered(turn)
+      if (!turn.cancelled) this.statusHooks?.success(turn.route)
+      state.channel.push(finishForStop(outcome.response.stopReason, turn.cancelled))
+      state.channel.end()
+    } catch (error) {
+      this.turns.delete(turn.key)
+      turn.acceptingCalls = false
+      if ((error as { discardSession?: boolean } | undefined)?.discardSession) {
+        turn.stored.acpSessionId = undefined
+        await Promise.resolve(this.store.put(turn.key, turn.stored)).catch(() => {})
+      }
+      this.failPending(turn, error instanceof Error ? error.message : String(error))
+      if (turn.cancelled) {
+        closeBlock(state)
+        if (state.usage) state.channel.push({ type: 'usage', usage: state.usage })
+        state.channel.push(finishForStop('cancelled', true))
+        state.channel.end()
+        return
+      }
+      throw error
+    } finally {
+      signal?.removeEventListener('abort', abort)
+    }
+  }
+
+  private async commitDelivered(turn: ActiveTurn): Promise<void> {
+    const delivered = new Set(turn.stored.deliveredMessageIds)
+    for (const key of turn.sentKeys) delivered.add(key)
+    turn.stored.deliveredMessageIds = [...delivered].slice(-100)
+    await this.store.put(turn.key, turn.stored)
+  }
+
+  private failPending(turn: ActiveTurn, reason: string): void {
+    if (turn.batchTimer) clearTimeout(turn.batchTimer)
+    turn.batchTimer = undefined
+    for (const call of [...turn.pending.values(), ...turn.batch.filter(call => !turn.pending.has(String(call.id)))]) {
+      call.resolve(unavailableResult(reason))
+    }
+    turn.pending.clear()
+    turn.batch.length = 0
+  }
+
+  private suspendBatch(turn: ActiveTurn): void {
+    turn.batchTimer = undefined
+    const calls = turn.batch.splice(0)
+    if (!calls.length) return
+    const state = turn.render
+    if (!state) {
+      for (const call of calls) {
+        call.resolve(unavailableResult('no active Harness model stream'))
+        turn.pending.delete(String(call.id))
+      }
+      return
+    }
+    turn.suspended = true
+    closeBlock(state)
+    for (const call of calls) {
+      const index = state.nextIndex++
+      const argumentsText = JSON.stringify(call.args ?? {})
+      call.emitted = true
+      state.channel.push({ type: 'block-start', index, blockType: 'tool-call' })
+      state.channel.push({ type: 'tool-call-delta', index, id: call.id, name: call.name, argumentsDelta: argumentsText })
+      state.channel.push({ type: 'block-end', index, block: { type: 'tool-call', id: call.id, name: call.name, arguments: argumentsText } })
+    }
+    if (state.usage) state.channel.push({ type: 'usage', usage: state.usage })
+    state.channel.push({ type: 'finish', reason: { kind: 'tool-calls' } })
+    state.channel.end()
+    turn.render = undefined
+    turn.resolveSuspension?.()
+  }
+
+  async handleMcpCall(sessionId: string, name: string, args: unknown): Promise<McpToolResult> {
+    const turn = this.turns.get(sessionId)
+    if (!turn || !turn.acceptingCalls || turn.cancelled) {
+      throw new Error('No active DeepSeek Harness model stream can accept this MCP tool call.')
+    }
+    return await new Promise<McpToolResult>((resolve, reject) => {
+      const call: SuspendedMcpCall = {
+        id: ToolCallId(`acp-mcp-${randomUUID()}`),
+        name,
+        args,
+        resolve,
+        reject,
+        emitted: false,
+      }
+      turn.pending.set(String(call.id), call)
+      turn.batch.push(call)
+      if (!turn.batchTimer && turn.render && !turn.suspended) {
+        turn.batchTimer = setTimeout(() => this.suspendBatch(turn), 8)
+      }
+    })
+  }
+
+  private matchingToolResults(turn: ActiveTurn, messages: GenerateOptions['messages']): Map<string, ConversationMessage> {
+    const results = new Map<string, ConversationMessage>()
+    for (const message of messages) {
+      if (message.role !== 'tool') continue
+      const value = message as { toolCallId?: unknown; source?: { kind?: unknown; callId?: unknown } }
+      const callId = typeof value.toolCallId === 'string'
+        ? value.toolCallId
+        : value.source?.kind === 'tool' && typeof value.source.callId === 'string' ? value.source.callId : undefined
+      if (callId && turn.pending.has(callId)) results.set(callId, message)
+    }
+    return results
+  }
+
+  private async toolResultMessageToMcp(message: ConversationMessage, signal?: AbortSignal): Promise<McpToolResult> {
+    const content: McpToolResult['content'] = []
+    for (const block of message.content) {
+      if (block.type === 'text') content.push({ type: 'text', text: block.text })
+      else if (block.type === 'reasoning') content.push({ type: 'text', text: block.text })
+      else if (block.type === 'image') {
+        try {
+          const image = await this.host.attachments?.readImage(block.attachment, signal)
+          if (image) content.push({ type: 'image', data: Buffer.from(image.data).toString('base64'), mimeType: image.ref.mediaType })
+          else content.push({ type: 'text', text: `[Image result unavailable: ${block.attachment.name ?? block.attachment.attachmentId}]` })
+        } catch {
+          content.push({ type: 'text', text: `[Image result unavailable: ${block.attachment.name ?? block.attachment.attachmentId}]` })
+        }
+      } else if (block.type === 'file') content.push({ type: 'text', text: `[File result: ${block.attachment.name}]` })
+      else if (block.type === 'tool-call') content.push({ type: 'text', text: `[Nested tool call: ${block.name} ${block.arguments}]` })
+    }
+    if (!content.length) content.push({ type: 'text', text: '' })
+    return { content, ...(message as { isError?: boolean }).isError === true ? { isError: true } : {} }
+  }
+
+  private async abandonTurn(turn: ActiveTurn, reason: string): Promise<boolean> {
+    if (this.turns.get(turn.key) === turn) this.turns.delete(turn.key)
+    turn.acceptingCalls = false
+    this.failPending(turn, reason)
+    await this.engine.cancel(turn.route, turn.acpSessionId)
+    const settled = await Promise.race([
+      turn.promptPromise.then(() => true, () => true),
+      new Promise<boolean>(resolve => setTimeout(() => resolve(false), 5000)),
+    ])
+    if (!settled) this.logger?.debug('acp.turn.orphan', 'Suspended ACP prompt did not settle within the cancellation deadline.', { route: turn.route, acpSessionId: turn.acpSessionId })
+    return settled
+  }
+
+  async dispose(): Promise<void> {
+    await Promise.all([...this.turns.values()].map(turn => this.abandonTurn(turn, 'the ACP plugin is being disposed')))
+  }
+
+  private enginePrompt(route: string, acpSessionId: string, prompt: AcpContentBlock[]) {
+    return this.engine.prompt(route, acpSessionId, prompt)
+  }
+}
