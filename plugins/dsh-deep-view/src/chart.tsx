@@ -657,8 +657,12 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
   const [hidden, setHidden] = useState<number[]>([])
   const [asTable, setAsTable] = useState(false)
   const [copyStatus, setCopyStatus] = useState<string>()
+  const copyRequest = useRef(0)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => { if (copyTimer.current !== undefined) clearTimeout(copyTimer.current) }, [])
+  useEffect(() => () => {
+    copyRequest.current++
+    if (copyTimer.current !== undefined) clearTimeout(copyTimer.current)
+  }, [])
   const labelId = useId()
   const gradientId = useId().replace(/:/g, '')
   const isScatter = kind === 'scatter' && scatter !== undefined
@@ -726,9 +730,11 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
     } as CSSProperties
     : undefined
   const copy = async () => {
+    const request = ++copyRequest.current
     let status = t('Copied')
     try { await navigator.clipboard.writeText(chartCsv(data, t)) }
     catch { status = t('Copy failed') }
+    if (request !== copyRequest.current) return
     if (copyTimer.current !== undefined) clearTimeout(copyTimer.current)
     setCopyStatus(status)
     copyTimer.current = setTimeout(() => { copyTimer.current = undefined; setCopyStatus(undefined) }, 1600)
@@ -765,7 +771,7 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
       ? t('{n} selected: {values}', { n: selectedList.length, values: selectedList.map(asText).join(', ') })
       : editable ? t('Click points to select; double-click to clear') : null)
     : null
-  return <figure ref={box} className="dvui-chart" data-kind={kind}>
+  return <figure ref={box} aria-labelledby={labelId} className="dvui-chart" data-kind={kind}>
     <div className="dvui-chart-head">
       <span id={labelId} className="dvui-caption" hidden={!node.caption}>{label}</span>
       {copyStatus ? <span className="dvui-chart-copied" role="status">{copyStatus}</span> : null}

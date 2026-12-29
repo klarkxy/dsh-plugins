@@ -502,7 +502,7 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
     // index and remount a panel whose inputs are still half written.
     panels.push({
       slot: position,
-      identity: child.id ?? JSON.stringify([child.type, child.label, position]),
+      identity: child.id ?? JSON.stringify([child.type, position]),
       title: child.label ?? String(position + 1),
       body: <WidgetNode key={child.id ?? `${child.type}-${position}`} node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, index]} skeletons={skeletons} />,
     })

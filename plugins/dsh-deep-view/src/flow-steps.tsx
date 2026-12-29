@@ -32,7 +32,7 @@ export function preferDiagram(steps: Step[]) {
   const first = steps[0]!.node
   return (!steps.every(({ node }) => node.x === first.x)
     && !steps.every(({ node }) => node.y === first.y))
-    || steps.some(({ edge }) => edge && ((!edge.label && edge.tone !== 'neutral') || (edge.flow ?? 'none') !== 'none' || (edge.style ?? 'solid') !== 'solid' || (edge.width ?? 2) !== 2))
+    || steps.some(({ edge }) => edge && ((!edge.label && edge.tone !== 'neutral') || (edge.flow ?? 'none') !== 'none' || (edge.style ?? 'solid') !== 'solid' || edge.width !== undefined))
 }
 
 type FlowStepsProps = {

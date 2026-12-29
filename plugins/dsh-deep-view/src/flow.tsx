@@ -33,6 +33,11 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
   const dialog = useRef<HTMLDialogElement>(null)
   const drag = useRef<Drag | null>(null)
   const suppressClick = useRef<number | undefined>(undefined)
+  const cancelDrag = () => {
+    drag.current = null
+    fixed.current = undefined
+    suppressClick.current = undefined
+  }
   const select = (id: string) => {
     if (!editable) { setInspected(id); return }
     setPicked(id)
@@ -46,14 +51,14 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
     setMoved(prev => prev.size ? new Map() : prev)
     setHover('')
     setInspected(undefined)
-    drag.current = null
-    suppressClick.current = undefined
+    cancelDrag()
+    // An older snapshot may share a binding with a newer graph. Only
+    // invalidate a local choice when this graph itself is replaced.
+    if (picked && !graph.nodes.some(item => item.id === picked)) {
+      setPicked(external)
+      if (editable && bind && !external) setInput(bind, '')
+    }
   }, [graph])
-  useEffect(() => {
-    if (!editable || !picked || graph.nodes.some(item => item.id === picked)) return
-    // Never publish a stale clear over a newly restored binding.
-    if (!external || external === picked) select('')
-  }, [graph, picked, editable, bind, external])
   useEffect(() => {
     if (expanded && !showDiagram) close()
     else if (expanded) dialog.current?.showModal()
@@ -84,6 +89,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
   const move = (event: PointerEvent<SVGGElement>) => {
     const d = drag.current
     if (!d || d.pointer !== event.pointerId || !bounds) return
+    if (!(event.buttons & 1)) { cancelDrag(); return }
     const current = pointerInDiagram(event)
     if (!current) return
     const dx = current.x - d.start.x, dy = current.y - d.start.y
@@ -101,21 +107,25 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
     fixed.current = undefined
   }
   const changeMode = (next: boolean) => {
+    cancelDrag()
     setDiagram(next)
     setHover('')
     setInspected(undefined)
   }
   const close = () => {
+    cancelDrag()
     setExpanded(false)
     setZoom(1)
     setHover('')
   }
   const frame = drag.current?.moved && fixed.current ? fixed.current : bounds
+  const maxZoom = Math.min(3, 16000 / (frame?.width || 1))
+  const scale = Math.min(zoom, maxZoom)
   const drawing = layout && frame && <>
     <div className="dvui-flow-scroll">
       <svg className="dvui-flow-svg" role="group" aria-label={graphLabel}
         viewBox={[frame.x, frame.y, frame.width, frame.height].join(' ')}
-        style={{ width: Math.min(16000, frame.width * zoom), maxWidth: expanded ? 'none' : '100%',
+        style={{ width: frame.width * scale, maxWidth: expanded ? 'none' : '100%',
           minWidth: !expanded && frame.width > 600 ? Math.min(6000, frame.width * .8) : undefined }}
         onClick={event => { if (event.target === event.currentTarget && active) select('') }}>
         {graph.groups.map(group => <g key={group.id} className="dvui-flow-group">
@@ -138,7 +148,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
               strokeLinecap="round" fill="none" markerEnd={'url(#' + arrow + ')'} />
             {label && <g className="dvui-flow-edge-label">
               <title>{edge.label}</title>
-              {label.leader && <line x1={label.leader.x} y1={label.leader.y} x2={label.x - label.width / 2} y2={label.y} stroke="currentColor" strokeDasharray="2 3" />}
+              {label.leader && <line x1={label.leader.x} y1={label.leader.y} x2={label.x - Math.sign(label.x - label.leader.x) * label.width / 2} y2={label.y} stroke="currentColor" strokeDasharray="2 3" />}
               <rect x={label.x - label.width / 2} y={label.y - label.height / 2} width={label.width} height={label.height} rx={4} />
               <text textAnchor="middle">{label.lines.map((line, i) =>
                 <tspan key={i} x={label.x} y={label.y + 4 + 16 * (i - (label.lines.length - 1) / 2)}>{line}</tspan>)}</text>
@@ -203,9 +213,9 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
       : <div className="dvui-flow-canvas">
         {expanded ? <dialog className="dvui-flow-dialog" ref={dialog} onClose={close} aria-label={graphLabel}>
           <div className="dvui-flow-head">
-            <button type="button" className="dvui-icon-action" aria-label={t('Zoom out')} disabled={zoom <= .5} onClick={() => setZoom(zoom - .25)}>−</button>
-            <span>{Math.round(zoom * 100)}%</span>
-            <button type="button" className="dvui-icon-action" aria-label={t('Zoom in')} disabled={zoom >= 3} onClick={() => setZoom(zoom + .25)}>+</button>
+            <button type="button" className="dvui-icon-action" aria-label={t('Zoom out')} disabled={scale <= .5} onClick={() => setZoom(Math.max(.5, scale - .25))}>−</button>
+            <span>{Math.round(scale * 100)}%</span>
+            <button type="button" className="dvui-icon-action" aria-label={t('Zoom in')} disabled={scale >= maxZoom} onClick={() => setZoom(Math.min(maxZoom, scale + .25))}>+</button>
             <button type="button" className="dvui-icon-action dvui-flow-expand" aria-label={t('Collapse')} onClick={() => dialog.current?.close()}>
               <LineIcon paths={['M5 5l10 10M5 15L15 5']} />
             </button>

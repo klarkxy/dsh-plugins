@@ -16,19 +16,26 @@ const tones = new Set(['accent', 'success', 'warn', 'bad'])
 const toneOf = (tone: FlowNode['tone']) => tone && tones.has(tone) ? tone : 'neutral'
 const finite = (n?: number) => n !== undefined && Number.isFinite(n) ? n : 0
 
-// Translate the whole layout before scaling. A large offset alone must never
-// collapse neighboring positions into a single clipped coordinate.
+// Compress large gaps independently on each axis. Including the far side
+// of each group keeps its frame aligned with the nodes it contains.
 function coordinates(view: ViewNode) {
-  const items = [...(view.nodes ?? []), ...(view.groups ?? [])]
-  const xs = items.map(n => finite(n?.x))
-  const ys = items.map(n => finite(n?.y))
-  const x = Math.min(...xs), y = Math.min(...ys)
-  const size = Math.max(1, ...xs.map(v => v - x), ...ys.map(v => v - y),
-    ...(view.groups ?? []).flatMap(g => [finite(g?.width), finite(g?.height)]))
-  const scale = Number.isFinite(size) ? Math.min(1, 16000 / size) : 8000 / Number.MAX_VALUE
-  const relative = (v: number | undefined, origin: number) => Number.isFinite(size)
-    ? (finite(v) - origin) * scale : finite(v) * scale - origin * scale
-  return { x: (value?: number) => relative(value, x), y: (value?: number) => relative(value, y), scale }
+  const axis = (key: 'x' | 'y', size: 'width' | 'height') => {
+    const values = [
+      ...(view.nodes ?? []).map(n => finite(n?.[key])),
+      ...(view.groups ?? []).flatMap(g => [finite(g?.[key]), finite(g?.[key]) + finite(g?.[size])]),
+    ]
+    const sorted = [...new Set(values)].sort((a, b) => a - b)
+    const positions = new Map<number, number>()
+    const span = sorted.at(-1)! - sorted[0]!
+    const gap = span > 16000 ? Math.max(220, 16000 / Math.max(1, sorted.length - 1)) : Infinity
+    let offset = 0
+    for (const [i, value] of sorted.entries()) {
+      if (i) offset += Math.min(gap, value - sorted[i - 1]!)
+      positions.set(value, offset)
+    }
+    return (value = 0) => positions.get(Number.isNaN(value) ? 0 : value) ?? 0
+  }
+  return { x: axis('x', 'width'), y: axis('y', 'height') }
 }
 
 // Deterministic across server rendering and the browser. Keep long labels
@@ -69,7 +76,7 @@ export function flowGraph(view: ViewNode): Diagram {
     const { lines, width } = textBox(item.label, 14, 156)
     // Coordinates refer to the top left of the 180 × 64 Dagre slot.
     nodes.push({ ...item, tone: toneOf(item.tone), lines, width: Math.min(180, Math.max(112, width + 36)),
-      height: lines.length === 1 ? 50 : 62, x: frame.x(item.x) + 90, y: frame.y(item.y) + 32 })
+      height: lines.length === 1 ? 50 : 62, x: frame.x(finite(item.x)) + 90, y: frame.y(finite(item.y)) + 32 })
   }
   const edges: DiagramEdge[] = []
   for (const item of view.edges ?? []) {
@@ -78,12 +85,12 @@ export function flowGraph(view: ViewNode): Diagram {
       width: item.width && Number.isFinite(item.width) ? Math.min(6, Math.max(1, item.width)) : undefined })
   }
   const groups = (view.groups ?? []).flatMap(group => {
-    const width = finite(group?.width) * frame.scale
-    const height = finite(group?.height) * frame.scale
+    const width = frame.x(finite(group?.x) + finite(group?.width)) - frame.x(finite(group?.x))
+    const height = frame.y(finite(group?.y) + finite(group?.height)) - frame.y(finite(group?.y))
     if (width <= 0 || height <= 0) return []
     const text = textBox(group.label ?? '', 12, Math.max(12, width - 36)).lines
     const heading = text.length > 1 ? text[0] + '…' : text[0]!
-    return [{ ...group, heading, x: frame.x(group.x) + width / 2, y: frame.y(group.y) + height / 2, width, height }]
+    return [{ ...group, heading, x: frame.x(finite(group.x)) + width / 2, y: frame.y(finite(group.y)) + height / 2, width, height }]
   })
   return { nodes, edges, groups, direction: view.direction ?? 'TB' }
 }
@@ -154,7 +161,7 @@ export function roundedPath(points: Point[]): string {
   return d + ' L' + points.at(-1)!.x + ',' + points.at(-1)!.y
 }
 
-function placeLabel(label: string, points: Point[], occupied: Box[]): Shape {
+function placeLabel(label: string, endpoints: string, points: Point[], occupied: Box[]): Shape {
   const { width, lines } = textBox(label, 12, 134)
   const sections = points.slice(1).map((p, i) => segment(points[i]!, p))
   sections.sort((a, b) => b.width + b.height - a.width - a.height)
@@ -172,10 +179,30 @@ function placeLabel(label: string, points: Point[], occupied: Box[]): Shape {
       }
     }
   }
-  // Keep labels distinguishable even if every segment is already occupied.
-  const start = sections[0]!
+  // Try a clear leader on either side before resorting to a separate
+  // label column. Reserve the leader so later labels cannot cover it.
+  for (const section of sections) {
+    for (const fraction of [0, -.25, .25, -.4, .4]) {
+      const leader = { x: section.x + section.width * fraction, y: section.y + section.height * fraction }
+      for (const sign of [1, -1]) {
+        for (let step = 1; step <= 8; step++) {
+          const x = leader.x + sign * (box.width / 2 + step * 24)
+          const candidate = { ...box, x, y: leader.y, leader }
+          const line = segment(leader, { x: x - sign * box.width / 2, y: leader.y })
+          if (occupied.some(b => overlap(line, b, 1))) break
+          if (occupied.some(b => overlap(candidate, b, 3))) continue
+          occupied.push(line)
+          return candidate
+        }
+      }
+    }
+  }
+  // A fully obstructed segment has no legible leader. Use an explicit
+  // endpoint caption instead of drawing through other labels or nodes.
   const x = Math.max(...occupied.map(b => b.x + b.width / 2)) + box.width / 2 + 8
-  return { ...box, x, y: start.y, leader: { x: start.x, y: start.y } }
+  const caption = textBox(endpoints, 12, 134).lines[0]!
+  return { ...box, x: x + (144 - box.width) / 2, y: sections[0]!.y,
+    width: 144, height: box.height + 16, lines: [caption, ...box.lines] }
 }
 
 export function routeDiagram(graph: Diagram, moved: Map<string, Point>) {
@@ -185,8 +212,9 @@ export function routeDiagram(graph: Diagram, moved: Map<string, Point>) {
   const ports = new Map<string, { edge: DiagramEdge; cross: number }[]>()
   const connections = graph.edges.map(edge => {
     const a = byId.get(edge.source)!, b = byId.get(edge.target)!
-    const across = Math.abs(a.x - b.x) >= (a.width + b.width) / 2 + 12
-    const horizontal = (across && graph.direction === 'LR') || Math.abs(a.y - b.y) < (a.height + b.height) / 2 + 12
+    const gapX = Math.abs(a.x - b.x) - (a.width + b.width) / 2
+    const gapY = Math.abs(a.y - b.y) - (a.height + b.height) / 2
+    const horizontal = Math.min(gapX, gapY) >= 12 ? graph.direction === 'LR' : gapX > gapY
     const start = horizontal ? transpose(a) : a
     const end = horizontal ? transpose(b) : b
     const sign = end.y >= start.y ? 1 : -1
@@ -211,7 +239,7 @@ export function routeDiagram(graph: Diagram, moved: Map<string, Point>) {
     const points = simplify(horizontal ? route.map(swap) : route)
     if (points.length < 2) return { edge, points, path: '' }
     used.push(...points.slice(1).map((p, i) => segment(points[i]!, p)))
-    const label = edge.label ? placeLabel(edge.label, points, occupied) : undefined
+    const label = edge.label ? placeLabel(edge.label, a.label + ' → ' + b.label, points, occupied) : undefined
     if (label) occupied.push(label)
     return { edge, points, path: roundedPath(points), label }
   })

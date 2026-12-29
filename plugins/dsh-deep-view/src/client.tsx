@@ -290,7 +290,7 @@ export function ToolCallView(props: SharedViewProps) {
     return <DvuiRoot className="dvui-tool-error" role="status">{t(read.isError ? 'error' : 'invalid')}</DvuiRoot>
   }
   // Do not briefly start every child (especially a map) while resolving ownership.
-  if (props.surface === 'inline' && running && expectsPending && !answer && !pending && checkedCall !== pendingKey) {
+  if (props.surface === 'inline' && running && callId && expectsPending && !answer && !pending && checkedCall !== pendingKey) {
     return <DvuiRoot className="dvui-tool-loading" role="status">{shown.title || t('preparing')}</DvuiRoot>
   }
   if (dockOwned) return <DvuiRoot className="dvui-dock-owned">
@@ -1346,7 +1346,11 @@ export function apply(ctx: Context): void {
           if (current === revision && attempt < 2) retry = setTimeout(() => refresh(attempt + 1), 500 * (attempt + 1))
         })
       }
-      const unsubscribe = client.connection.generation?.subscribe(() => refresh())
+      const unsubscribe = client.connection.generation?.subscribe(() => {
+        dispose?.()
+        dispose = undefined
+        refresh()
+      })
       refresh()
       return () => { ++revision; clearTimeout(retry); unsubscribe?.(); dispose?.() }
     }, 'deep-view.selection-interaction')

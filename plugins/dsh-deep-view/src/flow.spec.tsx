@@ -70,6 +70,28 @@ describe('inline SVG flows', () => {
     await act(async () => root.unmount())
   })
 
+  it('ignores external choices from a newer snapshot and preserves explicit edge widths', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const setInput = vi.fn()
+    const node = { ...diagram, nodes: diagram.nodes!.slice(0, 2).map(item => ({ ...item, x: 0 })),
+      edges: [{ source: 'a', target: 'b', width: 2 }] }
+    await act(async () => root.render(<FlowView node={node} lookup={() => 'c'} setInput={setInput} t={t} />))
+    expect(setInput).not.toHaveBeenCalled()
+    expect(document.querySelector('.dvui-flow-link')?.getAttribute('stroke-width')).toBe('2')
+    await act(async () => root.unmount())
+  })
+
+  it('keeps nearby nodes separated with one outlier and routes short vertical links vertically', () => {
+    const graph = flowGraph({ type: 'flow', nodes: [
+      { id: 'a', label: 'A', x: 0, y: 0 }, { id: 'b', label: 'B', x: 0, y: 58 },
+      { id: 'c', label: 'C', x: 220, y: 0 }, { id: 'd', label: 'D', x: 1e12, y: 1e12 },
+    ], edges: [{ source: 'a', target: 'b' }] })
+    const { nodes, edges } = routeDiagram(graph, new Map())
+    expect(nodes[2]!.x - nodes[0]!.x).toBe(220)
+    expect(nodes[1]!.y - nodes[0]!.y).toBe(58)
+    expect(edges[0]!.points.map(p => p.x)).toEqual([nodes[0]!.x, nodes[1]!.x])
+  })
+
   it('keeps read-only inspection local and respects restored values', async () => {
     const root = createRoot(document.getElementById('root')!)
     const setInput = vi.fn()
