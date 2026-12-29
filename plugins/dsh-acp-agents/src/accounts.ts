@@ -109,6 +109,46 @@ export class AcpAccountManager {
   private statuses = new Map<string, LoginStatus>()
   private logins = new Map<string, LoginOperation>()
   private definitions: AcpAgentDefinition[] = []
+  private stopped = false
+  private readonly mutations = new Map<string, Promise<void>>()
+  private readonly operations = new Map<AbortController, { route: string; task: Promise<unknown> }>()
+  private readonly deleting = new Set<string>()
+
+  private assertOpen(route = ''): void {
+    if (this.stopped || this.deleting.has(route)) throw new Error('ACP account or plugin is closing.')
+  }
+
+  private async mutate(key: string, work: () => Promise<void>): Promise<void> {
+    this.assertOpen()
+    if (this.mutations.has(key)) throw new Error('An update is already in progress.')
+    const task = work()
+    this.mutations.set(key, task)
+    try { await task } finally { this.mutations.delete(key) }
+  }
+
+  private async track<T>(route: string, controller: AbortController, work: () => Promise<T>): Promise<T> {
+    this.assertOpen(route)
+    const task = work()
+    this.operations.set(controller, { route, task })
+    try { return await task } finally { this.operations.delete(controller) }
+  }
+
+  private async stopOperations(route?: string): Promise<void> {
+    const tasks = []
+    for (const [controller, operation] of this.operations) {
+      if (route && operation.route !== route) continue
+      controller.abort()
+      tasks.push(operation.task)
+    }
+    await Promise.allSettled(tasks)
+  }
+
+  async dispose(): Promise<void> {
+    this.stopped = true
+    await this.stopOperations()
+    await Promise.allSettled(this.mutations.values())
+    this.logins.clear()
+  }
 
   constructor(readonly options: {
     engine: AcpEngine
@@ -150,6 +190,7 @@ export class AcpAccountManager {
   }
 
   async refresh(input: { probeVersions?: boolean; signal?: AbortSignal; rescan?: boolean } = {}): Promise<string[]> {
+    this.assertOpen()
     if (input.rescan !== false) this.scan()
     const definitions: AcpAgentDefinition[] = []
     for (const spec of BUILTIN_CLIS) {
@@ -157,18 +198,20 @@ export class AcpAccountManager {
       definitions.push({
         route: routeForAccount(spec.id),
         name: spec.name,
-        command: spec.command,
+        command: this.discovered.get(spec.id)!,
         args: accountArgs(spec),
         env: accountEnvironment(spec),
         sessionPerProcess: spec.sessionPerProcess,
         stderrErrorMarker: spec.stderrErrorMarker,
       })
       for (const account of this.storedAccounts().filter(row => row.cli === spec.id)) {
+        if (this.deleting.has(routeForAccount(spec.id, account.id))) continue
         const dir = this.accountDir(spec.id, account.id)
         definitions.push({
           route: routeForAccount(spec.id, account.id),
+          generation: account.createdAt,
           name: `${spec.name} (${account.name})`,
-          command: spec.command,
+          command: this.discovered.get(spec.id)!,
           args: accountArgs(spec, dir),
           env: accountEnvironment(spec, dir),
           sessionPerProcess: spec.sessionPerProcess,
@@ -183,13 +226,20 @@ export class AcpAccountManager {
     }
     for (const agent of this.storedCustomAgents()) {
       if (configured.has(agent.id)) continue
-      definitions.push({ route: `acp-custom-${agent.id}`, name: agent.name, command: agent.command, args: agent.args })
+      definitions.push({ route: `acp-custom-${agent.id}`, name: agent.name, command: agent.command, args: agent.args, generation: agent.updatedAt })
     }
-    for (const definition of definitions) validateCommand(definition.command)
+    for (const definition of definitions) {
+      validateCommand(definition.command)
+      definition.command = resolveOnPath(definition.command, cliEnvironment()) ?? definition.command
+    }
     this.definitions = definitions
     this.options.engine.updateRoutes(definitions)
-    if (input.probeVersions) await this.probeVersions(input.signal)
-    return definitions.map(definition => definition.route)
+    if (input.probeVersions) {
+      const controller = new AbortController()
+      const signal = input.signal ? AbortSignal.any([controller.signal, input.signal]) : controller.signal
+      await this.track('', controller, () => this.probeVersions(signal))
+    }
+    return this.routes()
   }
 
   routes(): string[] {
@@ -198,17 +248,18 @@ export class AcpAccountManager {
 
   private async probeVersions(signal?: AbortSignal): Promise<void> {
     await mkdir(this.dataDir, { recursive: true })
+    signal?.throwIfAborted()
     await Promise.all(BUILTIN_CLIS.map(async spec => {
       if (!this.discovered.has(spec.id)) {
         this.versions.delete(spec.id)
         return
       }
       try {
-        const executable = launchSpec(spec.command, spec.versionArgs, accountEnvironment(spec))
+        const executable = launchSpec(this.discovered.get(spec.id)!, spec.versionArgs, accountEnvironment(spec))
         const output = await runCli(executable, [], {
           cwd: this.dataDir,
           signal: signal ?? new AbortController().signal,
-          timeoutMs: VERSION_TIMEOUT_MS,
+          timeoutMs: this.options.versionTimeoutMs ?? VERSION_TIMEOUT_MS,
           maxOutputBytes: 64 * 1024,
         })
         const text = firstLine(output.stdout) ?? firstLine(output.stderr)
@@ -232,9 +283,11 @@ export class AcpAccountManager {
     if (!this.discovered.has(cli)) throw new Error(`${spec.name} was not found on PATH.`)
     if (!name || name.length > 80) throw new Error('Account name is required and must be at most 80 characters.')
     const key = accountKey(cli, id)
-    if (this.options.accounts.get(key)) throw new Error('That account id already exists for this CLI.')
-    await mkdir(this.accountDir(cli, id), { recursive: true })
-    await this.options.accounts.put(key, { version: 1, cli, id, name, createdAt: Date.now() })
+    await this.mutate(key, async () => {
+      if (this.options.accounts.get(key)) throw new Error('That account id already exists for this CLI.')
+      await mkdir(this.accountDir(cli, id), { recursive: true })
+      await this.options.accounts.put(key, { version: 1, cli, id, name, createdAt: Date.now() })
+    })
   }
 
   async deleteAccount(input: { cli?: unknown; id?: unknown; accountId?: unknown }): Promise<void> {
@@ -244,13 +297,27 @@ export class AcpAccountManager {
     if (!this.options.accounts.get(key)) throw new Error('Account not found.')
     const target = this.accountDir(cli, id)
     if (!containedPath(this.accountsRoot, target)) throw new Error('Refusing to delete an account directory outside the plugin accounts directory.')
-    await this.options.engine.disposeRoute(routeForAccount(cli, id)).catch(() => {})
-    await rm(target, { recursive: true, force: true })
-    await this.options.accounts.delete(key)
-    this.statuses.delete(routeForAccount(cli, id))
+    await this.mutate(key, async () => {
+      const route = routeForAccount(cli, id)
+      this.deleting.add(route)
+      try {
+        this.definitions = this.definitions.filter(item => item.route !== route)
+        this.options.engine.updateRoutes(this.definitions)
+        await Promise.all([this.stopOperations(route), this.options.engine.disposeRoute(route)])
+        for (const [key, login] of this.logins) {
+          if (login.cli === cli && login.accountId === id) this.logins.delete(key)
+        }
+        this.statuses.delete(route)
+        await rm(target, { recursive: true, force: true })
+        await this.options.accounts.delete(key)
+      } finally {
+        this.deleting.delete(route)
+        if (!this.stopped && this.options.accounts.get(key)) await this.refresh({ rescan: false })
+      }
+    })
   }
 
-  async upsertCustomAgent(input: { id?: unknown; name?: unknown; command?: unknown; args?: unknown }): Promise<void> {
+  async upsertCustomAgent(input: { id?: unknown; name?: unknown; command?: unknown; args?: unknown; edit?: unknown }): Promise<void> {
     const id = String(input.id ?? '').trim() || accountIdFromName(String(input.name ?? '').trim())
     if (!/^[a-z0-9][a-z0-9_-]{0,48}$/.test(id)) throw new Error('Custom agent id must use lowercase letters, digits, dash, or underscore.')
     if (this.options.configCustomAgents.some(agent => agent.id === id)) throw new Error('This custom agent id is already used by plugin configuration.')
@@ -258,16 +325,25 @@ export class AcpAccountManager {
     const command = String(input.command ?? '').trim()
     validateCommand(command)
     if (name.length > 80) throw new Error('Custom agent name must be at most 80 characters.')
-    const args = Array.isArray(input.args) ? input.args.map(String).filter(arg => arg.length <= 1000).slice(0, 32) : []
-    const existing = this.options.customAgents.get(id)
-    const now = Date.now()
-    await this.options.customAgents.put(id, { version: 1, id, name, command, args, createdAt: existing?.createdAt ?? now, updatedAt: now })
+    const args = input.args === undefined ? [] : input.args
+    if (!Array.isArray(args) || args.length > 32 || args.some(arg => typeof arg !== 'string' || arg.length > 1000)) {
+      throw new Error('Expected up to 32 arguments of at most 1000 characters each.')
+    }
+    await this.mutate('custom/' + id, async () => {
+      const existing = this.options.customAgents.get(id)
+      if (input.edit === true && !existing) throw new Error('Custom agent not found.')
+      if (input.edit !== true && existing) throw new Error('Custom agent id already exists.')
+      const now = Math.max(Date.now(), (existing?.updatedAt ?? 0) + 1)
+      await this.options.customAgents.put(id, { version: 1, id, name, command, args, createdAt: existing?.createdAt ?? now, updatedAt: now })
+    })
   }
 
   async deleteCustomAgent(input: { id?: unknown }): Promise<void> {
     const id = String(input.id ?? '')
     if (this.options.configCustomAgents.some(agent => agent.id === id)) throw new Error('Custom agents from plugin configuration are read-only.')
-    if (!await this.options.customAgents.delete(id)) throw new Error('Custom agent not found.')
+    await this.mutate('custom/' + id, async () => {
+      if (!await this.options.customAgents.delete(id)) throw new Error('Custom agent not found.')
+    })
   }
 
   markRouteAuth(route: string, status: LoginStatus): void {
@@ -281,7 +357,8 @@ export class AcpAccountManager {
   private async commandOutput(spec: BuiltinCliSpec, command: { command: string; args: string[] }, accountId: string | undefined, timeoutMs: number, signal: AbortSignal, onLine?: (line: string) => void | Promise<void>): Promise<{ stdout: string; stderr: string; exitCode: number }> {
     const dir = accountId ? this.accountDir(spec.id, accountId) : undefined
     await mkdir(dir ?? this.dataDir, { recursive: true })
-    const executable = launchSpec(command.command, command.args, accountEnvironment(spec, dir))
+    signal.throwIfAborted()
+    const executable = launchSpec(command.command === spec.command ? this.discovered.get(spec.id) ?? command.command : command.command, command.args, accountEnvironment(spec, dir))
     return await runCli(executable, [], {
       cwd: dir ?? this.dataDir,
       signal,
@@ -298,23 +375,26 @@ export class AcpAccountManager {
     if (!spec) throw new Error('Unknown built-in CLI.')
     if (accountId && !this.options.accounts.get(accountKey(cli, accountId))) throw new Error('Account not found.')
     const route = routeForAccount(cli, accountId)
-    let status: LoginStatus = 'unknown'
-    if (spec.status) {
-      const controller = new AbortController()
-      try {
-        const output = await this.commandOutput(spec, spec.status, accountId, this.options.statusTimeoutMs ?? STATUS_TIMEOUT_MS, controller.signal)
-        status = output.exitCode === 0 ? 'signed-in' : 'signed-out'
-      } catch {
-        status = 'unknown'
+    const controller = new AbortController()
+    return this.track(route, controller, async () => {
+      let status: LoginStatus = 'unknown'
+      if (spec.status) {
+        try {
+          const output = await this.commandOutput(spec, spec.status, accountId, this.options.statusTimeoutMs ?? STATUS_TIMEOUT_MS, controller.signal)
+          status = output.exitCode === 0 ? 'signed-in' : 'signed-out'
+        } catch {
+          status = 'unknown'
+        }
       }
-    }
-    if (status === 'unknown' && spec.credentialFile) {
-      const file = credentialPath(spec, accountId ? this.accountDir(cli, accountId) : undefined)
-      if (file) status = existsSync(file) ? 'signed-in' : 'signed-out'
-    }
-    if (status === 'unknown') status = this.statuses.get(route) ?? 'unknown'
-    this.statuses.set(route, status)
-    return status
+      if (status === 'unknown' && spec.credentialFile) {
+        const file = credentialPath(spec, accountId ? this.accountDir(cli, accountId) : undefined)
+        if (file) status = existsSync(file) ? 'signed-in' : 'signed-out'
+      }
+      if (status === 'unknown') status = this.statuses.get(route) ?? 'unknown'
+      controller.signal.throwIfAborted()
+      this.statuses.set(route, status)
+      return status
+    })
   }
 
   async startLogin(input: { cli?: unknown; accountId?: unknown }): Promise<LoginOperationState> {
@@ -326,33 +406,43 @@ export class AcpAccountManager {
     if (accountId) {
       if (!supportsAccounts(spec)) throw new Error(`${spec.name} does not support isolated accounts on this platform.`)
       if (!this.options.accounts.get(accountKey(cli, accountId))) throw new Error('Account not found.')
-      await mkdir(this.accountDir(cli, accountId), { recursive: true })
+      this.assertOpen(routeForAccount(cli, accountId))
     }
+    this.assertOpen()
     const existing = [...this.logins.values()].find(login => login.cli === cli && login.accountId === accountId && login.status === 'running')
     if (existing) return operationPublic(existing)
     const operation: LoginOperation = {
       id: randomUUID(), cli, accountId, mode: 'manual', status: 'running', startedAt: Date.now(), controller: new AbortController(),
     }
     this.logins.set(operation.id, operation)
-    void this.runLogin(operation, spec).catch(error => {
-      operation.status = operation.controller.signal.aborted ? 'cancelled' : 'failed'
-      operation.message = error instanceof Error ? error.message : String(error)
+    const route = routeForAccount(cli, accountId)
+    let timedOut = false
+    const timeout = setTimeout(() => {
+      timedOut = true
+      operation.controller.abort()
+    }, this.options.loginTimeoutMs ?? LOGIN_TIMEOUT_MS)
+    timeout.unref?.()
+    void this.track(route, operation.controller, () => this.runLogin(operation, spec)).catch(error => {
+      operation.status = !timedOut && operation.controller.signal.aborted ? 'cancelled' : 'failed'
+      operation.message = timedOut ? 'Login timed out.' : error instanceof Error ? error.message : String(error)
       operation.endedAt = Date.now()
-    })
+    }).finally(() => clearTimeout(timeout))
     return operationPublic(operation)
   }
 
   private async runLogin(operation: LoginOperation, spec: BuiltinCliSpec): Promise<void> {
     const route = routeForAccount(spec.id, operation.accountId)
-    const authMethods = await this.authMethods(route).catch(() => [])
-    const method = authMethods.find(item => item.type !== 'terminal')
-    if (method) {
-      operation.mode = 'acp'
-      await this.runAcpLogin(operation, route, method.id)
-    } else if (spec.login) {
+    const signal = operation.controller.signal
+    if (operation.accountId) await mkdir(this.accountDir(spec.id, operation.accountId), { recursive: true })
+    signal.throwIfAborted()
+    operation.mode = 'acp'
+    const authenticated = await this.options.engine.login(route, operation.id, signal)
+    signal.throwIfAborted()
+    if (!authenticated && spec.login) {
       operation.mode = 'command'
       await this.runCommandLogin(operation, spec)
-    } else {
+      signal.throwIfAborted()
+    } else if (!authenticated) {
       operation.mode = 'manual'
       operation.status = 'manual'
       operation.command = copyableLoginCommand(spec, operation.accountId ? this.accountDir(spec.id, operation.accountId) : undefined)
@@ -365,31 +455,6 @@ export class AcpAccountManager {
     this.statuses.set(route, 'signed-in')
   }
 
-  private async authMethods(route: string): Promise<Array<{ id: string; type?: string }>> {
-    const capabilities = await this.options.engine.capabilities(route)
-    return (capabilities.authMethods ?? []) as Array<{ id: string; type?: string }>
-  }
-
-  private async runAcpLogin(operation: LoginOperation, route: string, methodId: string): Promise<void> {
-    const timeout = setTimeout(() => operation.controller.abort(), this.options.loginTimeoutMs ?? LOGIN_TIMEOUT_MS)
-    timeout.unref?.()
-    try {
-      await Promise.race([
-        this.options.engine.authenticate(route, methodId),
-        new Promise<never>((_, reject) => {
-          operation.controller.signal.addEventListener('abort', () => reject(abortError()), { once: true })
-        }),
-      ])
-    } catch (error) {
-      if (operation.controller.signal.aborted) {
-        await this.options.engine.disposeRoute(route)
-        throw abortError()
-      }
-      throw error
-    } finally {
-      clearTimeout(timeout)
-    }
-  }
 
   private async runCommandLogin(operation: LoginOperation, spec: BuiltinCliSpec): Promise<void> {
     if (!spec.login) throw new Error('This CLI has no login command.')

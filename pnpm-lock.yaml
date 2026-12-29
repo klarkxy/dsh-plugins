@@ -209,13 +209,13 @@ importers:
     dependencies:
       '@agentclientprotocol/sdk':
         specifier: 2.13.2
-        version: 2.13.2(@modelcontextprotocol/server@2.2.0)(zod@4.6.6)
+        version: 2.13.2(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)
       '@klarkxy/dsh-plugin-kit':
         specifier: workspace:*
         version: link:../dsh-plugin-kit
       '@modelcontextprotocol/server':
-        specifier: 2.2.0
-        version: 2.2.0
+        specifier: 2.4.0
+        version: 2.4.0
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -253,6 +253,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: 3.21.0
         version: 3.21.0
+      '@modelcontextprotocol/client':
+        specifier: 2.4.0
+        version: 2.4.0
       '@types/jsdom':
         specifier: 28.0.3
         version: 28.0.3
@@ -5184,12 +5187,24 @@ packages:
     resolution: {integrity: sha512-LxCou/CSYQ6dwEnjhLZY0KnEuc8V4UJ3IEQCl/uR2yHobSQIEdJKUlKLRYRF5i5FqRGHy1eK7une3aAWDHLtig==}
     engines: {node: '>=20'}
 
+  '@modelcontextprotocol/client@2.4.0':
+    resolution: {integrity: sha512-LgrD2OphHuG12vfKFKz6SOnq7bKHQmhGJIAYdD+MZBn2npHEyry6uD8zvktodtl5CQM85MO0anUyD9JwmUmxww==}
+    engines: {node: '>=20'}
+
   '@modelcontextprotocol/core@2.2.0':
     resolution: {integrity: sha512-iLhmprRmWI8EcosOA3wVvww22z02NkgqhV4fBH6f/odQBsi7xnJc0HGmi21yWO+/iKw2yzqVE127Zhna5/+JXw==}
     engines: {node: '>=20'}
 
+  '@modelcontextprotocol/core@2.4.0':
+    resolution: {integrity: sha512-z8QBKqdfXLPzkLQuG4xp8hrVEMm1PZ1IgxMN2sMbJiFiAKOWXnAzogXn2W4aqIBlP1ea6U5yiqVquvUNM1Cj6Q==}
+    engines: {node: '>=20'}
+
   '@modelcontextprotocol/server@2.2.0':
     resolution: {integrity: sha512-qFnltjus6Gk8Lx6J1w2RXmr3YPN22MNT6qD6zjAkaiWIlFIFxWClz0rXHNuJF/KSUyn5YGhkSvXkWDbQHVLFEQ==}
+    engines: {node: '>=20'}
+
+  '@modelcontextprotocol/server@2.4.0':
+    resolution: {integrity: sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q==}
     engines: {node: '>=20'}
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
@@ -7442,11 +7457,11 @@ snapshots:
     dependencies:
       zod: 4.6.6
 
-  '@agentclientprotocol/sdk@2.13.2(@modelcontextprotocol/server@2.2.0)(zod@4.6.6)':
+  '@agentclientprotocol/sdk@2.13.2(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)':
     dependencies:
       zod: 4.6.6
     optionalDependencies:
-      '@modelcontextprotocol/server': 2.2.0
+      '@modelcontextprotocol/server': 2.4.0
 
   '@anthropic-ai/sdk@0.129.0(zod@4.6.6)':
     dependencies:
@@ -12845,13 +12860,32 @@ snapshots:
       pkce-challenge: 5.0.1
       zod: 4.6.6
 
+  '@modelcontextprotocol/client@2.4.0':
+    dependencies:
+      '@modelcontextprotocol/core': 2.4.0
+      cross-spawn: 7.0.6
+      eventsource: 3.0.7
+      eventsource-parser: 3.1.1
+      jose: 6.2.12
+      pkce-challenge: 5.0.1
+      zod: 4.6.6
+
   '@modelcontextprotocol/core@2.2.0':
+    dependencies:
+      zod: 4.6.6
+
+  '@modelcontextprotocol/core@2.4.0':
     dependencies:
       zod: 4.6.6
 
   '@modelcontextprotocol/server@2.2.0':
     dependencies:
       '@modelcontextprotocol/core': 2.2.0
+      zod: 4.6.6
+
+  '@modelcontextprotocol/server@2.4.0':
+    dependencies:
+      '@modelcontextprotocol/core': 2.4.0
       zod: 4.6.6
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':

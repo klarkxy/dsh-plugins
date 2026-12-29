@@ -29,10 +29,15 @@ async function post(message) {
   catch (error) { write({ jsonrpc: '2.0', id: message.id, error: { code: -32603, message: error instanceof Error ? error.message : String(error) } }) }
 }
 
-async function listenSse() {
+const notifications = new AbortController()
+let retryTimer
+let delay = 250
+
+async function listenSse(reconnecting = false) {
   try {
-    const response = await fetch(url, { method: 'GET', headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' } })
+    const response = await fetch(url, { method: 'GET', signal: notifications.signal, headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' } })
     if (!response.ok || !response.body) return
+    if (reconnecting) write({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
@@ -40,6 +45,7 @@ async function listenSse() {
     for (;;) {
       const { done, value } = await reader.read()
       if (done) return
+      delay = 250
       buffer += decoder.decode(value, { stream: true })
       let index
       while ((index = buffer.indexOf('\n')) >= 0) {
@@ -53,7 +59,12 @@ async function listenSse() {
       }
     }
   } catch {
-    // The POST path still works if the optional notification stream cannot open.
+    // The POST path remains available while notifications reconnect.
+  } finally {
+    if (!notifications.signal.aborted) {
+      retryTimer = setTimeout(() => void listenSse(true), delay)
+      delay = Math.min(10000, delay * 2)
+    }
   }
 }
 
@@ -75,4 +86,8 @@ process.stdin.on('data', chunk => {
     } catch { /* ignore malformed client input */ }
   }
 })
-process.stdin.on('end', () => process.exit(0))
+process.stdin.on('end', () => {
+  clearTimeout(retryTimer)
+  notifications.abort()
+  process.exit(0)
+})

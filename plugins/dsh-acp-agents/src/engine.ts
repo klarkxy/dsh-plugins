@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { Readable, Writable } from 'node:stream'
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type AgentCapabilities, type AuthMethod, type ClientConnection, type ContentBlock, type LoadSessionResponse, type McpServer, type NewSessionResponse, type PromptResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionConfigOption, type SessionModeState, type SessionNotification } from '@agentclientprotocol/sdk'
@@ -13,6 +14,15 @@ export interface AcpAgentDefinition {
   env?: NodeJS.ProcessEnv
   sessionPerProcess?: boolean
   stderrErrorMarker?: string
+  generation?: number
+}
+
+// Do not persist command arguments or environment values in the session table.
+export function routeRevision(definition: AcpAgentDefinition): string {
+  return createHash('sha256').update(JSON.stringify([
+    definition.command, definition.args, Object.entries(definition.env ?? {}).sort(),
+    definition.generation, definition.sessionPerProcess, definition.stderrErrorMarker,
+  ])).digest('hex')
 }
 
 export type PermissionHandler = (params: RequestPermissionRequest) => Promise<RequestPermissionResponse>
@@ -48,6 +58,7 @@ export interface WorkerInfo {
 interface WorkerSession extends EngineSessionState {
   acpSessionId: string
   ephemeral: boolean
+  releaseBridge?: () => void
 }
 
 export interface EngineOptions {
@@ -70,7 +81,6 @@ class AcpWorker {
   capabilities?: AgentCapabilities
   authMethods?: AuthMethod[]
   stderrTail = ''
-  activePrompts = 0
   setupLeases = 0
   readonly sessions = new Map<string, WorkerSession>()
   private startPromise?: Promise<void>
@@ -86,9 +96,10 @@ class AcpWorker {
   get isClosed(): boolean { return this.closed }
 
   private touch(): void {
+    if (this.closed) return
     if (this.idleTimer) clearTimeout(this.idleTimer)
     this.idleTimer = setTimeout(() => {
-      if (!this.closed && this.activePrompts === 0 && this.setupLeases === 0) void this.dispose('idle')
+      if (!this.closed && this.setupLeases === 0 && ![...this.sessions.values()].some(session => session.busy)) void this.dispose('idle')
     }, this.engine.idleMs)
     this.idleTimer.unref?.()
   }
@@ -150,6 +161,8 @@ class AcpWorker {
         catch { return rejectPermission(params) }
       })
     this.connection = app.connect(stream)
+    const deadline = setTimeout(() => { void this.dispose('initialize-timeout') }, 30_000)
+    deadline.unref?.()
     try {
       const response = await this.connection.agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
@@ -162,13 +175,14 @@ class AcpWorker {
     } catch (error) {
       await this.dispose('initialize-failed')
       throw this.processError('initialize the ACP agent', error)
-    }
+    } finally { clearTimeout(deadline) }
   }
 
   processError(action: string, error: unknown): Error {
     const detail = error instanceof Error ? error.message : String(error)
     const stderr = this.stderrTail.trim()
-    return new AcpProcessError(`Unable to ${action} for ${this.definition.route}: ${detail}${stderr ? NL + 'stderr: ' + stderr : ''}`, this.stderrTail)
+    const failure = new AcpProcessError(`Unable to ${action} for ${this.definition.route}: ${detail}${stderr ? NL + 'stderr: ' + stderr : ''}`, this.stderrTail)
+    return Object.assign(failure, { code: (error as { code?: unknown })?.code })
   }
 
   async createSession(cwd: string, handlers: Pick<EngineSessionState, 'update' | 'permission'>, ephemeral = false, mcpServers: McpServer[] = []): Promise<OpenedAcpSession> {
@@ -242,7 +256,8 @@ class AcpWorker {
 
   async setMode(acpSessionId: string, modeId: string): Promise<boolean> {
     const session = this.sessions.get(acpSessionId)
-    if (!session || session.modes?.currentModeId === modeId) return true
+    if (!session) return false
+    if (session.modes?.currentModeId === modeId) return true
     try {
       await this.connection.agent.request(methods.agent.session.setMode, { sessionId: acpSessionId, modeId })
       session.modes = session.modes ? { ...session.modes, currentModeId: modeId } : session.modes
@@ -262,14 +277,14 @@ class AcpWorker {
       const session = this.sessions.get(acpSessionId)
       if (session) session.configOptions = (response as { configOptions?: SessionConfigOption[] }).configOptions
     } catch (error) {
-      this.engine.logger?.debug('acp.config.failed', 'Unable to set the ACP config option.', { route: this.definition.route, configId, error: error instanceof Error ? error.message : String(error) })
+      throw this.processError('set ACP configuration ' + configId, error)
     }
   }
 
   async notifyModel(acpSessionId: string, modelId: string): Promise<void> {
     try { await this.connection.agent.request('session/set_model', { sessionId: acpSessionId, modelId }) }
     catch (error) {
-      this.engine.logger?.debug('acp.model.failed', 'Unable to set the ACP model.', { route: this.definition.route, modelId, error: error instanceof Error ? error.message : String(error) })
+      throw this.processError('set the ACP model', error)
     }
   }
 
@@ -283,7 +298,6 @@ class AcpWorker {
     if (!session) throw new AcpProcessError(`ACP session ${acpSessionId} is not live in this process.`, this.stderrTail)
     if (session.busy) throw new AcpProcessError(`ACP session ${acpSessionId} is already processing a prompt.`, this.stderrTail)
     session.busy = true
-    this.activePrompts += 1
     this.touch()
     const request = this.connection.agent.request(methods.agent.session.prompt, { sessionId: acpSessionId, prompt })
     const marker = this.definition.stderrErrorMarker
@@ -292,7 +306,6 @@ class AcpWorker {
       catch (error) { throw this.processError('run the ACP prompt', error) }
       finally {
         session.busy = false
-        this.activePrompts -= 1
         this.touch()
       }
     }
@@ -320,7 +333,6 @@ class AcpWorker {
     finally {
       unsubscribe()
       session.busy = false
-      this.activePrompts -= 1
       this.touch()
     }
   }
@@ -331,9 +343,19 @@ class AcpWorker {
   }
 
   async closeSession(acpSessionId: string): Promise<void> {
+    if (!this.sessions.has(acpSessionId)) return
+    this.sessions.get(acpSessionId)?.releaseBridge?.()
+    this.touch()
     this.sessions.delete(acpSessionId)
     if (!this.capabilities?.sessionCapabilities?.close) return
-    try { await this.connection.agent.request(methods.agent.session.close, { sessionId: acpSessionId }) } catch { /* close is best effort */ }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        this.connection.agent.request(methods.agent.session.close, { sessionId: acpSessionId }),
+        new Promise<void>(resolve => { timer = setTimeout(resolve, 1000) }),
+      ])
+    } catch { /* close is best effort */ }
+    finally { clearTimeout(timer) }
   }
 
   async dispose(reason: string): Promise<void> {
@@ -356,7 +378,7 @@ export class AcpEngine {
   readonly spawnChild?: typeof spawn
   readonly launch?: (command: string, args: readonly string[], env?: NodeJS.ProcessEnv) => LaunchSpec
   private readonly definitions = new Map<string, AcpAgentDefinition>()
-  private readonly workers = new Map<string, Promise<AcpWorker>>()
+  private readonly workers = new Map<string, AcpWorker>()
   private readonly liveWorkers = new Set<AcpWorker>()
   private disposed = false
 
@@ -370,6 +392,12 @@ export class AcpEngine {
   updateRoutes(definitions: readonly AcpAgentDefinition[]): void {
     this.definitions.clear()
     for (const definition of definitions) this.definitions.set(definition.route, definition)
+    for (const worker of this.liveWorkers) {
+      const next = this.definitions.get(worker.definition.route)
+      if (next && routeRevision(next) === routeRevision(worker.definition)) continue
+      this.detach(worker)
+      void worker.dispose('route-changed')
+    }
   }
 
   routes(): string[] { return [...this.definitions.keys()] }
@@ -380,32 +408,57 @@ export class AcpEngine {
     return definition
   }
 
-  workerClosed(worker: AcpWorker): void {
-    this.liveWorkers.delete(worker)
-    this.workers.delete(worker.workerKey)
+  private detach(worker: AcpWorker): void {
+    if (this.workers.get(worker.workerKey) === worker) this.workers.delete(worker.workerKey)
   }
 
-  private worker(route: string, scope?: string): Promise<AcpWorker> {
+  workerClosed(worker: AcpWorker): void {
+    this.liveWorkers.delete(worker)
+    this.detach(worker)
+    for (const session of worker.sessions.values()) session.releaseBridge?.()
+    worker.sessions.clear()
+  }
+
+  private async worker(route: string, scope?: string, dedicated = false): Promise<AcpWorker> {
     if (this.disposed) throw new AcpProcessError('The ACP plugin is disposed.')
     const definition = this.definition(route)
-    const key = definition.sessionPerProcess && scope ? `${route}#${scope}` : route
-    const existing = this.workers.get(key)
-    if (existing) {
-      return existing.then(async worker => {
-        if (!worker.isClosed) return worker
-        await worker.waitClosed()
-        return this.worker(route, scope)
-      })
+    const key = JSON.stringify([route, dedicated, dedicated || definition.sessionPerProcess ? scope : null])
+    let worker = this.workers.get(key)
+    if (!worker || worker.isClosed) {
+      worker = new AcpWorker(this, definition, key)
+      this.workers.set(key, worker)
+      this.liveWorkers.add(worker)
     }
-    const promise = (async () => {
-      const worker = new AcpWorker(this, definition, key)
+    try {
       await worker.ensureStarted()
-      if (!worker.isClosed) this.liveWorkers.add(worker)
+      if (worker.isClosed || this.workers.get(key) !== worker) throw new AcpProcessError('ACP worker no longer owns this route.')
       return worker
-    })()
-    this.workers.set(key, promise)
-    promise.catch(() => this.workers.delete(key))
-    return promise
+    } catch (error) {
+      this.detach(worker)
+      await worker.dispose('startup-failed')
+      throw error
+    }
+  }
+
+  // Login cancellation must only affect its dedicated process, even during initialization.
+  async login(route: string, id: string, signal: AbortSignal): Promise<boolean> {
+    signal.throwIfAborted()
+    const key = JSON.stringify([route, true, id])
+    const start = this.worker(route, id, true)
+    const worker = this.workers.get(key)
+    const cancel = () => { void worker?.dispose('login-cancelled') }
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      const ready = await start
+      signal.throwIfAborted()
+      const method = ready.authMethods?.find(item => (item as { type?: string }).type !== 'terminal')
+      if (!method) return false
+      await ready.connection.agent.request(methods.agent.authenticate, { methodId: method.id })
+      return true
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      await worker?.dispose('login-finished')
+    }
   }
 
   async authenticate(route: string, methodId: string): Promise<void> {
@@ -415,7 +468,8 @@ export class AcpEngine {
 
   async disposeRoute(route: string): Promise<void> {
     const workers = [...this.liveWorkers].filter(worker => worker.definition.route === route)
-    await Promise.all(workers.map(worker => worker.dispose('route-authentication-cancelled')))
+    for (const worker of workers) this.detach(worker)
+    await Promise.all(workers.map(worker => worker.dispose('route-disposed')))
   }
 
   async capabilities(route: string): Promise<WorkerInfo> {
@@ -467,20 +521,29 @@ export class AcpEngine {
     }
   }
 
-  async promptOneShot(route: string, cwd: string, prompt: ContentBlock[], onUpdate?: UpdateHandler): Promise<PromptResponse> {
+  async promptOneShot(route: string, cwd: string, prompt: ContentBlock[], onUpdate?: UpdateHandler,
+    setup?: (worker: AcpWorker, session: OpenedAcpSession) => Promise<void>, signal?: AbortSignal): Promise<PromptResponse> {
     const deny: PermissionHandler = async params => rejectPermission(params)
     const worker = await this.worker(route)
     const opened = await worker.createSession(cwd, { update: onUpdate, permission: deny }, true)
-    try { return await worker.prompt(opened.acpSessionId, prompt) }
-    finally { await worker.closeSession(opened.acpSessionId) }
+    const cancel = () => { void worker.cancel(opened.acpSessionId) }
+    try {
+      signal?.throwIfAborted()
+      await setup?.(worker, opened)
+      signal?.throwIfAborted()
+      signal?.addEventListener('abort', cancel, { once: true })
+      return await worker.prompt(opened.acpSessionId, prompt)
+    } finally {
+      signal?.removeEventListener('abort', cancel)
+      await worker.closeSession(opened.acpSessionId)
+    }
   }
 
   private async workerForSession(route: string, acpSessionId: string): Promise<AcpWorker | undefined> {
-    for (const promise of this.workers.values()) {
-      const worker = await promise.catch(() => undefined)
-      if (worker?.definition.route === route && worker.session(acpSessionId)) return worker
-    }
-    return undefined
+    const owners = [...this.workers.values()].filter(worker =>
+      !worker.isClosed && worker.definition.route === route && worker.session(acpSessionId))
+    if (owners.length > 1) throw new AcpProcessError('Ambiguous ACP session. Use the owning worker.')
+    return owners[0]
   }
 
   async cancel(route: string, acpSessionId: string): Promise<void> {
@@ -524,10 +587,7 @@ export class AcpEngine {
 
   async dispose(): Promise<void> {
     this.disposed = true
-    const workers = [...this.liveWorkers]
-    const pending = [...this.workers.values()].map(promise => promise.catch(() => undefined))
-    for (const worker of await Promise.all(pending)) if (worker && !workers.includes(worker)) workers.push(worker)
-    await Promise.all(workers.map(worker => worker.dispose('plugin-dispose')))
+    await Promise.all([...this.liveWorkers].map(worker => worker.dispose('plugin-dispose')))
   }
 
   /** Test/acceptance visibility: number of process trees currently owned by the engine. */

@@ -147,7 +147,7 @@ afterEach(async () => {
 })
 
 describe('AcpLlmAdapter', () => {
-  it('streams text, reasoning, compact tool lines, usage, and a paired finish', async () => {
+  it('streams text, reasoning, compact tool lines and a paired finish without billing context size', async () => {
     const h = harness()
     cleanups.push(async () => { await h.engine.dispose(); rmSync(h.dir, { recursive: true, force: true }) })
     const chunks = await collect(h.adapter.stream(options({
@@ -159,7 +159,7 @@ describe('AcpLlmAdapter', () => {
     expect(texts).toContain('fake answer')
     expect(reasoning).toContain('thinking about the task')
     expect(reasoning).toContain('[tool] Read files')
-    expect(chunks.some(chunk => chunk.type === 'usage')).toBe(true)
+    expect(chunks.some(chunk => chunk.type === 'usage')).toBe(false)
     expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
     const starts = chunks.filter(chunk => chunk.type === 'block-start').map(chunk => chunk.index)
     const ends = chunks.filter(chunk => chunk.type === 'block-end').map(chunk => chunk.index)
@@ -169,6 +169,74 @@ describe('AcpLlmAdapter', () => {
     expect(String(prompt?.text)).toContain('DeepSeek Harness bridge')
     expect(String(prompt?.text)).toContain('hello')
     expect(String(prompt?.text)).not.toContain('DSH system prompt')
+  })
+
+  it('never starts a cancelled prompt and rejects concurrent generation during setup', async () => {
+    const h = harness()
+    cleanups.push(async () => { await h.engine.dispose(); rmSync(h.dir, { recursive: true, force: true }) })
+    const request = options({ sessionId: 'session-1' as never, messages: [textMessage('user', 'u1', 'hello')] })
+    const cancelled = await collect(h.adapter.stream({ ...request, signal: AbortSignal.abort() }))
+    expect(cancelled.at(-1)).toMatchObject({ reason: { kind: 'aborted' } })
+    expect(h.engine.liveProcessCount()).toBe(0)
+    const active = collect(h.adapter.stream(request))
+    await expect(collect(h.adapter.stream(request))).rejects.toThrow(/in progress/)
+    await active
+    expect(readLog(h.log).filter(event => event.type === 'prompt')).toHaveLength(1)
+  })
+
+  it('starts fresh with CLI defaults and replays only history before multiple new inputs', async () => {
+    const h = harness()
+    cleanups.push(async () => { await h.engine.dispose(); rmSync(h.dir, { recursive: true, force: true }) })
+    const sessionId = 'session-1' as never
+    const first = textMessage('user', 'u1', 'old question')
+    await collect(h.adapter.stream(options({ sessionId, model: 'fake-large', reasoningEffort: 'high' as never, messages: [first] })))
+    const more = ['auto-continue', 'agent-message'].map(kind => ({
+      role: 'user', id: kind, source: { kind }, content: [{ type: 'text', text: kind + ' input' }],
+    } as never))
+    await collect(h.adapter.stream(options({ sessionId, messages: [first, ...more] })))
+    const events = readLog(h.log)
+    const prompts = events.filter(event => event.type === 'prompt')
+    expect(prompts[0]?.sessionId).not.toBe(prompts[1]?.sessionId)
+    expect(String(prompts[1]?.text)).toContain('User: old question')
+    expect(String(prompts[1]?.text)).toMatch(/auto-continue input[\s\S]*agent-message input/)
+    expect(String(prompts[1]?.text)).not.toContain('User: auto-continue')
+    expect(events.filter(e => e.type === 'set-config').map(e => e.value)).toEqual(['fake-large', 'high'])
+  })
+
+  it('rejects explicit configuration errors on auxiliary and normal prompts', async () => {
+    const h = harness({ FAKE_ACP_REJECT_CONFIG: '1' })
+    cleanups.push(async () => { await h.engine.dispose(); rmSync(h.dir, { recursive: true, force: true }) })
+    for (const sessionId of [undefined, 'session-1']) {
+      const request = options({ sessionId: sessionId as never, model: 'fake-large', messages: [textMessage('user', 'u1', 'hello')] })
+      await expect(collect(h.adapter.stream(request))).rejects.toThrow(/set ACP configuration/)
+    }
+    expect(readLog(h.log).some(event => event.type === 'prompt')).toBe(false)
+  })
+
+  it('keeps sessions with identical native IDs on their owning workers', async () => {
+    const h = harness({ FAKE_ACP_FIXED_ID: 'same' })
+    cleanups.push(async () => { await h.engine.dispose(); rmSync(h.dir, { recursive: true, force: true }) })
+    h.host.agents.get = id => ({ id })
+    h.engine.updateRoutes([{ route, name: 'Fake', command: 'fake', args: [], sessionPerProcess: true }])
+    for (const id of ['session-1', 'session-2']) {
+      const chunks = await collect(h.adapter.stream(options({ sessionId: id as never, messages: [textMessage('user', id, id)] })))
+      expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+      expect(h.store.get(id)?.acpSessionId).toBe('same')
+    }
+    await expect(h.engine.liveSession(route, 'same')).rejects.toThrow(/Ambiguous/)
+    const old = await h.mcp.endpoint('session-1')
+    await h.engine.disposeRoute(route)
+    expect((await mcpPost(old, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).status).toBe(401)
+  })
+
+  it('refreshes the model catalog and retires old processes on route changes', async () => {
+    const h = harness()
+    cleanups.push(async () => { await h.engine.dispose(); rmSync(h.dir, { recursive: true, force: true }) })
+    await h.adapter.listModels(route)
+    h.engine.updateRoutes([{ route, name: 'New', command: 'changed', args: [] }])
+    await h.adapter.listModels(route)
+    expect(readLog(h.log).filter(e => e.type === 'initialize')).toHaveLength(2)
+    expect(acpLlmError(new Error('Unable to start ACP agent auth-demo'), 'failed').code).toBe('ACP_PROCESS')
   })
 
   it('delivers only newly arrived user messages on a later turn', async () => {
@@ -184,7 +252,7 @@ describe('AcpLlmAdapter', () => {
     expect(prompts).toHaveLength(2)
     expect(prompts[1]).toContain('second')
     expect(prompts[1]).not.toContain('first')
-    expect(events.filter(event => event.type === 'new')).toHaveLength(2)
+    expect(events.filter(event => event.type === 'new')).toHaveLength(1)
     expect(events.some(event => event.type === 'load')).toBe(false)
     expect(events.filter(event => event.type === 'prompt').map(event => event.sessionId)).toHaveLength(2)
     expect(new Set(events.filter(event => event.type === 'prompt').map(event => event.sessionId)).size).toBe(1)
@@ -416,7 +484,7 @@ describe('AcpLlmAdapter', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-acp-shim-'))
     cleanups.push(async () => { rmSync(dir, { recursive: true, force: true }) })
     const exe = join(dir, 'tool.exe')
-    writeFileSync(exe, 'exe')
+    writeFileSync(exe, 'exe', { mode: 0o755 })
     const directCmd = join(dir, 'direct.cmd')
     writeFileSync(directCmd, '@ECHO off\n"%dp0%/tool.exe" %*\n')
     const direct = launchSpec(directCmd, ['--version'])
@@ -433,6 +501,15 @@ describe('AcpLlmAdapter', () => {
     const delegated = launchSpec(delegatedCmd, ['acp'])
     expect(delegated.command).toBe(process.execPath)
     expect(delegated.args).toEqual([join(versionDir, 'index.js'), 'acp'])
+    mkdirSync(join(dir, 'versions', '2026.02.01-abcd1234'))
+    expect(() => launchSpec(delegatedCmd, [])).toThrow(/resolve/)
+    writeFileSync(ps1, '$versionName = "2026.01.01-abcd1234"\n& "$nodePath" "$scriptPath/versions/$versionName/index.js" $args\n')
+    expect(launchSpec(ps1, []).args[0]).toBe(join(versionDir, 'index.js'))
+    writeFileSync(join(dir, 'cli.cjs'), '// local CLI')
+    writeFileSync(ps1, '& "$nodePath" "$basedir/cli.cjs" $args')
+    expect(launchSpec(ps1, []).args[0]).toBe(join(dir, 'cli.cjs'))
+    writeFileSync(directCmd, '"%~dp0node.exe" "%~dp0cli.cjs" %*')
+    expect(launchSpec(directCmd, []).args[0]).toBe(join(dir, 'cli.cjs'))
   })
 
   it('stays fail-closed in read-only even when mode selection succeeds', async () => {
@@ -592,7 +669,7 @@ describe('AcpLlmAdapter', () => {
     await collect(h.adapter.stream(options({
       sessionId: 'session-1' as never,
       tools,
-      messages: [textMessage('user', 'u1', 'use tools'), toolResultMessage('t1', calls[0].id, 'present')],
+      messages: [textMessage('user', 'u1', 'use tools'), toolResultMessage('t1', calls.find(call => call.name === 'tool_one')!.id, 'present')],
     })))
     expect(readLog(h.log).some(event => event.type === 'mcp-result' && event.name === 'tool_two' && event.isError === true && String(event.text).includes('tool result unavailable'))).toBe(true)
   })

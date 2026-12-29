@@ -3,7 +3,7 @@ import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { IconModelNetworkSettings, registerSettingsSectionIcon } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AccountState, AcpSettingsState, CliState, LoginOperationState, LoginStatus } from './protocol.ts'
 
 export const name = 'dsh-acp-agents-client'
@@ -147,22 +147,30 @@ function CustomAgents({ zh, state, busy, run }: {
   zh: boolean
   state: AcpSettingsState
   busy: boolean
-  run(endpoint: string, payload: unknown): Promise<void>
+  run(endpoint: string, payload: unknown, saved?: () => void): Promise<void>
 }) {
   const [editing, setEditing] = useState('')
   const [id, setId] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [command, setCommand] = useState('')
   const [args, setArgs] = useState('')
+  // One argument per line. Encode ambiguous values as JSON strings.
+  const decodeArg = (line: string) => {
+    if (line.startsWith('"')) {
+      try { const value = JSON.parse(line); if (typeof value === 'string') return value } catch { /* literal */ }
+    }
+    return line
+  }
+  const encodeArg = (value: string) => !value || /^"|[\r\n]/.test(value) ? JSON.stringify(value) : value
   const reset = () => { setEditing(''); setId(''); setDisplayName(''); setCommand(''); setArgs('') }
   const save = () => {
     const payload = {
-      ...(editing ? { id: editing } : id.trim() ? { id: id.trim() } : {}),
+      ...(editing ? { id: editing, edit: true } : id.trim() ? { id: id.trim() } : {}),
       name: displayName.trim(),
       command: command.trim(),
-      args: args.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+      args: args === '' ? [] : args.split(/\r?\n/).map(decodeArg),
     }
-    void run('acp.custom.upsert', payload).then(reset)
+    void run('acp.custom.upsert', payload, reset)
   }
   return <section className="acp-cli" data-testid="acp-custom-agents">
     <div className="acp-row"><div className="acp-main"><h3 className="dsh-ui-heading">{text(zh, '自定义智能体', 'Custom agents')}</h3></div></div>
@@ -170,7 +178,7 @@ function CustomAgents({ zh, state, busy, run }: {
       <div className="acp-main"><strong>{agent.name}</strong> <span className="dsh-ui-meta">{agent.command} {agent.args.join(' ')}</span></div>
       {agent.source === 'config' ? <Tag tone="neutral">{text(zh, '来自配置', 'From config')}</Tag> : <>
         <Button size="sm" variant="outline" disabled={busy} onClick={() => {
-          setEditing(agent.id); setId(agent.id); setDisplayName(agent.name); setCommand(agent.command); setArgs(agent.args.join('\n'))
+          setEditing(agent.id); setId(agent.id); setDisplayName(agent.name); setCommand(agent.command); setArgs(agent.args.map(encodeArg).join('\n'))
         }}>{text(zh, '编辑', 'Edit')}</Button>
         <ConfirmButton label={text(zh, '删除', 'Delete')} confirmLabel={text(zh, '确认删除', 'Confirm delete')} cancelLabel={text(zh, '取消', 'Cancel')} disabled={busy} onConfirm={() => void run('acp.custom.delete', { id: agent.id })} />
       </>}
@@ -193,21 +201,35 @@ export function AcpSettingsPage({ client }: { client: AcpClient }) {
   const [state, setState] = useState<AcpSettingsState>({ clis: [], customAgents: [], logins: [] })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const sequence = useRef(0)
   const load = useCallback(async (probeVersions = false) => {
-    setState(await callRpc<AcpSettingsState>(client, 'acp.state.get', { probeVersions }))
+    const request = ++sequence.current
+    const value = await callRpc<AcpSettingsState>(client, 'acp.state.get', { probeVersions })
+    if (request === sequence.current) setState(value)
   }, [client])
-  useEffect(() => { void load(true).catch(err => setError(err instanceof Error ? err.message : String(err))) }, [load])
   useEffect(() => {
-    if (!state.logins.some(login => login.status === 'running')) return undefined
-    const timer = setTimeout(() => void load(false).catch(() => {}), 1000)
-    return () => clearTimeout(timer)
-  }, [load, state.logins])
-  const run = useCallback(async (endpoint: string, payload: unknown) => {
+    void load(true).catch(err => setError(err instanceof Error ? err.message : String(err)))
+    return () => { ++sequence.current }
+  }, [load])
+  useEffect(() => {
+    if (busy || !state.logins.some(login => login.status === 'running')) return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      try { await load() } catch { /* Retry a transient failure on the next tick. */ }
+      if (!stopped) timer = setTimeout(poll, 1000)
+    }
+    timer = setTimeout(poll, 1000)
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [busy, load, state.logins])
+  const run = useCallback(async (endpoint: string, payload: unknown, saved?: () => void) => {
+    ++sequence.current
     setBusy(true); setError('')
     try {
       const value = await callRpc<AcpSettingsState | LoginOperationState>(client, endpoint, payload)
       if (value && typeof value === 'object' && 'clis' in value) setState(value)
       else await load(false)
+      saved?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally { setBusy(false) }

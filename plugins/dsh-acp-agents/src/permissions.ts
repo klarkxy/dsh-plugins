@@ -4,7 +4,7 @@ import { rejectPermission } from './engine.ts'
 export type SandboxModeName = 'read-only' | 'workspace-write' | 'danger-full-access'
 
 const MODE_WORDS: Record<SandboxModeName, RegExp[]> = {
-  'read-only': [/read.?only/i, /\bplan\b/i, /\bask\b/i, /safe/i, /inspect/i],
+  'read-only': [/read.?only/i, /\bplan\b/i, /\bask\b/i, /\bsafe\b/i, /inspect/i],
   'workspace-write': [/default/i, /accept.?edits?/i, /workspace/i, /\bedit\b/i, /\bcode\b/i, /normal/i],
   'danger-full-access': [/bypass/i, /yolo/i, /danger/i, /full.?access/i, /unrestricted/i, /auto(?:nomous)?/i],
 }
@@ -13,10 +13,9 @@ export function selectMode(modes: SessionModeState | null | undefined, sandbox: 
   const available = modes?.availableModes ?? []
   if (!available.length) return undefined
   for (const pattern of MODE_WORDS[sandbox]) {
-    const found = available.find(mode => pattern.test(mode.id) || pattern.test(mode.name) || (mode.description ? pattern.test(mode.description) : false))
+    const found = available.find(mode => pattern.test(mode.id) || pattern.test(mode.name))
     if (found) return found.id
   }
-  if (sandbox === 'workspace-write') return modes?.currentModeId
   return undefined
 }
 

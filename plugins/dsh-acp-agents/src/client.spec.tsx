@@ -150,7 +150,7 @@ describe('ACP settings page', () => {
       await act(async () => { buttons(form, 'Save agent')[0].click() })
       expect(calls.at(-1)).toEqual({
         endpoint: 'acp.custom.upsert',
-        payload: { id: 'local', name: 'Local two', command: 'localcmd2', args: ['--acp', '--verbose'] },
+        payload: { id: 'local', edit: true, name: 'Local two', command: 'localcmd2', args: ['--acp', '--verbose'] },
       })
     } finally { await fixture.cleanup() }
   })

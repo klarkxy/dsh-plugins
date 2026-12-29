@@ -152,7 +152,7 @@ const app = agent()
   })
   .onRequest(methods.agent.session.new, async ({ params }) => {
     if (failNew) throw new Error('insufficient permissions for workspace')
-    const sessionId = `fake-${process.pid}-${nextId++}`
+    const sessionId = process.env.FAKE_ACP_FIXED_ID || `fake-${process.pid}-${nextId++}`
     sessions.set(sessionId, { cwd: params.cwd, prompts: [], mcpServers: params.mcpServers })
     log('new', { sessionId, cwd: params.cwd, mcpServers: params.mcpServers.length })
     return { sessionId, modes: modes(), configOptions: configOptions() }
@@ -177,6 +177,7 @@ const app = agent()
   })
   .onRequest(methods.agent.session.setConfigOption, async ({ params }) => {
     log('set-config', params)
+    if (process.env.FAKE_ACP_REJECT_CONFIG === '1') throw new Error('config rejected')
     return { configOptions: configOptions() }
   })
   .onNotification(methods.agent.session.cancel, ({ params }) => {

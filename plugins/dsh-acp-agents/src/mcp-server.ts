@@ -99,6 +99,7 @@ export class DshMcpBridgeServer {
   private readonly sessions = new Map<string, SessionRecord>()
   private readonly tokens = new Map<string, SessionRecord>()
   private port?: number
+  private closed = false
 
   constructor(
     private readonly onCall: McpCallHandler,
@@ -106,7 +107,9 @@ export class DshMcpBridgeServer {
   ) {}
 
   async endpoint(sessionId: string): Promise<McpBridgeEndpoint> {
+    if (this.closed) throw new Error('MCP bridge is closed.')
     const port = await this.start()
+    if (this.closed) throw new Error('MCP bridge is closed.')
     let record = this.sessions.get(sessionId)
     if (!record) {
       const token = randomBytes(32).toString('base64url')
@@ -115,6 +118,15 @@ export class DshMcpBridgeServer {
       this.tokens.set(token, record)
     }
     return { url: `http://127.0.0.1:${port}${MCP_PATH}`, token: record.token }
+  }
+
+  release(sessionId: string, token: string): void {
+    const record = this.sessions.get(sessionId)
+    if (!record || record.token !== token) return
+    this.sessions.delete(sessionId)
+    this.tokens.delete(token)
+    for (const res of record.sse) res.end()
+    record.sse.clear()
   }
 
   updateTools(sessionId: string, tools: readonly ToolSchema[]): boolean {
@@ -264,6 +276,7 @@ export class DshMcpBridgeServer {
         const params = message.params ?? {}
         const name = typeof params.name === 'string' ? params.name : ''
         if (!record.tools.some(tool => tool.name === name)) return jsonRpcError(id, -32602, `unknown tool "${name}"`)
+        if (this.sessions.get(record.sessionId) !== record) throw new Error('MCP session closed.')
         return jsonRpcResult(id, await this.onCall(record.sessionId, name, params.arguments))
       }
       return jsonRpcError(id, -32601, `method not found: ${method}`)
@@ -281,11 +294,16 @@ export class DshMcpBridgeServer {
     }
     this.sessions.clear()
     this.tokens.clear()
+    this.closed = true
+    await this.startPromise?.catch(() => {})
     const server = this.server
     this.server = undefined
     this.port = undefined
     this.startPromise = undefined
     if (!server) return
-    await new Promise<void>(resolve => server.close(() => resolve()))
+    await new Promise<void>(resolve => {
+      server.close(() => resolve())
+      server.closeAllConnections()
+    })
   }
 }

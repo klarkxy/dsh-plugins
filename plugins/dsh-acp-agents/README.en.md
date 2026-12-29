@@ -14,7 +14,7 @@ Only configure commands you trust. External CLIs run with their own permissions 
 
 Open the “ACP Agents” settings section to:
 
-- inspect discovered CLIs, their paths, and versions; missing CLIs show an install hint;
+- inspect discovered CLIs, their paths, and versions; some missing CLIs show an install hint;
 - refresh the PATH scan and version probes;
 - add isolated-directory accounts for CLIs that support them, then sign in, check, or delete those accounts. Account routes look like `acp-claude@work`; switch manually in the model selector when quota or sign-in fails;
 - add, edit, or remove custom ACP commands. Commands must be bare command names, absolute paths, or paths beginning with `~/`.
@@ -31,7 +31,7 @@ Open the “ACP Agents” settings section to:
 
 ## Current limits
 
-- The CLI uses its own filesystem, terminal, search, and task tools; DeepSeek Harness system prompts are not forwarded. Non-duplicated capabilities such as web search, subagents, reminders, user questions, plugin tools, and configured MCP tools are exposed through a loopback MCP server named `dsh` and still use DeepSeek Harness approval and display.
+- The CLI uses its own filesystem, terminal, search, and task tools; Persistent chat turns omit the DeepSeek Harness system prompt. Auxiliary requests such as summaries include their task instructions. Non-duplicated capabilities such as web search, subagents, reminders, user questions, plugin tools, and configured MCP tools are exposed through a loopback MCP server named `dsh` and still use DeepSeek Harness approval and display.
 - Permission requests are reviewed one at a time; “always allow” is never selected.
 - Session restore uses ACP `session/load` when available. Otherwise only a bounded recent-conversation summary is attached.
 - Accounts do not switch automatically when quota is exhausted.

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { accessSync, constants, statSync, readFileSync, readdirSync } from 'node:fs'
 import { delimiter, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
 import { homedir } from 'node:os'
 import { cliEnvironment, cliNodeEnvironment } from '@klarkxy/dsh-plugin-kit/cli-process'
@@ -48,7 +48,12 @@ function hasExtension(command: string): boolean {
 }
 
 function executableExists(path: string): boolean {
-  try { return existsSync(path) } catch { return false }
+  try {
+    if (!statSync(path).isFile()) return false
+    const script = /\.(?:[cm]?js|cmd|bat|ps1)$/i.test(path)
+    accessSync(path, process.platform === 'win32' || script ? constants.R_OK : constants.X_OK)
+    return true
+  } catch { return false }
 }
 
 export function resolveOnPath(command: string, env: NodeJS.ProcessEnv): string | undefined {
@@ -60,7 +65,7 @@ export function resolveOnPath(command: string, env: NodeJS.ProcessEnv): string |
   const extensions = hasExtension(command) ? [''] : pathExtensions(env)
   for (const directory of path.split(delimiter).filter(Boolean)) {
     for (const extension of extensions) {
-      const candidate = join(directory, command + extension)
+      const candidate = resolvePath(directory, command + extension)
       if (executableExists(candidate)) return candidate
     }
   }
@@ -86,31 +91,32 @@ function shimTargetFromCmdShim(shimPath: string, depth = 0): ShimTarget | undefi
     const delegated = resolvePath(expandShimVariable(ps1[1], shimPath))
     if (executableExists(delegated)) return shimTargetFromPs1Shim(delegated, depth + 1)
   }
-  const quoted = [...text.matchAll(/"([^"]+[.](?:js|exe))"/giu)].map(match => resolvePath(expandShimVariable(match[1], shimPath)))
-  const script = quoted.find(candidate => candidate.toLowerCase().endsWith('.js') && executableExists(candidate))
+  const targets = [...text.matchAll(/"([^"\r\n]+[.](?:[cm]?js|exe))"/giu)]
+    .map(match => resolvePath(expandShimVariable(match[1], shimPath)))
+  const script = targets.find(candidate => /\.[cm]?js$/i.test(candidate) && executableExists(candidate))
   if (script) return { path: script, kind: 'node-script' }
-  const executable = quoted.find(candidate => {
-    const lower = candidate.toLowerCase()
-    return lower.endsWith('.exe') && !lower.endsWith('\node.exe') && !lower.endsWith('\powershell.exe') && executableExists(candidate)
-  })
+  const executable = targets.find(candidate => /\.exe$/i.test(candidate)
+    && !/(?:^|[\\/])(?:node|powershell|pwsh)\.exe$/i.test(candidate) && executableExists(candidate))
   return executable ? { path: executable, kind: 'executable' } : undefined
 }
 
 function shimTargetFromPs1Shim(shimPath: string, depth = 0): ShimTarget | undefined {
   if (depth > 2) return undefined
   const text = readFileSync(shimPath, 'utf8')
-  const match = /&\s+[$]exe\s+"([^"]+[.]js)"/i.exec(text) ?? /node(?:[.]exe)?"?\s+"([^"]+[.]js)"/i.exec(text)
+  const match = /&\s+["']?\$(?:exe|nodePath)["']?\s+"([^"\r\n]+[.][cm]?js)"/i.exec(text)
+    ?? /node(?:[.]exe)?"?\s+"([^"\r\n]+[.][cm]?js)"/i.exec(text)
   if (match) {
-    const script = resolvePath(expandShimVariable(match[1].replace(/[$]/g, ''), shimPath))
-    if (executableExists(script)) return { path: script, kind: 'node-script' }
+    const expanded = expandShimVariable(match[1], shimPath)
+    if (!expanded.includes('$') && isAbsolute(expanded) && executableExists(expanded)) return { path: resolvePath(expanded), kind: 'node-script' }
   }
   if (/versions/i.test(text) && /index[.]js/i.test(text)) {
     const versionsDir = join(dirname(shimPath), 'versions')
     try {
-      const version = readdirSync(versionsDir, { withFileTypes: true })
+      const pinned = /\$versionName\s*=\s*['"]([\w.-]+)['"]/i.exec(text)?.[1]
+      const versions = readdirSync(versionsDir, { withFileTypes: true })
         .filter(entry => entry.isDirectory() && /^\d{4}\.\d{1,2}\.\d{1,2}(?:-\d{2}-\d{2}-\d{2})?-[a-f0-9]+$/i.test(entry.name))
         .map(entry => entry.name)
-        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0]
+      const version = pinned ? versions.find(v => v === pinned) : versions.length === 1 ? versions[0] : undefined
       if (version) {
         const script = join(versionsDir, version, 'index.js')
         if (executableExists(script)) return { path: script, kind: 'node-script' }
@@ -142,7 +148,7 @@ export function launchSpec(command: string, args: readonly string[], envOverride
     if (!target) throw new LaunchError(`Unable to resolve the executable inside PowerShell shim "${executable}".`)
     return targetLaunch(target, args, envOverrides, executable)
   }
-  if (lower.endsWith('.js')) return { command: process.execPath, args: [executable, ...args], env: { ...cliNodeEnvironment(), ...envOverrides }, displayPath: executable }
+  if (/\.[cm]?js$/.test(lower)) return { command: process.execPath, args: [executable, ...args], env: { ...cliNodeEnvironment(), ...envOverrides }, displayPath: executable }
   return { command: executable, args: [...args], env: { ...baseEnvironment, ...envOverrides }, displayPath: executable }
 }
 

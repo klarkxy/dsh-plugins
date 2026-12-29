@@ -26,6 +26,7 @@ export { AcpAccountManager, extractLoginDetails } from './accounts.ts'
 const storedSessionSchema = z.object({
   version: z.literal(1),
   route: z.string().min(1).max(160),
+  revision: z.string().optional(),
   acpSessionId: z.string().min(1).max(300).optional(),
   cwd: z.string().min(1).max(4096),
   deliveredMessageIds: z.array(z.string().min(1).max(300)).max(100),
@@ -104,89 +105,95 @@ export async function apply(ctx: Context, config: PluginConfig = {}): Promise<vo
   const host = ctx as Host
   const profile = ctx.get('profileContext') as { dir?: string } | undefined
   if (!profile?.dir) throw new Error('dsh-acp-agents requires the launcher profile directory.')
+  const configured = normalizeCustomAgents(config.customAgents)
+  for (const agent of configured) validateCommand(agent.command)
   const engine = new AcpEngine({ logger })
   const domain = await host.storageDomain.open(acpAgentsDomain)
-  const table = domain.table('sessions')
-  const manager = new AcpAccountManager({
-    engine,
-    profileDir: profile.dir,
-    accounts: domain.table('accounts'),
-    customAgents: domain.table('custom_agents'),
-    configCustomAgents: normalizeCustomAgents(config.customAgents),
-    logger,
-  })
-  let adapter!: AcpLlmAdapter
-  const mcp = new DshMcpBridgeServer((sessionId, name, args) => adapter.handleMcpCall(sessionId, name, args), logger)
-  adapter = new AcpLlmAdapter(engine, host, {
-    get: key => table.get(key),
-    put: async (key, value) => { await table.put(key, value) },
-  }, logger, mcp, {
-    authError: route => manager.markRouteAuth(route, 'signed-out'),
-    success: route => manager.markRouteSuccess(route),
-  })
-
   let registration: (() => void) & { replace?(providers: string[]): void } | undefined
-  const syncRoutes = (routes: string[]): void => {
-    if (registration) registration.replace?.(routes)
-    else if (routes.length) registration = host.llm.registerAdapter(routes, adapter) as (() => void) & { replace?(providers: string[]): void }
-  }
-  syncRoutes(await manager.refresh())
-
-  const refreshRoutes = async (probeVersions = false, signal?: AbortSignal, rescan = false): Promise<string[]> => {
-    const routes = await manager.refresh({ probeVersions, signal, rescan })
-    syncRoutes(routes)
-    return routes
-  }
-
-  ctx.effect(() => registerHostRpc(ctx as unknown as HostRpcContext, CHANNEL, async (endpoint, payload, signal) => {
-    try {
-      const input = row(payload)
-      if (endpoint === 'acp.state.get') {
-        if (input.probeVersions === true) await refreshRoutes(true, signal)
-        return { ok: true, value: manager.state() }
-      }
-      if (endpoint === 'acp.refresh') {
-        await refreshRoutes(true, signal, true)
-        return { ok: true, value: manager.state() }
-      }
-      if (endpoint === 'acp.account.add') {
-        await manager.addAccount(input)
-        await refreshRoutes(false, signal)
-        return { ok: true, value: manager.state() }
-      }
-      if (endpoint === 'acp.account.delete') {
-        await manager.deleteAccount(input)
-        await refreshRoutes(false, signal)
-        return { ok: true, value: manager.state() }
-      }
-      if (endpoint === 'acp.account.check') {
-        await manager.checkStatus(input)
-        return { ok: true, value: manager.state() }
-      }
-      if (endpoint === 'acp.login.start') return { ok: true, value: await manager.startLogin(input) }
-      if (endpoint === 'acp.login.cancel') return { ok: true, value: manager.cancelLogin(input) }
-      if (endpoint === 'acp.custom.upsert') {
-        await manager.upsertCustomAgent(input)
-        await refreshRoutes(false, signal)
-        return { ok: true, value: manager.state() }
-      }
-      if (endpoint === 'acp.custom.delete') {
-        await manager.deleteCustomAgent(input)
-        await refreshRoutes(false, signal)
-        return { ok: true, value: manager.state() }
-      }
-      throw new Error(`Unknown endpoint: ${endpoint}`)
-    } catch (error) {
-      logger.warn('rpc.rejected', 'ACP agents RPC request failed.', error, { endpoint })
-      return { ok: false, error: { code: 'acp-agents/rejected', message: error instanceof Error ? error.message : String(error) } }
+  let cleanup: Promise<void> | undefined
+  const disposers: Array<() => void | Promise<void>> = [() => domain.close(), () => engine.dispose()]
+  const dispose = () => cleanup ??= (async () => {
+    for (const release of disposers.reverse()) {
+      try { await release() } catch (error) { logger.warn('acp.cleanup', 'ACP cleanup failed.', error) }
     }
-  }, { isEndpoint: endpoint => /^acp\.[a-z][a-zA-Z.]*$/.test(endpoint), logger }), 'acp-agents.rpc')
+  })()
+  try {
+    ctx.effect(() => dispose, 'acp-agents.lifecycle')
+    const table = domain.table('sessions')
+    const manager = new AcpAccountManager({
+      engine,
+      profileDir: profile.dir,
+      accounts: domain.table('accounts'),
+      customAgents: domain.table('custom_agents'),
+      configCustomAgents: configured,
+      logger,
+    })
+    let adapter!: AcpLlmAdapter
+    const mcp = new DshMcpBridgeServer((sessionId, name, args) => adapter.handleMcpCall(sessionId, name, args), logger)
+    disposers.push(() => mcp.close())
+    adapter = new AcpLlmAdapter(engine, host, {
+      get: key => table.get(key),
+      put: async (key, value) => { await table.put(key, value) },
+    }, logger, mcp, {
+      authError: route => manager.markRouteAuth(route, 'signed-out'),
+      success: route => manager.markRouteSuccess(route),
+    })
+    disposers.push(() => adapter.dispose(), () => manager.dispose(), () => registration?.())
 
-  ctx.effect(() => async () => {
-    registration?.()
-    await adapter.dispose()
-    await mcp.close()
-    await engine.dispose()
-    await domain.close()
-  }, 'acp-agents.lifecycle')
+    const refreshRoutes = async (probeVersions = false, signal?: AbortSignal, rescan = false): Promise<void> => {
+      await manager.refresh({ probeVersions, signal, rescan })
+      if (cleanup) throw new Error('ACP plugin is closing.')
+      const routes = manager.routes()
+        if (registration) registration.replace?.(routes)
+        else if (routes.length) registration = host.llm.registerAdapter(routes, adapter) as (() => void) & { replace?(providers: string[]): void }
+    }
+    await refreshRoutes(false, undefined, true)
+
+    ctx.effect(() => registerHostRpc(ctx as unknown as HostRpcContext, CHANNEL, async (endpoint, payload, signal) => {
+      try {
+        const input = row(payload)
+        if (endpoint === 'acp.state.get') {
+          if (input.probeVersions === true) await refreshRoutes(true, signal)
+          return { ok: true, value: manager.state() }
+        }
+        if (endpoint === 'acp.refresh') {
+          await refreshRoutes(true, signal, true)
+          return { ok: true, value: manager.state() }
+        }
+        if (endpoint === 'acp.account.add') {
+          await manager.addAccount(input)
+          await refreshRoutes(false, signal)
+          return { ok: true, value: manager.state() }
+        }
+        if (endpoint === 'acp.account.delete') {
+          await manager.deleteAccount(input)
+          await refreshRoutes(false, signal)
+          return { ok: true, value: manager.state() }
+        }
+        if (endpoint === 'acp.account.check') {
+          await manager.checkStatus(input)
+          return { ok: true, value: manager.state() }
+        }
+        if (endpoint === 'acp.login.start') return { ok: true, value: await manager.startLogin(input) }
+        if (endpoint === 'acp.login.cancel') return { ok: true, value: manager.cancelLogin(input) }
+        if (endpoint === 'acp.custom.upsert') {
+          await manager.upsertCustomAgent(input)
+          await refreshRoutes(false, signal)
+          return { ok: true, value: manager.state() }
+        }
+        if (endpoint === 'acp.custom.delete') {
+          await manager.deleteCustomAgent(input)
+          await refreshRoutes(false, signal)
+          return { ok: true, value: manager.state() }
+        }
+        throw new Error(`Unknown endpoint: ${endpoint}`)
+      } catch (error) {
+        logger.warn('rpc.rejected', 'ACP agents RPC request failed.', error, { endpoint })
+        return { ok: false, error: { code: 'acp-agents/rejected', message: error instanceof Error ? error.message : String(error) } }
+      }
+    }, { isEndpoint: endpoint => /^acp\.[a-z][a-zA-Z.]*$/.test(endpoint), logger }), 'acp-agents.rpc')
+  } catch (error) {
+    await dispose()
+    throw error
+  }
 }

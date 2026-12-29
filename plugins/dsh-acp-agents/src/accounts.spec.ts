@@ -38,7 +38,7 @@ function table<T extends { id: string }>(): {
 function manager(root: string, patch: Record<string, unknown> = {}) {
   const calls: string[][] = []
   const engine = {
-    capabilities: async () => ({ authMethods: [] }),
+    login: async (_route: string, _id: string, _signal: AbortSignal) => false,
     updateRoutes: () => {},
     authenticate: async () => {},
     disposeRoute: async () => {},
@@ -98,6 +98,12 @@ describe('built-in CLI catalog', () => {
     expect(copyableLoginCommand(builtinCli('claude')!, 'X:/acct')).toContain('CLAUDE_CONFIG_DIR')
   })
 
+  it('quotes isolated login directories and includes all isolation variables', () => {
+    const line = copyableLoginCommand(builtinCli('cursor')!, "/a/b'c", 'linux')
+    expect(line).toContain("'/a/b'\\''c'")
+    expect(line).toContain("AGENT_CLI_CREDENTIAL_STORE='file'")
+  })
+
   it('reports cursor multi-account support by platform', () => {
     const spec = builtinCli('cursor')!
     const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
@@ -123,6 +129,47 @@ describe('login detail extraction', () => {
 })
 
 describe('ACP account manager', () => {
+  it('requires explicit edits, preserving arguments and refusing missing targets', async () => {
+    const { manager: mgr } = manager(await tempRoot())
+    const input = { name: 'My CLI', command: process.execPath, args: [' a ', '', '"b"'] }
+    await mgr.upsertCustomAgent(input)
+    await expect(mgr.upsertCustomAgent(input)).rejects.toThrow(/already exists/)
+    await expect(mgr.upsertCustomAgent({ ...input, id: 'my-cli' })).rejects.toThrow(/already exists/)
+    await expect(mgr.upsertCustomAgent({ ...input, id: 'missing', edit: true })).rejects.toThrow(/not found/)
+    await mgr.upsertCustomAgent({ ...input, id: 'my-cli', edit: true, name: 'New' })
+    expect(mgr.state().customAgents[0]).toMatchObject({ name: 'New', args: input.args })
+    await expect(mgr.upsertCustomAgent({ ...input, edit: true, args: [1] })).rejects.toThrow(/arguments/)
+  })
+
+  it('cancels pending authentication and removes stale login state during deletion', async () => {
+    const root = await tempRoot()
+    await fakeNpmCli(root, 'claude-agent-acp', '')
+    await withPath(root, async () => {
+      const { manager: mgr, engine } = manager(root)
+      let started = false
+      let cancelled = false
+      engine.login = async (_route: string, _id: string, signal: AbortSignal) => {
+        started = true
+        await new Promise<void>(resolve => signal.addEventListener('abort', () => { cancelled = true; resolve() }))
+        return false
+      }
+      await mgr.refresh()
+      await mgr.addAccount({ cli: 'claude', id: 'work' })
+      await mgr.refresh()
+      const account = { cli: 'claude', accountId: 'work' }
+      await mgr.startLogin(account)
+      await eventually(() => started)
+      const deletion = mgr.deleteAccount(account)
+      await expect(mgr.startLogin(account)).rejects.toThrow()
+      await deletion
+      expect(cancelled).toBe(true)
+      expect(mgr.state().logins).toEqual([])
+      expect(existsSync(mgr.accountDir('claude', 'work'))).toBe(false)
+      await mgr.dispose()
+      await expect(mgr.refresh()).rejects.toThrow(/closing/)
+    })
+  })
+
   it('discovers commands on PATH without launching them and probes versions on demand', async () => {
     const root = await tempRoot()
     const bin = join(root, 'bin')
