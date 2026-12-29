@@ -9,12 +9,18 @@ const MODE_WORDS: Record<SandboxModeName, RegExp[]> = {
   'danger-full-access': [/bypass/i, /yolo/i, /danger/i, /full.?access/i, /unrestricted/i, /auto(?:nomous)?/i],
 }
 
+export function isBypassMode(id: string, name = ''): boolean {
+  return MODE_WORDS['danger-full-access'].some(pattern => pattern.test(id) || pattern.test(name))
+}
+
 export function selectMode(modes: SessionModeState | null | undefined, sandbox: SandboxModeName): string | undefined {
-  const available = modes?.availableModes ?? []
-  if (!available.length) return undefined
-  for (const pattern of MODE_WORDS[sandbox]) {
-    const found = available.find(mode => pattern.test(mode.id) || pattern.test(mode.name))
-    if (found) return found.id
+  const available = (modes?.availableModes ?? []).filter(mode =>
+    sandbox === 'danger-full-access' || !isBypassMode(mode.id, mode.name))
+  for (const field of ['id', 'name'] as const) {
+    for (const pattern of MODE_WORDS[sandbox]) {
+      const found = available.find(mode => pattern.test(mode[field]))
+      if (found) return found.id
+    }
   }
   return undefined
 }

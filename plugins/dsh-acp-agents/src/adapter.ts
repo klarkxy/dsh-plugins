@@ -3,9 +3,9 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { ContentBlock as AcpContentBlock, McpServer as AcpMcpServer, PromptResponse, SessionConfigOption, SessionNotification } from '@agentclientprotocol/sdk'
 import { LlmAdapter, LlmError, QUOTA_EXCEEDED_CODE, resolveRetryPolicy, ToolCallId, type GenerateOptions, type LlmModelInfo, type LlmResolvedModelInfo, type LlmProviderInfo, type ResolvedRetryPolicy, type StreamChunk, type ContentBlock, type LlmFailure, type ToolSchema } from '@deepseek-ai/dsh-llm'
-import { Channel } from './channel.ts'
+import { Channel, streamWithCleanup, untilAbort } from './channel.ts'
 import { AcpEngine, AcpProcessError, routeRevision, type OpenedAcpSession } from './engine.ts'
-import { modeSelectionSandbox, permissionHandler, selectMode, type SandboxModeName } from './permissions.ts'
+import { isBypassMode, modeSelectionSandbox, permissionHandler, selectMode, type SandboxModeName } from './permissions.ts'
 import { DshMcpBridgeServer, type McpToolResult } from './mcp-server.ts'
 import type { PluginLogger } from '@klarkxy/dsh-plugin-kit/logger'
 
@@ -143,6 +143,14 @@ function firstTextLine(text: string): string | undefined {
 }
 
 function titleInputText(raw: string): string {
+  const request = /^<auxiliary-context[^>]*>[\s\S]*?<\/auxiliary-context>\s*<request>\s*([\s\S]+?)\s*<\/request>$/.exec(raw)
+  if (request) {
+    raw = request[1].replace(/^Choose the current task from these recent human messages, ordered oldest to newest:\s*/, '')
+    try {
+      const messages = JSON.parse(raw)
+      if (Array.isArray(messages) && typeof messages.at(-1)?.text === 'string') return messages.at(-1).text
+    } catch { /* plain text request */ }
+  }
   const match = /^(?:Generate the session title from this JSON array of human messages|Update the session title from this JSON object):\n([\s\S]+)$/.exec(raw)
   if (!match) return raw
   try {
@@ -164,14 +172,15 @@ function localTitle(options: GenerateOptions): string {
 }
 
 function replayHeader(messages: GenerateOptions['messages']): string {
-  const relevant = messages.filter(message => (isHumanUserMessage(message) || message.role === 'assistant') && textOf(message.content))
+  const relevant = messages.filter(message => (isHumanUserMessage(message) || message.role === 'assistant' || message.role === 'tool') && textOf(message.content))
   const parts: string[] = []
   let users = 0
   let size = 0
   for (let index = relevant.length - 1; index >= 0 && users < REPLAY_MAX_ROUNDS; index--) {
     const message = relevant[index]
     if (message.role === 'user') users += 1
-    const line = `${message.role === 'user' ? 'User' : 'Assistant'}: ${truncate(textOf(message.content), REPLAY_MESSAGE_CHARS)}`
+    const role = message.role === 'tool' ? 'Tool result' : message.role === 'user' ? 'User' : 'Assistant'
+    const line = `${role}: ${truncate(textOf(message.content), REPLAY_MESSAGE_CHARS)}`
     if (size + line.length > REPLAY_MAX_CHARS) break
     parts.unshift(line)
     size += line.length + 2
@@ -184,16 +193,14 @@ function bridgeHeader(cwd: string): string {
   return `[DeepSeek Harness bridge]\nYou are running as an external ACP agent inside DeepSeek Harness. Work in this working directory: ${cwd}\nUse your own tools and permissions for local execution. DeepSeek Harness tools are available through the MCP server named "dsh"; if they are not immediately visible, use this CLI's tool-search or MCP discovery capability to activate them. Use the dsh tools for reminders, scheduled tasks, and questions to the user instead of any scheduler or user-question mechanism built into this CLI. The DeepSeek Harness system prompt is not forwarded through this bridge. Your user-facing text and thinking are streamed back into the Harness session.\n[/DeepSeek Harness bridge]`
 }
 
-function flattenOneShot(options: GenerateOptions): string {
-  const parts: string[] = []
-  if (options.system?.trim()) parts.push(`System:\n${options.system.trim()}`)
+async function oneShotBlocks(options: GenerateOptions, images: boolean, attachments: AcpAdapterHost['attachments']) {
+  const parts: AcpContentBlock[] = []
+  if (options.system?.trim()) parts.push(acpText('System:\n' + options.system.trim()))
   for (const message of options.messages) {
-    const text = textOf(message.content)
-    if (!text) continue
-    const role = message.role === 'assistant' ? 'Assistant' : message.role === 'system' ? 'System' : message.role === 'developer' ? 'Developer' : message.role === 'tool' ? 'Tool' : 'User'
-    parts.push(`${role}:\n${text}`)
+    const role = message.role.charAt(0).toUpperCase() + message.role.slice(1)
+    parts.push(acpText(role + ':\n'), ...await promptBlocks(message, images, attachments, options.signal))
   }
-  return parts.join('\n\n')
+  return parts
 }
 
 function flattenConfigOptions(options: readonly SessionConfigOption[] | null | undefined): SessionConfigOption[] {
@@ -401,6 +408,7 @@ interface ActiveTurn {
   acceptingCalls: boolean
   suspended: boolean
   suspendedUpdates: SessionNotification[]
+  stopWaiting?: () => void
   cancelled: boolean
   suspension: Promise<void>
   resolveSuspension?: () => void
@@ -427,6 +435,7 @@ export class AcpLlmAdapter extends LlmAdapter {
   private readonly running = new Set<string>()
   private readonly owners = new Map<string, { worker: Worker; id: string }>()
   private disposed = false
+  private readonly cancelling = new Map<string, Promise<void>>()
   private readonly turns = new Map<string, ActiveTurn>()
 
   constructor(
@@ -489,7 +498,9 @@ export class AcpLlmAdapter extends LlmAdapter {
 
   stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const channel = new TrackingStreamChannel()
-    void this.run(options, channel).catch(error => {
+    const controller = new AbortController()
+    const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal
+    const producer = this.run({ ...options, signal }, channel).catch(error => {
       if (options.signal?.aborted) {
         channel.finishOpenBlocks()
         channel.push(finishForStop('cancelled', true))
@@ -501,12 +512,16 @@ export class AcpLlmAdapter extends LlmAdapter {
       channel.finishOpenBlocks()
       channel.error(mapped)
     })
-    return channel
+    return streamWithCleanup(channel, controller, producer)
   }
 
   private async run(options: GenerateOptions, channel: TrackingStreamChannel): Promise<void> {
     if (this.disposed) throw new AcpProcessError('The ACP adapter is closed.')
-    if (options.purpose || !options.sessionId) options.signal?.throwIfAborted()
+    const first = options.messages[0]
+    const pluginRequest = options.messages.length === 1 && first?.role === 'user'
+      && String((first as { source?: { kind?: string } }).source?.kind).startsWith('plugin:')
+    const auxiliary = options.purpose || !options.sessionId || pluginRequest
+    if (auxiliary) options.signal?.throwIfAborted()
     if (options.purpose === 'session-title') {
       const titleState: RenderState = { channel, nextIndex: 0 }
       appendRendered(titleState, 'text', localTitle(options))
@@ -515,7 +530,7 @@ export class AcpLlmAdapter extends LlmAdapter {
       channel.end()
       return
     }
-    if (options.purpose || !options.sessionId) await this.runOneShot(options, channel)
+    if (auxiliary) await this.runOneShot(options, channel)
     else {
       const key = String(options.sessionId)
       if (this.running.has(key)) throw new AcpProcessError('An ACP request for this session is already in progress.')
@@ -527,13 +542,26 @@ export class AcpLlmAdapter extends LlmAdapter {
   private async runOneShot(options: GenerateOptions, channel: TrackingStreamChannel): Promise<void> {
     const state: RenderState = { channel, nextIndex: 0 }
     const cwd = this.host.workingDirectory.defaultDirectory ?? process.cwd()
-    const text = flattenOneShot(options)
-    const response = await this.engine.promptOneShot(options.provider, cwd, [acpText(text)],
+    const response = await untilAbort(this.engine.promptOneShot(options.provider, cwd,
+      images => oneShotBlocks(options, images, this.host.attachments),
       notification => renderAcpUpdate(state, notification),
-      (worker, session) => configure(worker, session, options), options.signal)
+      (worker, session) => this.configureSession(worker, session, options, 'read-only'), options.signal), options.signal)
     closeBlock(state)
     channel.push(finishForStop(response.stopReason, options.signal?.aborted === true))
     channel.end()
+  }
+
+  private async configureSession(worker: Worker, opened: OpenedAcpSession, options: GenerateOptions, sandbox: SandboxModeName) {
+    const modes = opened.modes
+    const mode = selectMode(modes, sandbox)
+    const changed = mode && await worker.setMode(opened.acpSessionId, mode)
+    const current = modes?.currentModeId ?? ''
+    if (!changed && sandbox !== 'danger-full-access'
+      && isBypassMode(current, modes?.availableModes.find(item => item.id === current)?.name)) {
+      throw new AcpProcessError('Cannot safely leave the ACP permission bypass mode.')
+    }
+    options.signal?.throwIfAborted()
+    await configure(worker, opened, options)
   }
 
   private sessionAgent(options: GenerateOptions): { agent: unknown; cwd: string; sandbox: SandboxModeName; approval?: 'ask' | 'never' } {
@@ -549,14 +577,22 @@ export class AcpLlmAdapter extends LlmAdapter {
 
   private async runPersistent(options: GenerateOptions, channel: TrackingStreamChannel): Promise<void> {
     const key = String(options.sessionId)
+    await this.cancelling.get(key)
     const existing = this.turns.get(key)
     if (existing) {
+      existing.stopWaiting?.()
       try {
         options.signal?.throwIfAborted()
         const { agent, cwd, sandbox, approval } = this.sessionAgent(options)
         const results = this.matchingToolResults(existing, options.messages)
         const live = existing.worker.session(existing.acpSessionId)
         const fresh = inputsAfter(options.messages, [...existing.stored.deliveredMessageIds, ...existing.sentKeys])
+        if (fresh.length && results.size) {
+          for (const [id, result] of results) {
+            existing.pending.get(id)?.resolve(this.toolResultMessageToMcp(result, options.signal))
+            existing.pending.delete(id)
+          }
+        }
         if (!fresh.length && (!live || existing.worker.isClosed || existing.route !== options.provider || cwd !== existing.stored.cwd
           || existing.stored.revision !== sessionRevision(this.engine, options, sandbox, approval))) {
           throw new AcpProcessError('ACP settings changed while a tool was running. Start a new request.')
@@ -588,6 +624,7 @@ export class AcpLlmAdapter extends LlmAdapter {
         command: process.execPath,
         args: [stdioForwarderPath()],
         env: [
+          { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
           { name: 'DSH_MCP_URL', value: endpoint.url },
           { name: 'DSH_MCP_TOKEN', value: endpoint.token },
         ],
@@ -608,11 +645,13 @@ export class AcpLlmAdapter extends LlmAdapter {
     const prior = await this.store.get(key)
     options.signal?.throwIfAborted()
     const revision = sessionRevision(this.engine, options, sandbox, approval)
-    const compatible = prior?.version === 1 && prior.route === options.provider && prior.revision === revision && prior.cwd === cwd
+    const last = options.messages.at(-1)
+    const retry = !!last && isHumanUserMessage(last) && !!prior?.deliveredMessageIds.includes(messageKey(last, options.messages.length - 1))
+    const compatible = !retry && prior?.version === 1 && prior.route === options.provider && prior.revision === revision && prior.cwd === cwd
     const stored: StoredAcpSession = {
       version: 1, route: options.provider, cwd, revision,
       acpSessionId: compatible ? prior.acpSessionId : undefined,
-      deliveredMessageIds: [...(prior?.deliveredMessageIds ?? [])],
+      deliveredMessageIds: retry ? [] : [...(prior?.deliveredMessageIds ?? [])],
     }
     const previous = this.owners.get(key)
     if (previous && (previous.worker.isClosed || previous.id !== stored.acpSessionId)) await previous.worker.closeSession(previous.id)
@@ -623,7 +662,7 @@ export class AcpLlmAdapter extends LlmAdapter {
     })
     const endpoint = this.mcp ? await this.mcp.endpoint(key) : undefined
     this.updateMcpTools(key, options.tools)
-    const opened = await this.engine.openPersistent(options.provider, cwd, stored.acpSessionId, {
+    const opened = await untilAbort(this.engine.openPersistent(options.provider, cwd, stored.acpSessionId, {
       update: notification => {
         if (turn) {
           if (!turn.acceptingCalls) return
@@ -634,7 +673,10 @@ export class AcpLlmAdapter extends LlmAdapter {
         renderAcpUpdate(initialRender, notification)
       },
       permission: async params => handler(params),
-    }, this.mcpServers(endpoint), 0, key).catch(error => {
+    }, this.mcpServers(endpoint), 0, key), options.signal, late => {
+      late.releaseSetup?.()
+      return late.worker.closeSession(late.acpSessionId)
+    }).catch(error => {
       if (endpoint) this.mcp?.release(key, endpoint.token)
       throw error
     })
@@ -650,11 +692,8 @@ export class AcpLlmAdapter extends LlmAdapter {
         if (endpoint) this.mcp?.release(key, endpoint.token)
       }
       options.signal?.throwIfAborted()
-      const mode = selectMode(opened.modes, modeSelectionSandbox({ sandbox, approval }))
-      if (mode) await worker.setMode(acpSessionId, mode)
-      await configure(worker, opened, options)
+      await untilAbort(this.configureSession(worker, opened, options, modeSelectionSandbox({ sandbox, approval })), options.signal)
       stored.acpSessionId = acpSessionId
-      await this.store.put(key, stored)
 
       const currentEntries = inputsAfter(options.messages, stored.deliveredMessageIds)
       if (!currentEntries.length) throw LlmError.fromFailure(failure('The ACP request contained no new message.', 'EMPTY_RESPONSE'))
@@ -724,12 +763,20 @@ export class AcpLlmAdapter extends LlmAdapter {
       else call.resolve(unavailableResult())
       turn.pending.delete(id)
     }
+    const allowed = new Set(bridgeableTools(options.tools).map(tool => tool.name))
+    turn.batch = turn.batch.filter(call => {
+      if (allowed.has(call.name)) return true
+      call.resolve(unavailableResult('Tool removed from this request.'))
+      turn.pending.delete(String(call.id))
+      return false
+    })
     if (turn.batch.length) this.suspendBatch(turn)
     await this.waitTurn(turn, state, options)
   }
 
   private finishTurn(turn: ActiveTurn, reason: string): void {
     if (this.turns.get(turn.key) === turn) this.turns.delete(turn.key)
+    turn.stopWaiting?.()
     turn.acceptingCalls = false
     this.failPending(turn, reason)
     turn.render = undefined
@@ -768,7 +815,24 @@ export class AcpLlmAdapter extends LlmAdapter {
         turn.suspension.then(() => ({ type: 'suspended' as const })),
         deadline.then(() => ({ type: 'cancelled' as const })),
       ])
-      if (outcome.type === 'suspended' && !turn.cancelled) return
+      if (outcome.type === 'suspended' && !turn.cancelled) {
+        const stop = () => {
+          if (this.turns.get(turn.key) !== turn) return
+          const closing = this.abandonTurn(turn, 'Suspended request cancelled.').catch(error => {
+            this.logger?.warn('acp.cancel', 'Unable to close suspended request.', error)
+          }).finally(() => this.cancelling.delete(turn.key))
+          this.cancelling.set(turn.key, closing)
+        }
+        const timeout = setTimeout(stop, 30 * 60_000)
+        timeout.unref?.()
+        signal?.addEventListener('abort', stop, { once: true })
+        turn.stopWaiting = () => {
+          clearTimeout(timeout)
+          signal?.removeEventListener('abort', stop)
+          turn.stopWaiting = undefined
+        }
+        return
+      }
       this.finishTurn(turn, 'The ACP prompt ended.')
       closeBlock(state)
       if (turn.cancelled || outcome.type !== 'response' || outcome.response.stopReason === 'cancelled') {
@@ -796,8 +860,9 @@ export class AcpLlmAdapter extends LlmAdapter {
   private async commitDelivered(turn: ActiveTurn): Promise<void> {
     const delivered = new Set(turn.stored.deliveredMessageIds)
     for (const key of turn.sentKeys) delivered.add(key)
-    turn.stored.deliveredMessageIds = [...delivered].slice(-100)
-    await this.store.put(turn.key, turn.stored)
+    const next = { ...turn.stored, deliveredMessageIds: [...delivered].slice(-100) }
+    await this.store.put(turn.key, next)
+    turn.stored = next
   }
 
   private failPending(turn: ActiveTurn, reason: string): void {
@@ -912,6 +977,7 @@ export class AcpLlmAdapter extends LlmAdapter {
 
   async dispose(): Promise<void> {
     this.disposed = true
+    await Promise.all(this.cancelling.values())
     await Promise.all([...this.turns.values()].map(turn => this.abandonTurn(turn, 'the ACP plugin is being disposed')))
   }
 }

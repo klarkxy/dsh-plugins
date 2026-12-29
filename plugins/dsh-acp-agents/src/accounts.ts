@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process'
+import { StringDecoder } from 'node:string_decoder'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rename, rm } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { cliEnvironment, runCli } from '@klarkxy/dsh-plugin-kit/cli-process'
 import type { PluginLogger } from '@klarkxy/dsh-plugin-kit/logger'
@@ -8,7 +10,7 @@ import type { AccountState, AcpSettingsState, CliState, LoginOperationState, Log
 import { accountArgs, accountEnvironment, accountIdValid, builtinCli, copyableLoginCommand, credentialPath, routeForAccount, supportsAccounts, type BuiltinCliSpec, BUILTIN_CLIS } from './catalog.ts'
 import type { CustomAgentConfig } from './config.ts'
 import { AcpEngine, type AcpAgentDefinition } from './engine.ts'
-import { launchSpec, resolveOnPath, validateCommand } from './spawn.ts'
+import { launchSpec, redactSecrets, resolveOnPath, validateCommand } from './spawn.ts'
 
 export interface StoredAcpAccount {
   version: 1
@@ -80,12 +82,12 @@ export function extractLoginDetails(text: string): { url?: string; deviceCode?: 
       }
       out.url = url.toString()
     } catch {
-      out.url = urlMatch[0]
+      // Never expose an unparsed authorization URL.
     }
   }
   const devicePatterns = [
-    /(?:device|user|verification|one-time)?\s*(?:code|码)[:：\s]+([A-Z0-9][A-Z0-9-]{3,19})/i,
     /\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/,
+    /(?:device code|user code|verification code|one-time code|设备码|验证码|\bcode)\s*[:：]\s*([A-Z0-9][A-Z0-9-]{3,19})\b/i,
   ]
   for (const pattern of devicePatterns) {
     const match = text.match(pattern)
@@ -96,6 +98,10 @@ export function extractLoginDetails(text: string): { url?: string; deviceCode?: 
 
 function operationPublic(operation: LoginOperation): LoginOperationState {
   const { controller: _controller, ...state } = operation
+  if (state.status !== 'running') {
+    delete state.url
+    delete state.deviceCode
+  }
   return state
 }
 
@@ -109,6 +115,7 @@ export class AcpAccountManager {
   private statuses = new Map<string, LoginStatus>()
   private logins = new Map<string, LoginOperation>()
   private definitions: AcpAgentDefinition[] = []
+  private readonly checks = new Map<string, AbortController>()
   private stopped = false
   private readonly mutations = new Map<string, Promise<void>>()
   private readonly operations = new Map<AbortController, { route: string; task: Promise<unknown> }>()
@@ -204,6 +211,7 @@ export class AcpAccountManager {
         sessionPerProcess: spec.sessionPerProcess,
         stderrErrorMarker: spec.stderrErrorMarker,
       })
+      if (!supportsAccounts(spec)) continue
       for (const account of this.storedAccounts().filter(row => row.cli === spec.id)) {
         if (this.deleting.has(routeForAccount(spec.id, account.id))) continue
         const dir = this.accountDir(spec.id, account.id)
@@ -308,8 +316,16 @@ export class AcpAccountManager {
           if (login.cli === cli && login.accountId === id) this.logins.delete(key)
         }
         this.statuses.delete(route)
-        await rm(target, { recursive: true, force: true })
-        await this.options.accounts.delete(key)
+        const backup = target + '.deleting-' + randomUUID()
+        const moved = existsSync(target)
+        if (moved) await rename(target, backup)
+        try {
+          if (!await this.options.accounts.delete(key)) throw new Error('Account not found.')
+        } catch (error) {
+          if (moved) await rename(backup, target)
+          throw error
+        }
+        if (moved) await rm(backup, { recursive: true, force: true, maxRetries: 3 })
       } finally {
         this.deleting.delete(route)
         if (!this.stopped && this.options.accounts.get(key)) await this.refresh({ rescan: false })
@@ -347,14 +363,16 @@ export class AcpAccountManager {
   }
 
   markRouteAuth(route: string, status: LoginStatus): void {
+    if (this.stopped || this.deleting.has(route)) return
+    this.checks.delete(route)
     this.statuses.set(route, status)
   }
 
   markRouteSuccess(route: string): void {
-    if (builtinCli(route.replace(/^acp-/, '').split('@')[0])) this.statuses.set(route, 'signed-in')
+    if (builtinCli(route.replace(/^acp-/, '').split('@')[0])) this.markRouteAuth(route, 'signed-in')
   }
 
-  private async commandOutput(spec: BuiltinCliSpec, command: { command: string; args: string[] }, accountId: string | undefined, timeoutMs: number, signal: AbortSignal, onLine?: (line: string) => void | Promise<void>): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  private async commandOutput(spec: BuiltinCliSpec, command: { command: string; args: string[] }, accountId: string | undefined, timeoutMs: number, signal: AbortSignal, onOutput?: (line: string) => void): Promise<{ stdout: string; stderr: string; exitCode: number }> {
     const dir = accountId ? this.accountDir(spec.id, accountId) : undefined
     await mkdir(dir ?? this.dataDir, { recursive: true })
     signal.throwIfAborted()
@@ -364,7 +382,20 @@ export class AcpAccountManager {
       signal,
       timeoutMs,
       maxOutputBytes: 256 * 1024,
-      onLine,
+      // Keep runCli's lifetime and byte limits. Some CLIs wait for
+      // authorization after printing a partial line to stderr.
+      spawnChild: onOutput ? ((...args: Parameters<typeof spawn>) => {
+        const child = spawn(...args)
+        for (const pipe of [child.stdout, child.stderr]) {
+          const decoder = new StringDecoder('utf8')
+          let tail = ''
+          pipe?.on('data', (chunk: Buffer) => {
+            tail = (tail + decoder.write(chunk)).slice(-8192)
+            onOutput(tail)
+          })
+        }
+        return child
+      }) as typeof spawn : undefined,
     })
   }
 
@@ -375,7 +406,9 @@ export class AcpAccountManager {
     if (!spec) throw new Error('Unknown built-in CLI.')
     if (accountId && !this.options.accounts.get(accountKey(cli, accountId))) throw new Error('Account not found.')
     const route = routeForAccount(cli, accountId)
+    if (accountId && !supportsAccounts(spec)) throw new Error('Account isolation is unavailable on this platform.')
     const controller = new AbortController()
+    this.checks.set(route, controller)
     return this.track(route, controller, async () => {
       let status: LoginStatus = 'unknown'
       if (spec.status) {
@@ -392,8 +425,11 @@ export class AcpAccountManager {
       }
       if (status === 'unknown') status = this.statuses.get(route) ?? 'unknown'
       controller.signal.throwIfAborted()
+      if (this.checks.get(route) !== controller) return this.statuses.get(route) ?? 'unknown'
       this.statuses.set(route, status)
       return status
+    }).finally(() => {
+      if (this.checks.get(route) === controller) this.checks.delete(route)
     })
   }
 
@@ -411,6 +447,9 @@ export class AcpAccountManager {
     this.assertOpen()
     const existing = [...this.logins.values()].find(login => login.cli === cli && login.accountId === accountId && login.status === 'running')
     if (existing) return operationPublic(existing)
+    for (const [id, old] of this.logins) {
+      if (old.cli === cli && old.accountId === accountId) this.logins.delete(id)
+    }
     const operation: LoginOperation = {
       id: randomUUID(), cli, accountId, mode: 'manual', status: 'running', startedAt: Date.now(), controller: new AbortController(),
     }
@@ -424,9 +463,13 @@ export class AcpAccountManager {
     timeout.unref?.()
     void this.track(route, operation.controller, () => this.runLogin(operation, spec)).catch(error => {
       operation.status = !timedOut && operation.controller.signal.aborted ? 'cancelled' : 'failed'
-      operation.message = timedOut ? 'Login timed out.' : error instanceof Error ? error.message : String(error)
+      operation.message = timedOut ? 'Login timed out.' : redactSecrets(error instanceof Error ? error.message : String(error))
       operation.endedAt = Date.now()
-    }).finally(() => clearTimeout(timeout))
+    }).finally(() => {
+      clearTimeout(timeout)
+      delete operation.url
+      delete operation.deviceCode
+    })
     return operationPublic(operation)
   }
 
@@ -436,6 +479,7 @@ export class AcpAccountManager {
     if (operation.accountId) await mkdir(this.accountDir(spec.id, operation.accountId), { recursive: true })
     signal.throwIfAborted()
     operation.mode = 'acp'
+    operation.command = copyableLoginCommand(spec, operation.accountId ? this.accountDir(spec.id, operation.accountId) : undefined)
     const authenticated = await this.options.engine.login(route, operation.id, signal)
     signal.throwIfAborted()
     if (!authenticated && spec.login) {
@@ -452,9 +496,8 @@ export class AcpAccountManager {
     if (operation.status !== 'running') return
     operation.status = 'completed'
     operation.endedAt = Date.now()
-    this.statuses.set(route, 'signed-in')
+    this.markRouteAuth(route, 'signed-in')
   }
-
 
   private async runCommandLogin(operation: LoginOperation, spec: BuiltinCliSpec): Promise<void> {
     if (!spec.login) throw new Error('This CLI has no login command.')

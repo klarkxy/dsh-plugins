@@ -106,9 +106,9 @@ function AccountRow({ zh, cli, account, state, busy, run }: {
   const login = loginFor(state, cli.id, account.id)
   return <div className="acp-row" data-testid={`acp-account-${cli.id}-${account.id ?? 'default'}`}>
     <div className="acp-main"><strong>{account.name}</strong> <span className="dsh-ui-meta">{account.route}</span></div>
-    <Tag tone={statusTone(account.status)}>{statusLabel(zh, account.status)}</Tag>
-    <Button size="sm" variant="outline" disabled={busy || !cli.found} onClick={() => void run('acp.login.start', { cli: cli.id, accountId: account.id })}>{text(zh, '登录', 'Sign in')}</Button>
-    <Button size="sm" variant="outline" disabled={busy || !cli.found} onClick={() => void run('acp.account.check', { cli: cli.id, accountId: account.id })}>{text(zh, '检查状态', 'Check status')}</Button>
+    <Tag tone={statusTone(account.status)}>{account.id && !cli.multiAccount ? text(zh, '当前平台不支持隔离账号', 'Account isolation unavailable') : statusLabel(zh, account.status)}</Tag>
+    <Button size="sm" variant="outline" disabled={busy || !cli.found || Boolean(account.id && !cli.multiAccount)} onClick={() => void run('acp.login.start', { cli: cli.id, accountId: account.id })}>{text(zh, '登录', 'Sign in')}</Button>
+    <Button size="sm" variant="outline" disabled={busy || !cli.found || Boolean(account.id && !cli.multiAccount)} onClick={() => void run('acp.account.check', { cli: cli.id, accountId: account.id })}>{text(zh, '检查状态', 'Check status')}</Button>
     {account.canDelete ? <ConfirmButton label={text(zh, '删除', 'Delete')} confirmLabel={text(zh, '确认删除', 'Confirm delete')} cancelLabel={text(zh, '取消', 'Cancel')} disabled={busy} onConfirm={() => void run('acp.account.delete', { cli: cli.id, accountId: account.id })} /> : null}
     {login ? <LoginPanel zh={zh} login={login} busy={busy} onCancel={id => void run('acp.login.cancel', { id })} /> : null}
   </div>
@@ -184,10 +184,10 @@ function CustomAgents({ zh, state, busy, run }: {
       </>}
     </div>)}
     <div className="acp-form">
-      {!editing ? <Input value={id} placeholder={text(zh, 'ID（可选）', 'ID (optional)')} onChange={event => setId(event.currentTarget.value)} /> : null}
-      <Input value={displayName} placeholder={text(zh, '显示名', 'Display name')} onChange={event => setDisplayName(event.currentTarget.value)} />
-      <Input className="acp-wide" value={command} placeholder={text(zh, '命令或绝对路径', 'Command or absolute path')} onChange={event => setCommand(event.currentTarget.value)} />
-      <textarea className="acp-wide" value={args} placeholder={text(zh, '参数（每行一个）', 'Arguments (one per line)')} onChange={event => setArgs(event.currentTarget.value)} />
+      {!editing ? <Input disabled={busy} value={id} placeholder={text(zh, 'ID（可选）', 'ID (optional)')} onChange={event => setId(event.currentTarget.value)} /> : null}
+      <Input disabled={busy} value={displayName} placeholder={text(zh, '显示名', 'Display name')} onChange={event => setDisplayName(event.currentTarget.value)} />
+      <Input className="acp-wide" disabled={busy} value={command} placeholder={text(zh, '命令或绝对路径', 'Command or absolute path')} onChange={event => setCommand(event.currentTarget.value)} />
+      <textarea className="acp-wide" disabled={busy} value={args} placeholder={text(zh, '参数（每行一个）', 'Arguments (one per line)')} onChange={event => setArgs(event.currentTarget.value)} />
     </div>
     <div className="dsh-ui-actions">
       <Button size="sm" variant="primary" disabled={busy || !displayName.trim() || !command.trim()} onClick={save}>{editing ? text(zh, '保存智能体', 'Save agent') : text(zh, '添加智能体', 'Add agent')}</Button>
@@ -228,7 +228,12 @@ export function AcpSettingsPage({ client }: { client: AcpClient }) {
     try {
       const value = await callRpc<AcpSettingsState | LoginOperationState>(client, endpoint, payload)
       if (value && typeof value === 'object' && 'clis' in value) setState(value)
-      else await load(false)
+      else {
+        if (value && 'id' in value) setState(previous => ({
+          ...previous, logins: [...previous.logins.filter(login => login.id !== value.id), value],
+        }))
+        await load(false)
+      }
       saved?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))

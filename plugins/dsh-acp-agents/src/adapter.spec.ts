@@ -239,6 +239,33 @@ describe('AcpLlmAdapter', () => {
     expect(acpLlmError(new Error('Unable to start ACP agent auth-demo'), 'failed').code).toBe('ACP_PROCESS')
   })
 
+  it('isolates plugin requests with a session ID and starts fresh on editing the last input', async () => {
+    const h = harness()
+    cleanups.push(async () => { await h.engine.dispose(); rmSync(h.dir, { recursive: true, force: true }) })
+    const sessionId = 'session-1' as never
+    const run = (text: string) => collect(h.adapter.stream(options({ sessionId, messages: [textMessage('user', 'u1', text)] })))
+    await run('original')
+    const previous = h.store.get(sessionId)
+    const plugin = { role: 'user', source: { kind: 'plugin:test' }, content: [{ type: 'text', text: 'handoff' }] }
+    await collect(h.adapter.stream(options({ sessionId, system: 'auxiliary instruction', messages: [plugin as never] })))
+    expect(h.store.get(sessionId)).toBe(previous)
+    await run('edited')
+    const prompts = readLog(h.log).filter(e => e.type === 'prompt')
+    expect(prompts[1]?.text).toContain('auxiliary instruction')
+    expect(prompts[1]?.text).toContain('handoff')
+    expect(prompts[2]?.sessionId).not.toBe(prompts[0]?.sessionId)
+    expect(prompts[2]?.text).toContain('edited')
+    expect(prompts[2]?.text).not.toContain('original')
+  })
+
+  it('stops before sending when the CLI refuses to leave bypass mode', async () => {
+    const h = harness({ FAKE_ACP_CURRENT_MODE: 'bypass', FAKE_ACP_SET_MODE_FAIL: '1' })
+    cleanups.push(async () => { await h.engine.dispose(); rmSync(h.dir, { recursive: true, force: true }) })
+    const request = options({ sessionId: 'session-1' as never, messages: [textMessage('user', 'u1', 'hello')] })
+    await expect(collect(h.adapter.stream(request))).rejects.toThrow(/bypass mode/)
+    expect(readLog(h.log).some(e => e.type === 'prompt')).toBe(false)
+  })
+
   it('delivers only newly arrived user messages on a later turn', async () => {
     const h = harness()
     cleanups.push(async () => { await h.engine.dispose(); rmSync(h.dir, { recursive: true, force: true }) })
@@ -280,6 +307,9 @@ describe('AcpLlmAdapter', () => {
     })))
     expect(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join('')).toBe('ACP smoke permission bridge')
     expect(readLog(h.log)).toHaveLength(0)
+    const framed = '<auxiliary-context feature="title">instructions</auxiliary-context>\n<request>\n[{"text":"task"}]\n</request>'
+    const title = await collect(h.adapter.stream(options({ purpose: 'session-title' as never, messages: [textMessage('user', 'u2', framed)] })))
+    expect(title.filter(c => c.type === 'text-delta').map(c => c.text).join('')).toBe('task')
   })
 
   it('excludes injected user-role context from delivery and replay', async () => {
@@ -510,6 +540,10 @@ describe('AcpLlmAdapter', () => {
     expect(launchSpec(ps1, []).args[0]).toBe(join(dir, 'cli.cjs'))
     writeFileSync(directCmd, '"%~dp0node.exe" "%~dp0cli.cjs" %*')
     expect(launchSpec(directCmd, []).args[0]).toBe(join(dir, 'cli.cjs'))
+    writeFileSync(directCmd, 'rem "%~dp0tool.exe" %*\n"%_prog%" "%~dp0cli.cjs" --acp "two words" %*')
+    expect(launchSpec(directCmd, ['tail']).args).toEqual([join(dir, 'cli.cjs'), '--acp', 'two words', 'tail'])
+    writeFileSync(ps1, '& "$basedir/node$exe" "$basedir/cli.cjs" --acp $args')
+    expect(launchSpec(ps1, ['tail']).args).toEqual([join(dir, 'cli.cjs'), '--acp', 'tail'])
   })
 
   it('stays fail-closed in read-only even when mode selection succeeds', async () => {

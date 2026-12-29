@@ -59,7 +59,7 @@ function executableExists(path: string): boolean {
 export function resolveOnPath(command: string, env: NodeJS.ProcessEnv): string | undefined {
   if (command.includes('/') || command.includes(BS) || isAbsolute(command) || windowsAbsolute(command)) {
     const direct = expandHome(command)
-    return executableExists(direct) ? direct : undefined
+    return isAbsolute(direct) && executableExists(direct) ? direct : undefined
   }
   const path = env.PATH ?? env.Path ?? env.path ?? ''
   const extensions = hasExtension(command) ? [''] : pathExtensions(env)
@@ -81,35 +81,62 @@ function expandShimVariable(text: string, shimPath: string): string {
     .replaceAll('$basedir' + BS, base + BS)
 }
 
-type ShimTarget = { path: string; kind: 'node-script' | 'executable' }
+type ShimTarget = { path: string; kind: 'node-script' | 'executable'; fixed?: string[] }
+
+// Only translate literal arguments before the caller's argument list.
+function literalArgs(text: string): string[] | undefined {
+  const args: string[] = []
+  let rest = text.trim()
+  while (rest) {
+    const match = /^(?:"([^"$%^`\r\n]*)"|([\w./:=+-]+))(?:\s+|$)/.exec(rest)
+    if (!match) return undefined
+    args.push(match[1] ?? match[2])
+    rest = rest.slice(match[0].length)
+  }
+  return args
+}
 
 function shimTargetFromCmdShim(shimPath: string, depth = 0): ShimTarget | undefined {
   if (depth > 2) return undefined
   const text = readFileSync(shimPath, 'utf8')
-  const ps1 = /-File\s+"([^"]+[.]ps1)"/i.exec(text)
-  if (ps1) {
-    const delegated = resolvePath(expandShimVariable(ps1[1], shimPath))
-    if (executableExists(delegated)) return shimTargetFromPs1Shim(delegated, depth + 1)
+  const targets = new Map<string, ShimTarget>()
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*@?(?:rem\b|::|set\s|if\s|echo\s)/i.test(line)) continue
+    const ps1 = /^\s*@?(?:powershell|pwsh)(?:\.exe)?\s+[^&|]*-File\s+"([^"]+[.]ps1)"\s+%\*\s*$/i.exec(line)
+    if (ps1) {
+      const delegated = expandShimVariable(ps1[1], shimPath)
+      if (!isAbsolute(delegated) || !executableExists(delegated)) return
+      const target = shimTargetFromPs1Shim(delegated, depth + 1)
+      if (!target) return
+      targets.set(JSON.stringify(target), target)
+      continue
+    }
+    const call = /(?:^|&)\s*@?(?:(?:"(?:%_prog%|[^"]*node(?:\.exe)?)"|node(?:\.exe)?)\s+)?"([^"\r\n]+\.(?:[cm]?js|exe))"\s+(.*?)%\*\s*$/i.exec(line)
+    if (!call) continue
+    const expanded = expandShimVariable(call[1], shimPath)
+    const fixed = literalArgs(call[2])
+    if (!fixed || !isAbsolute(expanded) || !executableExists(expanded)) return
+    const path = resolvePath(expanded)
+    if (/(?:^|[\\/])(?:node|powershell|pwsh)\.exe$/i.test(path)) return
+    const target: ShimTarget = { path, kind: /\.exe$/i.test(path) ? 'executable' : 'node-script', fixed }
+    targets.set(JSON.stringify(target), target)
   }
-  const targets = [...text.matchAll(/"([^"\r\n]+[.](?:[cm]?js|exe))"/giu)]
-    .map(match => resolvePath(expandShimVariable(match[1], shimPath)))
-  const script = targets.find(candidate => /\.[cm]?js$/i.test(candidate) && executableExists(candidate))
-  if (script) return { path: script, kind: 'node-script' }
-  const executable = targets.find(candidate => /\.exe$/i.test(candidate)
-    && !/(?:^|[\\/])(?:node|powershell|pwsh)\.exe$/i.test(candidate) && executableExists(candidate))
-  return executable ? { path: executable, kind: 'executable' } : undefined
+  return targets.size === 1 ? [...targets.values()][0] : undefined
 }
 
 function shimTargetFromPs1Shim(shimPath: string, depth = 0): ShimTarget | undefined {
   if (depth > 2) return undefined
   const text = readFileSync(shimPath, 'utf8')
-  const match = /&\s+["']?\$(?:exe|nodePath)["']?\s+"([^"\r\n]+[.][cm]?js)"/i.exec(text)
-    ?? /node(?:[.]exe)?"?\s+"([^"\r\n]+[.][cm]?js)"/i.exec(text)
-  if (match) {
-    const expanded = expandShimVariable(match[1], shimPath)
-    if (!expanded.includes('$') && isAbsolute(expanded) && executableExists(expanded)) return { path: resolvePath(expanded), kind: 'node-script' }
+  const calls = [...text.matchAll(/^\s*(?:\$input\s*\|\s*)?&\s*["']?(?:\$(?:exe|nodePath)|(?:\$basedir[\\/])?node(?:\$exe|\.exe)?)["']?\s+"([^"\r\n]+[.][cm]?js)"\s+(.*?)\$args\s*$/gim)]
+  const match = calls[0]
+  if (!match || calls.some(call => call[1] !== match[1] || call[2] !== match[2])) return
+  const fixed = literalArgs(match[2])
+  if (!fixed) return
+  const expanded = expandShimVariable(match[1], shimPath)
+  if (!expanded.includes('$') && isAbsolute(expanded) && executableExists(expanded)) {
+    return { path: resolvePath(expanded), kind: 'node-script', fixed }
   }
-  if (/versions/i.test(text) && /index[.]js/i.test(text)) {
+  if (/^\$scriptPath[\\/]versions[\\/]\$versionName[\\/]index[.]js$/i.test(match[1])) {
     const versionsDir = join(dirname(shimPath), 'versions')
     try {
       const pinned = /\$versionName\s*=\s*['"]([\w.-]+)['"]/i.exec(text)?.[1]
@@ -119,7 +146,7 @@ function shimTargetFromPs1Shim(shimPath: string, depth = 0): ShimTarget | undefi
       const version = pinned ? versions.find(v => v === pinned) : versions.length === 1 ? versions[0] : undefined
       if (version) {
         const script = join(versionsDir, version, 'index.js')
-        if (executableExists(script)) return { path: script, kind: 'node-script' }
+        if (executableExists(script)) return { path: script, kind: 'node-script', fixed }
       }
     } catch {}
   }
@@ -127,6 +154,7 @@ function shimTargetFromPs1Shim(shimPath: string, depth = 0): ShimTarget | undefi
 }
 
 function targetLaunch(target: ShimTarget, args: readonly string[], envOverrides: NodeJS.ProcessEnv, displayPath: string): LaunchSpec {
+  args = [...(target.fixed ?? []), ...args]
   if (target.kind === 'node-script') return { command: process.execPath, args: [target.path, ...args], env: { ...cliNodeEnvironment(), ...envOverrides }, displayPath }
   return { command: target.path, args: [...args], env: { ...cliEnvironment(), ...envOverrides }, displayPath }
 }
@@ -154,6 +182,7 @@ export function launchSpec(command: string, args: readonly string[], envOverride
 
 export function redactSecrets(text: string): string {
   return text
+    .replaceAll(/(["'](?:access_token|refresh_token|api[_-]?key|token|secret|authorization)["']\s*:\s*["'])[^"'\r\n]*/giu, '$1[redacted]')
     .replaceAll(/Bearer\s+[A-Za-z0-9._~+/=-]+/giu, 'Bearer [redacted]')
     .replaceAll(/\b(?:sk|pk|api|key|token|secret|password)[-_]?[A-Za-z0-9]*\s*[:=]\s*[^\s,;]+/giu, match => match.replace(/[:=]\s*[^\s,;]+/u, '=[redacted]'))
     .replaceAll(/\b(?:sk|xox[baprs]|ghp|github_pat|npm|AIza)[A-Za-z0-9_-]{8,}\b/gu, '[redacted]')

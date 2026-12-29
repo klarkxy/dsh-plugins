@@ -17,16 +17,18 @@ function write(message) {
 }
 
 async function post(message) {
-  const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(message) })
-  if (message.id === undefined) return
-  if (!response.ok) {
-    write({ jsonrpc: '2.0', id: message.id, error: { code: -32603, message: `MCP bridge HTTP ${response.status}` } })
-    return
+  const batch = Array.isArray(message)
+  const calls = (batch ? message : [message]).filter(call => call?.id !== undefined)
+  try {
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(message) })
+    if (!response.ok) throw new Error('MCP bridge HTTP ' + response.status)
+    if (!calls.length) { await response.body?.cancel(); return }
+    write(await response.json())
+  } catch (error) {
+    const failures = calls.map(({ id }) => ({ jsonrpc: '2.0', id,
+      error: { code: -32603, message: error instanceof Error ? error.message : String(error) } }))
+    if (failures.length) write(batch ? failures : failures[0])
   }
-  const text = await response.text()
-  if (!text.trim()) return
-  try { write(JSON.parse(text)) }
-  catch (error) { write({ jsonrpc: '2.0', id: message.id, error: { code: -32603, message: error instanceof Error ? error.message : String(error) } }) }
 }
 
 const notifications = new AbortController()
@@ -36,7 +38,8 @@ let delay = 250
 async function listenSse(reconnecting = false) {
   try {
     const response = await fetch(url, { method: 'GET', signal: notifications.signal, headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' } })
-    if (!response.ok || !response.body) return
+    if (response.status === 401) process.exit(0)
+    if (!response.ok || !response.body) { await response.body?.cancel(); return }
     if (reconnecting) write({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
@@ -80,9 +83,7 @@ process.stdin.on('data', chunk => {
     if (!line) continue
     try {
       const message = JSON.parse(line)
-      void post(message).catch(error => {
-        if (message.id !== undefined) write({ jsonrpc: '2.0', id: message.id, error: { code: -32603, message: error instanceof Error ? error.message : String(error) } })
-      })
+      void post(message)
     } catch { /* ignore malformed client input */ }
   }
 })

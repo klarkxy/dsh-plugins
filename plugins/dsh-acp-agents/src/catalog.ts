@@ -127,7 +127,8 @@ export function defaultConfigDir(spec: BuiltinCliSpec, platform: NodeJS.Platform
 export function credentialPath(spec: BuiltinCliSpec, accountDir?: string, platform: NodeJS.Platform = process.platform, home = homedir()): string | undefined {
   if (!spec.credentialFile) return undefined
   const key = isolationKey(spec, platform)
-  const root = accountDir ?? (key && accountEnvironment(spec, undefined, platform)[key] || defaultConfigDir(spec, platform, home))
+  const override = key && (accountEnvironment(spec, undefined, platform)[key] ?? (key === 'APPDATA' ? process.env.APPDATA : undefined))
+  const root = accountDir ?? (override || defaultConfigDir(spec, platform, home))
   const file = Array.isArray(spec.credentialFile) ? spec.credentialFile : spec.credentialFile[platform as 'win32' | 'linux' | 'darwin'] ?? spec.credentialFile.default
   return root && file ? join(root, ...file) : undefined
 }
@@ -150,5 +151,9 @@ export function copyableLoginCommand(spec: BuiltinCliSpec, accountDir: string | 
     const escaped = (value ?? '').replaceAll("'", platform === 'win32' ? "''" : "'\\''")
     return (platform === 'win32' ? '$env:' : '') + name + "='" + escaped + "'"
   })
-  return [...assignments, commandLine].join(platform === 'win32' ? '; ' : ' ')
+  if (platform !== 'win32') return [...assignments, commandLine].join(' ')
+  const keys = Object.keys(overrides)
+  const save = keys.map(key => '$prior_' + key + '=$env:' + key)
+  const restore = keys.map(key => '$env:' + key + '=$prior_' + key)
+  return '& { ' + save.join('; ') + '; try { ' + [...assignments, commandLine].join('; ') + ' } finally { ' + restore.join('; ') + ' } }'
 }

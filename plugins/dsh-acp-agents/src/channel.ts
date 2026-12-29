@@ -1,3 +1,37 @@
+import type { StreamChunk } from '@deepseek-ai/dsh-llm'
+
+/** Release the caller promptly, then reclaim any result that arrived late. */
+export async function untilAbort<T>(pending: Promise<T>, signal?: AbortSignal, late?: (value: T) => void): Promise<T> {
+  if (!signal) return pending
+  let rejectAbort!: (error: unknown) => void
+  const stopped = new Promise<never>((_, reject) => { rejectAbort = reject })
+  const abort = () => rejectAbort(signal.reason)
+  if (signal.aborted) abort()
+  else signal.addEventListener('abort', abort, { once: true })
+  try { return await Promise.race([stopped, pending]) }
+  catch (error) {
+    if (late && signal.aborted) void pending.then(late).catch(() => {})
+    throw error
+  } finally { signal.removeEventListener('abort', abort) }
+}
+
+export function streamWithCleanup(channel: Channel<StreamChunk>, controller: AbortController, producer: Promise<void>) {
+  return {
+    async *[Symbol.asyncIterator]() {
+      let completed = false
+      try {
+        for await (const chunk of channel) {
+          if (chunk.type === 'finish') completed = true
+          yield chunk
+        }
+      } finally {
+        if (!completed) controller.abort()
+        await producer
+      }
+    },
+  }
+}
+
 export class Channel<T> implements AsyncIterable<T> {
   private readonly values: T[] = []
   private readonly waiters: Array<() => void> = []

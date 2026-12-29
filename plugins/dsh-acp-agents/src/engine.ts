@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { Readable, Writable } from 'node:stream'
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type AgentCapabilities, type AuthMethod, type ClientConnection, type ContentBlock, type LoadSessionResponse, type McpServer, type NewSessionResponse, type PromptResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionConfigOption, type SessionModeState, type SessionNotification } from '@agentclientprotocol/sdk'
@@ -58,6 +58,7 @@ export interface WorkerInfo {
 interface WorkerSession extends EngineSessionState {
   acpSessionId: string
   ephemeral: boolean
+  owner?: string
   releaseBridge?: () => void
 }
 
@@ -179,7 +180,7 @@ class AcpWorker {
   }
 
   processError(action: string, error: unknown): Error {
-    const detail = error instanceof Error ? error.message : String(error)
+    const detail = redactSecrets(error instanceof Error ? error.message : String(error))
     const stderr = this.stderrTail.trim()
     const failure = new AcpProcessError(`Unable to ${action} for ${this.definition.route}: ${detail}${stderr ? NL + 'stderr: ' + stderr : ''}`, this.stderrTail)
     return Object.assign(failure, { code: (error as { code?: unknown })?.code })
@@ -191,6 +192,7 @@ class AcpWorker {
     let response: NewSessionResponse
     try { response = await this.connection.agent.request(methods.agent.session.new, { cwd, mcpServers }) }
     catch (error) { throw this.processError('create an ACP session', error) }
+    if (this.sessions.has(response.sessionId)) throw new AcpProcessError('The agent returned a duplicate live session ID.')
     this.sessions.set(response.sessionId, {
       acpSessionId: response.sessionId,
       cwd,
@@ -453,7 +455,8 @@ export class AcpEngine {
       signal.throwIfAborted()
       const method = ready.authMethods?.find(item => (item as { type?: string }).type !== 'terminal')
       if (!method) return false
-      await ready.connection.agent.request(methods.agent.authenticate, { methodId: method.id })
+      try { await ready.connection.agent.request(methods.agent.authenticate, { methodId: method.id }) }
+      catch { throw new AcpProcessError('ACP sign-in failed. Use the CLI sign-in command to continue.') }
       return true
     } finally {
       signal.removeEventListener('abort', cancel)
@@ -485,7 +488,8 @@ export class AcpEngine {
     let reusableSessionId = priorAcpSessionId
     if (priorAcpSessionId) {
       const live = worker.session(priorAcpSessionId)
-      if (live && !live.ephemeral) {
+      if (live && (live.ephemeral || live.owner !== scope || live.suppressUpdates)) reusableSessionId = undefined
+      else if (live) {
         if (live.busy && !await worker.waitForIdle(priorAcpSessionId, busyWaitMs)) {
           this.logger?.warn('acp.session.discard', 'Discarding an ACP session that remained busy after cancellation.', { route, acpSessionId: priorAcpSessionId })
           await worker.closeSession(priorAcpSessionId)
@@ -508,12 +512,14 @@ export class AcpEngine {
     if (reusableSessionId && worker.capabilities?.loadSession) {
       try {
         const opened = await worker.loadSession(reusableSessionId, cwd, handlers, mcpServers(worker))
+        worker.session(opened.acpSessionId)!.owner = scope
         return { ...opened, worker, releaseSetup: () => worker.releaseSetup() }
       } catch (error) {
         this.logger?.warn('acp.resume.failed', 'Unable to load the saved ACP session; starting a fresh one.', error, { route })
       }
     }
     const opened = await worker.createSession(cwd, handlers, false, mcpServers(worker))
+    worker.session(opened.acpSessionId)!.owner = scope
     return { ...opened, worker, releaseSetup: () => worker.releaseSetup() }
     } catch (error) {
       worker.releaseSetup()
@@ -521,21 +527,31 @@ export class AcpEngine {
     }
   }
 
-  async promptOneShot(route: string, cwd: string, prompt: ContentBlock[], onUpdate?: UpdateHandler,
+  async promptOneShot(route: string, cwd: string, prompt: ContentBlock[] | ((image: boolean) => Promise<ContentBlock[]>), onUpdate?: UpdateHandler,
     setup?: (worker: AcpWorker, session: OpenedAcpSession) => Promise<void>, signal?: AbortSignal): Promise<PromptResponse> {
     const deny: PermissionHandler = async params => rejectPermission(params)
-    const worker = await this.worker(route)
-    const opened = await worker.createSession(cwd, { update: onUpdate, permission: deny }, true)
-    const cancel = () => { void worker.cancel(opened.acpSessionId) }
+    const dedicated = this.definition(route).sessionPerProcess === true
+    const worker = await this.worker(route, randomUUID(), dedicated)
+    let opened: OpenedAcpSession | undefined
+    const cancel = () => {
+      if (dedicated) void worker.dispose('auxiliary-cancelled')
+      else if (opened) void worker.cancel(opened.acpSessionId)
+    }
+    worker.retainSetup()
     try {
       signal?.throwIfAborted()
-      await setup?.(worker, opened)
-      signal?.throwIfAborted()
       signal?.addEventListener('abort', cancel, { once: true })
-      return await worker.prompt(opened.acpSessionId, prompt)
+      opened = await worker.createSession(cwd, { update: onUpdate, permission: deny }, true)
+      signal?.throwIfAborted()
+      await setup?.(worker, opened)
+      const blocks = typeof prompt === 'function' ? await prompt(worker.capabilities?.promptCapabilities?.image === true) : prompt
+      signal?.throwIfAborted()
+      return await worker.prompt(opened.acpSessionId, blocks)
     } finally {
       signal?.removeEventListener('abort', cancel)
-      await worker.closeSession(opened.acpSessionId)
+      if (opened) await worker.closeSession(opened.acpSessionId)
+      worker.releaseSetup()
+      if (dedicated) await worker.dispose('auxiliary-finished')
     }
   }
 
@@ -568,10 +584,17 @@ export class AcpEngine {
 
   /** Open and close one ephemeral session to inspect session-scoped config without prompting the CLI. */
   async describe(route: string, cwd: string): Promise<OpenedAcpSession & { capabilities?: AgentCapabilities }> {
-    const worker = await this.worker(route)
-    const opened = await worker.createSession(cwd, {}, true)
-    try { return { ...opened, capabilities: worker.capabilities } }
-    finally { await worker.closeSession(opened.acpSessionId) }
+    const dedicated = this.definition(route).sessionPerProcess === true
+    const worker = await this.worker(route, randomUUID(), dedicated)
+    worker.retainSetup()
+    try {
+      const opened = await worker.createSession(cwd, {}, true)
+      try { return { ...opened, capabilities: worker.capabilities } }
+      finally { await worker.closeSession(opened.acpSessionId) }
+    } finally {
+      worker.releaseSetup()
+      if (dedicated) await worker.dispose('probe-finished')
+    }
   }
 
   async prompt(route: string, acpSessionId: string, prompt: ContentBlock[]): Promise<PromptResponse> {
@@ -617,7 +640,13 @@ async function terminateTree(child: ChildProcessWithoutNullStreams | undefined):
     try { process.kill(-pid, 'SIGTERM') } catch { child.kill('SIGTERM') }
   } else child.kill('SIGTERM')
   await Promise.race([closed, new Promise<void>(resolve => setTimeout(resolve, 2000))])
-  if (child.exitCode === null) {
+  // A detached process group can survive its leader.
+  if (pid && process.platform !== 'win32') {
+    try { process.kill(-pid, 0) } catch { return }
+    try { process.kill(-pid, 'SIGKILL') } catch { /* already gone */ }
+    return
+  }
+  if (child.exitCode === null && !child.signalCode) {
     try { pid && process.platform !== 'win32' ? process.kill(-pid, 'SIGKILL') : child.kill('SIGKILL') } catch { /* already gone */ }
     await Promise.race([closed, new Promise<void>(resolve => setTimeout(resolve, 1000))])
   }

@@ -141,11 +141,12 @@ export async function apply(ctx: Context, config: PluginConfig = {}): Promise<vo
     disposers.push(() => adapter.dispose(), () => manager.dispose(), () => registration?.())
 
     const refreshRoutes = async (probeVersions = false, signal?: AbortSignal, rescan = false): Promise<void> => {
-      await manager.refresh({ probeVersions, signal, rescan })
+      await manager.refresh({ rescan })
       if (cleanup) throw new Error('ACP plugin is closing.')
       const routes = manager.routes()
-        if (registration) registration.replace?.(routes)
-        else if (routes.length) registration = host.llm.registerAdapter(routes, adapter) as (() => void) & { replace?(providers: string[]): void }
+      if (registration) registration.replace?.(routes)
+      else if (routes.length) registration = host.llm.registerAdapter(routes, adapter) as (() => void) & { replace?(providers: string[]): void }
+      if (probeVersions) await manager.refresh({ probeVersions, signal, rescan: false })
     }
     await refreshRoutes(false, undefined, true)
 

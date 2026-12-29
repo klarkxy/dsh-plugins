@@ -8,7 +8,7 @@ Use external command-line agents compatible with the Agent Client Protocol (ACP)
 
 ## Usage
 
-After building from source, load the local package with `dsh plugin --profile web add link:<absolute-plugin-path>`, restart DSH and reload the page.
+This plugin is in development. Use a built local package with workspace dependencies resolved. Run `dsh plugin --profile web add link:<absolute-package-path>`, restart DSH and reload the page. The source directory still references workspace packages.
 
 Only configure commands you trust. External CLIs run with their own permissions and accounts. DSH can only review requests the CLI submits. A read-only session does not provide OS-level isolation for external processes.
 

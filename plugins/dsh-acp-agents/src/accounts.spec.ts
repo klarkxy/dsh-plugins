@@ -123,6 +123,7 @@ describe('login detail extraction', () => {
     const details = extractLoginDetails('Open https://example.com/auth?state=abc&code=secret&access_token=tok to continue. Device code: ABCD-EFGH')
     expect(details.url).toBe('https://example.com/auth?state=abc')
     expect(details.deviceCode).toBe('ABCD-EFGH')
+    expect(extractLoginDetails('Enter the code shown in your browser').deviceCode).toBeUndefined()
     expect(details.url).not.toContain('secret')
     expect(details.url).not.toContain('access_token')
   })
@@ -240,7 +241,7 @@ describe('ACP account manager', () => {
     await fakeNpmCli(bin, 'kimi', `
       if(process.argv.includes('login')){
         console.log('Open https://example.com/login?code=secret&state=ok')
-        console.log('Device code: ABCD-EFGH')
+        process.stderr.write('Device code: ABCD-EFGH')
         setInterval(()=>{},1000)
       }
     `)
@@ -257,7 +258,9 @@ describe('ACP account manager', () => {
       expect(running.url).toBe('https://example.com/login?state=ok')
 
       expect(running.deviceCode).toBe('ABCD-EFGH')
-      mgr.cancelLogin({ id: operation.id })
+      const ended = mgr.cancelLogin({ id: operation.id })
+      expect(ended.url).toBeUndefined()
+      expect(ended.deviceCode).toBeUndefined()
       await eventually(() => mgr.state().logins.find(login => login.id === operation.id)?.status === 'cancelled')
     })
   }, 5000)
