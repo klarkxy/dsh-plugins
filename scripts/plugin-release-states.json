@@ -400,6 +400,14 @@
         "publishedAt": "2026-09-21T06:00:37.46Z",
         "integrity": "sha512-PqJbwSRVYq60TVkVjYZ6cnlNIOh0JSQdyhrhEyFT8TwmMI5sUYnWrp28Ii2Xc/t3E3lrnNFHZEBUQi7QbxjxiA=="
       }
+    },
+    {
+      "name": "@klarkxy/dsh-acp-agents",
+      "state": "draft",
+      "reason": {
+        "zh": "ACP 智能体桥接处于开发中，尚未进入发布验收。",
+        "en": "The ACP agent bridge is still in development and has not entered release acceptance."
+      }
     }
   ]
 }
