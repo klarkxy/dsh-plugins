@@ -419,11 +419,10 @@ function Detail(props: DetailProps) {
     sections.push(<PathLine key="path" path={stringArg(args, 'path') || stringArg(args, 'file_path')} copy={copy} cwd={props.cwd} />)
     const oldText = stringArg(args, 'old_string') || stringArg(args, 'oldString')
     const newText = stringArg(args, 'new_string') || stringArg(args, 'newString')
-    const changed = editDiff(oldText, newText)
-    const diff = [
-      ...changed.removed.map(text => ({ text: `- ${text}`, tone: 'remove' })),
-      ...changed.added.map(text => ({ text: `+ ${text}`, tone: 'add' })),
-    ]
+    const diff = editDiff(oldText, newText).map(({ kind, text }) => ({
+      text: (kind === 'add' ? '+ ' : kind === 'remove' ? '- ' : '  ') + text,
+      tone: kind === 'context' ? '' : kind,
+    }))
     if (diff.length) sections.push(<LineBlock key="diff" copy={copy} label={copy.diff} lines={diff} />)
     if (args?.replace_all === true) sections.push(<div key="replace-all" className="tgr-detail-note">{copy.replaceAll}</div>)
     if (result) sections.push(<LineBlock key="result" copy={copy} label={copy.result} lines={linesOf(result)} />)

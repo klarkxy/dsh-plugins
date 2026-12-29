@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { argsRecord, callText, changeStats, displayPath, projectRun, type ToolBlock } from './project.ts'
+import { argsRecord, callText, changeStats, displayPath, editDiff, projectRun, type ToolBlock } from './project.ts'
 
 function call(name: string, args: Record<string, unknown>, extra: Partial<ToolBlock> = {}): ToolBlock {
   return { kind: 'tool-result', call: { name, argsRaw: JSON.stringify(args) }, callTime: 1, time: 2, content: [], ...extra }
@@ -93,5 +93,27 @@ describe('row summaries and change stats', () => {
     expect(text.resultText).toContain('\n  "items": [\n')
     expect(text.resultText.length).toBe(4000)
     expect(text.resultText.endsWith('…')).toBe(true)
+  })
+})
+
+describe('disjoint edits', () => {
+  it('counts only changed lines, including with repeated context and CRLF', () => {
+    const oldString = 'first\r\nkeep\r\nkeep\r\nlast\r\n'
+    const newString = 'one\nkeep\nkeep\ntwo\n'
+    expect(changeStats(call('edit', { oldString, newString }))).toEqual({ added: 2, removed: 2 })
+    expect(editDiff(oldString, newString).map(line => line.kind)).toEqual([
+      'remove', 'add', 'context', 'context', 'remove', 'add',
+    ])
+    expect(changeStats(call('edit', { oldString, newString: oldString }))).toBeUndefined()
+    expect(changeStats(call('edit', { oldString: '', newString: 'x\n' }))).toEqual({ added: 1, removed: 0 })
+    expect(changeStats(call('edit', { oldString: 'x\n', newString: '' }))).toEqual({ added: 0, removed: 1 })
+  })
+
+  it('strips shared outer context before the matrix budget and bounds large replacements', () => {
+    const padding = 'same\n'.repeat(1000)
+    expect(editDiff(padding + 'a\nb\nc', padding + 'x\nb\nz').filter(line => line.kind === 'context')).toHaveLength(1)
+    const old_string = 'old\n'.repeat(5000) + 'keep\nend'
+    const new_string = 'new\n'.repeat(5000) + 'keep\nlast'
+    expect(changeStats(call('edit', { old_string, new_string }))).toEqual({ added: 5002, removed: 5002 })
   })
 })
