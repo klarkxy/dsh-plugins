@@ -37,7 +37,7 @@ const RICH_MARKDOWN_CELL = /[*`\[_~]/
 export const grouped = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('en-US', { maximumFractionDigits: 6 }) : asText(value)
 
 export function WidgetTable({ node, lookup, Markdown, labels, ask, t }: { node: ViewNode; lookup: (name: string) => unknown; Markdown: ComponentType<MarkdownProps>; labels: ViewLabels; ask?: AskHandler; t: ViewT }) {
-  const renderRow = useRowFollowup(ask, t)
+  const renderRow = useRowFollowup(ask, t, node.rows)
   const columns = (Array.isArray(node.columns) ? node.columns : []) as { key?: string; label: string; format?: string; currency?: string }[]
   const rawRows = (Array.isArray(node.rows) ? node.rows : []).map(row => (Array.isArray(row) ? row : []).map(cell => resolve(cell, lookup, '')))
   const numeric = columns.map((_, index) => {

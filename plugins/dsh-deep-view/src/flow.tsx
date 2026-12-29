@@ -5,7 +5,14 @@ import { FlowSteps, flowSteps, preferDiagram } from './flow-steps.tsx'
 import type { RichNodeProps } from './rich-types.ts'
 import { english, LineIcon } from './ui.tsx'
 
-type Drag = { id: string; start: Point; origin: Point; pointer: number; scale: number; moved: boolean }
+type Drag = { id: string; start: Point; origin: Point; pointer: number; moved: boolean }
+
+function pointerInDiagram(event: PointerEvent<SVGGElement>): Point | undefined {
+  const matrix = event.currentTarget.ownerSVGElement?.getScreenCTM?.()
+  if (!matrix) return
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
+  if (Number.isFinite(point.x) && Number.isFinite(point.y)) return point
+}
 
 export function FlowView({ node, lookup, setInput, t = english, editable = true, ask }: RichNodeProps & { editable?: boolean }) {
   const graph = useMemo(() => flowGraph(node), [node.nodes, node.edges, node.groups, node.direction])
@@ -25,7 +32,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
   const [moved, setMoved] = useState(() => new Map<string, Point>())
   const dialog = useRef<HTMLDialogElement>(null)
   const drag = useRef<Drag | null>(null)
-  const suppressClick = useRef(false)
+  const suppressClick = useRef<number | undefined>(undefined)
   const select = (id: string) => {
     if (!editable) { setInspected(id); return }
     setPicked(id)
@@ -40,13 +47,15 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
     setHover('')
     setInspected(undefined)
     drag.current = null
-    suppressClick.current = false
+    suppressClick.current = undefined
   }, [graph])
   useEffect(() => {
-    if (editable && picked && !graph.nodes.some(item => item.id === picked)) select('')
-  }, [graph, picked, editable])
+    if (!editable || !picked || graph.nodes.some(item => item.id === picked)) return
+    // Never publish a stale clear over a newly restored binding.
+    if (!external || external === picked) select('')
+  }, [graph, picked, editable, bind, external])
   useEffect(() => {
-    if (expanded && !showDiagram) setExpanded(false)
+    if (expanded && !showDiagram) close()
     else if (expanded) dialog.current?.showModal()
   }, [expanded, showDiagram])
   const active = editable ? picked : inspected ?? picked
@@ -61,13 +70,13 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
   const layout = useMemo(() => showDiagram ? routeDiagram(graph, moved) : undefined, [graph, moved, showDiagram])
   const bounds = layout?.bounds
   const startDrag = (event: PointerEvent<SVGGElement>, item: DiagramNode) => {
-    suppressClick.current = false
+    if (drag.current) return
+    suppressClick.current = undefined
     if (!editable || event.button !== 0 || event.pointerType === 'touch') return
-    const scale = event.currentTarget.getScreenCTM?.()?.a
-    if (!scale) return
+    const start = pointerInDiagram(event)
+    if (!start) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { id: item.id, pointer: event.pointerId, scale, origin: item,
-      start: { x: event.clientX, y: event.clientY }, moved: false }
+    drag.current = { id: item.id, pointer: event.pointerId, origin: item, start, moved: false }
   }
   // Pointer capture keeps the drag local to this SVG. The viewport stays
   // fixed during the gesture so moving an outside node cannot chase the mouse.
@@ -75,15 +84,18 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
   const move = (event: PointerEvent<SVGGElement>) => {
     const d = drag.current
     if (!d || d.pointer !== event.pointerId || !bounds) return
-    const dx = event.clientX - d.start.x, dy = event.clientY - d.start.y
+    const current = pointerInDiagram(event)
+    if (!current) return
+    const dx = current.x - d.start.x, dy = current.y - d.start.y
     if (!d.moved && Math.hypot(dx, dy) < 4) return
     if (!d.moved) fixed.current = bounds
     d.moved = true
-    suppressClick.current = true
-    const position = { x: d.origin.x + dx / d.scale, y: d.origin.y + dy / d.scale }
+    suppressClick.current = d.pointer
+    const position = { x: d.origin.x + dx, y: d.origin.y + dy }
     setMoved(previous => new Map(previous).set(d.id, position))
   }
-  const stop = () => {
+  const stop = (event: PointerEvent<SVGGElement>) => {
+    if (drag.current?.pointer !== event.pointerId) return
     if (drag.current?.moved) setMoved(previous => new Map(previous))
     drag.current = null
     fixed.current = undefined
@@ -108,7 +120,8 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
         onClick={event => { if (event.target === event.currentTarget && active) select('') }}>
         {graph.groups.map(group => <g key={group.id} className="dvui-flow-group">
           <rect x={group.x - group.width / 2} y={group.y - group.height / 2} width={group.width} height={group.height} rx={16} />
-          <text x={group.x - group.width / 2 + 14} y={group.y - group.height / 2 + 22}>{group.label}</text>
+          <title>{group.label}</title>
+          <text aria-label={group.label} x={group.x - group.width / 2 + 14} y={group.y - group.height / 2 + 22}>{group.heading}</text>
         </g>)}
         {layout.edges.map(({ edge, path, label }, index) => {
           const moving = edge.flow === 'forward' || edge.flow === 'reverse'
@@ -125,6 +138,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
               strokeLinecap="round" fill="none" markerEnd={'url(#' + arrow + ')'} />
             {label && <g className="dvui-flow-edge-label">
               <title>{edge.label}</title>
+              {label.leader && <line x1={label.leader.x} y1={label.leader.y} x2={label.x - label.width / 2} y2={label.y} stroke="currentColor" strokeDasharray="2 3" />}
               <rect x={label.x - label.width / 2} y={label.y - label.height / 2} width={label.width} height={label.height} rx={4} />
               <text textAnchor="middle">{label.lines.map((line, i) =>
                 <tspan key={i} x={label.x} y={label.y + 4 + 16 * (i - (label.lines.length - 1) / 2)}>{line}</tspan>)}</text>
@@ -142,7 +156,10 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
             onPointerLeave={() => setHover('')}
             onPointerDown={event => startDrag(event, item)} onPointerMove={move}
             onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop}
-            onClick={() => { if (!suppressClick.current) toggle() }}
+            onClick={event => {
+              const pointer = (event.nativeEvent as globalThis.PointerEvent).pointerId
+              if (suppressClick.current === undefined || (pointer !== undefined && pointer !== suppressClick.current)) toggle()
+            }}
             onKeyDown={event => {
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault()
@@ -182,7 +199,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
       </button>}
     </div>
     {!showDiagram && steps
-      ? <FlowSteps key={bind} steps={steps} selected={picked} onSelect={editable ? select : undefined} ask={ask} t={t} />
+      ? <FlowSteps key={bind} steps={steps} selected={picked} open={active} editable={editable} onSelect={select} ask={ask} t={t} />
       : <div className="dvui-flow-canvas">
         {expanded ? <dialog className="dvui-flow-dialog" ref={dialog} onClose={close} aria-label={graphLabel}>
           <div className="dvui-flow-head">

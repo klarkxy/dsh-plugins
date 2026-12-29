@@ -163,6 +163,7 @@ export function ToolCallView(props: SharedViewProps) {
   // Blocking ask_view stays in phase 'start' until answered, so also poll pending
   // when shown.awaitReply is already known from the validated call arguments.
   const expectsPending = read.presentation ? read.presentation.awaitReply === true : shown?.awaitReply === true
+  const pendingKey = JSON.stringify([props.sessionId, callId, read.phase, read.presentation?.viewId, read.presentation?.revision])
   useEffect(() => {
     const seq = ++sequence.current
     if (restored || !expectsPending || !callId) {
@@ -186,8 +187,8 @@ export function ToolCallView(props: SharedViewProps) {
             props.store.clearPending(props.sessionId, callId)
           }
         }
-        setCheckedCall(callId)
-      }).catch(() => { if (sequence.current === seq) setCheckedCall(callId) })
+        setCheckedCall(pendingKey)
+      }).catch(() => { if (sequence.current === seq) setCheckedCall(pendingKey) })
     }
     check()
     return () => {
@@ -197,7 +198,7 @@ export function ToolCallView(props: SharedViewProps) {
   // Keep object identities out of the deps: every pending RPC returns a fresh
   // record, so depending on read.presentation re-runs this effect in an
   // endless publish/render loop. Primitives capture the same semantic change.
-  }, [props.call, props.sessionId, callId, expectsPending, read.presentation?.viewId, read.phase, restored, props.store])
+  }, [props.call, props.sessionId, callId, expectsPending, pendingKey, read.phase, restored, props.store])
   // Keep one editable owner. The inline occurrence is the durable home after
   // the turn; the composer dock only borrows it while work is still running.
   const standalone = props.surface === 'standalone' || props.surface === undefined
@@ -289,7 +290,7 @@ export function ToolCallView(props: SharedViewProps) {
     return <DvuiRoot className="dvui-tool-error" role="status">{t(read.isError ? 'error' : 'invalid')}</DvuiRoot>
   }
   // Do not briefly start every child (especially a map) while resolving ownership.
-  if (props.surface === 'inline' && running && expectsPending && !answer && !pending && checkedCall !== callId) {
+  if (props.surface === 'inline' && running && expectsPending && !answer && !pending && checkedCall !== pendingKey) {
     return <DvuiRoot className="dvui-tool-loading" role="status">{shown.title || t('preparing')}</DvuiRoot>
   }
   if (dockOwned) return <DvuiRoot className="dvui-dock-owned">
@@ -944,7 +945,10 @@ export function CanvasToolCall(props: CanvasToolViewProps) {
 }
 
 type Client = Context & {
-  connection: { rpc: { call(channel: string, endpoint: string, payload: unknown): Promise<unknown> } }
+  connection: {
+    rpc: { call(channel: string, endpoint: string, payload: unknown): Promise<unknown> }
+    generation?: { subscribe(listener: () => void): () => void }
+  }
   slots: {
     inject(key: string, callback: () => unknown): () => void
     register(spec: Record<string, unknown>, render: unknown): () => void
@@ -1319,19 +1323,32 @@ export function apply(ctx: Context): void {
       if (!scope.uiConversation?.interactions) return () => {}
       // Only the explicit opt-in activates reply selection. Native context
       // menus are always left to the host, including on a text selection.
-      let disposed = false
+      let revision = 0
       let dispose: (() => void) | undefined
-      void call('preferences', {}).then(result => {
-        if (disposed || !isRecord(result) || result.ok !== true || !isRecord(result.value)
-          || result.value.selectionFollowups !== true) return
-        dispose = scope.uiConversation?.interactions?.register({
-          id: SELECTION_INTERACTION_ID,
-          onInteraction(request) {
-            if (admitsSelection(request)) request.open()
-          },
+      let retry: ReturnType<typeof setTimeout> | undefined
+      const refresh = (attempt = 0) => {
+        const current = ++revision
+        clearTimeout(retry)
+        void call('preferences', {}).then(result => {
+          if (current !== revision || !isRecord(result) || result.ok !== true || !isRecord(result.value)) return
+          if (result.value.selectionFollowups !== true) {
+            dispose?.()
+            dispose = undefined
+            return
+          }
+          dispose ??= scope.uiConversation?.interactions?.register({
+            id: SELECTION_INTERACTION_ID,
+            onInteraction(request) {
+              if (admitsSelection(request)) request.open()
+            },
+          })
+        }).catch(() => {
+          if (current === revision && attempt < 2) retry = setTimeout(() => refresh(attempt + 1), 500 * (attempt + 1))
         })
-      }).catch(() => { /* Older hosts keep the default off. */ })
-      return () => { disposed = true; dispose?.() }
+      }
+      const unsubscribe = client.connection.generation?.subscribe(() => refresh())
+      refresh()
+      return () => { ++revision; clearTimeout(retry); unsubscribe?.(); dispose?.() }
     }, 'deep-view.selection-interaction')
   })
   ctx.effect(() => client.slots.inject('conversation.input.dock', () => client.slots.register({

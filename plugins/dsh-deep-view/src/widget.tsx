@@ -487,7 +487,7 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
   const total = children.length + slots.length
   const base = useId()
   const list = useRef<HTMLDivElement>(null)
-  const panels: { slot: number; title: string; skeleton?: boolean; body: ReactNode }[] = []
+  const panels: { slot: number; title: string; identity?: string; skeleton?: boolean; body: ReactNode }[] = []
   for (let position = 0, cursor = 0; position < total; position += 1) {
     if (cursor < slots.length && slots[cursor]!.index === position) {
       panels.push({ slot: position, title: '', skeleton: true, body: <ViewSkeleton shape={slots[cursor]!.shape} /> })
@@ -502,6 +502,7 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
     // index and remount a panel whose inputs are still half written.
     panels.push({
       slot: position,
+      identity: child.id ?? JSON.stringify([child.type, child.label, position]),
       title: child.label ?? String(position + 1),
       body: <WidgetNode key={child.id ?? `${child.type}-${position}`} node={child} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={[...path, index]} skeletons={skeletons} />,
     })
@@ -538,7 +539,7 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
     {panels.map(panel => panel.skeleton
       ? <div key={panel.slot} className="dvui-tabpanel" hidden={panel.slot !== activeSlot}>{panel.body}</div>
       : <div key={panel.slot} className="dvui-tabpanel" role="tabpanel" id={`${base}-panel-${panel.slot}`}
-        aria-labelledby={`${base}-tab-${panel.slot}`} tabIndex={0} hidden={panel.slot !== activeSlot}><TabBody active={panel.slot === activeSlot}>{panel.body}</TabBody></div>)}
+        aria-labelledby={`${base}-tab-${panel.slot}`} tabIndex={0} hidden={panel.slot !== activeSlot}><TabBody key={panel.identity} active={panel.slot === activeSlot}>{panel.body}</TabBody></div>)}
   </div>
 }
 
@@ -556,7 +557,7 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
     case 'badge': return <BadgeNode node={node} lookup={lookup} />
     case 'image': return <ImageNode node={node} lookup={lookup} t={t} resolveImage={ctx.resolveImage} />
     case 'table': return <WidgetTable node={node} lookup={lookup} Markdown={Markdown} labels={labels} ask={ctx.ask} t={t} />
-    case 'chart': return <WidgetChart node={node} lookup={lookup} selected={node.kind === 'scatter' && node.id ? ctx.values[node.id] : undefined} setInput={ctx.setInput} editable={ctx.editable} t={t} ask={ctx.ask} />
+    case 'chart': return <WidgetChart node={node} chartNumber={path.map(index => index + 1).join('.')} lookup={lookup} selected={node.kind === 'scatter' && node.id ? ctx.values[node.id] : undefined} setInput={ctx.setInput} editable={ctx.editable} t={t} ask={ctx.ask} />
     case 'progress': return <WidgetProgress node={node} lookup={lookup} t={t} />
     case 'callout': return <WidgetCallout node={node} lookup={lookup} Markdown={Markdown} labels={labels} />
     case 'sources': return <WidgetSources node={node} t={t} />

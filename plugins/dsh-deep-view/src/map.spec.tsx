@@ -73,11 +73,11 @@ const fake = vi.hoisted(() => {
     getLayer(id: string) { return this.layers.find((layer: { id?: string }) => layer.id === id) }
     remove() { this.removed = true }
   }
-  return { state, FakeMap, FakeMarker, FakeNavigationControl }
+  return { state, FakeMap, FakeMarker, FakeNavigationControl, release: vi.fn() }
 })
 vi.mock('./map-loader.ts', () => ({
   loadMapLibre: vi.fn(async () => ({
-    acquireMap: () => () => {},
+    acquireMap: () => fake.release,
     mapLibrary: () => ({ Map: fake.FakeMap, Marker: fake.FakeMarker, NavigationControl: fake.FakeNavigationControl }),
   })),
 }))
@@ -86,6 +86,7 @@ let createRoot: typeof import('react-dom/client').createRoot
 beforeAll(async () => { createRoot = (await import('react-dom/client')).createRoot })
 afterEach(() => {
   document.body.innerHTML = '<div id="root"></div>'
+  fake.release.mockClear()
   fake.state.maps.length = 0
   fake.state.markers.length = 0
 })
@@ -283,6 +284,19 @@ describe('MapView', () => {
       if (!document.body.textContent?.includes('Map is unavailable in this environment.')) throw new Error('Waiting for the map failure notice')
     }, { timeout: 1000, interval: 10 })
     boom.mockRestore()
+    expect(fake.release).toHaveBeenCalledTimes(1)
+    await act(async () => root.unmount())
+    expect(fake.release).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers when the map loads after an early error', async () => {
+    const { root } = await render({ node: mapNode() })
+    const map = latestMap()
+    await act(async () => map.fire('error'))
+    expect(document.querySelector('.dvui-map-notice')).not.toBeNull()
+    await act(async () => map.fire('load'))
+    expect(document.querySelector('.dvui-map-notice')).toBeNull()
+    expect(map.getLayer(MAP_ROUTE_LAYER)).toBeTruthy()
     await act(async () => root.unmount())
   })
 

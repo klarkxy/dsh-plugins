@@ -71,6 +71,7 @@ export type MapLike = {
   addSource(id: string, source: unknown): unknown
   addLayer(layer: unknown, beforeId?: string): unknown
   getSource(id: string): unknown
+  resize?(): unknown
   getLayer?(id: string): unknown
   remove(): void
 }
@@ -150,6 +151,7 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
   })()
   const [inspected, setInspected] = useState<string | null | undefined>()
   const bound = typeof selected === 'string' && selected !== '' ? selected : null
+  useEffect(() => { setInspected(undefined) }, [bound, editable, id, data])
   const selectedId = editable && id ? bound : inspected === undefined ? bound : inspected
   const selectedLocation = data.locations.find(location => location.id === selectedId) ?? null
   const selectedRef = useRef(selectedId)
@@ -165,6 +167,8 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
   const [failure, setFailure] = useState<'init' | 'style' | null>(null)
   const failureRef = useRef<typeof failure>(null)
   failureRef.current = failure
+
+  useEffect(() => { if (failure === null) mapRef.current?.resize?.() }, [failure])
 
   const choose = (location: MapLocation) => {
     const next = selectedId === location.id ? null : location.id
@@ -217,6 +221,17 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
     const markers: typeof markersRef.current = []
     let map: MapLike | null = null
     let release: (() => void) | undefined
+    const cleanup = () => {
+      if (cancelled) return
+      cancelled = true
+      readyRef.current = false
+      for (const { marker } of markers) { try { marker.remove() } catch { /* noop */ } }
+      markersRef.current = []
+      for (const subscription of subscriptions) { try { subscription.unsubscribe() } catch { /* noop */ } }
+      mapRef.current = null
+      if (map) { try { map.remove() } catch { /* noop */ } }
+      release?.()
+    }
     setFailure(null)
     failureRef.current = null
     readyRef.current = false
@@ -250,6 +265,8 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
           map.on('load', () => {
             if (cancelled) return
             readyRef.current = true
+            failureRef.current = null
+            setFailure(null)
             try { map?.addControl(new lib.NavigationControl({ showCompass: false }), 'top-right') } catch { /* controls are decoration */ }
             syncRoutes()
           }),
@@ -269,19 +286,12 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
         }
         markersRef.current = markers
       } catch {
-        if (!cancelled) setFailure('init')
+        if (cancelled) return
+        cleanup()
+        setFailure('init')
       }
     })()
-    return () => {
-      cancelled = true
-      readyRef.current = false
-      for (const { marker } of markers) { try { marker.remove() } catch { /* noop */ } }
-      markersRef.current = []
-      for (const subscription of subscriptions) { try { subscription.unsubscribe() } catch { /* noop */ } }
-      mapRef.current = null
-      if (map) { try { map.remove() } catch { /* noop */ } }
-      release?.()
-    }
+    return cleanup
   // Only data and theme changes rebuild the map. Selection stays in the view scope.
   }, [data, docScheme, cardThemeTick])
 

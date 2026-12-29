@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { AskButton } from './ask.tsx'
 import type { DiagramEdge, DiagramNode, Diagram } from './flow-diagram.ts'
 import type { AskHandler } from './followup.ts'
@@ -33,21 +32,20 @@ export function preferDiagram(steps: Step[]) {
   const first = steps[0]!.node
   return (!steps.every(({ node }) => node.x === first.x)
     && !steps.every(({ node }) => node.y === first.y))
-    || steps.some(({ edge }) => edge && ((edge.flow ?? 'none') !== 'none' || (edge.style ?? 'solid') !== 'solid' || (edge.width ?? 2) !== 2))
+    || steps.some(({ edge }) => edge && ((!edge.label && edge.tone !== 'neutral') || (edge.flow ?? 'none') !== 'none' || (edge.style ?? 'solid') !== 'solid' || (edge.width ?? 2) !== 2))
 }
 
 type FlowStepsProps = {
   steps: Step[]
   selected: string
-  onSelect?: (id: string) => void
+  open: string
+  editable: boolean
+  onSelect: (id: string) => void
   ask?: AskHandler
   t: ViewT
 }
 
-export function FlowSteps({ steps, selected, onSelect, ask, t }: FlowStepsProps) {
-  // Settled answers can still be inspected without editing the bound value.
-  const [inspected, setInspected] = useState<string>()
-  const open = onSelect ? selected : inspected ?? selected
+export function FlowSteps({ steps, selected, open, editable, onSelect, ask, t }: FlowStepsProps) {
   const compact = steps.length <= 4 && steps.every(({ node, edge }) =>
     !edge?.label && !node.detail && [...node.label].length <= 12)
   return <ol className="dvui-flow-steps" data-compact={compact || undefined} aria-label={t('Steps')}>
@@ -66,9 +64,9 @@ export function FlowSteps({ steps, selected, onSelect, ask, t }: FlowStepsProps)
         {canExpand && !compact ? <span className="dvui-flow-chevron" aria-hidden="true" /> : null}
       </>
       return <li key={id} data-tone={tone} data-emphasis={emphasis || undefined} data-selected={active || undefined}>
-        {canExpand || onSelect
+        {canExpand || editable
           ? <button type="button" className="dvui-flow-step" aria-expanded={canExpand ? expanded : undefined}
-              aria-pressed={onSelect ? active : undefined} onClick={() => (onSelect ?? setInspected)(next)}>
+              aria-pressed={editable ? active : undefined} onClick={() => onSelect(next)}>
               {content}
             </button>
           : <div className="dvui-flow-step">{content}</div>}

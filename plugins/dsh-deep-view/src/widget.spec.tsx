@@ -485,6 +485,18 @@ describe('element follow-ups', () => {
     { key: 'team', label: 'Team' }, { key: 'count', label: 'Count' }, { key: 'growth', label: 'Growth' },
   ], rows: [['Core', 68, '+23.6%'], ['Edge', 47, '+20.5%']] }
 
+  it('does not transfer an expanded follow-up to a replacement row at the same index', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onAsk = vi.fn()
+    const renderTable = (view: typeof tableView) => root.render(<WidgetCard view={view} t={tt} labels={labels} onAsk={onAsk} />)
+    await act(async () => renderTable(tableView))
+    await act(async () => document.querySelector<HTMLElement>('tbody tr')!.click())
+    expect(document.querySelector('.dvui-ask')).not.toBeNull()
+    await act(async () => renderTable({ ...tableView, rows: [...tableView.rows].reverse() }))
+    expect(document.querySelector('.dvui-ask')).toBeNull()
+    await act(async () => root.unmount())
+  })
+
   it('asks about a table row with the card title and the row values, and stays out without a handler', async () => {
     const root = createRoot(document.getElementById('root')!)
     const onAsk = vi.fn()
@@ -612,6 +624,8 @@ describe('element follow-ups', () => {
     ] }} />))
     const charts = document.querySelectorAll('.dvui-chart')
     expect(charts).toHaveLength(2)
+    expect(charts[0]!.querySelector('.dvui-more')?.getAttribute('aria-label')).toContain('First')
+    expect(charts[1]!.querySelector('.dvui-more')?.getAttribute('aria-label')).toContain('Second')
     await act(async () => charts[1]!.querySelector<HTMLButtonElement>('.dvui-more')!.click())
     await act(async () => document.querySelector<HTMLElement>('[role=menuitem]')!.click())
     expect(charts[0]!.querySelector('.dvui-chart-svg')).not.toBeNull()

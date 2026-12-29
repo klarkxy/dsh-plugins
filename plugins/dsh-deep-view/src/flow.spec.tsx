@@ -133,6 +133,40 @@ describe('inline SVG flows', () => {
 })
 
 describe('FlowView steps', () => {
+  it('preserves relative coordinates and offsets distinct elbow turns', () => {
+    const graph = flowGraph({ type: 'flow', nodes: [
+      { id: 'a', label: 'A', x: 50000, y: -50000 },
+      { id: 'b', label: 'B', x: 50200, y: -50000 },
+      { id: 'c', label: 'C', x: 50500, y: -49850 },
+      { id: 'd', label: 'D', x: 50700, y: -49850 },
+    ], edges: [{ source: 'a', target: 'c' }, { source: 'b', target: 'd' }] })
+    const { nodes, edges } = routeDiagram(graph, new Map())
+    expect(nodes[1]!.x - nodes[0]!.x).toBe(200)
+    expect(nodes[2]!.y - nodes[0]!.y).toBe(150)
+    expect(edges[0]!.points[1]!.y).not.toBe(edges[1]!.points[1]!.y)
+  })
+
+  it('avoids a close obstacle and staggers parallel labels', () => {
+    const graph = flowGraph({ type: 'flow', nodes: [
+      { id: 'a', label: 'A', x: 0, y: 0 },
+      { id: 'b', label: 'B', x: 0, y: 450 },
+      { id: 'middle', label: 'middle', x: 0, y: 65 },
+    ], edges: [1, 2, 3, 4].map(i => ({ source: 'a', target: 'b', label: 'transition ' + i })) })
+    const { nodes, edges } = routeDiagram(graph, new Map())
+    const middle = nodes[2]!
+    const labels = edges.map(edge => edge.label!)
+    for (const { points } of edges) {
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1]!, b = points[i]!
+        expect(Math.max(a.x, b.x) <= middle.x - middle.width / 2 || Math.min(a.x, b.x) >= middle.x + middle.width / 2
+          || Math.max(a.y, b.y) <= middle.y - middle.height / 2 || Math.min(a.y, b.y) >= middle.y + middle.height / 2).toBe(true)
+      }
+    }
+    for (const left of labels) for (const right of labels) {
+      if (left !== right) expect(Math.abs(left.x - right.x) >= (left.width + right.width) / 2
+        || Math.abs(left.y - right.y) >= (left.height + right.height) / 2).toBe(true)
+    }
+  })
   const path: ViewNode = {
     type: 'flow', id: 'pick', caption: 'Build',
     nodes: [
@@ -168,6 +202,19 @@ describe('FlowView steps', () => {
     await act(async () => buttons()[1]!.click())
     expect(setInput).toHaveBeenLastCalledWith('pick', '')
     expect(document.querySelector('.dvui-flow-note')).toBeNull()
+    await act(async () => root.unmount())
+  })
+
+  it('shows unlabeled status connections and keeps a restored answer on unlock', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const setInput = vi.fn()
+    const status: ViewNode = { ...path, edges: [{ source: 'a', target: 'b', tone: 'bad' }, { source: 'b', target: 'c' }] }
+    await act(async () => root.render(<FlowView node={status} lookup={() => 'a'} setInput={setInput} editable={false} t={t} />))
+    expect(document.querySelector('.dvui-flow-edge[data-tone=bad]')).not.toBeNull()
+    const changed = { ...path, nodes: path.nodes!.filter(n => n.id !== 'a'), edges: [path.edges![0]!] }
+    await act(async () => root.render(<FlowView node={changed} lookup={() => 'b'} setInput={setInput} t={t} />))
+    expect(document.querySelector('.dvui-flow-note')?.textContent).toContain('Second note')
+    expect(setInput).not.toHaveBeenCalled()
     await act(async () => root.unmount())
   })
 

@@ -578,7 +578,7 @@ function useWidth(box: React.RefObject<HTMLDivElement | null>, initial: number) 
   return width
 }
 
-function ChartMenu({ asTable, toggle, copy, t }: { asTable: boolean; toggle(): void; copy(): void; t: ViewT }) {
+function ChartMenu({ label, asTable, toggle, copy, t }: { label: string; asTable: boolean; toggle(): void; copy(): void; t: ViewT }) {
   const [open, setOpen] = useState(false)
   const scheme = useDvuiColorScheme()
   return <div className="dvui-tools" data-open={open ? '' : undefined}>
@@ -594,14 +594,14 @@ function ChartMenu({ asTable, toggle, copy, t }: { asTable: boolean; toggle(): v
         if (id === 'copy') copy()
       }}
       onClose={() => setOpen(false)}
-      anchor={<button type="button" className="dvui-more" aria-label={t('Chart options')}
+      anchor={<button type="button" className="dvui-more" aria-label={[t('Chart options'), label].join(' · ')}
         aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><DotsIcon /></button>}
     />
   </div>
 }
-export function ChartTable({ data, t = english, ask }: { data: ChartData; t?: ViewT; ask?: AskHandler }) {
+export function ChartTable({ data, rows = data, t = english, ask }: { data: ChartData; rows?: unknown; t?: ViewT; ask?: AskHandler }) {
   const { kind, categories, series, unit, scatter } = data
-  const renderRow = useRowFollowup(ask, t)
+  const renderRow = useRowFollowup(ask, t, rows)
   if (kind === 'scatter' && scatter) {
     const shownRows = scatter.points.slice(0, SCATTER_TABLE_ROWS)
     return <div className="dvui-table">
@@ -639,8 +639,9 @@ export function ChartTable({ data, t = english, ask }: { data: ChartData; t?: Vi
   </table></div>
 }
 
-export function WidgetChart({ node, lookup, selected: selectedProp, setInput, editable = false, t = english, ask }: {
+export function WidgetChart({ node, lookup, selected: selectedProp, setInput, editable = false, t = english, ask, chartNumber }: {
   node: ViewNode
+  chartNumber?: string
   lookup: (name: string) => unknown
   selected?: unknown
   setInput?: (id: string, value: unknown) => void
@@ -768,9 +769,9 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
     <div className="dvui-chart-head">
       <span id={labelId} className="dvui-caption" hidden={!node.caption}>{label}</span>
       {copyStatus ? <span className="dvui-chart-copied" role="status">{copyStatus}</span> : null}
-      <ChartMenu asTable={asTable} toggle={() => { setActive(null); setAsTable(!asTable) }} copy={copy} t={t} />
+      <ChartMenu label={chartNumber ? [label, t('Chart {n}', { n: chartNumber })].join(' · ') : label} asTable={asTable} toggle={() => { setActive(null); setAsTable(!asTable) }} copy={copy} t={t} />
     </div>
-    {asTable ? <ChartTable data={data} t={t} ask={ask} /> : isDonut ? <div className={legendBeside ? 'dvui-chart-donut dvui-chart-donut-beside' : 'dvui-chart-donut'} onPointerLeave={() => setActive(null)}>{plot}{legend}</div> : <Fragment>{legend}{plot}</Fragment>}
+    {asTable ? <ChartTable data={data} rows={node.data ?? node.categories ?? node} t={t} ask={ask} /> : isDonut ? <div className={legendBeside ? 'dvui-chart-donut dvui-chart-donut-beside' : 'dvui-chart-donut'} onPointerLeave={() => setActive(null)}>{plot}{legend}</div> : <Fragment>{legend}{plot}</Fragment>}
     {scatterStatus ? <p className="dvui-chart-status" role="status">{scatterStatus}</p> : null}
   </figure>
 }

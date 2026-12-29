@@ -45,6 +45,8 @@ export const richStyles = `
 .dvui-root .dvui-flow-node { cursor: pointer; color: var(--dvui-flow-fg); }
 .dvui-root .dvui-flow-node rect { fill: var(--dvui-flow-bg); stroke: var(--dvui-flow-border); stroke-width: 1; }
 .dvui-root .dvui-flow-node text { font-family: inherit; font-weight: 600; font-size: 14px; fill: currentColor; }
+.dvui-root .dvui-flow-node[data-tone=accent] { color: var(--dvui-accent-fg); }
+.dvui-root .dvui-flow-node[data-tone=accent] rect { fill: var(--dvui-accent-bg); stroke: var(--dvui-accent-fg); stroke-width: 2; }
 .dvui-root .dvui-flow-node[data-tone=success] { color: var(--dvui-good-fg); }
 .dvui-root .dvui-flow-node[data-tone=success] rect { fill: var(--dvui-good-bg); stroke: var(--dvui-good-border); }
 .dvui-root .dvui-flow-node[data-tone=warn] { color: var(--dvui-warn-fg); }

@@ -31,7 +31,7 @@ Write one \`name = expression\` per line (\`#\`/\`//\` comments allowed; \`root\
 | \`Steps(items)\` / \`Step(label, status?, detail?, time?)\` | 1–12 steps (\`done\\|active\\|pending\\|blocked\`, \`{collapsible: true}\`) |
 | \`Sources(items)\` / \`Source(label, url)\` | \`https\` URLs; \`{numbered: true}\` |
 | \`Table(columns, rows, caption?)\` | up to 8 \`Col(key, label, format?, currency?)\`, 50 rows; \`{sortable, highlightRows, freezeFirstColumn}\` |
-| \`Chart(kind, categories, series, unit?, caption?)\` | \`bar\\|hbar\\|line\\|area\\|donut\\|scatter\\|sparkline\\|histogram\\|waterfall\` with \`Series(name, values, type?)\` |
+| \`Chart(kind, categories, series, unit?, caption?)\` | \`bar\\|hbar\\|line\\|area\\|donut\\|sparkline\\|histogram\\|waterfall\` with \`Series(name, values, type?)\` |
 | \`Image(src, alt, caption?)\` | workspace-relative image path or \`https\` URL |
 | \`Flow(nodes, edges, caption?)\` | \`Node(label, detail?, tone?)\` & \`Edge(source, target, label?)\` (\`neutral\\|accent\\|success\\|warn\\|bad\`) |
 | \`Math({...})\` / \`Map({...})\` | object-form interactive math plane / geographic map (see \`deep-view\` skill) |

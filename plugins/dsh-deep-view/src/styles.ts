@@ -94,7 +94,8 @@ export const viewStyles = `
 .dvui-root .dvui-sources-numbered { flex-direction: column; align-items: flex-start; gap: 4px; }
 .dvui-root .dvui-sources-numbered .dvui-source { position: relative; overflow: visible; min-width: 0; max-width: 100%; }
 .dvui-root .dvui-sources-numbered .dvui-source-number { flex: none; }
-.dvui-root .dvui-sources-numbered .dvui-source-label, .dvui-root .dvui-sources-numbered .dvui-source-domain { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dvui-root .dvui-sources-numbered .dvui-source-label { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.dvui-root .dvui-sources-numbered .dvui-source-domain { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dvui-root .dvui-source-number { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .dvui-root .dvui-source-domain { color: var(--dsw-alias-label-tertiary); }
 .dvui-root .dvui-input-row { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

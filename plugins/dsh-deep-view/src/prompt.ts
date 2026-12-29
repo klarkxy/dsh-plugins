@@ -24,7 +24,8 @@ Metric(label, value, unit?, tone?), Progress(label, percent, tone?)
 Steps([Step(label, status?, detail?)]), status done/active/pending/blocked
 Sources([Source(label, url)]), Image(src, alt, caption?) for workspace image paths or HTTPS
 Table([Col(key, label, format?)], rows, caption?)
-Chart(kind, categories, [Series(name, values)], unit?, caption?), kind bar/hbar/line/area/donut/scatter/sparkline/histogram/waterfall
+Chart(kind, categories, [Series(name, values)], unit?, caption?), kind bar/hbar/line/area/donut/sparkline/histogram/waterfall
+Chart("scatter", {data, xKey, yKey, colorKey?})
 Flow(nodes, edges, caption?), Node(label, detail?), Edge(source, target, label?)
 Slider(label, min, max, value, step?, unit?), Number(label, value, min?, max?, step?)
 Choice(label, options, value?), Toggle(label, value), Input(label, placeholder?, value?)

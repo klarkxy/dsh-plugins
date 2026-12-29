@@ -24,12 +24,12 @@ export function AskButton({ ask, element, t, className }: AskButtonProps) {
 
 // Keep the table's data columns intact. A single selected row owns the action.
 // Preserve native links, keyboard navigation, and text selection in cells.
-export function useRowFollowup(ask: AskHandler | undefined, t: ViewT) {
-  const [selected, setSelected] = useState<number | null>(null)
+export function useRowFollowup(ask: AskHandler | undefined, t: ViewT, rows: unknown) {
+  const [selected, setSelected] = useState<{ rows: unknown; index: number; label: string } | null>(null)
   return (index: number, element: FollowupElement, cells: ReactNode, span: number, highlight = false) => {
     const enabled = !!ask && element.label.trim() !== ''
-    const expanded = enabled && selected === index
-    const toggle = () => setSelected(prev => prev === index ? null : index)
+    const expanded = enabled && selected !== null && selected.rows === rows && selected.index === index && selected.label === element.label
+    const toggle = () => setSelected(expanded ? null : { rows, index, label: element.label })
     return <Fragment key={index}>
       <tr data-highlight={highlight || expanded || undefined} tabIndex={enabled ? 0 : undefined}
         aria-expanded={enabled ? expanded : undefined}
