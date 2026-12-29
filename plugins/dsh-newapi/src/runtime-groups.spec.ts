@@ -1342,6 +1342,44 @@ describe('bounded parallel sync and group provisioning', () => {
     runtime.dispose()
   })
 
+  it('aborts and awaits modelsDev.ensureFresh when a primary doSyncSite request fails', async () => {
+    const settings = memorySettings()
+    const { runtime } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+
+    let modelsDevAborted = false
+    let modelsDevSettled = false
+    const ensureFreshSpy = vi.spyOn(runtime.modelsDev, 'ensureFresh').mockImplementation(async (signal) => {
+      await new Promise<void>((resolve) => {
+        if (signal?.aborted) {
+          modelsDevAborted = true
+          resolve()
+          return
+        }
+        signal?.addEventListener('abort', () => {
+          modelsDevAborted = true
+          resolve()
+        }, { once: true })
+      })
+      modelsDevSettled = true
+    })
+
+    remote.hooks.onRequest = async url => {
+      if (url.pathname === '/api/pricing') {
+        throw new Error('pricing failed 500')
+      }
+    }
+
+    const result = await runtime.syncSite('site-a')
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('pricing failed 500')
+    expect(ensureFreshSpy).toHaveBeenCalledTimes(1)
+    expect(modelsDevAborted).toBe(true)
+    expect(modelsDevSettled).toBe(true)
+    runtime.dispose()
+  })
+
   it('bounds provisionEnabledGroups concurrency to 4 across 7 enabled groups and preserves deterministic keys order', async () => {
     const settings = memorySettings()
     const groups = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7']
@@ -1496,15 +1534,15 @@ describe('bounded parallel sync and group provisioning', () => {
 
     const reconcilePromise = runtime.reconcileSiteProfiles(site)
     await g2Entered
-    const disableG2 = runtime.setGroupEnabled('site-a', 'g2', false)
-    await vi.waitFor(() => {
-      expect(credentials.refs.get(site.groupProviders.g2.credentialRef)).toBeUndefined()
-    })
+    // Bump g2's epoch while keeping g2 enabled and its token intact so only the groupEpochs/readEpochs
+    // staleness check can drop g2 during this reconcile pass.
+    ;(runtime as unknown as { bumpGroupEpoch(siteId: string, group: string): number }).bumpGroupEpoch('site-a', 'g2')
     releaseG2()
 
-    await Promise.all([reconcilePromise, disableG2])
+    await reconcilePromise
     expect(maxActiveReads).toBeGreaterThan(1)
     expect(maxActiveReads).toBeLessThanOrEqual(4)
+    expect(site.groupProviders.g2.enabled).toBe(true)
     expect(llm!.listProviders().map(p => p.id)).toEqual(
       ['g1', 'g3', 'g4', 'g5', 'g6'].map(group => site.groupProviders[group].providerId),
     )

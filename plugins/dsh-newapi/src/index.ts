@@ -559,14 +559,22 @@ export class NewApiRuntime {
     this.patchSnapshot(siteId, { syncStatus: 'syncing' })
     try {
       const client = await this.clientFor(site)
+      const modelsDevController = new AbortController()
+      let modelsDevTask: Promise<void> | undefined
       const [status, self, userGroups, pricing, notice] = await Promise.all([
         client.getStatus(),
         client.getUserSelf(),
         client.getUserGroups(),
         client.getPricing(),
         client.getNotice().catch(() => ''),
-        this.modelsDev.ensureFresh(AbortSignal.timeout(8_000)).catch(() => {}),
-      ])
+        (modelsDevTask = this.modelsDev
+          .ensureFresh(AbortSignal.any([modelsDevController.signal, AbortSignal.timeout(8_000)]))
+          .catch(() => {})),
+      ]).catch(async (error) => {
+        modelsDevController.abort()
+        await modelsDevTask
+        throw error
+      })
       if (!this.isLive(site)) return { ok: false, error: 'site removed or disabled' }
 
       const merged = buildMergedCatalog({
