@@ -144,6 +144,20 @@ describe('run trajectory rendering', () => {
     expect(view.element.querySelector('[data-call-id="ed"]')?.getAttribute('aria-expanded')).toBe('true')
   })
 
+  it('leaves unchanged middle lines neutral and keeps their position between edits', () => {
+    const edit = node('edit-node', settled('ed', 'edit', 0, 10, 1, {
+      path: 'src/a.ts', old_string: 'a\nsame\nb', new_string: 'x\nsame\ny',
+    }))
+    const view = render({ node: edit, useChat: chat(snapFor([edit])), locale: zhLocale })
+    mounted = view.root
+    expect(view.element.querySelector('.tgr-diff-add')?.textContent).toBe('+2')
+    expect(view.element.querySelector('.tgr-diff-remove')?.textContent).toBe('−2')
+    act(() => { (view.element.querySelector('[data-call-id="ed"]') as HTMLButtonElement).click() })
+    const block = view.element.querySelector('.tgr-line-remove')!.parentElement!
+    expect(Array.from(block.children, line => line.textContent)).toEqual(['- a', '+ x', '  same', '- b', '+ y'])
+    expect(block.children[2]!.className).toBe('')
+  })
+
   it('resolves session cwd from sessionId and useSessions for both row summary and expanded details', () => {
     const read = node('read-node', settled('rd', 'read', 0, 10, 1, {
       file_path: 'C:/repo/src/a.ts',
