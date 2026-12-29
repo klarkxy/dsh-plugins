@@ -15,7 +15,6 @@ import { themeStyles } from './theme-styles.ts'
 import { viewStyles } from './styles.ts'
 import { mathStyles } from './math-styles.ts'
 import { richStyles } from './rich-styles.ts'
-import { vendorCss } from './vendor-css.generated.ts'
 import { checkedAnswer, replyAnswers, sameAnswers } from './answers.ts'
 import { uiEn, uiZh } from './copy.ts'
 import { createViewT } from './view-keys.ts'
@@ -158,6 +157,7 @@ export function ToolCallView(props: SharedViewProps) {
     ? checkedAnswer(answerCandidate, read.presentation?.viewId, shown.view, shown.revision) : null,
   [answerCandidate, read.presentation?.viewId, shown])
   const answer = restored ?? localAnswer
+  const [checkedCall, setCheckedCall] = useState<string>()
   const sequence = useRef(0)
   const callId = props.callId
   // Blocking ask_view stays in phase 'start' until answered, so also poll pending
@@ -181,11 +181,13 @@ export function ToolCallView(props: SharedViewProps) {
           } else if (!read.presentation && read.phase === 'start' && attempts < 5) {
             attempts += 1
             retryTimer = setTimeout(check, 100)
+            return
           } else {
             props.store.clearPending(props.sessionId, callId)
           }
         }
-      }).catch(() => {})
+        setCheckedCall(callId)
+      }).catch(() => { if (sequence.current === seq) setCheckedCall(callId) })
     }
     check()
     return () => {
@@ -286,9 +288,19 @@ export function ToolCallView(props: SharedViewProps) {
     if (read.phase !== 'result' && !read.isError && read.invalid === undefined) return <DvuiRoot className="dvui-tool-loading" role="status">{t('preparing')}</DvuiRoot>
     return <DvuiRoot className="dvui-tool-error" role="status">{t(read.isError ? 'error' : 'invalid')}</DvuiRoot>
   }
+  // Do not briefly start every child (especially a map) while resolving ownership.
+  if (props.surface === 'inline' && running && expectsPending && !answer && !pending && checkedCall !== callId) {
+    return <DvuiRoot className="dvui-tool-loading" role="status">{shown.title || t('preparing')}</DvuiRoot>
+  }
+  if (dockOwned) return <DvuiRoot className="dvui-dock-owned">
+    <div className="dvui-view">
+      {shown.title && <p className="dvui-title">{shown.title}</p>}
+      <p className="dvui-local-note" role="note">{t('waitingDock')}</p>
+    </div>
+  </DvuiRoot>
   const busy = status?.state === 'sending' || status?.state === 'filling'
   const inactive = shown.awaitReply && (!canAnswer || !editable)
-  return <DvuiRoot className={dockOwned ? 'dvui-dock-owned' : undefined}>
+  return <DvuiRoot>
     <WidgetCard title={shown.title} view={shown.view} ButtonComponent={Button}
       onSubmit={canAnswer ? submit : undefined}
       onFillDraft={canAnswer && !pending?.blocking && (props.fillDraft || props.inputActions) ? (action, values) => {
@@ -299,7 +311,6 @@ export function ToolCallView(props: SharedViewProps) {
       onDismiss={canAnswer ? dismiss : undefined} busy={busy}
       settled={answer !== null || inactive} answer={answer} t={viewT(t)} labels={labels} Markdown={ViewMarkdown}
       localOnly={answer === null && shown.interactive && !canAnswer}
-      localNote={dockOwned ? t('waitingDock') : undefined}
       values={sharedValues} onValuesChange={onValuesChange} resolveImage={resolveImage}
       actions={{ copyMarkdown: true }} />
     {status ? <p className={status.state === 'failed' ? 'dvui-tool-error' : 'dvui-status'} role={status.state === 'failed' ? 'alert' : 'status'}>{status.copyKey ? t(status.copyKey) : status.text}</p> : null}
@@ -942,7 +953,7 @@ type Client = Context & {
   provide(name: string, value: unknown): void
   sidebarRight?: { openResource(address: string, options?: { preferNewPane?: boolean }): void }
   /** Optional text-gesture registry; a host without it gets no selection popover. */
-  uiConversation?: { interactions?: { register(definition: { id: string; onInteraction(request: SelectionGesture & { open(): void; preventDefault?(): void }): void }): () => void } }
+  uiConversation?: { interactions?: { register(definition: { id: string; onInteraction(request: SelectionGesture & { open(): void }): void }): () => void } }
 }
 
 type ClientSessionRow = {
@@ -1276,8 +1287,7 @@ export function apply(ctx: Context): void {
     if (typeof document === 'undefined') return () => {}
     const style = document.createElement('style')
     style.setAttribute('data-plugin', PLUGIN_NAME)
-    // Vendor CSS precedes authored styles so richStyles dark-mode overrides win.
-    style.textContent = officialUiCss(['dvui-root']) + themeStyles + vendorCss + viewStyles + mathStyles + richStyles
+    style.textContent = officialUiCss(['dvui-root']) + themeStyles + viewStyles + mathStyles + richStyles
     document.head.appendChild(style)
     return () => { style.remove() }
   }, 'deep-view.styles')
@@ -1306,16 +1316,22 @@ export function apply(ctx: Context): void {
   ctx.inject?.(['uiConversation'], injected => {
     const scope = injected as unknown as Client
     scope.effect(() => {
-      const dispose = scope.uiConversation?.interactions?.register({
-        id: SELECTION_INTERACTION_ID,
-        onInteraction(request) {
-          if (admitsSelection(request)) {
-            if (request.trigger === 'contextmenu') request.preventDefault?.()
-            request.open()
-          }
-        },
-      })
-      return () => { dispose?.() }
+      if (!scope.uiConversation?.interactions) return () => {}
+      // Only the explicit opt-in activates reply selection. Native context
+      // menus are always left to the host, including on a text selection.
+      let disposed = false
+      let dispose: (() => void) | undefined
+      void call('preferences', {}).then(result => {
+        if (disposed || !isRecord(result) || result.ok !== true || !isRecord(result.value)
+          || result.value.selectionFollowups !== true) return
+        dispose = scope.uiConversation?.interactions?.register({
+          id: SELECTION_INTERACTION_ID,
+          onInteraction(request) {
+            if (admitsSelection(request)) request.open()
+          },
+        })
+      }).catch(() => { /* Older hosts keep the default off. */ })
+      return () => { disposed = true; dispose?.() }
     }, 'deep-view.selection-interaction')
   })
   ctx.effect(() => client.slots.inject('conversation.input.dock', () => client.slots.register({

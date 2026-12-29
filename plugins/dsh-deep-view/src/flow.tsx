@@ -1,405 +1,201 @@
-// Node graph view on @xyflow/react (MIT). Read-only canvas: users pan, zoom,
-// drag nodes into a layout and select one node; models cannot connect, delete
-// or bring their own node components, so every control that could mutate the
-// model-supplied topology stays disabled or filtered out below.
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ReactFlow, Background, Controls, MiniMap, Handle, Position, MarkerType,
-  BaseEdge, EdgeLabelRenderer, getSmoothStepPath,
-  applyEdgeChanges, applyNodeChanges,
-} from '@xyflow/react'
-import type {
-  Edge, EdgeChange, EdgeProps, Node, NodeChange, NodeProps, OnSelectionChangeFunc,
-} from '@xyflow/react'
-import { asText } from './core/index.js'
-import type { FlowGroup, ViewNode } from './contracts.ts'
-import type { RichNodeProps } from './rich-types.ts'
+import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { AskButton } from './ask.tsx'
-import type { AskHandler } from './followup.ts'
-import { english, type ViewT } from './ui.tsx'
+import { flowGraph, routeDiagram, type DiagramNode, type Point } from './flow-diagram.ts'
+import { FlowSteps, flowSteps, preferDiagram } from './flow-steps.tsx'
+import type { RichNodeProps } from './rich-types.ts'
+import { english, LineIcon } from './ui.tsx'
 
-export type FlowTone = 'neutral' | 'accent' | 'success' | 'warn' | 'bad'
-export type FlowNodeData = { label: string; detail: string; tone: FlowTone; emphasis: boolean; entrance: number }
-export type FlowEdgeData = { tone: FlowTone; style: 'solid' | 'dashed' | 'dotted'; flow: 'forward' | 'reverse' | 'none'; width: number; focus?: 'related' | 'dim' }
-/** A group box: a non-interactive frame drawn behind its member nodes. */
-export type FlowGroupNode = Node<{ label: string }>
-export type FlowGraphNode = Node<FlowNodeData>
-export type FlowGraphEdge = Edge<FlowEdgeData>
-
-const FLOW_NODE_TYPE = 'dvui-flow-node'
-const FLOW_GROUP_TYPE = 'dvui-flow-group'
-/** An edge is 2px unless the model asks for 1 to 6. */
-export const flowEdgeWidth = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) ? Math.min(6, Math.max(1, value)) : 2
-const TONE_SET = new Set<FlowTone>(['neutral', 'accent', 'success', 'warn', 'bad'])
-const NODE_CHANGES: readonly NodeChange['type'][] = ['dimensions', 'position', 'select']
-const EDGE_CHANGES: readonly EdgeChange['type'][] = ['select']
-const FIT_VIEW_OPTIONS = { padding: 0.22 }
-const finite = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : 0
-export const flowToneOf = (tone: unknown): FlowTone => TONE_SET.has(tone as FlowTone) ? tone as FlowTone : 'neutral'
-/** First selected node id; the canvas never produces a multi-node selection. */
-export const selectedFlowNodeId = (nodes: readonly FlowGraphNode[]) => nodes.find(item => item.selected === true)?.id ?? ''
-/** Node-level ask channel: the node type is registered once, so the handler reaches it through context. */
-export type FlowAsk = { ask: AskHandler | undefined; t: ViewT }
-export const FlowAskContext = createContext<FlowAsk | undefined>(undefined)
-
-function edgeHandles(sourcePos: { x: number; y: number } | undefined, targetPos: { x: number; y: number } | undefined): { sourceHandle: string; targetHandle: string } {
-  if (!sourcePos || !targetPos) return { sourceHandle: 's-right', targetHandle: 't-left' }
-  const dx = targetPos.x - sourcePos.x
-  const dy = targetPos.y - sourcePos.y
-  if (Math.abs(dy) > Math.abs(dx) * 1.15) {
-    return dy >= 0
-      ? { sourceHandle: 's-bottom', targetHandle: 't-top' }
-      : { sourceHandle: 's-top', targetHandle: 't-bottom' }
-  }
-  return dx >= 0
-    ? { sourceHandle: 's-right', targetHandle: 't-left' }
-    : { sourceHandle: 's-left', targetHandle: 't-right' }
-}
-
-export function flowGraph(node: ViewNode, selectedId?: unknown): { nodes: FlowGraphNode[]; edges: FlowGraphEdge[]; groups: FlowGroupNode[] } {
-  const positionById = new Map<string, { x: number; y: number }>()
-  const rawNodes = Array.isArray(node.nodes) ? node.nodes : []
-  const selected = typeof selectedId === 'string' && selectedId !== '' ? selectedId : ''
-  const nodes: FlowGraphNode[] = []
-  for (let i = 0; i < rawNodes.length; i++) {
-    const item = rawNodes[i]
-    if (item === null || typeof item !== 'object') continue
-    const id = asText(item.id)
-    if (id === '' || positionById.has(id)) continue
-    const tone = flowToneOf(item.tone)
-    const emphasis = item.emphasis === true
-    const position = { x: finite(item.x), y: finite(item.y) }
-    positionById.set(id, position)
-    nodes.push({
-      id,
-      type: FLOW_NODE_TYPE,
-      position,
-      data: { label: asText(item.label), detail: item.detail === undefined ? '' : asText(item.detail), tone, emphasis, entrance: i },
-      className: emphasis ? `dvui-flow-tone-${tone} dvui-flow-emphasis` : `dvui-flow-tone-${tone}`,
-      connectable: false,
-      deletable: false,
-      selected: selected !== '' && id === selected,
-    })
-  }
-  const rawEdges = Array.isArray(node.edges) ? node.edges : []
-  const edges: FlowGraphEdge[] = []
-  let validEdgeIndex = 0
-  for (let i = 0; i < rawEdges.length; i++) {
-    const item = rawEdges[i]
-    if (item === null || typeof item !== 'object') continue
-    const index = validEdgeIndex++
-    const source = asText(item.source)
-    if (source === '') continue
-    const sourcePos = positionById.get(source)
-    if (sourcePos === undefined) continue
-    const target = asText(item.target)
-    if (target === '') continue
-    const targetPos = positionById.get(target)
-    if (targetPos === undefined) continue
-    const handles = edgeHandles(sourcePos, targetPos)
-    const tone = flowToneOf(item.tone)
-    const cssTone = tone === 'success' ? 'good' : tone
-    edges.push({
-      id: asText(item.id) || `${source}→${target}#${index}`,
-      type: 'dvui-flow-edge' as const,
-      source,
-      target,
-      sourceHandle: handles.sourceHandle,
-      targetHandle: handles.targetHandle,
-      label: item.label === undefined ? undefined : asText(item.label),
-      data: {
-        tone,
-        style: item.style === 'dashed' || item.style === 'dotted' ? item.style : 'solid',
-        flow: item.flow === 'forward' || item.flow === 'reverse' ? item.flow : 'none',
-        width: flowEdgeWidth(item.width),
-      },
-      className: `dvui-flow-edge dvui-flow-edge-${tone}`,
-      selectable: false,
-      deletable: false,
-      reconnectable: false,
-      focusable: false,
-      markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: `var(--dvui-${cssTone}-fg)` },
-    })
-  }
-  const rawGroups = Array.isArray(node.groups) ? node.groups : []
-  const groups: FlowGroupNode[] = []
-  for (let i = 0; i < rawGroups.length; i++) {
-    const group = rawGroups[i]
-    if (group === null || typeof group !== 'object'
-      || typeof group.id !== 'string'
-      || typeof group.x !== 'number' || !Number.isFinite(group.x)
-      || typeof group.y !== 'number' || !Number.isFinite(group.y)
-      || typeof group.width !== 'number' || typeof group.height !== 'number') continue
-    const box = group as FlowGroup & { x: number; y: number; width: number; height: number }
-    groups.push({
-      id: `group:${box.id}`,
-      type: FLOW_GROUP_TYPE,
-      className: 'dvui-flow-group',
-      position: { x: box.x, y: box.y },
-      style: { width: box.width, height: box.height },
-      data: { label: asText(box.label) },
-      connectable: false,
-      deletable: false,
-      selectable: false,
-      draggable: false,
-      focusable: false,
-      zIndex: -1,
-    })
-  }
-  return { nodes, edges, groups }
-}
-/** Drag/select/dimension changes only: remove/add/replace never reach the state. */
-export function applyFlowNodeChanges(nodes: readonly FlowGraphNode[], changes: readonly NodeChange<FlowGraphNode>[]) {
-  return applyNodeChanges(changes.filter(change => NODE_CHANGES.includes(change.type)), [...nodes])
-}
-export function applyFlowEdgeChanges(edges: readonly FlowGraphEdge[], changes: readonly EdgeChange<FlowGraphEdge>[]) {
-  return applyEdgeChanges(changes.filter(change => EDGE_CHANGES.includes(change.type)), [...edges])
-}
-
-// One closed node type, registered once so React Flow never unmounts nodes when
-// FlowView re-renders.
-const DvuiFlowNode = memo(function DvuiFlowNode({ data }: NodeProps<FlowGraphNode>) {
-  const followup = useContext(FlowAskContext)
-  return <div className="dvui-flow-node-body" style={{ animationDelay: `${Math.min(data.entrance, 8) * 45}ms` }}>
-    <span className="dvui-flow-node-label">{data.label}</span>
-    {data.detail !== '' ? <span className="dvui-flow-node-detail">{data.detail}</span> : null}
-    {followup?.ask ? <span className="dvui-flow-ask nodrag" onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
-      <AskButton ask={followup.ask} element={{ label: data.label, detail: data.detail }} t={followup.t} />
-    </span> : null}
-    <Handle id="t-left" type="target" position={Position.Left} isConnectable={false} />
-    <Handle id="t-top" type="target" position={Position.Top} isConnectable={false} />
-    <Handle id="t-right" type="target" position={Position.Right} isConnectable={false} />
-    <Handle id="t-bottom" type="target" position={Position.Bottom} isConnectable={false} />
-    <Handle id="s-right" type="source" position={Position.Right} isConnectable={false} />
-    <Handle id="s-bottom" type="source" position={Position.Bottom} isConnectable={false} />
-    <Handle id="s-left" type="source" position={Position.Left} isConnectable={false} />
-    <Handle id="s-top" type="source" position={Position.Top} isConnectable={false} />
-  </div>
-})
-const DvuiFlowGroup = memo(function DvuiFlowGroup({ data }: NodeProps<FlowGroupNode>) {
-  return <div className="dvui-flow-group-box"><span className="dvui-flow-group-label">{data.label}</span></div>
-})
-const NODE_TYPES = { [FLOW_NODE_TYPE]: DvuiFlowNode, [FLOW_GROUP_TYPE]: DvuiFlowGroup }
-
-type ReducedMotionStore = {
-  query: MediaQueryList
-  listeners: Set<() => void>
-  attached: boolean
-  onChange: () => void
-}
-const reducedMotionStores = new WeakMap<typeof matchMedia, ReducedMotionStore>()
-
-function getReducedMotionStore(): ReducedMotionStore | undefined {
-  if (typeof matchMedia !== 'function') return undefined
-  let store = reducedMotionStores.get(matchMedia)
-  if (store === undefined) {
-    const query = matchMedia('(prefers-reduced-motion: reduce)')
-    if (!query) return undefined
-    const listeners = new Set<() => void>()
-    store = {
-      query,
-      listeners,
-      attached: false,
-      onChange: () => { for (const listener of listeners) listener() },
-    }
-    reducedMotionStores.set(matchMedia, store)
-  }
-  return store
-}
-
-// SMIL animateMotion ignores the CSS reduced-motion rules, so the beam and the
-// travelling dot are left out of the tree entirely when the user asks for less.
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() => getReducedMotionStore()?.query.matches === true)
-  useEffect(() => {
-    const store = getReducedMotionStore()
-    if (store === undefined) return undefined
-    const update = () => setReduced(store.query.matches === true)
-    update()
-    store.listeners.add(update)
-    if (!store.attached) {
-      store.query.addEventListener?.('change', store.onChange)
-      store.attached = true
-    }
-    return () => {
-      store.listeners.delete(update)
-      if (store.listeners.size === 0 && store.attached) {
-        store.query.removeEventListener?.('change', store.onChange)
-        store.attached = false
-      }
-    }
-  }, [])
-  return reduced
-}
-
-const DvuiFlowEdge = memo(function DvuiFlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, label, markerEnd, data }: EdgeProps<FlowGraphEdge>) {
-  const [path, labelX, labelY] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 10 })
-  const tone = data?.tone ?? 'neutral'
-  const cssTone = tone === 'success' ? 'good' : tone
-  const color = `var(--dvui-${cssTone}-fg)`
-  const glow = `var(--dvui-${cssTone}-glow)`
-  const reduced = usePrefersReducedMotion()
-  const moving = !reduced && (data?.flow === 'forward' || data?.flow === 'reverse')
-  const dash = data?.style === 'dotted' ? '2 6' : (data?.style === 'dashed' || moving) ? '7 7' : undefined
-  const width = data?.width ?? 2
-  const dashClass = moving ? `dvui-flow-dash${data?.flow === 'reverse' ? ' dvui-flow-reverse' : ''}` : undefined
-  return <>
-    {tone !== 'neutral' ? <path d={path} fill="none" stroke={color} strokeWidth={width + 5} strokeLinecap="round" opacity={0.28} style={{ filter: 'blur(3px)' }} /> : null}
-    <BaseEdge id={id} path={path} markerEnd={markerEnd} className={dashClass} style={{ stroke: color, strokeWidth: width, strokeDasharray: dash, ...(moving ? { ['--dvui-dash' as string]: data?.style === 'dotted' ? 8 : 14 } : {}) }} />
-    {moving ? <path className={`dvui-flow-beam${data?.flow === 'reverse' ? ' dvui-flow-reverse' : ''}`} d={path} fill="none" stroke={color} strokeWidth={width + 1.2} strokeLinecap="round" strokeDasharray="18 170" style={{ filter: `drop-shadow(0 0 5px ${glow})` }} /> : null}
-    {moving ? <circle r={2} fill={color} style={{ filter: `drop-shadow(0 0 4px ${glow})` }}><animateMotion dur="2.4s" repeatCount="indefinite" path={path} keyPoints={data?.flow === 'reverse' ? '1;0' : '0;1'} keyTimes="0;1" calcMode="linear" /></circle> : null}
-    {label ? <EdgeLabelRenderer><div className={`dvui-flow-edge-label${data?.focus === 'related' ? ' dvui-flow-related' : data?.focus === 'dim' ? ' dvui-flow-dim' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)` }}>{label}</div></EdgeLabelRenderer> : null}
-  </>
-})
-const EDGE_TYPES = { 'dvui-flow-edge': DvuiFlowEdge }
-
-
-function flowCanvasHeight(nodes: readonly FlowGraphNode[]): number {
-  if (nodes.length === 0) return 240
-  const ys = nodes.map(item => item.position.y)
-  const span = Math.max(...ys) - Math.min(...ys)
-  return Math.min(420, Math.max(236, Math.round(span + 150)))
-}
+type Drag = { id: string; start: Point; origin: Point; pointer: number; scale: number; moved: boolean }
 
 export function FlowView({ node, lookup, setInput, t = english, editable = true, ask }: RichNodeProps & { editable?: boolean }) {
-  const rawSelected = (() => { try { return node.id ? lookup(node.id) : '' } catch { return '' } })()
-  const selectedId = typeof rawSelected === 'string' ? rawSelected : ''
-  const selectedIdRef = useRef(selectedId)
-  selectedIdRef.current = selectedId
-  const graph = useMemo(() => flowGraph(node, selectedIdRef.current), [node.nodes, node.edges, node.groups])
-  const [rfNodes, setRfNodes] = useState<FlowGraphNode[]>(graph.nodes)
-  const [rfEdges, setRfEdges] = useState<FlowGraphEdge[]>(graph.edges)
-  const bind = typeof node.id === 'string' && node.id !== '' ? node.id : undefined
-  // Handlers stay referentially stable; the latest binder lives in a ref so a
-  // re-rendered card never leaves a stale setInput captured in the canvas.
-  const emit = useRef<(id: string) => void>(() => {})
-  emit.current = (id: string) => { if (editable && bind !== undefined) setInput(bind, id) }
-  const lastSelected = useRef(selectedId)
-  const onNodesChange = useCallback((changes: NodeChange<FlowGraphNode>[]) => setRfNodes(before => applyFlowNodeChanges(before, changes)), [])
-  const onEdgesChange = useCallback((changes: EdgeChange<FlowGraphEdge>[]) => setRfEdges(before => applyFlowEdgeChanges(before, changes)), [])
-  const onSelectionChange = useCallback<OnSelectionChangeFunc<FlowGraphNode, FlowGraphEdge>>(selection => {
-    const id = selectedFlowNodeId(selection.nodes)
-    lastSelected.current = id
-    emit.current(id)
-  }, [])
-  // The graph is model data: a new payload replaces local drag positions and
-  // clears a selection that no longer points at a real node.
+  const graph = useMemo(() => flowGraph(node), [node.nodes, node.edges, node.groups, node.direction])
+  const steps = useMemo(() => flowSteps(graph), [graph])
+  const [diagram, setDiagram] = useState<boolean>()
+  const showDiagram = !steps || (diagram ?? preferDiagram(steps))
+  const graphLabel = typeof node.label === 'string' && node.label || t('Node graph')
+  const marker = useId()
+  const bind = node.id
+  const value = (() => { try { return bind ? lookup(bind) : '' } catch { return '' } })()
+  const external = typeof value === 'string' ? value : ''
+  const [picked, setPicked] = useState(external)
+  const [inspected, setInspected] = useState<string>()
+  const [hover, setHover] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const [zoom, setZoom] = useState(1)
+  const [moved, setMoved] = useState(() => new Map<string, Point>())
+  const dialog = useRef<HTMLDialogElement>(null)
+  const drag = useRef<Drag | null>(null)
+  const suppressClick = useRef(false)
+  const select = (id: string) => {
+    if (!editable) { setInspected(id); return }
+    setPicked(id)
+    if (bind) setInput(bind, id)
+  }
   useEffect(() => {
-    setRfNodes(graph.nodes)
-    setRfEdges(graph.edges)
-    if (lastSelected.current !== '' && !graph.nodes.some(item => item.id === lastSelected.current)) {
-      lastSelected.current = ''
-      emit.current('')
-    }
-  }, [graph])
-  // Keep external selection changes (restored answers, parent resets) in sync
-  // without discarding the user's dragged node positions.
+    setPicked(external)
+    setInspected(undefined)
+  }, [external, bind, editable])
   useEffect(() => {
-    if (selectedId === lastSelected.current) return
-    lastSelected.current = selectedId
-    setRfNodes(before => before.map(item => {
-      const next = selectedId !== '' && item.id === selectedId
-      return item.selected === next ? item : { ...item, selected: next }
-    }))
-  }, [selectedId])
-  const [hovered, setHovered] = useState<{ graph: typeof graph; id: string }>({ graph, id: '' })
-  const onNodeMouseEnter = useCallback((_event: unknown, flowNode: FlowGraphNode) => setHovered({ graph, id: flowNode.id }), [graph])
-  const onNodeMouseLeave = useCallback(() => setHovered(prev => (prev.id === '' ? prev : { graph: prev.graph, id: '' })), [])
-  const selected = useMemo(() => rfNodes.find(item => item.selected === true), [rfNodes])
-  const hoveredId = hovered.graph === graph ? hovered.id : ''
-  const focusId = hoveredId !== '' ? hoveredId : (selected?.id ?? '')
-  const focusGraph = useMemo(() => {
-    if (focusId === '') return null
-    const connectedEdgeIds = new Set<string>()
-    const relatedNodeIds = new Set<string>([focusId])
-    for (let i = 0; i < rfEdges.length; i++) {
-      const edge = rfEdges[i]!
-      if (edge.source === focusId || edge.target === focusId) {
-        connectedEdgeIds.add(edge.id)
-        relatedNodeIds.add(edge.source)
-        relatedNodeIds.add(edge.target)
-      }
-    }
-    return { connectedEdgeIds, relatedNodeIds, nodeCache: new WeakMap<FlowGraphNode, FlowGraphNode>() }
-  }, [focusId, rfEdges])
-  const shownNodes = useMemo(() => {
-    if (focusGraph === null) return rfNodes
-    const { relatedNodeIds, nodeCache } = focusGraph
-    return rfNodes.map(item => {
-      let cached = nodeCache.get(item)
-      if (cached === undefined) {
-        cached = {
-          ...item,
-          className: `${item.className ?? ''} ${relatedNodeIds.has(item.id) ? 'dvui-flow-related' : 'dvui-flow-dim'}`,
-        }
-        nodeCache.set(item, cached)
-      }
-      return cached
-    })
-  }, [rfNodes, focusGraph])
-  const shownEdges = useMemo(() => {
-    if (focusGraph === null) return rfEdges
-    const { connectedEdgeIds } = focusGraph
-    return rfEdges.map(item => {
-      const related = connectedEdgeIds.has(item.id)
-      return {
-        ...item,
-        data: { tone: item.data?.tone ?? 'neutral', style: item.data?.style ?? 'solid', flow: item.data?.flow ?? 'none', width: item.data?.width ?? 2, focus: related ? 'related' as const : 'dim' as const },
-        className: `${item.className ?? ''} ${related ? 'dvui-flow-related' : 'dvui-flow-dim'}`,
-      }
-    })
-  }, [rfEdges, focusGraph])
-  const allNodes = useMemo(() => (graph.groups.length === 0 ? shownNodes : [...graph.groups, ...shownNodes] as unknown as FlowGraphNode[]), [graph.groups, shownNodes])
-  const height = useMemo(() => flowCanvasHeight(graph.nodes), [graph.nodes])
-  const followup = useMemo<FlowAsk>(() => ({ ask, t }), [ask, t])
-  const caption = typeof node.caption === 'string' && node.caption !== '' ? node.caption : ''
-  const legendTones = useMemo(() => {
-    const tones = new Set<FlowTone>()
-    for (let i = 0; i < graph.nodes.length; i++) tones.add(graph.nodes[i]!.data.tone)
-    for (let i = 0; i < graph.edges.length; i++) tones.add(graph.edges[i]!.data?.tone ?? 'neutral')
-    return [...tones]
+    setMoved(prev => prev.size ? new Map() : prev)
+    setHover('')
+    setInspected(undefined)
+    drag.current = null
+    suppressClick.current = false
   }, [graph])
-  return <FlowAskContext.Provider value={followup}><div className="dvui-flow" data-focus={focusId === '' ? undefined : focusId}>
-    <div className="dvui-flow-canvas" style={{ height }}>
-      <ReactFlow
-        nodes={allNodes}
-        edges={shownEdges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onSelectionChange={onSelectionChange}
-        onNodeMouseEnter={onNodeMouseEnter}
-        onNodeMouseLeave={onNodeMouseLeave}
-        nodeTypes={NODE_TYPES}
-        edgeTypes={EDGE_TYPES}
-        fitView
-        fitViewOptions={FIT_VIEW_OPTIONS}
-        minZoom={0.25}
-        maxZoom={2.2}
-        nodesDraggable={editable}
-        nodesConnectable={false}
-        elementsSelectable={editable}
-        edgesFocusable={false}
-        edgesReconnectable={false}
-        deleteKeyCode={null}
-        selectionKeyCode={null}
-        multiSelectionKeyCode={null}
-        panActivationKeyCode={null}
-        aria-label={typeof node.label === 'string' && node.label !== '' ? node.label : t('Node graph')}
-      >
-        <Background gap={20} className="dvui-flow-background" />
-        <Controls showInteractive={false} showZoom={rfNodes.length >= 6} position="top-left" />
-        {rfNodes.length >= 8 ? <MiniMap pannable zoomable position="bottom-left" /> : null}
-      </ReactFlow>
+  useEffect(() => {
+    if (editable && picked && !graph.nodes.some(item => item.id === picked)) select('')
+  }, [graph, picked, editable])
+  useEffect(() => {
+    if (expanded && !showDiagram) setExpanded(false)
+    else if (expanded) dialog.current?.showModal()
+  }, [expanded, showDiagram])
+  const active = editable ? picked : inspected ?? picked
+  const selected = graph.nodes.find(item => item.id === active)
+  const focus = hover || selected?.id
+  const related = new Set([focus])
+  for (const edge of graph.edges) {
+    if (focus === edge.source) related.add(edge.target)
+    if (focus === edge.target) related.add(edge.source)
+  }
+
+  const layout = useMemo(() => showDiagram ? routeDiagram(graph, moved) : undefined, [graph, moved, showDiagram])
+  const bounds = layout?.bounds
+  const startDrag = (event: PointerEvent<SVGGElement>, item: DiagramNode) => {
+    suppressClick.current = false
+    if (!editable || event.button !== 0 || event.pointerType === 'touch') return
+    const scale = event.currentTarget.getScreenCTM?.()?.a
+    if (!scale) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    drag.current = { id: item.id, pointer: event.pointerId, scale, origin: item,
+      start: { x: event.clientX, y: event.clientY }, moved: false }
+  }
+  // Pointer capture keeps the drag local to this SVG. The viewport stays
+  // fixed during the gesture so moving an outside node cannot chase the mouse.
+  const fixed = useRef<typeof bounds>(undefined)
+  const move = (event: PointerEvent<SVGGElement>) => {
+    const d = drag.current
+    if (!d || d.pointer !== event.pointerId || !bounds) return
+    const dx = event.clientX - d.start.x, dy = event.clientY - d.start.y
+    if (!d.moved && Math.hypot(dx, dy) < 4) return
+    if (!d.moved) fixed.current = bounds
+    d.moved = true
+    suppressClick.current = true
+    const position = { x: d.origin.x + dx / d.scale, y: d.origin.y + dy / d.scale }
+    setMoved(previous => new Map(previous).set(d.id, position))
+  }
+  const stop = () => {
+    if (drag.current?.moved) setMoved(previous => new Map(previous))
+    drag.current = null
+    fixed.current = undefined
+  }
+  const changeMode = (next: boolean) => {
+    setDiagram(next)
+    setHover('')
+    setInspected(undefined)
+  }
+  const close = () => {
+    setExpanded(false)
+    setZoom(1)
+    setHover('')
+  }
+  const frame = drag.current?.moved && fixed.current ? fixed.current : bounds
+  const drawing = layout && frame && <>
+    <div className="dvui-flow-scroll">
+      <svg className="dvui-flow-svg" role="group" aria-label={graphLabel}
+        viewBox={[frame.x, frame.y, frame.width, frame.height].join(' ')}
+        style={{ width: Math.min(16000, frame.width * zoom), maxWidth: expanded ? 'none' : '100%',
+          minWidth: !expanded && frame.width > 600 ? Math.min(6000, frame.width * .8) : undefined }}
+        onClick={event => { if (event.target === event.currentTarget && active) select('') }}>
+        {graph.groups.map(group => <g key={group.id} className="dvui-flow-group">
+          <rect x={group.x - group.width / 2} y={group.y - group.height / 2} width={group.width} height={group.height} rx={16} />
+          <text x={group.x - group.width / 2 + 14} y={group.y - group.height / 2 + 22}>{group.label}</text>
+        </g>)}
+        {layout.edges.map(({ edge, path, label }, index) => {
+          const moving = edge.flow === 'forward' || edge.flow === 'reverse'
+          const dash = edge.style === 'dotted' ? '2 5' : edge.style === 'dashed' || moving ? '6 5' : undefined
+          const arrow = marker + '-' + index
+          return <g key={edge.id} className="dvui-flow-edge" data-tone={edge.tone}
+            data-dim={!!focus && focus !== edge.source && focus !== edge.target || undefined}>
+            <defs><marker id={arrow} markerWidth="9" markerHeight="9" refX="8" refY="4.5"
+              orient="auto" markerUnits="userSpaceOnUse">
+              <path d="M1 1 L8 4.5 L1 8" stroke="currentColor" strokeWidth={1.4} fill="none" strokeLinecap="round" />
+            </marker></defs>
+            <path className="dvui-flow-link" data-motion={moving ? edge.flow : undefined} d={path}
+              stroke="currentColor" strokeWidth={edge.width ?? 1.35} strokeDasharray={dash}
+              strokeLinecap="round" fill="none" markerEnd={'url(#' + arrow + ')'} />
+            {label && <g className="dvui-flow-edge-label">
+              <title>{edge.label}</title>
+              <rect x={label.x - label.width / 2} y={label.y - label.height / 2} width={label.width} height={label.height} rx={4} />
+              <text textAnchor="middle">{label.lines.map((line, i) =>
+                <tspan key={i} x={label.x} y={label.y + 4 + 16 * (i - (label.lines.length - 1) / 2)}>{line}</tspan>)}</text>
+            </g>}
+          </g>
+        })}
+        {layout.nodes.map(item => {
+          const { id, x, y, width, height, lines, label } = item
+          const toggle = () => select(id === active ? '' : id)
+          return <g key={id} className="dvui-flow-node" data-id={id} data-tone={item.tone}
+            transform={'translate(' + x + ' ' + y + ')'} role="button" tabIndex={0}
+            aria-label={label} aria-pressed={id === active} data-emphasis={item.emphasis || undefined}
+            data-dim={!!focus && !related.has(id) || undefined}
+            onPointerEnter={event => { if (event.pointerType !== 'touch') setHover(id) }}
+            onPointerLeave={() => setHover('')}
+            onPointerDown={event => startDrag(event, item)} onPointerMove={move}
+            onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop}
+            onClick={() => { if (!suppressClick.current) toggle() }}
+            onKeyDown={event => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                if (!event.repeat) toggle()
+              }
+            }}>
+            <title>{label}</title>
+            <rect x={-width / 2} y={-height / 2} width={width} height={height} rx={14} />
+            <text textAnchor="middle">{lines.map((line, i) =>
+              <tspan key={i} x={0} y={5 + 19 * (i - (lines.length - 1) / 2)}>{line}</tspan>)}</text>
+          </g>
+        })}
+      </svg>
     </div>
-    <div className="dvui-flow-selection">
-      <span aria-live="polite">
-        {selected === undefined
-          ? <span className="dvui-flow-hint">{t('Select a node')}</span>
-          : <span className="dvui-flow-detail" data-tone={selected.data.tone}><strong className="dvui-flow-detail-label">{selected.data.label}</strong>{selected.data.detail !== '' ? <span className="dvui-flow-detail-text">{selected.data.detail}</span> : null}</span>}
-      </span>
-      {selected === undefined ? null : <AskButton ask={ask} element={{ label: selected.data.label, detail: selected.data.detail }} t={t} />}
+    <div aria-live="polite">
+      {selected && <div className="dvui-flow-selection">
+        <span className="dvui-flow-detail" data-tone={selected.tone}>
+          <strong className="dvui-flow-detail-label">{selected.label}</strong>
+          {selected.detail && <span className="dvui-flow-detail-text">{selected.detail}</span>}
+        </span>
+        <AskButton ask={ask && expanded ? element => { dialog.current?.close(); ask(element) } : ask}
+          element={{ label: selected.label, detail: selected.detail ?? '' }} t={t} />
+      </div>}
     </div>
-    {legendTones.length >= 2 ? <div className="dvui-flow-legend">{legendTones.map(tone => <span key={tone} className={`dvui-flow-legend-item dvui-flow-edge-${tone}`}><i />{t(`tone.${tone}`)}</span>)}</div> : null}
-    {caption !== '' ? <div className="dvui-caption">{caption}</div> : null}
-  </div></FlowAskContext.Provider>
+  </>
+  return <div className="dvui-flow" data-steps={!showDiagram || undefined}>
+    <div className="dvui-flow-head">
+      {steps && <button className="dvui-icon-action dvui-flow-mode" type="button"
+        aria-label={t(showDiagram ? 'Steps' : 'Node graph')} title={t(showDiagram ? 'Steps' : 'Node graph')}
+        onClick={() => changeMode(!showDiagram)}>
+        <LineIcon paths={showDiagram
+          ? ['M3 5h1m3 0h10M3 10h1m3 0h10M3 15h1m3 0h10']
+          : ['M7 2h6v5H7zM10 7v3m-6 3v-3h12v3M1 13h6v5H1zM13 13h6v5h-6z']} />
+      </button>}
+      {showDiagram && <button className="dvui-icon-action dvui-flow-expand" type="button" aria-label={t('Expand')} onClick={() => setExpanded(true)}>
+        <LineIcon paths={['M3 8V3h5M12 3h5v5M17 12v5h-5M8 17H3v-5']} />
+      </button>}
+    </div>
+    {!showDiagram && steps
+      ? <FlowSteps key={bind} steps={steps} selected={picked} onSelect={editable ? select : undefined} ask={ask} t={t} />
+      : <div className="dvui-flow-canvas">
+        {expanded ? <dialog className="dvui-flow-dialog" ref={dialog} onClose={close} aria-label={graphLabel}>
+          <div className="dvui-flow-head">
+            <button type="button" className="dvui-icon-action" aria-label={t('Zoom out')} disabled={zoom <= .5} onClick={() => setZoom(zoom - .25)}>−</button>
+            <span>{Math.round(zoom * 100)}%</span>
+            <button type="button" className="dvui-icon-action" aria-label={t('Zoom in')} disabled={zoom >= 3} onClick={() => setZoom(zoom + .25)}>+</button>
+            <button type="button" className="dvui-icon-action dvui-flow-expand" aria-label={t('Collapse')} onClick={() => dialog.current?.close()}>
+              <LineIcon paths={['M5 5l10 10M5 15L15 5']} />
+            </button>
+          </div>
+          {drawing}
+        </dialog> : drawing}
+      </div>}
+    {typeof node.caption === 'string' && node.caption && <div className="dvui-caption">{node.caption}</div>}
+  </div>
 }

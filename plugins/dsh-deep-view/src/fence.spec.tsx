@@ -205,7 +205,9 @@ describe('deepui fence layer', () => {
     expect(bar).toBeTruthy()
     expect(bar.getAttribute('aria-expanded')).toBe('false')
     expect(document.querySelector('.dvui-fence-collapsed')).toBeTruthy()
+    const previous = document.querySelector('.dvui-body')
     await act(async () => bar.click())
+    expect(document.querySelector('.dvui-body')).toBe(previous)
     expect(bar.getAttribute('aria-expanded')).toBe('true')
     expect(document.querySelector('.dvui-fence-collapsed')).toBeNull()
     await act(async () => root.unmount())
@@ -331,7 +333,7 @@ describe('streaming skeletons', () => {
     expect(document.querySelector('[data-dvui-skeleton=chart]')).toBeTruthy()
     await act(async () => root.unmount())
   })
-  it('keeps the stagger cancelled once the fence finishes streaming', async () => {
+  it('only marks streaming content for entrance motion while it is growing', async () => {
     const root = createRoot(document.getElementById('root')!)
     const code = 'root = Stack([a, b, c])\na = Text("A")\nb = Text("B")\nc = Text("C")\n'
     await act(async () => root.render(<DeepViewFence code={code} streaming t={t} />))
@@ -339,16 +341,8 @@ describe('streaming skeletons', () => {
     await act(async () => root.render(<DeepViewFence code={code} streaming={false} t={t} />))
     const finished = document.querySelector('.dvui-view')!
     expect(finished.hasAttribute('data-dvui-streaming')).toBe(false)
-    // The marker outlives the stream, so no child's animation-delay goes from
-    // 0 back to a positive value and nothing fades in a second time.
-    expect(finished.hasAttribute('data-dvui-instant')).toBe(true)
+    expect(finished.textContent).toContain('C')
     await act(async () => root.unmount())
-    document.body.innerHTML = '<div id="root"></div>'
-    // A card that never streamed keeps the ordinary staggered entrance.
-    const next = createRoot(document.getElementById('root')!)
-    await act(async () => next.render(<DeepViewFence code={card} streaming={false} t={t} />))
-    expect(document.querySelector('.dvui-view')!.hasAttribute('data-dvui-instant')).toBe(false)
-    await act(async () => next.unmount())
   })
   it('keeps a final body and a final invalid body free of skeletons', async () => {
     const root = createRoot(document.getElementById('root')!)
@@ -361,7 +355,7 @@ describe('streaming skeletons', () => {
     expect(document.querySelector('.dvui-fence-failed')).toBeTruthy()
     await act(async () => root.unmount())
   })
-  it('skips the metric count-up under prefers-reduced-motion', async () => {
+  it('shows metrics immediately with or without reduced motion', async () => {
     const frames: FrameRequestCallback[] = []
     let reduce = false
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length })
@@ -378,14 +372,13 @@ describe('streaming skeletons', () => {
       const root = createRoot(document.getElementById('root')!)
       const metric = (value: number) => <DeepViewFence code={JSON.stringify({ view: { type: 'metric', label: 'Total', value } })} streaming t={t} />
       await act(async () => root.render(metric(42)))
-      // Motion allowed: the count-up starts from zero and owns a frame.
-      expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('0')
-      expect(frames.length).toBeGreaterThan(0)
+      expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('42')
+      expect(frames).toHaveLength(0)
       reduce = true
       await act(async () => root.render(metric(7)))
       // Reduced motion: the value is already on screen, with no frame queued.
       expect(document.querySelector('.dvui-metric-value')!.textContent).toBe('7')
-      expect(frames).toHaveLength(1)
+      expect(frames).toHaveLength(0)
       await act(async () => root.unmount())
     } finally {
       restore()
@@ -438,6 +431,7 @@ describe('fence element follow-ups', () => {
     const root = createRoot(document.getElementById('root')!)
     const empty = actions()
     await act(async () => root.render(<DeepViewFence code={table} streaming={false} t={t} inputActions={empty} useInput={useInput({ draft: '', phase: 'plain' })} />))
+    await act(async () => document.querySelector<HTMLElement>('.dvui-table tbody tr')!.click())
     await act(async () => (document.querySelector('.dvui-ask') as HTMLButtonElement).click())
     expect(empty.setDraft).toHaveBeenCalledWith('About Core in Sales (Count 68):')
     expect(empty.persistDraft).toHaveBeenCalledOnce()
@@ -448,6 +442,7 @@ describe('fence element follow-ups', () => {
     const second = createRoot(document.getElementById('root')!)
     const busy = actions()
     await act(async () => second.render(<DeepViewFence code={table} streaming={false} t={t} inputActions={busy} useInput={useInput({ draft: 'keep me', phase: 'plain' })} />))
+    await act(async () => document.querySelector<HTMLElement>('.dvui-table tbody tr')!.click())
     await act(async () => (document.querySelector('.dvui-ask') as HTMLButtonElement).click())
     expect(busy.setDraft).not.toHaveBeenCalled()
     expect(busy.insertText).not.toHaveBeenCalled()

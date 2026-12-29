@@ -2,6 +2,7 @@ import { act, useState } from 'react'
 import { JSDOM } from 'jsdom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_MAP_STYLE, MAP_ATTRIBUTION, MAP_ATTRIBUTION_URL, MAP_ROUTE_LAYER, MAP_ROUTE_SOURCE, MAP_STYLE_DARK, MAP_STYLE_LIGHT, MapView, mapData, mapStyleFor, routesToGeoJSON } from './map.tsx'
+import { loadMapLibre } from './map-loader.ts'
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
 vi.stubGlobal('window', dom.window)
@@ -75,13 +76,10 @@ const fake = vi.hoisted(() => {
   return { state, FakeMap, FakeMarker, FakeNavigationControl }
 })
 vi.mock('./map-loader.ts', () => ({
-  loadMapLibre: async () => ({ Map: fake.FakeMap, Marker: fake.FakeMarker, NavigationControl: fake.FakeNavigationControl }),
-}))
-vi.mock('maplibre-gl', () => ({
-  default: { Map: fake.FakeMap, Marker: fake.FakeMarker, NavigationControl: fake.FakeNavigationControl },
-  Map: fake.FakeMap,
-  Marker: fake.FakeMarker,
-  NavigationControl: fake.FakeNavigationControl,
+  loadMapLibre: vi.fn(async () => ({
+    acquireMap: () => () => {},
+    mapLibrary: () => ({ Map: fake.FakeMap, Marker: fake.FakeMarker, NavigationControl: fake.FakeNavigationControl }),
+  })),
 }))
 
 let createRoot: typeof import('react-dom/client').createRoot
@@ -111,6 +109,7 @@ const render = async (props: Record<string, unknown>, options: RenderOptions = {
     const [scope, setScope] = useState<Record<string, unknown>>({})
     return <MapView
       node={props.node as never}
+      editable={props.editable !== false}
       lookup={(name: string) => scope[name]}
       setInput={(id, value) => { values[id] = value; setInput(id, value); setScope(before => ({ ...before, [id]: value })) }}
       t={options.t ?? t}
@@ -265,6 +264,18 @@ describe('MapView', () => {
     await act(async () => root.unmount())
   })
 
+  it('keeps read-only local inspection and follow-ups when the map module is unavailable', async () => {
+    vi.mocked(loadMapLibre).mockRejectedValueOnce(new Error('unavailable'))
+    const ask = vi.fn()
+    const { root, setInput } = await render({ node: mapNode(), editable: false }, { ask, t: tParams })
+    expect(document.querySelector('.dvui-map-notice')).not.toBeNull()
+    expect(fake.state.maps).toHaveLength(0)
+    await act(async () => document.querySelector<HTMLButtonElement>('.dvui-map-location')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('.dvui-map-detail .dvui-ask')!.click())
+    expect(ask).toHaveBeenCalledWith({ label: 'Alpha', detail: 'first' })
+    expect(setInput).not.toHaveBeenCalled()
+    await act(async () => root.unmount())
+  })
   it('shows an honest notice when maplibre throws during construction', async () => {
     const boom = vi.spyOn(fake, 'FakeMap').mockImplementationOnce(() => { throw new Error('no webgl') })
     const { root } = await render({ node: mapNode() })
@@ -346,14 +357,10 @@ describe('MapView', () => {
 })
 
 describe('map element follow-ups', () => {
-  it('asks about a place from the list and from the selected place', async () => {
+  it('offers one follow-up in the selected detail only', async () => {
     const ask = vi.fn()
     const { root, setInput } = await render({ node: mapNode() }, { ask, t: tParams })
-    const list = [...document.querySelectorAll<HTMLButtonElement>('.dvui-map-locations .dvui-ask')]
-    expect(list.map(button => button.getAttribute('aria-label'))).toEqual(['Ask about Alpha', 'Ask about Beta'])
-    await act(async () => list[1]!.click())
-    expect(ask).toHaveBeenLastCalledWith({ label: 'Beta', detail: undefined })
-    // The list entry never selects the place; the chip still does.
+    expect(document.querySelector('.dvui-map-locations .dvui-ask')).toBeNull()
     expect(setInput).not.toHaveBeenCalled()
     const alpha = [...document.querySelectorAll<HTMLButtonElement>('.dvui-map-location')].find(button => button.textContent === 'Alpha')!
     await act(async () => alpha.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))

@@ -148,7 +148,9 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
   const selected = (() => {
     try { return id !== '' ? lookup(id) : undefined } catch { return undefined }
   })()
-  const selectedId = typeof selected === 'string' && selected !== '' ? selected : null
+  const [inspected, setInspected] = useState<string | null | undefined>()
+  const bound = typeof selected === 'string' && selected !== '' ? selected : null
+  const selectedId = editable && id ? bound : inspected === undefined ? bound : inspected
   const selectedLocation = data.locations.find(location => location.id === selectedId) ?? null
   const selectedRef = useRef(selectedId)
   selectedRef.current = selectedId
@@ -165,8 +167,9 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
   failureRef.current = failure
 
   const choose = (location: MapLocation) => {
-    if (id === '' || !editable) return
-    setInput(id, selectedId === location.id ? '' : location.id)
+    const next = selectedId === location.id ? null : location.id
+    if (!editable || !id) setInspected(next)
+    else setInput(id, next ?? '')
   }
   selectRef.current = choose
 
@@ -213,20 +216,17 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
     const subscriptions: { unsubscribe(): void }[] = []
     const markers: typeof markersRef.current = []
     let map: MapLike | null = null
+    let release: (() => void) | undefined
     setFailure(null)
     failureRef.current = null
     readyRef.current = false
     void (async () => {
-      let lib: MapLibreLike
+      if (!webglAvailable()) { setFailure('init'); return }
       try {
-        lib = await loadMapLibre()
-      } catch {
-        if (!cancelled) setFailure('init')
-        return
-      }
-      if (cancelled) return
-      if (!webglAvailable()) { if (!cancelled) setFailure('init'); return }
-      try {
+        const runtime = await loadMapLibre()
+        if (cancelled) return
+        release = runtime.acquireMap()
+        const lib = runtime.mapLibrary() as unknown as MapLibreLike
         map = new lib.Map({
           container: host,
           style: mapStyleFor(mapColorScheme(host)),
@@ -241,39 +241,36 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
             'NavigationControl.ResetBearing': t('Reset bearing to north'),
           },
         })
+        mapRef.current = map
+        subscriptions.push(
+          // Before 'load' an error means the style (or WebGL) failed: the tiles
+          // themselves cannot exist yet. After load, tile-level errors are
+          // logged by the browser and must not blank a working map.
+          map.on('error', () => { if (!cancelled && !readyRef.current) { failureRef.current = 'style'; setFailure('style') } }),
+          map.on('load', () => {
+            if (cancelled) return
+            readyRef.current = true
+            try { map?.addControl(new lib.NavigationControl({ showCompass: false }), 'top-right') } catch { /* controls are decoration */ }
+            syncRoutes()
+          }),
+        )
+        for (const location of data.locations) {
+          const button = document.createElement('button')
+          button.type = 'button'
+          button.className = 'dvui-map-pin'
+          button.setAttribute('aria-label', location.label)
+          button.setAttribute('aria-pressed', location.id === selectedRef.current ? 'true' : 'false')
+          button.setAttribute('title', location.label)
+          button.addEventListener('click', event => { event.stopPropagation(); selectRef.current(location) })
+          try {
+            const marker = new lib.Marker({ element: button }).setLngLat([location.coordinates[0], location.coordinates[1]]).addTo(map)
+            markers.push({ button, location, marker })
+          } catch { /* a dead marker still leaves the list below */ }
+        }
+        markersRef.current = markers
       } catch {
         if (!cancelled) setFailure('init')
-        return
       }
-      if (cancelled) { try { map.remove() } catch { /* noop */ } return }
-      mapRef.current = map
-      subscriptions.push(
-        // Before 'load' an error means the style (or WebGL) failed: the tiles
-        // themselves cannot exist yet. After load, tile-level errors are
-        // logged by the browser and must not blank a working map.
-        map.on('error', () => { if (!cancelled && !readyRef.current) { failureRef.current = 'style'; setFailure('style') } }),
-        map.on('load', () => {
-          if (cancelled) return
-          readyRef.current = true
-          try { map?.addControl(new lib.NavigationControl({ showCompass: false }), 'top-right') } catch { /* controls are decoration */ }
-          syncRoutes()
-        }),
-      )
-      for (const location of data.locations) {
-        const button = document.createElement('button')
-        button.type = 'button'
-        button.className = 'dvui-map-pin'
-        button.disabled = !editable
-        button.setAttribute('aria-label', location.label)
-        button.setAttribute('aria-pressed', location.id === selectedRef.current ? 'true' : 'false')
-        button.setAttribute('title', location.label)
-        button.addEventListener('click', event => { event.stopPropagation(); selectRef.current(location) })
-        try {
-          const marker = new lib.Marker({ element: button }).setLngLat([location.coordinates[0], location.coordinates[1]]).addTo(map)
-          markers.push({ button, location, marker })
-        } catch { /* a dead marker still leaves the list below */ }
-      }
-      markersRef.current = markers
     })()
     return () => {
       cancelled = true
@@ -283,10 +280,10 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
       for (const subscription of subscriptions) { try { subscription.unsubscribe() } catch { /* noop */ } }
       mapRef.current = null
       if (map) { try { map.remove() } catch { /* noop */ } }
+      release?.()
     }
-  // Rebuild the map for a new model snapshot, edit permission, or theme change;
-  // selection remains in the view scope and is restored by selectedRef.
-  }, [data, editable, docScheme, cardThemeTick])
+  // Only data and theme changes rebuild the map. Selection stays in the view scope.
+  }, [data, docScheme, cardThemeTick])
 
   // Keep route geometry and marker selection state in sync with the view
   // scope; both are idempotent on an unmounted or unready map.
@@ -299,7 +296,7 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
 
   return <div className="dvui-map">
     {node.label !== undefined ? <div className="dvui-input-label">{node.label}</div> : null}
-    <div className="dvui-map-frame">
+    <div className="dvui-map-frame" data-unavailable={failure !== null || undefined}>
       <div ref={hostRef} className="dvui-map-host" />
       {failure !== null ? <div className="dvui-map-notice" role="status">
         <span>{t(failure === 'init' ? 'Map is unavailable in this environment.' : 'Map failed to load.')}</span>
@@ -317,16 +314,14 @@ export function MapView({ node, lookup, setInput, t = english, editable = true, 
       <AskButton ask={ask} element={{ label: selectedLocation.label, detail: selectedLocation.detail }} t={t} />
     </div> : null}
     {data.locations.length > 0 ? <div className="dvui-map-locations" role="group" aria-label={t('Locations')}>
-      {data.locations.map(location => <span key={location.id} className="dvui-map-place">
+      {data.locations.map(location => (
         <button
-          type="button" className="dvui-map-location"
+          key={location.id} type="button" className="dvui-map-location"
           aria-pressed={location.id === selectedId}
           title={typeof location.detail === 'string' ? location.detail : undefined}
-          disabled={!editable}
           onClick={() => choose(location)}
         >{location.label}</button>
-        <AskButton ask={ask} element={{ label: location.label, detail: location.detail }} t={t} />
-      </span>)}
+      ))}
     </div> : null}
   </div>
 }

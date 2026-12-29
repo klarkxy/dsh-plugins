@@ -12,6 +12,8 @@ export const HOST_SERVICE = 'dshDeepView'
 export type DeepViewConfig = {
   /** Restrict native `ask_user_question` in user-facing sessions so questions route through Deep View. */
   replaceNativeAskUser?: boolean
+  /** Show follow-up actions on selected reply text. Off by default. */
+  selectionFollowups?: boolean
 }
 export type DeepViewHost = {
   /** Move an open card and route stale session lookups to a replacement root session. */

@@ -10,7 +10,54 @@ export const DEEP_VIEW_SKILL_DESCRIPTION = 'Deep View incremental reference for 
 
 export const DEEP_VIEW_SKILL = `# Deep View incremental reference
 
-Core reply rules and the 24-component signature table are supplied in \`deep-view:reply-interface\`. Use this reference for detailed schemas, dynamic local state (\`when\` / \`State\` / \`Action\`), rich interactive canvases, composite answer workflows, inline HTML cards, and \`show_canvas\` design rules.
+The reply context covers everyday use. Here are the complete signatures and specialized examples.
+
+### deepui-lang syntax & core components (24 native components)
+
+Write one \`name = expression\` per line (\`#\`/\`//\` comments allowed; \`root\` required, \`title = "..."\` optional). \`ask_view\` / \`show_view\` accept the same lines in \`view\`; updates via \`view_id\` + \`base_revision\` need only changed statements (\`name = null\` deletes).
+- Positional args below; trailing or single \`{ ... }\` passes named props. Any component (and inline \`Table\` \`Badge\` cells) accepts \`{ when: expr }\` for conditional visibility while keeping hidden inputs in scope.
+- Top-level \`state = State({ k: v, ... })\` declares local scalar state (max 32 keys) readable in formulas/\`when\`, mutated by \`Action\`, and excluded from \`Submit\`/\`Options\` answers.
+- Lowercase calls are formulas: \`min, max, abs, round, floor, ceil, sqrt, pow, clamp, fixed, format, percent, currency, compact, sum, mean, avg, count, length, join, contains, sin, cos, tan, exp, ln, log, log2\`, operators \`+ - * / % ** ^ == != < <= > >= && || ? :\`, constants \`PI\`, \`E\`.
+- Statement names become input/node \`id\`s (override with \`{id}\`); pure expressions become \`let\` bindings.
+
+| Component | Positional signature |
+|---|---|
+| \`Stack(children)\` / \`Row(children)\` | vertical stack or wrap row; outermost \`Stack\`/\`Row\` holds \`let\` & \`State\` |
+| \`Tabs(label, children)\` | 2–8 labelled \`Stack\`/\`Row\` panels (\`Tabs({ children: [p1, p2] })\`) |
+| \`Text(text, tone?)\` / \`Callout(text, tone?)\` | \`Text\` tone \`muted\`; \`Callout\` \`info\\|good\\|warn\\|bad\` |
+| \`Badge(text, tone?)\` | \`neutral\\|good\\|warn\\|bad\\|accent\`; valid inside \`Table\` cells |
+| \`Metric(label, value, unit?, tone?, caption?)\` | \`tone\`: \`good\\|warn\\|bad\\|accent\`; \`{delta, deltaLabel, deltaTone, trend, target}\` |
+| \`Progress(label, percent, tone?)\` | \`{value, max}\`, \`{segments}\`, or \`{variant: "ring"}\` |
+| \`Steps(items)\` / \`Step(label, status?, detail?, time?)\` | 1–12 steps (\`done\\|active\\|pending\\|blocked\`, \`{collapsible: true}\`) |
+| \`Sources(items)\` / \`Source(label, url)\` | \`https\` URLs; \`{numbered: true}\` |
+| \`Table(columns, rows, caption?)\` | up to 8 \`Col(key, label, format?, currency?)\`, 50 rows; \`{sortable, highlightRows, freezeFirstColumn}\` |
+| \`Chart(kind, categories, series, unit?, caption?)\` | \`bar\\|hbar\\|line\\|area\\|donut\\|scatter\\|sparkline\\|histogram\\|waterfall\` with \`Series(name, values, type?)\` |
+| \`Image(src, alt, caption?)\` | workspace-relative image path or \`https\` URL |
+| \`Flow(nodes, edges, caption?)\` | \`Node(label, detail?, tone?)\` & \`Edge(source, target, label?)\` (\`neutral\\|accent\\|success\\|warn\\|bad\`) |
+| \`Math({...})\` / \`Map({...})\` | object-form interactive math plane / geographic map (see \`deep-view\` skill) |
+| \`Slider(label, min, max, value, step?, unit?)\` | bounded numeric slider |
+| \`Number(label, value, min?, max?, step?, unit?)\` | numeric field |
+| \`Choice(label, options, value?)\` | \`Option(label, value?)\` or string array; \`{multi, allowCustom}\` |
+| \`Toggle(label, value)\` / \`Input(label, placeholder?, value?)\` | boolean switch; text box (\`{multiline: true}\`) |
+| \`Action(label, { set, tone? })\` | local state/input mutation button (\`tone\`: \`neutral\\|primary\\|accent\\|warn\\|bad\`); never submits reply |
+| \`Options(options)\` / \`Submit(label?)\` | answer controls: single-click quick picks or form submit |
+
+## Choosing HTML and Canvas
+
+1. **Native \`deepui\` / \`ask_view\` / \`show_view\` (Tier 1, default)**: prefer declarative components for charts, flows, tables, metrics, sliders, images, math planes, maps, and validated answers.
+2. **Inline HTML \`\`\`deepui-html fence (Tier 2)**: for bespoke inline visuals needing no workspace file, emit body HTML inline with \`<style>\` first (holds first paint until \`</style>\` closes for FOUC-free streaming), optional \`<meta name="dv-height" content="360">\` or fence \`height=360\` (80–1200 px) to reserve height, inline SVG, and trailing \`<script>\` (no external URLs, \`fetch\`, or \`javascript:\` links). Scripts and handlers activate once after the fence closes; finished cards offer offline standalone HTML download.
+3. **Standalone HTML page \`show_canvas\` (Tier 2)**: for full-page apps or multi-file prototypes (packs relative classic \`.js\`, \`.css\`, and local \`<img>\`), write the \`.html\` file and call \`show_canvas\` (\`surface: "sidebar"\`). Fix any precheck or first-paint diagnostics with \`edit\`; the preview refreshes automatically.
+
+Both HTML surfaces provide \`window.dv\` (\`ask(text, state?)\`, \`getState()\`, \`setState(patch)\`, \`theme\`, \`onThemeChange\`, \`openSidebar\`, \`reportError\`), bridged tokens (\`--dsw-alias-bg-base\`, \`--dsw-alias-bg-layer-1\`, \`--dsw-alias-label-primary\`, \`--dsw-alias-label-secondary\`, \`--dsw-alias-border-l2\`, \`--dsw-alias-brand-primary\`, \`--dsw-alias-state-business-primary\`), \`.dvui-root\` classes (\`dv-card\`, \`dv-stack\`, \`dv-row\`, \`dv-btn\`, \`dv-badge\`, \`dv-table\`, \`dv-callout\`), and dark/light adaptive SVG & HTML semantic classes (\`.dv-c-blue/green/amber/red/purple/teal/gray\`, \`.dv-svg-label\`, \`.dv-svg-sub\`, \`.dv-svg-edge\`).
+
+\`\`\`deepui-html
+<style>.bar{display:block;height:8px;border-radius:4px;background:var(--dsw-alias-state-business-primary)}</style>
+<div class="dvui-root"><div id="bars" class="dv-stack" role="img" aria-label="季度对比"></div></div>
+<script>
+var rows=[["Q1",42],["Q2",71]],max=71;
+document.getElementById("bars").innerHTML=rows.map(function(r){return '<div>'+r[0]+' '+r[1]+'<span class="bar" style="width:'+Math.round(r[1]/max*100)+'%"></span></div>';}).join("");
+</script>
+\`\`\`
 
 ## Detailed native schemas & limits
 
@@ -35,7 +82,7 @@ Core reply rules and the 24-component signature table are supplied in \`deep-vie
   - \`donut\`: single series matching \`categories.length\`.
   - \`histogram\`, \`waterfall\`: single series matching \`categories.length\` (\`histogram >= 0\`; \`waterfall\` carries running totals from deltas). Value-axis charts (\`bar\`, \`hbar\`, \`line\`, \`area\`, \`histogram\`, \`waterfall\`) support \`{ target, annotations: [{ label, value?, category? }] }\`.
   - \`scatter\`: native SVG scatter plot with click-to-select categories (\`colorKey ?? xKey\`); double-click or click again to toggle selection. Bound array works with \`count(id)\` / \`join(id, ", ")\`. \`xKey\` and \`yKey\` must hold finite numbers and keys match \`[A-Za-z_][A-Za-z0-9_]*\`.
-- **Flow groups & edges**: omit \`x\` / \`y\` for layered auto-layout; \`{ direction: "LR" | "TB", groups: [{ id, label, nodes }] }\` (group \`id\` matches \`[A-Za-z_][A-Za-z0-9_]*\` and must not collide with node ids; \`Node\` also accepts \`{ group, detail, tone, emphasis }\`). \`Edge\` accepts \`{ label, tone, style: "solid" | "dashed" | "dotted", flow: "forward" | "reverse" | "none", width: 1..6 }\`.
+- **Flow groups & edges**: omit \`x\` / \`y\` for top-to-bottom auto-layout. Use LR only for short, wide diagrams. Keep node labels concise and put explanations in detail. \`{ direction: "LR" | "TB", groups: [{ id, label, nodes }] }\` (group \`id\` matches \`[A-Za-z_][A-Za-z0-9_]*\` and must not collide with node ids; \`Node\` also accepts \`{ group, detail, tone, emphasis }\`). \`Edge\` accepts \`{ label, tone, style: "solid" | "dashed" | "dotted", flow: "forward" | "reverse" | "none", width: 1..6 }\`.
 
 ## Specialized interactive canvases
 

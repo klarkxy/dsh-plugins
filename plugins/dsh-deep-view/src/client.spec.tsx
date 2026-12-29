@@ -112,7 +112,7 @@ describe('tool.call.toolview contract', () => {
     expect(provided).toEqual(['dshDeepView'])
   })
 
-  it('admits selected reply text through the host gesture registry', () => {
+  it('only enables selection gestures after opt-in and preserves context menus', async () => {
     type Definition = { id: string; onInteraction(request: { trigger: string; hasSelection: boolean; readText(): string | null; open(): void }): void }
     const registered: Definition[] = []
     const injected: string[][] = []
@@ -131,6 +131,10 @@ describe('tool.call.toolview contract', () => {
     }
     apply(ctx as never)
     expect(injected).toContainEqual(['uiConversation'])
+    await Promise.resolve()
+    expect(registered).toEqual([])
+    apply({ ...ctx, connection: { rpc: { call: async () => ({ ok: true, value: { selectionFollowups: true } }) } } } as never)
+    await Promise.resolve()
     expect(registered.map(definition => definition.id)).toEqual(['deep-view-followup'])
     const opened: string[] = []
     const gesture = (trigger: string, text: string | null) => ({ trigger, hasSelection: text !== null, readText: () => text, open: () => { opened.push(trigger) } })
@@ -139,7 +143,7 @@ describe('tool.call.toolview contract', () => {
     registered[0]!.onInteraction(gesture('contextmenu', null))
     registered[0]!.onInteraction(gesture('selection', '   '))
     registered[0]!.onInteraction(gesture('pointer', 'text'))
-    expect(opened).toEqual(['selection', 'contextmenu'])
+    expect(opened).toEqual(['selection'])
   })
 
   it('maps every follow-up template onto the plugin locale in both languages', () => {
