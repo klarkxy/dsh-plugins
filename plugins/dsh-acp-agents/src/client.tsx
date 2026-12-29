@@ -119,7 +119,7 @@ function CliCard({ zh, cli, state, busy, run }: {
   cli: CliState
   state: AcpSettingsState
   busy: boolean
-  run(endpoint: string, payload: unknown): Promise<void>
+  run(endpoint: string, payload: unknown, saved?: () => void): Promise<void>
 }) {
   const [accountName, setAccountName] = useState('')
   return <section className="acp-cli" data-testid={`acp-cli-${cli.id}`}>
@@ -133,11 +133,10 @@ function CliCard({ zh, cli, state, busy, run }: {
     {cli.versionError ? <div className="dsh-ui-meta">{text(zh, '版本探测失败：', 'Version probe failed: ')}{cli.versionError}</div> : null}
     {cli.accounts.map(account => <AccountRow key={account.route} zh={zh} cli={cli} account={account} state={state} busy={busy} run={run} />)}
     {cli.multiAccount && cli.found ? <div className="acp-add-account">
-      <Input value={accountName} placeholder={text(zh, '新账号名称', 'New account name')} onChange={event => setAccountName(event.currentTarget.value)} />
+      <Input disabled={busy} value={accountName} placeholder={text(zh, '新账号名称', 'New account name')} onChange={event => setAccountName(event.currentTarget.value)} />
       <Button size="sm" variant="outline" disabled={busy || !accountName.trim()} onClick={() => {
         const name = accountName.trim()
-        setAccountName('')
-        void run('acp.account.add', { cli: cli.id, name })
+        void run('acp.account.add', { cli: cli.id, name }, () => setAccountName(''))
       }}>{text(zh, '新增账号', 'Add account')}</Button>
     </div> : null}
   </section>
@@ -180,7 +179,7 @@ function CustomAgents({ zh, state, busy, run }: {
         <Button size="sm" variant="outline" disabled={busy} onClick={() => {
           setEditing(agent.id); setId(agent.id); setDisplayName(agent.name); setCommand(agent.command); setArgs(agent.args.map(encodeArg).join('\n'))
         }}>{text(zh, '编辑', 'Edit')}</Button>
-        <ConfirmButton label={text(zh, '删除', 'Delete')} confirmLabel={text(zh, '确认删除', 'Confirm delete')} cancelLabel={text(zh, '取消', 'Cancel')} disabled={busy} onConfirm={() => void run('acp.custom.delete', { id: agent.id })} />
+        <ConfirmButton label={text(zh, '删除', 'Delete')} confirmLabel={text(zh, '确认删除', 'Confirm delete')} cancelLabel={text(zh, '取消', 'Cancel')} disabled={busy} onConfirm={() => void run('acp.custom.delete', { id: agent.id }, editing === agent.id ? reset : undefined)} />
       </>}
     </div>)}
     <div className="acp-form">
@@ -204,8 +203,12 @@ export function AcpSettingsPage({ client }: { client: AcpClient }) {
   const sequence = useRef(0)
   const load = useCallback(async (probeVersions = false) => {
     const request = ++sequence.current
-    const value = await callRpc<AcpSettingsState>(client, 'acp.state.get', { probeVersions })
-    if (request === sequence.current) setState(value)
+    try {
+      const value = await callRpc<AcpSettingsState>(client, 'acp.state.get', { probeVersions })
+      if (request === sequence.current) setState(value)
+    } catch (error) {
+      if (request === sequence.current) throw error
+    }
   }, [client])
   useEffect(() => {
     void load(true).catch(err => setError(err instanceof Error ? err.message : String(err)))

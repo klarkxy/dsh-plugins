@@ -167,8 +167,8 @@ export async function apply(ctx: Context, config: PluginConfig = {}): Promise<vo
           return { ok: true, value: manager.state() }
         }
         if (endpoint === 'acp.account.delete') {
-          await manager.deleteAccount(input)
-          await refreshRoutes(false, signal)
+          try { await manager.deleteAccount(input) }
+          finally { await refreshRoutes(false, signal) }
           return { ok: true, value: manager.state() }
         }
         if (endpoint === 'acp.account.check') {

@@ -15,18 +15,23 @@ export async function untilAbort<T>(pending: Promise<T>, signal?: AbortSignal, l
   } finally { signal.removeEventListener('abort', abort) }
 }
 
-export function streamWithCleanup(channel: Channel<StreamChunk>, controller: AbortController, producer: Promise<void>) {
+export function streamWithCleanup(channel: Channel<StreamChunk>, controller: AbortController, producer: Promise<void>): AsyncIterable<StreamChunk> {
   return {
-    async *[Symbol.asyncIterator]() {
+    [Symbol.asyncIterator]() {
+      const iterator = channel[Symbol.asyncIterator]()
       let completed = false
-      try {
-        for await (const chunk of channel) {
-          if (chunk.type === 'finish') completed = true
-          yield chunk
-        }
-      } finally {
-        if (!completed) controller.abort()
-        await producer
+      return {
+        async next() {
+          const item = await iterator.next()
+          if (item.done || item.value.type === 'finish') completed = true
+          return item
+        },
+        async return() {
+          if (!completed) controller.abort()
+          await producer
+          await iterator.return?.()
+          return { done: true, value: undefined }
+        },
       }
     },
   }

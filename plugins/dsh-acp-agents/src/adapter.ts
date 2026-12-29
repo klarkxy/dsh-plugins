@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { ContentBlock as AcpContentBlock, McpServer as AcpMcpServer, PromptResponse, SessionConfigOption, SessionNotification } from '@agentclientprotocol/sdk'
-import { LlmAdapter, LlmError, QUOTA_EXCEEDED_CODE, resolveRetryPolicy, ToolCallId, type GenerateOptions, type LlmModelInfo, type LlmResolvedModelInfo, type LlmProviderInfo, type ResolvedRetryPolicy, type StreamChunk, type ContentBlock, type LlmFailure, type ToolSchema } from '@deepseek-ai/dsh-llm'
+import { isAgentLoopRequest, LlmAdapter, LlmError, QUOTA_EXCEEDED_CODE, resolveRetryPolicy, ToolCallId, type GenerateOptions, type LlmModelInfo, type LlmResolvedModelInfo, type LlmProviderInfo, type ResolvedRetryPolicy, type StreamChunk, type ContentBlock, type LlmFailure, type ToolSchema } from '@deepseek-ai/dsh-llm'
 import { Channel, streamWithCleanup, untilAbort } from './channel.ts'
 import { AcpEngine, AcpProcessError, routeRevision, type OpenedAcpSession } from './engine.ts'
 import { isBypassMode, modeSelectionSandbox, permissionHandler, selectMode, type SandboxModeName } from './permissions.ts'
@@ -101,7 +101,7 @@ function isAuthError(error: unknown): boolean {
 }
 
 function isQuotaError(error: unknown): boolean {
-  const text = error instanceof Error ? error.message : String(error)
+  const text = (error instanceof Error ? error.message : String(error)).split('\nstderr:')[0]
   return /insufficient\s+(?:quota|credits?|balance)|quota\s+(?:exceeded|exhausted)|usage\s+limit|rate\s+limit\s+exceeded|out\s+of\s+credits/i.test(text)
 }
 
@@ -257,6 +257,7 @@ async function promptBlocks(message: GenerateOptions['messages'][number], imageC
   const output: AcpContentBlock[] = []
   for (const block of message.content) {
     if (block.type === 'text' && block.text.trim()) output.push(acpText(block.text))
+    else if (block.type === 'tool-call') output.push(acpText('[Tool call: ' + block.name + ' ' + block.arguments + ']'))
     else if (block.type === 'image') {
       let sent = false
       if (imageCapable && attachments?.readImage) {
@@ -397,6 +398,8 @@ function inputsAfter(messages: GenerateOptions['messages'], delivered: string[])
 
 interface ActiveTurn {
   worker: Worker
+  approval: AbortController
+  settled?: boolean
   key: string
   route: string
   acpSessionId: string
@@ -500,7 +503,8 @@ export class AcpLlmAdapter extends LlmAdapter {
     const channel = new TrackingStreamChannel()
     const controller = new AbortController()
     const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal
-    const producer = this.run({ ...options, signal }, channel).catch(error => {
+    // DSH marks the original options object, before any copies for cancellation.
+    const producer = this.run({ ...options, signal }, channel, isAgentLoopRequest(options)).catch(error => {
       if (options.signal?.aborted) {
         channel.finishOpenBlocks()
         channel.push(finishForStop('cancelled', true))
@@ -515,12 +519,9 @@ export class AcpLlmAdapter extends LlmAdapter {
     return streamWithCleanup(channel, controller, producer)
   }
 
-  private async run(options: GenerateOptions, channel: TrackingStreamChannel): Promise<void> {
+  private async run(options: GenerateOptions, channel: TrackingStreamChannel, agentLoop: boolean): Promise<void> {
     if (this.disposed) throw new AcpProcessError('The ACP adapter is closed.')
-    const first = options.messages[0]
-    const pluginRequest = options.messages.length === 1 && first?.role === 'user'
-      && String((first as { source?: { kind?: string } }).source?.kind).startsWith('plugin:')
-    const auxiliary = options.purpose || !options.sessionId || pluginRequest
+    const auxiliary = options.purpose || !options.sessionId || !agentLoop
     if (auxiliary) options.signal?.throwIfAborted()
     if (options.purpose === 'session-title') {
       const titleState: RenderState = { channel, nextIndex: 0 }
@@ -600,7 +601,7 @@ export class AcpLlmAdapter extends LlmAdapter {
         if (live && !existing.worker.isClosed && existing.route === options.provider && cwd === existing.stored.cwd
           && existing.stored.revision === sessionRevision(this.engine, options, sandbox, approval)
           && results.size && !fresh.length) {
-          live.permission = permissionHandler({ approval: this.host.approval, agent, signal: options.signal, readOnly: sandbox === 'read-only' })
+          live.permission = permissionHandler({ approval: this.host.approval, agent, signal: existing.approval.signal, readOnly: sandbox === 'read-only' })
           return this.resumeTurn(existing, results, options, channel)
         }
       } catch (error) {
@@ -645,8 +646,9 @@ export class AcpLlmAdapter extends LlmAdapter {
     const prior = await this.store.get(key)
     options.signal?.throwIfAborted()
     const revision = sessionRevision(this.engine, options, sandbox, approval)
-    const last = options.messages.at(-1)
-    const retry = !!last && isHumanUserMessage(last) && !!prior?.deliveredMessageIds.includes(messageKey(last, options.messages.length - 1))
+    const outstanding = inputsAfter(options.messages, prior?.deliveredMessageIds ?? [])
+    const lastAnswer = options.messages.map(message => message.role).lastIndexOf('assistant')
+    const retry = !outstanding.length || outstanding[0].index < lastAnswer
     const compatible = !retry && prior?.version === 1 && prior.route === options.provider && prior.revision === revision && prior.cwd === cwd
     const stored: StoredAcpSession = {
       version: 1, route: options.provider, cwd, revision,
@@ -657,8 +659,9 @@ export class AcpLlmAdapter extends LlmAdapter {
     if (previous && (previous.worker.isClosed || previous.id !== stored.acpSessionId)) await previous.worker.closeSession(previous.id)
     const initialRender: RenderState = { channel, nextIndex:0 }
     let turn!: ActiveTurn
+    const approvalLifetime = new AbortController()
     const handler = permissionHandler({
-      approval: this.host.approval, agent, signal: options.signal, readOnly: sandbox === 'read-only',
+      approval: this.host.approval, agent, signal: approvalLifetime.signal, readOnly: sandbox === 'read-only',
     })
     const endpoint = this.mcp ? await this.mcp.endpoint(key) : undefined
     this.updateMcpTools(key, options.tools)
@@ -677,6 +680,7 @@ export class AcpLlmAdapter extends LlmAdapter {
       late.releaseSetup?.()
       return late.worker.closeSession(late.acpSessionId)
     }).catch(error => {
+      approvalLifetime.abort()
       if (endpoint) this.mcp?.release(key, endpoint.token)
       throw error
     })
@@ -713,7 +717,7 @@ export class AcpLlmAdapter extends LlmAdapter {
       options.signal?.throwIfAborted()
       if (this.disposed || worker.isClosed) throw new AcpProcessError('ACP session closed before the prompt.')
       const turnBase = {
-        worker,
+        worker, approval: approvalLifetime,
         key,
         route: options.provider,
         acpSessionId: opened.acpSessionId,
@@ -733,11 +737,13 @@ export class AcpLlmAdapter extends LlmAdapter {
       newSuspension(turn)
       const promptPromise = worker.prompt(acpSessionId, prompt)
       turn.promptPromise = promptPromise
-      void promptPromise.catch(() => {})
+      const settled = () => { turn.settled = true; turn.acceptingCalls = false; turn.approval.abort() }
+      void promptPromise.then(settled, settled)
       this.turns.set(key, turn)
       await this.waitTurn(turn, initialRender, options)
     } catch (error) {
       if (!turn) {
+        approvalLifetime.abort()
         await worker.closeSession(acpSessionId)
         if (endpoint) this.mcp?.release(key, endpoint.token)
         stored.acpSessionId = undefined
@@ -770,13 +776,14 @@ export class AcpLlmAdapter extends LlmAdapter {
       turn.pending.delete(String(call.id))
       return false
     })
-    if (turn.batch.length) this.suspendBatch(turn)
+    if (turn.batch.length && !turn.settled) this.suspendBatch(turn)
     await this.waitTurn(turn, state, options)
   }
 
   private finishTurn(turn: ActiveTurn, reason: string): void {
     if (this.turns.get(turn.key) === turn) this.turns.delete(turn.key)
     turn.stopWaiting?.()
+    turn.approval.abort()
     turn.acceptingCalls = false
     this.failPending(turn, reason)
     turn.render = undefined
@@ -802,6 +809,7 @@ export class AcpLlmAdapter extends LlmAdapter {
     const abort = (): void => {
       if (turn.cancelled) return
       turn.cancelled = true
+      turn.approval.abort()
       turn.acceptingCalls = false
       void turn.worker.cancel(turn.acpSessionId)
       this.failPending(turn, 'The Harness turn was cancelled.')

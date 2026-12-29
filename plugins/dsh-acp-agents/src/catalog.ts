@@ -144,9 +144,10 @@ export function routeForAccount(cli: string, account?: string): string {
 export function copyableLoginCommand(spec: BuiltinCliSpec, accountDir: string | undefined, platform: NodeJS.Platform = process.platform): string | undefined {
   if (!spec.login) return undefined
   const commandLine = [spec.login.command, ...spec.login.args].join(' ')
-  if (!accountDir) return commandLine
-  if (!isolationKey(spec, platform)) return commandLine
-  const overrides = accountEnvironment(spec, accountDir, platform, {})
+  const key = isolationKey(spec, platform)
+  if (!key) return commandLine
+  const overrides = accountDir ? accountEnvironment(spec, accountDir, platform, {}) : accountEnvironment(spec, undefined, platform)
+  if (!Object.keys(overrides).length) return commandLine
   const assignments = Object.entries(overrides).map(([name, value]) => {
     const escaped = (value ?? '').replaceAll("'", platform === 'win32' ? "''" : "'\\''")
     return (platform === 'win32' ? '$env:' : '') + name + "='" + escaped + "'"

@@ -85,6 +85,8 @@ class AcpWorker {
   setupLeases = 0
   readonly sessions = new Map<string, WorkerSession>()
   private startPromise?: Promise<void>
+  // IDs remain unavailable while an abandoned prompt can still emit updates.
+  private readonly draining = new Set<string>()
   private readonly stderrListeners = new Set<(text: string) => void>()
   private closed = false
   private closePromise?: Promise<void>
@@ -152,7 +154,11 @@ class AcpWorker {
     const app = client()
       .onNotification(methods.client.session.update, ({ params }) => {
         const session = this.sessions.get(params.sessionId)
-        if (!session || session.suppressUpdates) return
+        if (!session) return
+        if (params.update.sessionUpdate === 'current_mode_update' && session.modes) {
+          session.modes = { ...session.modes, currentModeId: params.update.currentModeId }
+        }
+        if (session.suppressUpdates) return
         session.update?.(params)
       })
       .onRequest(methods.client.session.requestPermission, async ({ params }) => {
@@ -192,7 +198,7 @@ class AcpWorker {
     let response: NewSessionResponse
     try { response = await this.connection.agent.request(methods.agent.session.new, { cwd, mcpServers }) }
     catch (error) { throw this.processError('create an ACP session', error) }
-    if (this.sessions.has(response.sessionId)) throw new AcpProcessError('The agent returned a duplicate live session ID.')
+    if (this.sessions.has(response.sessionId) || this.draining.has(response.sessionId)) throw new AcpProcessError('The agent returned a duplicate live session ID.')
     this.sessions.set(response.sessionId, {
       acpSessionId: response.sessionId,
       cwd,
@@ -207,10 +213,12 @@ class AcpWorker {
     return { acpSessionId: response.sessionId, recovered: false, modes: response.modes, configOptions: response.configOptions }
   }
 
-  async loadSession(acpSessionId: string, cwd: string, handlers: Pick<EngineSessionState, 'update' | 'permission'>, mcpServers: McpServer[] = []): Promise<OpenedAcpSession> {
+  async loadSession(acpSessionId: string, cwd: string, handlers: Pick<EngineSessionState, 'update' | 'permission'>, mcpServers: McpServer[] = [], owner?: string): Promise<OpenedAcpSession> {
     await this.ensureStarted()
     this.touch()
+    if (this.sessions.has(acpSessionId) || this.draining.has(acpSessionId)) throw new AcpProcessError('ACP session ID already in use.')
     const state: WorkerSession = {
+      owner,
       acpSessionId,
       cwd,
       busy: false,
@@ -223,9 +231,10 @@ class AcpWorker {
     let response: LoadSessionResponse
     try { response = await this.connection.agent.request(methods.agent.session.load, { sessionId: acpSessionId, cwd, mcpServers }) }
     catch (error) {
-      this.sessions.delete(acpSessionId)
+      if (this.sessions.get(acpSessionId) === state) this.sessions.delete(acpSessionId)
       throw this.processError('load the saved ACP session', error)
     }
+    if (this.sessions.get(acpSessionId) !== state) throw new AcpProcessError('The ACP session closed during load.')
     state.suppressUpdates = false
     state.modes = response.modes
     state.configOptions = response.configOptions
@@ -277,7 +286,11 @@ class AcpWorker {
         : { sessionId: acpSessionId, configId, value }
       const response = await this.connection.agent.request(methods.agent.session.setConfigOption, params)
       const session = this.sessions.get(acpSessionId)
-      if (session) session.configOptions = (response as { configOptions?: SessionConfigOption[] }).configOptions
+      if (session) {
+        session.configOptions = (response as { configOptions?: SessionConfigOption[] }).configOptions
+        const applied = session.configOptions?.find(item => item.id === configId)
+        if (applied && applied.currentValue !== value) throw new Error('The agent did not apply the selected value.')
+      }
     } catch (error) {
       throw this.processError('set ACP configuration ' + configId, error)
     }
@@ -308,6 +321,7 @@ class AcpWorker {
       catch (error) { throw this.processError('run the ACP prompt', error) }
       finally {
         session.busy = false
+        this.draining.delete(acpSessionId)
         this.touch()
       }
     }
@@ -317,8 +331,9 @@ class AcpWorker {
     let unsubscribe: () => void = () => {}
     const stderrWatch = new Promise<never>((_, reject) => {
       unsubscribe = this.onStderr(text => {
-        stderrBuffer = (stderrBuffer + text).slice(-4096)
-        if (!stderrBuffer.toLowerCase().includes(marker.toLowerCase())) return
+        const combined = stderrBuffer + text
+        stderrBuffer = combined.slice(-marker.length)
+        if (!combined.toLowerCase().includes(marker.toLowerCase())) return
         stderrFailure = new AcpProcessError(`Unable to run the ACP prompt for ${this.definition.route}: the agent reported a stream error.${NL}stderr: ${this.stderrTail.trim()}`, this.stderrTail, true)
         reject(stderrFailure)
       })
@@ -335,6 +350,7 @@ class AcpWorker {
     finally {
       unsubscribe()
       session.busy = false
+      this.draining.delete(acpSessionId)
       this.touch()
     }
   }
@@ -346,6 +362,7 @@ class AcpWorker {
 
   async closeSession(acpSessionId: string): Promise<void> {
     if (!this.sessions.has(acpSessionId)) return
+    if (this.sessions.get(acpSessionId)?.busy) this.draining.add(acpSessionId)
     this.sessions.get(acpSessionId)?.releaseBridge?.()
     this.touch()
     this.sessions.delete(acpSessionId)
@@ -511,8 +528,7 @@ export class AcpEngine {
     }
     if (reusableSessionId && worker.capabilities?.loadSession) {
       try {
-        const opened = await worker.loadSession(reusableSessionId, cwd, handlers, mcpServers(worker))
-        worker.session(opened.acpSessionId)!.owner = scope
+        const opened = await worker.loadSession(reusableSessionId, cwd, handlers, mcpServers(worker), scope)
         return { ...opened, worker, releaseSetup: () => worker.releaseSetup() }
       } catch (error) {
         this.logger?.warn('acp.resume.failed', 'Unable to load the saved ACP session; starting a fresh one.', error, { route })
@@ -530,13 +546,11 @@ export class AcpEngine {
   async promptOneShot(route: string, cwd: string, prompt: ContentBlock[] | ((image: boolean) => Promise<ContentBlock[]>), onUpdate?: UpdateHandler,
     setup?: (worker: AcpWorker, session: OpenedAcpSession) => Promise<void>, signal?: AbortSignal): Promise<PromptResponse> {
     const deny: PermissionHandler = async params => rejectPermission(params)
-    const dedicated = this.definition(route).sessionPerProcess === true
-    const worker = await this.worker(route, randomUUID(), dedicated)
+    // An auxiliary call can be cancelled independently even if its CLI
+    // ignores session/cancel. It never shares a persistent worker.
+    const worker = await this.worker(route, randomUUID(), true)
     let opened: OpenedAcpSession | undefined
-    const cancel = () => {
-      if (dedicated) void worker.dispose('auxiliary-cancelled')
-      else if (opened) void worker.cancel(opened.acpSessionId)
-    }
+    const cancel = () => { void worker.dispose('auxiliary-cancelled') }
     worker.retainSetup()
     try {
       signal?.throwIfAborted()
@@ -551,7 +565,7 @@ export class AcpEngine {
       signal?.removeEventListener('abort', cancel)
       if (opened) await worker.closeSession(opened.acpSessionId)
       worker.releaseSetup()
-      if (dedicated) await worker.dispose('auxiliary-finished')
+      await worker.dispose('auxiliary-finished')
     }
   }
 

@@ -62,7 +62,7 @@ export function resolveOnPath(command: string, env: NodeJS.ProcessEnv): string |
     return isAbsolute(direct) && executableExists(direct) ? direct : undefined
   }
   const path = env.PATH ?? env.Path ?? env.path ?? ''
-  const extensions = hasExtension(command) ? [''] : pathExtensions(env)
+  const extensions = [...new Set([...(hasExtension(command) ? [''] : []), ...pathExtensions(env)])]
   for (const directory of path.split(delimiter).filter(Boolean)) {
     for (const extension of extensions) {
       const candidate = resolvePath(directory, command + extension)
@@ -101,6 +101,7 @@ function shimTargetFromCmdShim(shimPath: string, depth = 0): ShimTarget | undefi
   const text = readFileSync(shimPath, 'utf8')
   const targets = new Map<string, ShimTarget>()
   for (const line of text.split(/\r?\n/)) {
+    if (/^\s*@?if\s.*%\*/i.test(line)) return
     if (/^\s*@?(?:rem\b|::|set\s|if\s|echo\s)/i.test(line)) continue
     const ps1 = /^\s*@?(?:powershell|pwsh)(?:\.exe)?\s+[^&|]*-File\s+"([^"]+[.]ps1)"\s+%\*\s*$/i.exec(line)
     if (ps1) {
@@ -139,7 +140,9 @@ function shimTargetFromPs1Shim(shimPath: string, depth = 0): ShimTarget | undefi
   if (/^\$scriptPath[\\/]versions[\\/]\$versionName[\\/]index[.]js$/i.test(match[1])) {
     const versionsDir = join(dirname(shimPath), 'versions')
     try {
-      const pinned = /\$versionName\s*=\s*['"]([\w.-]+)['"]/i.exec(text)?.[1]
+      const versionsSet = [...text.matchAll(/^\s*\$versionName\s*=\s*['"]([\w.-]+)['"]\s*$/gim)]
+      if (versionsSet.length > 1) return
+      const pinned = versionsSet[0]?.[1]
       const versions = readdirSync(versionsDir, { withFileTypes: true })
         .filter(entry => entry.isDirectory() && /^\d{4}\.\d{1,2}\.\d{1,2}(?:-\d{2}-\d{2}-\d{2})?-[a-f0-9]+$/i.test(entry.name))
         .map(entry => entry.name)

@@ -218,6 +218,20 @@ describe('ACP account manager', () => {
   })
 
 
+  it('restores the account directory if deleting the stored record fails', async () => {
+    const root = await tempRoot()
+    const accounts = table<StoredAcpAccount>()
+    const { manager: mgr } = manager(root, { accounts })
+    const dir = mgr.accountDir('claude', 'work')
+    await accounts.put('claude/work', { version: 1, cli: 'claude', id: 'work', name: 'Work', createdAt: 1 })
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'marker'), 'test')
+    accounts.delete = async () => { throw new Error('storage write failed') }
+    await expect(mgr.deleteAccount({ cli: 'claude', accountId: 'work' })).rejects.toThrow(/storage write/)
+    expect(existsSync(join(dir, 'marker'))).toBe(true)
+    expect(accounts.get('claude/work')).toBeDefined()
+  })
+
   it('refuses a stored account path that escapes the accounts root', async () => {
     const root = await tempRoot()
     const accounts = table<StoredAcpAccount>()

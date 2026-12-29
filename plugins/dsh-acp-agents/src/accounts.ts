@@ -365,6 +365,11 @@ export class AcpAccountManager {
   markRouteAuth(route: string, status: LoginStatus): void {
     if (this.stopped || this.deleting.has(route)) return
     this.checks.delete(route)
+    if (status === 'signed-in') {
+      for (const [id, login] of this.logins) {
+        if (['manual', 'failed', 'cancelled'].includes(login.status) && routeForAccount(login.cli, login.accountId) === route) this.logins.delete(id)
+      }
+    }
     this.statuses.set(route, status)
   }
 
@@ -391,7 +396,7 @@ export class AcpAccountManager {
           let tail = ''
           pipe?.on('data', (chunk: Buffer) => {
             tail = (tail + decoder.write(chunk)).slice(-8192)
-            onOutput(tail)
+            for (const line of tail.split(/\r?\n/)) onOutput(line)
           })
         }
         return child
@@ -426,7 +431,7 @@ export class AcpAccountManager {
       if (status === 'unknown') status = this.statuses.get(route) ?? 'unknown'
       controller.signal.throwIfAborted()
       if (this.checks.get(route) !== controller) return this.statuses.get(route) ?? 'unknown'
-      this.statuses.set(route, status)
+      this.markRouteAuth(route, status)
       return status
     }).finally(() => {
       if (this.checks.get(route) === controller) this.checks.delete(route)
@@ -448,7 +453,9 @@ export class AcpAccountManager {
     const existing = [...this.logins.values()].find(login => login.cli === cli && login.accountId === accountId && login.status === 'running')
     if (existing) return operationPublic(existing)
     for (const [id, old] of this.logins) {
-      if (old.cli === cli && old.accountId === accountId) this.logins.delete(id)
+      if (old.cli !== cli || old.accountId !== accountId) continue
+      if (this.operations.has(old.controller)) throw new Error('The previous login is still closing. Try again shortly.')
+      this.logins.delete(id)
     }
     const operation: LoginOperation = {
       id: randomUUID(), cli, accountId, mode: 'manual', status: 'running', startedAt: Date.now(), controller: new AbortController(),

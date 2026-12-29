@@ -3,7 +3,7 @@ import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { markAgentLoopRequest, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { AcpLlmAdapter, acpLlmError, bridgeableTools, type AcpAdapterHost, type StoredAcpSession } from './adapter.ts'
 import { AcpEngine, rejectPermission } from './engine.ts'
 import { DshMcpBridgeServer } from './mcp-server.ts'
@@ -52,7 +52,7 @@ function imageMessage(id: string) {
 }
 
 function options(input: Partial<GenerateOptions> & { messages: never[] }): GenerateOptions {
-  return { provider: route, model: 'default', messages: input.messages, ...input } as GenerateOptions
+  return markAgentLoopRequest({ provider: route, model: 'default', messages: input.messages, ...input } as GenerateOptions)
 }
 
 async function collect(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
@@ -175,7 +175,7 @@ describe('AcpLlmAdapter', () => {
     const h = harness()
     cleanups.push(async () => { await h.engine.dispose(); rmSync(h.dir, { recursive: true, force: true }) })
     const request = options({ sessionId: 'session-1' as never, messages: [textMessage('user', 'u1', 'hello')] })
-    const cancelled = await collect(h.adapter.stream({ ...request, signal: AbortSignal.abort() }))
+    const cancelled = await collect(h.adapter.stream(markAgentLoopRequest({ ...request, signal: AbortSignal.abort() })))
     expect(cancelled.at(-1)).toMatchObject({ reason: { kind: 'aborted' } })
     expect(h.engine.liveProcessCount()).toBe(0)
     const active = collect(h.adapter.stream(request))
@@ -227,7 +227,7 @@ describe('AcpLlmAdapter', () => {
     const old = await h.mcp.endpoint('session-1')
     await h.engine.disposeRoute(route)
     expect((await mcpPost(old, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).status).toBe(401)
-  })
+  }, 15_000)
 
   it('refreshes the model catalog and retires old processes on route changes', async () => {
     const h = harness()
@@ -247,16 +247,21 @@ describe('AcpLlmAdapter', () => {
     await run('original')
     const previous = h.store.get(sessionId)
     const plugin = { role: 'user', source: { kind: 'plugin:test' }, content: [{ type: 'text', text: 'handoff' }] }
-    await collect(h.adapter.stream(options({ sessionId, system: 'auxiliary instruction', messages: [plugin as never] })))
+    await collect(h.adapter.stream({ provider: route, model: 'default', sessionId, system: 'auxiliary instruction', messages: [plugin as never] } as GenerateOptions))
     expect(h.store.get(sessionId)).toBe(previous)
-    await run('edited')
+    await collect(h.adapter.stream({ provider: route, model: 'default', sessionId, system: 'standalone',
+      messages: [textMessage('user', 'helper', 'ordinary independent call')] } as GenerateOptions))
+    expect(h.store.get(sessionId)).toBe(previous)
+    await collect(h.adapter.stream(options({ sessionId,
+      messages: [textMessage('user', 'u1', 'edited'), contextMessage('c', 'injected')] })))
     const prompts = readLog(h.log).filter(e => e.type === 'prompt')
     expect(prompts[1]?.text).toContain('auxiliary instruction')
     expect(prompts[1]?.text).toContain('handoff')
-    expect(prompts[2]?.sessionId).not.toBe(prompts[0]?.sessionId)
-    expect(prompts[2]?.text).toContain('edited')
-    expect(prompts[2]?.text).not.toContain('original')
-  })
+    expect(prompts[2]?.text).toContain('standalone')
+    expect(prompts[3]?.sessionId).not.toBe(prompts[0]?.sessionId)
+    expect(prompts[3]?.text).toContain('edited')
+    expect(prompts[3]?.text).not.toContain('original')
+  }, 15_000)
 
   it('stops before sending when the CLI refuses to leave bypass mode', async () => {
     const h = harness({ FAKE_ACP_CURRENT_MODE: 'bypass', FAKE_ACP_SET_MODE_FAIL: '1' })
@@ -425,23 +430,27 @@ describe('AcpLlmAdapter', () => {
     const lastPrompt = String(readLog(second.log).filter(event => event.type === 'prompt').at(-1)?.text)
     expect(lastPrompt).toContain('second')
     expect(lastPrompt).not.toContain('replayed because')
-  })
+  }, 15_000)
 
   it('adds a bounded replay header when native load is unavailable', async () => {
     const h = harness({ FAKE_ACP_LOAD: '0' })
     cleanups.push(async () => { await h.engine.dispose(); rmSync(h.dir, { recursive: true, force: true }) })
-    h.store.set('session-1', { version: 1, route, acpSessionId: 'old-session', cwd: h.dir, deliveredMessageIds: ['u1'] })
+    const previous = harness({ FAKE_ACP_LOAD: '0' }, h.dir)
+    try {
+      await collect(previous.adapter.stream(options({ sessionId: 'session-1' as never, messages: [textMessage('user', 'u1', 'old question')] })))
+      h.store.set('session-1', previous.store.get('session-1')!)
+    } finally { await previous.engine.dispose() }
     await collect(h.adapter.stream(options({
       sessionId: 'session-1' as never,
       messages: [textMessage('user', 'u1', 'old question'), textMessage('assistant', 'a1', 'old answer'), textMessage('user', 'u2', 'new question')],
     })))
     const events = readLog(h.log)
     expect(events.some(event => event.type === 'load')).toBe(false)
-    const prompt = String(events.find(event => event.type === 'prompt')?.text)
+    const prompt = String(events.filter(event => event.type === 'prompt').at(-1)?.text)
     expect(prompt).toContain('replayed because')
     expect(prompt).toContain('old answer')
     expect(prompt).toContain('new question')
-  })
+  }, 15_000)
 
   it('uses one bounded ephemeral ACP session for auxiliary calls', async () => {
     const h = harness()

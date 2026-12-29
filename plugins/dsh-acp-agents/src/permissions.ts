@@ -60,7 +60,7 @@ export function permissionHandler(input: {
   return async params => {
     const kind = params.toolCall.kind ?? 'other'
     const readOnly = typeof input.readOnly === 'function' ? input.readOnly() : input.readOnly
-    if (readOnly && readOnlyMustRefuse(kind)) return rejectPermission(params)
+    if (input.signal?.aborted || (readOnly && readOnlyMustRefuse(kind))) return rejectPermission(params)
     const allowOnce = params.options.find(option => option.kind === 'allow_once')
     if (!allowOnce) return rejectPermission(params)
     let outcome: 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
@@ -76,7 +76,7 @@ export function permissionHandler(input: {
     } catch {
       return rejectPermission(params)
     }
-    if (outcome === 'allowed-once') return { outcome: { outcome: 'selected', optionId: allowOnce.optionId } }
+    if (!input.signal?.aborted && outcome === 'allowed-once') return { outcome: { outcome: 'selected', optionId: allowOnce.optionId } }
     return rejectPermission(params)
   }
 }

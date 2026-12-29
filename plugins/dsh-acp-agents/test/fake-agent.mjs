@@ -178,7 +178,11 @@ const app = agent()
   .onRequest(methods.agent.session.setConfigOption, async ({ params }) => {
     log('set-config', params)
     if (process.env.FAKE_ACP_REJECT_CONFIG === '1') throw new Error('config rejected')
-    return { configOptions: configOptions() }
+    const session = sessions.get(params.sessionId)
+    const options = session.config ??= configOptions()
+    const selected = options.find(option => option.id === params.configId)
+    if (selected) selected.currentValue = params.value
+    return { configOptions: options }
   })
   .onNotification(methods.agent.session.cancel, ({ params }) => {
     cancelled.add(params.sessionId)

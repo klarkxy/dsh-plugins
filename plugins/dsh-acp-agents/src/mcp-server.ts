@@ -152,7 +152,10 @@ export class DshMcpBridgeServer {
     if (this.port) return this.port
     return this.startPromise ??= new Promise((resolve, reject) => {
       const server = createServer((req, res) => { void this.handle(req, res) })
-      server.once('error', reject)
+      server.once('error', error => {
+        this.startPromise = undefined
+        reject(error)
+      })
       server.listen(0, '127.0.0.1', () => {
         const address = server.address()
         if (!address || typeof address === 'string') {
@@ -207,6 +210,10 @@ export class DshMcpBridgeServer {
       }
       const body = await readBody(req)
       const messages = Array.isArray(body) ? body : [body]
+      if (!messages.length) {
+        send(res, 400, jsonRpcError(null, -32600, 'empty request batch'))
+        return
+      }
       const responses = (await Promise.all(messages.map(message => this.dispatch(record, message))))
         .filter(response => response !== undefined)
       if (!responses.length) {
@@ -254,7 +261,7 @@ export class DshMcpBridgeServer {
     const method = message.method
     try {
       if (method === 'initialize') {
-        record.mcpSessionId = randomUUID()
+        record.mcpSessionId ??= randomUUID()
         const params = message.params ?? {}
         return jsonRpcResult(id, {
           protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
