@@ -92,6 +92,26 @@ describe('inline SVG flows', () => {
     expect(edges[0]!.points.map(p => p.x)).toEqual([nodes[0]!.x, nodes[1]!.x])
   })
 
+  it('clears a removed controlled selection only when a graph loses that node', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const setInput = vi.fn()
+    const render = (node: ViewNode) => act(async () => root.render(<FlowView node={node} lookup={() => 'c'} setInput={setInput} t={t} />))
+    await render(diagram)
+    await render({ ...diagram, nodes: diagram.nodes!.slice(0, 2) })
+    expect(setInput).toHaveBeenCalledExactlyOnceWith('pick', '')
+    await act(async () => root.unmount())
+  })
+
+  it('keeps labels and paths across a two-pixel gap', () => {
+    for (const [label, y] of [['A', 52], ['A\nB', 64]] as const) {
+      const graph = flowGraph({ type: 'flow', nodes: [{ id: 'a', label, y: 0 }, { id: 'b', label, y }],
+        edges: [{ source: 'a', target: 'b', label: 'next' }] })
+      const [link] = routeDiagram(graph, new Map()).edges
+      expect(link!.path).toMatch(/^M.+L/)
+      expect(link!.label?.lines).toEqual(['next'])
+    }
+  })
+
   it('keeps read-only inspection local and respects restored values', async () => {
     const root = createRoot(document.getElementById('root')!)
     const setInput = vi.fn()

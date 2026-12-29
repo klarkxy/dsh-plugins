@@ -49,7 +49,7 @@ function textBox(text: string, size: number, limit: number) {
     const advance = size * (/[^\u0000-\u00ff]/.test(char) ? 1.04 : /[il .,:|]/.test(char) ? .36 : /[MW@]/.test(char) ? .94 : .59)
     if (width + advance > limit || char === '\n') {
       if (lines.length) {
-        line = [...line].slice(0, -1).join('') + '…'
+        line = (width + size <= limit ? line : [...line].slice(0, -1).join('')) + '…'
         widest = limit
         break
       }
@@ -230,9 +230,11 @@ export function routeDiagram(graph: Diagram, moved: Map<string, Point>) {
   for (const list of ports.values()) list.sort((a, b) => a.cross - b.cross)
   const used: Box[] = []
   const edges = connections.map(({ edge, a, b, start, end, sign, horizontal, from, to }) => {
+    const gap = Math.abs(end.y - start.y) - (start.height + end.height) / 2
+    const inset = Math.min(1, Math.max(0, gap / 4))
     const anchor = (node: Box, side: number, list: typeof from) => ({
       x: node.x + node.width * ((list.findIndex(entry => entry.edge === edge) + 1) / (list.length + 1) - .5),
-      y: node.y + side * (node.height / 2 + 1),
+      y: node.y + side * (node.height / 2 + inset),
     })
     const obstacles = nodes.filter(node => node !== a && node !== b)
     const route = elbows(anchor(start, sign, from), anchor(end, -sign, to), horizontal ? obstacles.map(transpose) : obstacles, horizontal ? used.map(transpose) : used)

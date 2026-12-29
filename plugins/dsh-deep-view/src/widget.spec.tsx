@@ -240,6 +240,10 @@ describe('widget interactions without a browser', () => {
     await act(async () => bar.click())
     expect(bar.getAttribute('aria-expanded')).toBe('true')
     expect(document.querySelector('.dvui-view.dvui-collapsed')).toBeNull()
+    const body = document.querySelector('.dvui-body')
+    await act(async () => bar.click())
+    await act(async () => bar.click())
+    expect(document.querySelector('.dvui-body')).toBe(body)
     await act(async () => root.unmount())
   })
   it('shows the actual number on first paint and every update', async () => {

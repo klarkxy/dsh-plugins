@@ -25,6 +25,7 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
   const value = (() => { try { return bind ? lookup(bind) : '' } catch { return '' } })()
   const external = typeof value === 'string' ? value : ''
   const [picked, setPicked] = useState(external)
+  const previous = useRef({ graph, bind })
   const [inspected, setInspected] = useState<string>()
   const [hover, setHover] = useState('')
   const [expanded, setExpanded] = useState(false)
@@ -54,11 +55,14 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
     cancelDrag()
     // An older snapshot may share a binding with a newer graph. Only
     // invalidate a local choice when this graph itself is replaced.
-    if (picked && !graph.nodes.some(item => item.id === picked)) {
-      setPicked(external)
-      if (editable && bind && !external) setInput(bind, '')
+    const last = previous.current
+    previous.current = { graph, bind }
+    if (last.bind === bind && picked && last.graph.nodes.some(item => item.id === picked)
+      && !graph.nodes.some(item => item.id === picked) && (!external || external === picked)) {
+      setPicked('')
+      if (editable && bind) setInput(bind, '')
     }
-  }, [graph])
+  }, [graph, bind])
   useEffect(() => {
     if (expanded && !showDiagram) close()
     else if (expanded) dialog.current?.showModal()
@@ -110,7 +114,6 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
     cancelDrag()
     setDiagram(next)
     setHover('')
-    setInspected(undefined)
   }
   const close = () => {
     cancelDrag()

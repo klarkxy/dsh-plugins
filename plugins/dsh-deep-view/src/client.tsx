@@ -202,7 +202,7 @@ export function ToolCallView(props: SharedViewProps) {
   // Keep one editable owner. The inline occurrence is the durable home after
   // the turn; the composer dock only borrows it while work is still running.
   const standalone = props.surface === 'standalone' || props.surface === undefined
-  const running = props.useSession?.(snapshot => snapshot.running) ?? false
+  const running = props.useSession?.(snapshot => snapshot.running) ?? props.phase !== 'result'
   const editable = standalone || props.surface === 'dock' || (props.surface === 'history' && !running)
   // While the turn runs and the dock above the composer holds the open question,
   // that dock renders the only editable copy. Every other surface keeps the title

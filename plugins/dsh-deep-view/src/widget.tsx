@@ -67,6 +67,7 @@ export type WidgetCardProps = {
   noMotion?: boolean
 }
 type Ctx = {
+  charts: Map<ViewNode, string>
   values: Record<string, unknown>
   setInput(id: string, value: unknown): void
   runAction(set: Record<string, Value>): void
@@ -557,7 +558,7 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
     case 'badge': return <BadgeNode node={node} lookup={lookup} />
     case 'image': return <ImageNode node={node} lookup={lookup} t={t} resolveImage={ctx.resolveImage} />
     case 'table': return <WidgetTable node={node} lookup={lookup} Markdown={Markdown} labels={labels} ask={ctx.ask} t={t} />
-    case 'chart': return <WidgetChart node={node} chartNumber={path.map(index => index + 1).join('.')} lookup={lookup} selected={node.kind === 'scatter' && node.id ? ctx.values[node.id] : undefined} setInput={ctx.setInput} editable={ctx.editable} t={t} ask={ctx.ask} />
+    case 'chart': return <WidgetChart node={node} chartNumber={ctx.charts.size > 1 ? ctx.charts.get(node) : undefined} lookup={lookup} selected={node.kind === 'scatter' && node.id ? ctx.values[node.id] : undefined} setInput={ctx.setInput} editable={ctx.editable} t={t} ask={ctx.ask} />
     case 'progress': return <WidgetProgress node={node} lookup={lookup} t={t} />
     case 'callout': return <WidgetCallout node={node} lookup={lookup} Markdown={Markdown} labels={labels} />
     case 'sources': return <WidgetSources node={node} t={t} />
@@ -577,7 +578,12 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
     default: return null
   }
 }
-export function WidgetView({ view, onSubmit, onFillDraft, settled = false, closed = false, answer = null, busy = false, ButtonComponent, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, values: controlled, onValuesChange, skeletons, resolveImage, ask, scopeRef }: Omit<WidgetCardProps, 'title' | 'onAsk'> & { ask?: AskHandler; /** Receives the live value scope, so a card-level copy reads current values. */ scopeRef?: { current: ((name: string) => unknown) | undefined } }) {
+export function WidgetView({ view, onSubmit, onFillDraft, settled = false, closed = false, answer = null, busy = false, ButtonComponent, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, values: controlled, onValuesChange, skeletons, resolveImage, ask, scopeRef }: Omit<WidgetCardProps, 'title' | 'onAsk'> & {
+  /** @deprecated Charts now own their menus. */
+  registerChart?: unknown
+  /** @deprecated Charts refresh themselves. */
+  refreshCharts?: () => void
+  ask?: AskHandler; /** Receives the live value scope, so a card-level copy reads current values. */ scopeRef?: { current: ((name: string) => unknown) | undefined } }) {
   const skeletonAt = useMemo(() => skeletonLookup(skeletons), [skeletons])
   const stateDefaults = useMemo(() => viewState(view), [view])
   const inputs = useMemo(() => viewInputs(view) as ViewNode[], [view])
@@ -820,7 +826,17 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
   const submitPrimary = primaryId === undefined || (submit === undefined && fill === undefined)
     ? undefined
     : () => { (submit ?? fill)!(primaryId, {}) }
+  const charts = useMemo(() => {
+    const numbers = new Map<ViewNode, string>()
+    const visit = (item: ViewNode) => {
+      if (item.type === 'chart') numbers.set(item, String(numbers.size + 1))
+      item.children?.forEach(visit)
+    }
+    visit(view)
+    return numbers
+  }, [view])
   const ctx: Ctx = {
+    charts,
     onSubmit: submit, onFillDraft: fill, submitPrimary, settled, closed, answer, busy, editable, lookup, values: current, ButtonComponent,
     locked: settled || closed || busy, answerLocked: settled || busy || submit === undefined, fillLocked: settled || busy || fill === undefined,
     setInput, runAction, resolveImage, ask,
@@ -877,6 +893,8 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onD
   const selfFramed = !title && !onDismiss && (view.type === 'callout' || view.type === 'sources')
   const showHead = Boolean(title || onDismiss || copyable)
   const showBody = !collapsible || expanded
+  const [visited, setVisited] = useState(showBody)
+  useEffect(() => { if (showBody) setVisited(true) }, [showBody])
   const toolsOnlyHead = !title && !onDismiss && copyable
   return <div className={`dvui-view ${framed ? 'dvui-framed' : 'dvui-bare'}${selfFramed ? ' dvui-bare-inline' : ''}${settled ? ' dvui-settled' : ''}${closed ? ' dvui-closed' : ''}${embedded ? ' dvui-embedded' : ''}${collapsible && !expanded ? ' dvui-collapsed' : ''}`} data-dvui-streaming={streaming ? '' : undefined} role="group" aria-labelledby={title && showBody ? titleId : undefined} aria-label={title && showBody ? undefined : title || t('View')} aria-busy={busy || undefined}>
     {collapsible && answer ? <button type="button" className="dvui-settled-bar" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
@@ -884,7 +902,7 @@ export function WidgetCard({ title = '', view, onSubmit, onFillDraft, onAsk, onD
       <span className="dvui-settled-text">{settledCardSummary(title, view, answer, t)}</span>
       <span className="dvui-settled-toggle">{expanded ? t('Collapse') : t('Expand')}</span>
     </button> : null}
-    {showBody && <>
+    {(showBody || visited) && <>
       {showHead ? <div className={`dvui-head${toolsOnlyHead ? ' dvui-head-tools-only' : ''}`}>{title ? <p className="dvui-title" id={titleId}>{title}</p> : null}{copyable ? <button type="button" className="dvui-icon-action" aria-label={t('Copy as Markdown table')} onClick={copyMarkdown}><CopyIcon /></button> : null}{onDismiss ? <button type="button" className="dvui-dismiss" aria-label={t('Dismiss view')} onClick={onDismiss} disabled={busy}>×</button> : null}</div> : null}
       <div className="dvui-body"><WidgetView view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} ask={ask} settled={settled} closed={closed} answer={answer} busy={busy} ButtonComponent={ButtonComponent} t={t} labels={labels} Markdown={Markdown} values={values} onValuesChange={onValuesChange} skeletons={skeletons} resolveImage={resolveImage} scopeRef={scopeRef} /></div>
       {note ? <p className="dvui-card-note" role="status">{note}</p> : null}
