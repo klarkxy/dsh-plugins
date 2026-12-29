@@ -144,6 +144,9 @@ class AcpWorker {
       this.stderrTail = redactSecrets((this.stderrTail + NL + error.message).slice(-8192))
     })
     child.once('close', () => {
+      if (!this.closed && child.pid && process.platform !== 'win32') {
+        try { process.kill(-child.pid, 'SIGKILL') } catch { /* no remaining members of our detached group */ }
+      }
       this.closed = true
       if (this.idleTimer) clearTimeout(this.idleTimer)
       this.engine.workerClosed(this)
@@ -289,7 +292,7 @@ class AcpWorker {
       if (session) {
         session.configOptions = (response as { configOptions?: SessionConfigOption[] }).configOptions
         const applied = session.configOptions?.find(item => item.id === configId)
-        if (applied && applied.currentValue !== value) throw new Error('The agent did not apply the selected value.')
+        if (!applied || applied.currentValue !== value) throw new Error('The agent did not apply the selected value.')
       }
     } catch (error) {
       throw this.processError('set ACP configuration ' + configId, error)
@@ -362,7 +365,10 @@ class AcpWorker {
 
   async closeSession(acpSessionId: string): Promise<void> {
     if (!this.sessions.has(acpSessionId)) return
-    if (this.sessions.get(acpSessionId)?.busy) this.draining.add(acpSessionId)
+    if (this.sessions.get(acpSessionId)?.busy) {
+      if (this.definition.sessionPerProcess) return this.dispose('stuck-session')
+      this.draining.add(acpSessionId)
+    }
     this.sessions.get(acpSessionId)?.releaseBridge?.()
     this.touch()
     this.sessions.delete(acpSessionId)

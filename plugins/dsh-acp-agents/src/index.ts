@@ -29,6 +29,8 @@ const storedSessionSchema = z.object({
   revision: z.string().optional(),
   acpSessionId: z.string().min(1).max(300).optional(),
   cwd: z.string().min(1).max(4096),
+  historyDigest: z.string().optional(),
+  lastInputs: z.array(z.string()).max(100).optional(),
   deliveredMessageIds: z.array(z.string().min(1).max(300)).max(100),
 }).strict()
 
@@ -129,7 +131,7 @@ export async function apply(ctx: Context, config: PluginConfig = {}): Promise<vo
       logger,
     })
     let adapter!: AcpLlmAdapter
-    const mcp = new DshMcpBridgeServer((sessionId, name, args) => adapter.handleMcpCall(sessionId, name, args), logger)
+    const mcp = new DshMcpBridgeServer((sessionId, name, args, signal) => adapter.handleMcpCall(sessionId, name, args, signal), logger)
     disposers.push(() => mcp.close())
     adapter = new AcpLlmAdapter(engine, host, {
       get: key => table.get(key),
@@ -146,7 +148,10 @@ export async function apply(ctx: Context, config: PluginConfig = {}): Promise<vo
       const routes = manager.routes()
       if (registration) registration.replace?.(routes)
       else if (routes.length) registration = host.llm.registerAdapter(routes, adapter) as (() => void) & { replace?(providers: string[]): void }
-      if (probeVersions) await manager.refresh({ probeVersions, signal, rescan: false })
+      if (probeVersions) {
+        adapter.invalidateCatalogs()
+        await manager.refresh({ probeVersions, signal, rescan: false })
+      }
     }
     await refreshRoutes(false, undefined, true)
 

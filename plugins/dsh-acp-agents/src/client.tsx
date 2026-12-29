@@ -240,8 +240,9 @@ export function AcpSettingsPage({ client }: { client: AcpClient }) {
       saved?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+      if (!state.clis.length) await load(false).catch(() => {})
     } finally { setBusy(false) }
-  }, [client, load])
+  }, [client, load, state.clis.length])
   return <section className="dsh-acp-agents-root dsh-ui-page" aria-label={text(zh, 'ACP 智能体', 'ACP Agents')}>
     <style>{officialUiCss('dsh-acp-agents-root')}{acpAgentsScopedCss}</style>
     <div className="acp-row">

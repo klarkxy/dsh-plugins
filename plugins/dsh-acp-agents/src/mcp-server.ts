@@ -21,7 +21,7 @@ export interface McpToolResult {
   isError?: boolean
 }
 
-export type McpCallHandler = (sessionId: string, name: string, args: unknown) => Promise<McpToolResult>
+export type McpCallHandler = (sessionId: string, name: string, args: unknown, signal?: AbortSignal) => Promise<McpToolResult>
 
 interface SessionRecord {
   sessionId: string
@@ -29,6 +29,8 @@ interface SessionRecord {
   tools: ToolSchema[]
   signature: string
   mcpSessionId?: string
+  pending: Map<unknown, AbortController>
+  connected?: boolean
   sse: Set<ServerResponse>
 }
 
@@ -113,7 +115,7 @@ export class DshMcpBridgeServer {
     let record = this.sessions.get(sessionId)
     if (!record) {
       const token = randomBytes(32).toString('base64url')
-      record = { sessionId, token, tools: [], signature: '[]', sse: new Set() }
+      record = { sessionId, token, tools: [], signature: '[]', sse: new Set(), pending: new Map() }
       this.sessions.set(sessionId, record)
       this.tokens.set(token, record)
     }
@@ -125,6 +127,8 @@ export class DshMcpBridgeServer {
     if (!record || record.token !== token) return
     this.sessions.delete(sessionId)
     this.tokens.delete(token)
+    for (const controller of record.pending.values()) controller.abort()
+    record.pending.clear()
     for (const res of record.sse) res.end()
     record.sse.clear()
   }
@@ -240,6 +244,8 @@ export class DshMcpBridgeServer {
       ...record.mcpSessionId ? { 'mcp-session-id': record.mcpSessionId } : {},
     })
     res.write(': connected\n\n')
+    if (record.connected) res.write('data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n')
+    record.connected = true
     record.sse.add(res)
     const keepalive = setInterval(() => {
       try { res.write(': keepalive\n\n') } catch { /* closed */ }
@@ -257,7 +263,10 @@ export class DshMcpBridgeServer {
       return jsonRpcError(message?.id, -32600, 'invalid JSON-RPC request')
     }
     const id = message.id
-    if (id === undefined) return undefined
+    if (id === undefined) {
+      if (message.method === 'notifications/cancelled') record.pending.get(message.params?.requestId)?.abort()
+      return undefined
+    }
     const method = message.method
     try {
       if (method === 'initialize') {
@@ -284,7 +293,11 @@ export class DshMcpBridgeServer {
         const name = typeof params.name === 'string' ? params.name : ''
         if (!record.tools.some(tool => tool.name === name)) return jsonRpcError(id, -32602, `unknown tool "${name}"`)
         if (this.sessions.get(record.sessionId) !== record) throw new Error('MCP session closed.')
-        return jsonRpcResult(id, await this.onCall(record.sessionId, name, params.arguments))
+        if (record.pending.has(id)) return jsonRpcError(id, -32600, 'duplicate request id')
+        const controller = new AbortController()
+        record.pending.set(id, controller)
+        try { return jsonRpcResult(id, await this.onCall(record.sessionId, name, params.arguments, controller.signal)) }
+        finally { record.pending.delete(id) }
       }
       return jsonRpcError(id, -32601, `method not found: ${method}`)
     } catch (error) {
@@ -293,14 +306,7 @@ export class DshMcpBridgeServer {
   }
 
   async close(): Promise<void> {
-    for (const record of this.sessions.values()) {
-      for (const res of record.sse) {
-        try { res.end() } catch { /* closed */ }
-      }
-      record.sse.clear()
-    }
-    this.sessions.clear()
-    this.tokens.clear()
+    for (const record of this.sessions.values()) this.release(record.sessionId, record.token)
     this.closed = true
     await this.startPromise?.catch(() => {})
     const server = this.server

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, rename, rm } from 'node:fs/promises'
+import { mkdir, rename, rm, rmdir } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { cliEnvironment, runCli } from '@klarkxy/dsh-plugin-kit/cli-process'
 import type { PluginLogger } from '@klarkxy/dsh-plugin-kit/logger'
@@ -47,7 +47,6 @@ export interface CustomAgentStoreTable {
 const VERSION_TIMEOUT_MS = 5_000
 const STATUS_TIMEOUT_MS = 10_000
 const LOGIN_TIMEOUT_MS = 10 * 60_000
-const NL = String.fromCharCode(10)
 
 interface LoginOperation extends LoginOperationState {
   controller: AbortController
@@ -90,7 +89,7 @@ export function extractLoginDetails(text: string): { url?: string; deviceCode?: 
     /(?:device code|user code|verification code|one-time code|设备码|验证码|\bcode)\s*[:：]\s*([A-Z0-9][A-Z0-9-]{3,19})\b/i,
   ]
   for (const pattern of devicePatterns) {
-    const match = text.match(pattern)
+    const match = text.replace(/https?:\/\/\S+/gi, '').match(pattern)
     if (match) { out.deviceCode = match[1]; break }
   }
   return out
@@ -293,8 +292,18 @@ export class AcpAccountManager {
     const key = accountKey(cli, id)
     await this.mutate(key, async () => {
       if (this.options.accounts.get(key)) throw new Error('That account id already exists for this CLI.')
-      await mkdir(this.accountDir(cli, id), { recursive: true })
-      await this.options.accounts.put(key, { version: 1, cli, id, name, createdAt: Date.now() })
+      const dir = this.accountDir(cli, id)
+      await mkdir(join(this.accountsRoot, cli), { recursive: true })
+      try { await mkdir(dir) }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('This account directory already exists. Choose another ID or move the old directory first.')
+        throw error
+      }
+      try { await this.options.accounts.put(key, { version: 1, cli, id, name, createdAt: Date.now() }) }
+      catch (error) {
+        await rmdir(dir).catch(() => {}) // Never remove files created by another process.
+        throw error
+      }
     })
   }
 
@@ -325,7 +334,10 @@ export class AcpAccountManager {
           if (moved) await rename(backup, target)
           throw error
         }
-        if (moved) await rm(backup, { recursive: true, force: true, maxRetries: 3 })
+        if (moved) {
+          try { await rm(backup, { recursive: true, force: true, maxRetries: 3 }) }
+          catch { throw new Error('Account removed. Close the CLI and remove the remaining account files at ' + backup) }
+        }
       } finally {
         this.deleting.delete(route)
         if (!this.stopped && this.options.accounts.get(key)) await this.refresh({ rescan: false })
@@ -396,7 +408,9 @@ export class AcpAccountManager {
           let tail = ''
           pipe?.on('data', (chunk: Buffer) => {
             tail = (tail + decoder.write(chunk)).slice(-8192)
-            for (const line of tail.split(/\r?\n/)) onOutput(line)
+            const lines = tail.split(/\r?\n/)
+            tail = lines.at(-1) ?? ''
+            for (const line of lines) onOutput(line)
           })
         }
         return child
@@ -516,7 +530,7 @@ export class AcpAccountManager {
     }
     try {
       const output = await this.commandOutput(spec, spec.login, operation.accountId, this.options.loginTimeoutMs ?? LOGIN_TIMEOUT_MS, operation.controller.signal, consume)
-      for (const line of `${output.stdout}${NL}${output.stderr}`.split(/\r?\n/)) consume(line)
+      // Both streams were consumed as the command produced them.
       if (output.exitCode !== 0) throw new Error(`The login command exited with code ${output.exitCode}.`)
     } catch (error) {
       if (operation.controller.signal.aborted) throw abortError()
@@ -541,7 +555,8 @@ export class AcpAccountManager {
     return {
       clis: BUILTIN_CLIS.map(spec => {
         const rows: AccountState[] = []
-        if (this.discovered.has(spec.id)) {
+        if (this.discovered.has(spec.id) || [...this.logins.values()].some(login =>
+          login.cli === spec.id && !login.accountId && login.status === 'running')) {
           const route = routeForAccount(spec.id)
           rows.push({ name: 'Default', route, defaultAccount: true, status: this.statuses.get(route) ?? this.initialStatus(spec), canDelete: false })
         }

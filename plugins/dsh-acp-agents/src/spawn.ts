@@ -61,11 +61,12 @@ export function resolveOnPath(command: string, env: NodeJS.ProcessEnv): string |
     const direct = expandHome(command)
     return isAbsolute(direct) && executableExists(direct) ? direct : undefined
   }
-  const path = env.PATH ?? env.Path ?? env.path ?? ''
+  const path = env.PATH ?? env.Path ?? env.path ?? Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? ''
   const extensions = [...new Set([...(hasExtension(command) ? [''] : []), ...pathExtensions(env)])]
   for (const directory of path.split(delimiter).filter(Boolean)) {
     for (const extension of extensions) {
-      const candidate = resolvePath(directory, command + extension)
+      const root = process.platform === 'win32' ? directory.replace(/^"(.+)"$/, '$1') : directory
+      const candidate = resolvePath(root, command + extension)
       if (executableExists(candidate)) return candidate
     }
   }
@@ -76,9 +77,9 @@ function expandShimVariable(text: string, shimPath: string): string {
   const base = dirname(shimPath)
   const sep = process.platform === 'win32' ? BS : '/'
   return text
-    .replaceAll(/%~dp0%?|%dp0%|%script_dir%/giu, base + sep)
-    .replaceAll('$basedir/', base + '/')
-    .replaceAll('$basedir' + BS, base + BS)
+    .replaceAll(/%~dp0%?|%dp0%|%script_dir%/giu, () => base + sep)
+    .replaceAll('$basedir/', () => base + '/')
+    .replaceAll('$basedir' + BS, () => base + BS)
 }
 
 type ShimTarget = { path: string; kind: 'node-script' | 'executable'; fixed?: string[] }

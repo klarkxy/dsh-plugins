@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 export type CliPlatform = NodeJS.Platform | 'default'
 
@@ -96,7 +96,7 @@ export function supportsAccounts(spec: BuiltinCliSpec, platform: NodeJS.Platform
 export function accountEnvironment(spec: BuiltinCliSpec, accountDir?: string, platform: NodeJS.Platform = process.platform, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...spec.env }
   for (const key of spec.passthroughEnv ?? []) {
-    if (parent[key] !== undefined) env[key] = parent[key]
+    if (parent[key]) env[key] = key === isolationKey(spec, platform) ? resolve(parent[key]) : parent[key]
   }
   if (accountDir) {
     const key = isolationKey(spec, platform)

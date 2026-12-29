@@ -130,7 +130,7 @@ function harness(env: Record<string, string> = {}, existingDir?: string, idleMs 
     permissionPresets: { current: () => 'default', resolve: () => ({ sandbox: 'workspace-write' }) },
   }
   let adapter!: AcpLlmAdapter
-  const mcp = new DshMcpBridgeServer((sessionId, name, args) => adapter.handleMcpCall(sessionId, name, args))
+  const mcp = new DshMcpBridgeServer((sessionId, name, args, signal) => adapter.handleMcpCall(sessionId, name, args, signal))
   adapter = new AcpLlmAdapter(engine, host, {
     get: key => store.get(key),
     put: (key, value) => { store.set(key, value) },
