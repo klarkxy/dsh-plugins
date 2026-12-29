@@ -14,7 +14,7 @@ import {
 import { locationOf, toolRunEqual, toolRunFor, type RootSnap, type RootSnapNode, type RunMember } from './run.ts'
 import {
   argsRawOf, argsRecord, callText, changeStats, classifyPatchLines, displayPath,
-  editDiff, projectRun, toolNameOf, type ToolBlock,
+  compareEdit, editDiff, projectRun, toolNameOf, type ToolBlock,
 } from './project.ts'
 import { styles } from './styles.ts'
 
@@ -243,7 +243,6 @@ export function ToolGraphNode(props: ToolGraphProps) {
         {graph.rows.map(row => {
           const block = projected.blocks.get(row.id)
           const text = texts.get(row.id)
-          const stats = block ? changeStats(block) : undefined
           const batch = row.batchId ? batchById.get(row.batchId) : undefined
           const parallel = row.fork && batch && batch.memberIds.length >= 2 ? batch.memberIds.length : 0
           const expanded = open.has(row.id)
@@ -254,7 +253,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
           const rawName = row.call.name || row.id
           const useNative = nativeTree !== undefined && block !== undefined && failedRows.get(row.id) !== resetKey
           const fallbackRow = (
-            <>
+            <FallbackChanges block={block}>{(stats, edit) => <>
               <button
                 type="button"
                 className="tgr-row-button"
@@ -286,8 +285,8 @@ export function ToolGraphNode(props: ToolGraphProps) {
                   </svg>
                 </span>
               </button>
-              {expanded && block ? <Detail block={block} text={text} copy={copy} cwd={cwd} /> : null}
-            </>
+              {expanded && block ? <Detail block={block} edit={edit} text={text} copy={copy} cwd={cwd} /> : null}
+            </>}</FallbackChanges>
           )
           return (
             <li
@@ -392,7 +391,23 @@ function Glyph(props: { row: GraphRow; cx: number; cy: number }) {
   )
 }
 
+// Native rows never mount this component. Retain the match indices across
+// layout, expansion and streaming updates and build line objects only on demand.
+type EditComparison = ReturnType<typeof compareEdit>
+function FallbackChanges({ block, children }: {
+  block: ToolBlock | undefined
+  children(stats: ReturnType<typeof changeStats>, edit?: EditComparison): ReactNode
+}) {
+  const args = useMemo(() => block && toolNameOf(block) === 'edit' ? argsRecord(block) : undefined, [block])
+  const before = args?.old_string ?? args?.oldString
+  const after = args?.new_string ?? args?.newString
+  const edit = useMemo(() => args ? compareEdit(before, after) : undefined, [!!args, before, after])
+  const stats = useMemo(() => block ? changeStats(block, edit) : undefined, [block, edit])
+  return children(stats, edit)
+}
+
 interface DetailProps {
+  readonly edit?: EditComparison
   readonly block: ToolBlock
   readonly text: ReturnType<typeof callText> | undefined
   readonly copy: TrajectoryCopy
@@ -417,13 +432,10 @@ function Detail(props: DetailProps) {
     if (result) sections.push(<LineBlock key="output" copy={copy} label={copy.output} lines={linesOf(result)} />)
   } else if (name === 'edit') {
     sections.push(<PathLine key="path" path={stringArg(args, 'path') || stringArg(args, 'file_path')} copy={copy} cwd={props.cwd} />)
-    const oldText = stringArg(args, 'old_string') || stringArg(args, 'oldString')
-    const newText = stringArg(args, 'new_string') || stringArg(args, 'newString')
-    const changed = editDiff(oldText, newText)
-    const diff = [
-      ...changed.removed.map(text => ({ text: `- ${text}`, tone: 'remove' })),
-      ...changed.added.map(text => ({ text: `+ ${text}`, tone: 'add' })),
-    ]
+    const diff = (props.edit ? editDiff(props.edit) : []).map(({ kind, text }) => ({
+      text: (kind === 'add' ? '+ ' : kind === 'remove' ? '- ' : '  ') + text,
+      tone: kind === 'context' ? '' : kind,
+    }))
     if (diff.length) sections.push(<LineBlock key="diff" copy={copy} label={copy.diff} lines={diff} />)
     if (args?.replace_all === true) sections.push(<div key="replace-all" className="tgr-detail-note">{copy.replaceAll}</div>)
     if (result) sections.push(<LineBlock key="result" copy={copy} label={copy.result} lines={linesOf(result)} />)
