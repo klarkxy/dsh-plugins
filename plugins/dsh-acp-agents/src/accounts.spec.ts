@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
-import { delimiter, join } from 'node:path'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
 import { accountArgs, accountEnvironment, builtinCli, copyableLoginCommand, supportsAccounts } from './catalog.ts'
 import { AcpAccountManager, extractLoginDetails, type StoredAcpAccount, type StoredCustomAgent } from './accounts.ts'
@@ -8,7 +9,7 @@ import { AcpAccountManager, extractLoginDetails, type StoredAcpAccount, type Sto
 const tempRoots: string[] = []
 
 async function tempRoot(): Promise<string> {
-  const root = await mkdtemp('H:/Temp/acp-accounts-test-')
+  const root = await mkdtemp(join(tmpdir(), 'acp-accounts-test-'))
   tempRoots.push(root)
   return root
 }
@@ -56,6 +57,10 @@ function manager(root: string, patch: Record<string, unknown> = {}) {
 }
 
 async function fakeNpmCli(root: string, command: string, script: string): Promise<void> {
+  if (process.platform !== 'win32') {
+    await writeFile(join(root, command), `#!${process.execPath}\n${script}`, { mode: 0o755 })
+    return
+  }
   await writeFile(join(root, `${command}.js`), script)
   await writeFile(join(root, `${command}.cmd`), `@ECHO off\r\n"%_prog%" "%~dp0${command}.js" %*\r\n`)
 }
@@ -63,7 +68,7 @@ async function fakeNpmCli(root: string, command: string, script: string): Promis
 async function withPath<T>(path: string, run: () => Promise<T>): Promise<T> {
   const oldPath = process.env.PATH
   const oldPathExt = process.env.PATHEXT
-  process.env.PATH = path + delimiter + (process.env.SystemRoot ?? 'C:/Windows')
+  process.env.PATH = path
   process.env.PATHEXT = '.COM;.EXE;.BAT;.CMD'
   try { return await run() } finally {
     if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath

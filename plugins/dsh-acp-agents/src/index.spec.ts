@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -10,8 +13,10 @@ vi.mock('@klarkxy/dsh-plugin-kit/host-rpc', () => ({
 import { apply } from './index.ts'
 
 const contexts: Context[] = []
+const profiles: string[] = []
 afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
+  for (const dir of profiles.splice(0)) await rm(dir, { recursive: true, force: true, maxRetries: 5 })
 })
 
 function memoryTable() {
@@ -31,12 +36,14 @@ async function mounted() {
   const tables = { sessions: memoryTable(), accounts: memoryTable(), custom_agents: memoryTable() }
   const registrations: string[][] = []
   const replaces: string[][] = []
-  ctx.provide('profileContext', { dir: 'H:/Temp/acp-index-test-profile' } as never)
+  const dir = await mkdtemp(join(tmpdir(), 'acp-index-test-'))
+  profiles.push(dir)
+  ctx.provide('profileContext', { dir } as never)
   ctx.provide('storageDomain', { open: async () => ({ table: (name: keyof typeof tables) => tables[name], close: async () => {} }) } as never)
   ctx.provide('webServer', {} as never)
   ctx.provide('connection', {} as never)
   ctx.provide('agents', { get: () => undefined } as never)
-  ctx.provide('workingDirectory', { get: () => undefined, defaultDirectory: 'H:/Temp' } as never)
+  ctx.provide('workingDirectory', { get: () => undefined, defaultDirectory: dir } as never)
   ctx.provide('permissionPresets', { resolve: () => undefined } as never)
   ctx.provide('approval', { request: async () => { throw new Error('not in test') } } as never)
   ctx.provide('attachments', { get: async () => undefined } as never)
