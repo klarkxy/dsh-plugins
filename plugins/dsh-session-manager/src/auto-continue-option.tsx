@@ -5,6 +5,7 @@
  * rejection refetches, and 'session-locked' explains itself in the tooltip.
  */
 import { IconChevronDownOutlineRegular, IconRefreshOutlineRegular, Menu, Pill, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { callPluginRpc, RpcError } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AUTO_CONTINUE_STATUS_ENDPOINT,
@@ -14,24 +15,6 @@ import {
 } from './contracts.ts'
 import { FREE_CHAT_ROOT } from './styles.ts'
 import { uiText, type CopyLocale } from './ui-copy.ts'
-
-class RpcError extends Error {
-  readonly code: string
-  constructor(code: string, message: string) {
-    super(message)
-    this.name = 'RpcError'
-    this.code = code
-  }
-}
-
-async function rpc<T>(call: (endpoint: string, payload: unknown) => Promise<unknown>, endpoint: string, payload: unknown): Promise<T> {
-  const result = await call(endpoint, payload) as { ok: true; value: T } | { ok: false; error?: { code?: string; message?: string } } | undefined
-  if (!result || result.ok !== true) {
-    const failed = result && 'error' in result ? result.error : undefined
-    throw new RpcError(failed?.code ?? 'unknown', failed?.message ?? '')
-  }
-  return result.value
-}
 
 export interface AutoContinueSessionSnapshotLike {
   openState?: string
@@ -71,7 +54,7 @@ export function AutoContinueOption({ sessionId, call, subscribeGeneration, useSe
     const generation = generationRef.current
     const seq = ++readSeqRef.current
     try {
-      const next = await rpc<AutoContinueStatus>(call, AUTO_CONTINUE_STATUS_ENDPOINT, { sessionId })
+      const next = await callPluginRpc<AutoContinueStatus>(call, AUTO_CONTINUE_STATUS_ENDPOINT, { sessionId })
       if (generationRef.current !== generation || seq !== readSeqRef.current) return
       setStatus(prev => prev && prev.sessionId === next.sessionId && next.revision < prev.revision ? prev : next)
     } catch {
@@ -111,7 +94,7 @@ export function AutoContinueOption({ sessionId, call, subscribeGeneration, useSe
     setSaving(true)
     setNotice('')
     try {
-      const next = await rpc<AutoContinueStatus>(call, AUTO_CONTINUE_UPDATE_ENDPOINT, {
+      const next = await callPluginRpc<AutoContinueStatus>(call, AUTO_CONTINUE_UPDATE_ENDPOINT, {
         sessionId, mode, expectedRevision: status.revision,
       })
       if (generationRef.current !== generation) return
