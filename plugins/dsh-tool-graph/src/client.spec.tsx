@@ -12,6 +12,7 @@ import * as geometry from './geometry.ts'
 import { installToolGraphSlot, type BridgeSlotRegistry, type StoredSlotEntry } from './native-bridge.tsx'
 import type { RootSnap, RootSnapNode } from './run.ts'
 import type { ToolBlock } from './project.ts'
+import { styles } from './styles.ts'
 
 describe('tool-call slot', () => {
   it('injects locale and slots and replaces only the tool-call chat node', () => {
@@ -90,6 +91,7 @@ function render(props: ToolGraphProps): { root: Root; element: HTMLElement } {
 }
 
 const zhLocale = { getSnapshot: () => ({ active: 'zh-CN' }), subscribe: () => () => {} }
+const enLocale = { getSnapshot: () => ({ active: 'en-US' }), subscribe: () => () => {} }
 
 describe('run trajectory rendering', () => {
   let mounted: Root | undefined
@@ -446,6 +448,110 @@ describe('run trajectory rendering', () => {
     const burstWarns = warns.filter(w => w.event === 'layout.measure_burst')
     expect(burstWarns).toHaveLength(1)
     expect(burstWarns[0]?.context).toMatchObject({ rowCount: 1, useNative: false })
+  })
+
+  it('exposes keyboard-focusable labeled .tgr-block regions and accessible focus/target CSS rules', () => {
+    const output = Array.from({ length: 16 }, (_, index) => `line ${index + 1}`).join('\n')
+    const bash = node('bash-a11y', settled('sh-a11y', 'bash', 0, 10, 1, {
+      command: 'pnpm test', description: 'Run tests',
+    }, output))
+    const view = render({ node: bash, useChat: chat(snapFor([bash])), locale: enLocale })
+    mounted = view.root
+    act(() => { (view.element.querySelector('[data-call-id="sh-a11y"]') as HTMLButtonElement).click() })
+
+    const blocks = Array.from(view.element.querySelectorAll('.tgr-block')) as HTMLElement[]
+    expect(blocks).toHaveLength(2)
+    const labelIds = new Set<string>()
+    for (const block of blocks) {
+      expect(block.tabIndex).toBe(0)
+      expect(block.getAttribute('role')).toBe('region')
+      const labelledBy = block.getAttribute('aria-labelledby')
+      expect(labelledBy).toBeTruthy()
+      labelIds.add(labelledBy!)
+      const labelEl = document.getElementById(labelledBy!)
+      expect(labelEl?.classList.contains('tgr-detail-label')).toBe(true)
+      expect(labelEl?.textContent).toBeTruthy()
+    }
+    expect(labelIds.size).toBe(2)
+
+    // Toggling .tgr-more keeps static tabIndex and region labeling intact.
+    const more = view.element.querySelector('.tgr-more') as HTMLButtonElement
+    act(() => { more.click() })
+    expect(blocks[1]?.tabIndex).toBe(0)
+    expect(blocks[1]?.getAttribute('role')).toBe('region')
+
+    // Verify stylesheet rules for focus ring, 24px target sizing, sr-only, and forced-colors.
+    expect(styles).toMatch(/\.tgr-root \.tgr-block:focus-visible\s*\{[^}]*outline:[^}]*--dsw-focus-ring-width[^}]*--dsw-focus-ring-color/)
+    expect(styles).toMatch(/\.tgr-root \.tgr-more\s*\{[^}]*display:\s*inline-flex[^}]*align-items:\s*center[^}]*min-width:\s*24px[^}]*min-height:\s*24px/)
+    expect(styles).toContain('.tgr-root .tgr-sr-only')
+    expect(styles).toMatch(/@media \(forced-colors: active\)\s*\{[\s\S]*\.tgr-root \.tgr-block:focus-visible[\s\S]*\.tgr-root \.tgr-more/)
+  })
+
+  it('renders timeline aria-label and .tgr-sr-only branch and parallel hierarchy text in fallback and native modes', () => {
+    const subChild = settled('sub-1', 'read', 10, 20, 1, { path: 'src/a.ts' })
+    const parent = node('p', {
+      ...settled('pa', 'subagent', 0, 30, 1, { description: 'Inspect code' }),
+      subCalls: [subChild],
+    })
+    const sibling = node('s', settled('pb', 'grep', 5, 25, 1, { pattern: 'foo' }))
+    const nextStep = node('n', settled('pc', 'read', 40, 50, 2, { path: 'src/b.ts' }))
+    const snap = snapFor([parent, sibling, nextStep])
+
+    // Fallback mode (en)
+    const fallbackView = render({ node: parent, useChat: chat(snap), locale: enLocale })
+    mounted = fallbackView.root
+    const fallbackList = fallbackView.element.querySelector('ol.tgr-rows')
+    expect(fallbackList?.getAttribute('aria-label')).toBe('Tool call trajectory')
+    expect(fallbackList?.querySelectorAll('ol')).toHaveLength(0)
+    expect(fallbackList?.children).toHaveLength(4)
+
+    const fallbackSr = (id: string) => fallbackView.element.querySelector(`.tgr-row-button[data-call-id="${id}"] .tgr-sr-only`)?.textContent ?? null
+    expect(fallbackSr('pa')).toBe(', Parallel group item 1 of 2')
+    expect(fallbackSr('sub-1')).toBe(', Child of Subtask Inspect code')
+    expect(fallbackSr('pb')).toBe(', Branch depth 1, Parallel group item 2 of 2')
+    expect(fallbackSr('pc')).toBeNull()
+    expect(fallbackView.element.querySelector('.tgr-row-button[data-call-id="sub-1"]')?.textContent).toContain('src/a.ts, Child of Subtask Inspect code')
+
+    act(() => { fallbackView.root.unmount() })
+    mounted = undefined
+
+    // Native mode (zh)
+    function FakeNativeTree(treeProps: Record<string, unknown>) {
+      const n = treeProps.node as { data: { root: ToolBlock } }
+      return <div className="native-card">{n.data.root.callId}</div>
+    }
+    const nativeView = render({
+      node: parent,
+      useChat: chat(snap),
+      locale: zhLocale,
+      nativeTree: FakeNativeTree,
+    })
+    mounted = nativeView.root
+    const nativeList = nativeView.element.querySelector('ol.tgr-rows')
+    expect(nativeList?.getAttribute('aria-label')).toBe('工具调用轨迹')
+    expect(nativeList?.querySelectorAll('ol')).toHaveLength(0)
+    expect(nativeList?.children).toHaveLength(4)
+
+    const nativeSr = (id: string) => nativeView.element.querySelector(`li.tgr-row[data-call-id="${id}"] .tgr-native-host > .tgr-sr-only`)?.textContent ?? null
+    expect(nativeSr('pa')).toBe('并行组第 1 项，共 2 项')
+    expect(nativeSr('sub-1')).toBe('属于 子任务 Inspect code')
+    expect(nativeSr('pb')).toBe('分支层级 1，并行组第 2 项，共 2 项')
+    expect(nativeSr('pc')).toBeNull()
+
+    act(() => { nativeView.root.unmount() })
+    mounted = undefined
+
+    // An unnamed parent without a summary should not leak its raw callId into child sr-only text.
+    const orphanSub = settled('sub-orphan', 'read', 10, 20, 1, { path: 'src/c.ts' })
+    const unnamedParent = node('up', {
+      ...settled('call_opaque_123', '', 0, 30, 1),
+      call: { name: '', argsRaw: '' },
+      subCalls: [orphanSub],
+    })
+    const unnamedView = render({ node: unnamedParent, useChat: chat(snapFor([unnamedParent])), locale: enLocale })
+    mounted = unnamedView.root
+    const orphanSr = unnamedView.element.querySelector('.tgr-row-button[data-call-id="sub-orphan"] .tgr-sr-only')?.textContent ?? null
+    expect(orphanSr).toBeNull()
   })
 })
 
