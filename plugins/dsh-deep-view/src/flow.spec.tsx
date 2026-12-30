@@ -416,10 +416,16 @@ describe('FlowView drag throttling and preview routing', () => {
     expect(routeDiagram).not.toHaveBeenCalled()
     expect(routeDragPreview).not.toHaveBeenCalled()
 
+    const graph = flowGraph(dragDiagram)
+    const originA = graph.nodes.find(n => n.id === 'a')!
+    const expectedPos = { x: originA.x + 90, y: originA.y + 60 }
+
     // Flushing the single animation frame applies one preview update for the latest coordinates.
     await frames.flush()
     expect(routeDiagram).not.toHaveBeenCalled()
     expect(routeDragPreview).toHaveBeenCalledTimes(1)
+    expect(routeDragPreview).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'a', expectedPos)
+    expect(nodeA.getAttribute('transform')).toBe('translate(' + expectedPos.x + ' ' + expectedPos.y + ')')
 
     // Viewport stays locked during active drag, incident edges update, non-incident edges stay unchanged.
     expect(svg.getAttribute('viewBox')).toBe(initialViewBox)
@@ -438,9 +444,7 @@ describe('FlowView drag throttling and preview routing', () => {
     expect(routeDiagram).toHaveBeenCalledTimes(1)
 
     // Final SVG nodes, edges, labels, and bounds match routeDiagram(graph, finalMoved) identically.
-    const graph = flowGraph(dragDiagram)
-    const originA = graph.nodes.find(n => n.id === 'a')!
-    const expected = routeDiagram(graph, new Map([['a', { x: originA.x + 90, y: originA.y + 60 }]]))
+    const expected = routeDiagram(graph, new Map([['a', expectedPos]]))
 
     expect(svg.getAttribute('viewBox')).toBe([expected.bounds.x, expected.bounds.y, expected.bounds.width, expected.bounds.height].join(' '))
     const actualTransforms = Array.from(svg.querySelectorAll<SVGGElement>('.dvui-flow-node'), el => el.getAttribute('transform'))
@@ -524,6 +528,45 @@ describe('FlowView drag throttling and preview routing', () => {
     await act(async () => root.unmount())
     expect(frames.cancel).toHaveBeenCalledTimes(2)
     expect(frames.pending.size).toBe(0)
+  })
+
+  it('reverts a flushed drag preview back to its pre-drag transform when cancelled', async () => {
+    const frames = createFrameQueue()
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<FlowView node={dragDiagram} lookup={lookup} setInput={vi.fn()} t={t} />))
+
+    const svg = document.querySelector<SVGSVGElement>('svg.dvui-flow-svg')!
+    const nodeA = document.querySelector<SVGGElement>('.dvui-flow-node[data-id="a"]')!
+    installPointerGeometry(svg, nodeA)
+
+    const initialTransform = nodeA.getAttribute('transform')
+    const edgePaths = () => Array.from(svg.querySelectorAll<SVGPathElement>('path.dvui-flow-link'), el => el.getAttribute('d'))
+    const initialPaths = edgePaths()
+    const originA = flowGraph(dragDiagram).nodes.find(n => n.id === 'a')!
+
+    vi.mocked(routeDiagram).mockClear()
+    vi.mocked(routeDragPreview).mockClear()
+
+    await act(async () => {
+      nodeA.dispatchEvent(pointerEvent('pointerdown', { clientX: 10, clientY: 10, pointerId: 11, button: 0, buttons: 1 }))
+      nodeA.dispatchEvent(pointerEvent('pointermove', { clientX: 70, clientY: 50, pointerId: 11, buttons: 1 }))
+    })
+    await frames.flush()
+
+    expect(routeDragPreview).toHaveBeenCalledTimes(1)
+    expect(nodeA.getAttribute('transform')).toBe('translate(' + (originA.x + 60) + ' ' + (originA.y + 40) + ')')
+    expect(edgePaths()[0]).not.toBe(initialPaths[0])
+
+    // Losing the primary mouse button cancels the drag and clears preview state via setPreview(null).
+    await act(async () => {
+      nodeA.dispatchEvent(pointerEvent('pointermove', { clientX: 75, clientY: 55, pointerId: 11, buttons: 0 }))
+    })
+
+    expect(nodeA.getAttribute('transform')).toBe(initialTransform)
+    expect(edgePaths()).toEqual(initialPaths)
+    expect(routeDiagram).not.toHaveBeenCalled()
+
+    await act(async () => root.unmount())
   })
 
   it('keeps routeDragPreview geometry finite on zero-gap and overlapping nodes', () => {

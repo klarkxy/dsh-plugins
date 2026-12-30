@@ -216,16 +216,26 @@ function placeLabel(label: string, endpoints: string, points: Point[], occupied:
     width: 144, height: box.height + 16, lines: [caption, ...box.lines] }
 }
 
-export function routeDiagram(graph: Diagram, moved: Map<string, Point>): DiagramLayout {
-  const nodes = graph.nodes.map(node => ({ ...node, ...moved.get(node.id) }))
-  const byId = new Map(nodes.map(node => [node.id, node]))
-  const occupied: Box[] = [...nodes]
-  const ports = new Map<string, { edge: DiagramEdge; cross: number }[]>()
-  const connections = graph.edges.map(edge => {
+type PortEntry = { edge: DiagramEdge; cross: number }
+type Connection = {
+  edge: DiagramEdge
+  a: DiagramNode
+  b: DiagramNode
+  start: Box
+  end: Box
+  sign: number
+  horizontal: boolean
+  from: PortEntry[]
+  to: PortEntry[]
+}
+
+function buildConnections(edges: DiagramEdge[], byId: Map<string, DiagramNode>, direction: Diagram['direction']): Connection[] {
+  const ports = new Map<string, PortEntry[]>()
+  const connections = edges.map(edge => {
     const a = byId.get(edge.source)!, b = byId.get(edge.target)!
     const gapX = Math.abs(a.x - b.x) - (a.width + b.width) / 2
     const gapY = Math.abs(a.y - b.y) - (a.height + b.height) / 2
-    const horizontal = Math.min(gapX, gapY) >= 12 ? graph.direction === 'LR' : gapX > gapY
+    const horizontal = Math.min(gapX, gapY) >= 12 ? direction === 'LR' : gapX > gapY
     const start = horizontal ? transpose(a) : a
     const end = horizontal ? transpose(b) : b
     const sign = end.y >= start.y ? 1 : -1
@@ -239,16 +249,30 @@ export function routeDiagram(graph: Diagram, moved: Map<string, Point>): Diagram
     return { edge, a, b, start, end, sign, horizontal, from: port(a.id, sign, end.x), to: port(b.id, -sign, start.x) }
   })
   for (const list of ports.values()) list.sort((a, b) => a.cross - b.cross)
+  return connections
+}
+
+function connectionAnchors({ edge, start, end, sign, from, to }: Connection): [Point, Point] {
+  const gap = Math.abs(end.y - start.y) - (start.height + end.height) / 2
+  const inset = Math.min(1, Math.max(0, gap / 4))
+  const anchor = (node: Box, side: number, list: PortEntry[]) => ({
+    x: node.x + node.width * ((list.findIndex(entry => entry.edge === edge) + 1) / (list.length + 1) - .5),
+    y: node.y + side * (node.height / 2 + inset),
+  })
+  return [anchor(start, sign, from), anchor(end, -sign, to)]
+}
+
+export function routeDiagram(graph: Diagram, moved: Map<string, Point>): DiagramLayout {
+  const nodes = graph.nodes.map(node => ({ ...node, ...moved.get(node.id) }))
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const occupied: Box[] = [...nodes]
+  const connections = buildConnections(graph.edges, byId, graph.direction)
   const used: Box[] = []
-  const edges = connections.map(({ edge, a, b, start, end, sign, horizontal, from, to }) => {
-    const gap = Math.abs(end.y - start.y) - (start.height + end.height) / 2
-    const inset = Math.min(1, Math.max(0, gap / 4))
-    const anchor = (node: Box, side: number, list: typeof from) => ({
-      x: node.x + node.width * ((list.findIndex(entry => entry.edge === edge) + 1) / (list.length + 1) - .5),
-      y: node.y + side * (node.height / 2 + inset),
-    })
+  const edges = connections.map(connection => {
+    const { edge, a, b, horizontal } = connection
+    const [p0, p1] = connectionAnchors(connection)
     const obstacles = nodes.filter(node => node !== a && node !== b)
-    const route = elbows(anchor(start, sign, from), anchor(end, -sign, to), horizontal ? obstacles.map(transpose) : obstacles, horizontal ? used.map(transpose) : used)
+    const route = elbows(p0, p1, horizontal ? obstacles.map(transpose) : obstacles, horizontal ? used.map(transpose) : used)
     const points = simplify(horizontal ? route.map(swap) : route)
     if (points.length < 2) return { edge, points, path: '' }
     used.push(...points.slice(1).map((p, i) => segment(points[i]!, p)))
@@ -278,51 +302,20 @@ export function routeDragPreview(graph: Diagram, base: DiagramLayout, draggedId:
     return { ...node, x: position.x, y: position.y }
   })
   if (!found) return base
-  const byId = new Map(nodes.map(node => [node.id, node]))
-  const ports = new Map<string, { edge: DiagramEdge; cross: number }[]>()
-  const incident = new Map<DiagramEdge, {
-    start: Box
-    end: Box
-    sign: number
-    horizontal: boolean
-    from: { edge: DiagramEdge; cross: number }[]
-    to: { edge: DiagramEdge; cross: number }[]
-  }>()
+  const incidentEdges: DiagramEdge[] = []
   for (const { edge } of base.edges) {
-    if (edge.source !== draggedId && edge.target !== draggedId) continue
-    const a = byId.get(edge.source)!, b = byId.get(edge.target)!
-    const gapX = Math.abs(a.x - b.x) - (a.width + b.width) / 2
-    const gapY = Math.abs(a.y - b.y) - (a.height + b.height) / 2
-    const horizontal = Math.min(gapX, gapY) >= 12 ? graph.direction === 'LR' : gapX > gapY
-    const start = horizontal ? transpose(a) : a
-    const end = horizontal ? transpose(b) : b
-    const sign = end.y >= start.y ? 1 : -1
-    const port = (id: string, side: number, cross: number) => {
-      const key = id + (horizontal ? ':x' : ':y') + side
-      const list = ports.get(key) ?? []
-      list.push({ edge, cross })
-      ports.set(key, list)
-      return list
-    }
-    incident.set(edge, { start, end, sign, horizontal, from: port(a.id, sign, end.x), to: port(b.id, -sign, start.x) })
+    if (edge.source === draggedId || edge.target === draggedId) incidentEdges.push(edge)
   }
-  if (!incident.size) return { nodes, edges: base.edges, bounds: base.bounds }
-  for (const list of ports.values()) list.sort((a, b) => a.cross - b.cross)
+  if (!incidentEdges.length) return { nodes, edges: base.edges, bounds: base.bounds }
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const incident = new Map(buildConnections(incidentEdges, byId, graph.direction).map(c => [c.edge, c]))
   const edges = base.edges.map(item => {
     const info = incident.get(item.edge)
     if (!info) return item
-    const { start, end, sign, horizontal, from, to } = info
-    const gap = Math.abs(end.y - start.y) - (start.height + end.height) / 2
-    const inset = Math.min(1, Math.max(0, gap / 4))
-    const anchor = (node: Box, side: number, list: typeof from) => ({
-      x: node.x + node.width * ((list.findIndex(entry => entry.edge === item.edge) + 1) / (list.length + 1) - .5),
-      y: node.y + side * (node.height / 2 + inset),
-    })
-    const p0 = anchor(start, sign, from)
-    const p1 = anchor(end, -sign, to)
+    const [p0, p1] = connectionAnchors(info)
     const mid = (p0.y + p1.y) / 2
     const route = [p0, { x: p0.x, y: mid }, { x: p1.x, y: mid }, p1]
-    const points = simplify(horizontal ? route.map(swap) : route)
+    const points = simplify(info.horizontal ? route.map(swap) : route)
     if (points.length < 2) return { edge: item.edge, points, path: '' }
     let label: Shape | undefined
     if (item.edge.label) {
