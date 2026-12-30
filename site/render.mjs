@@ -1,7 +1,6 @@
 // Pure rendering for the plugin site: catalog + fetched npm data -> Map<path, content>.
 // No I/O here so tests can run offline against fixtures.
 import { Marked } from "marked";
-import { ensureGifPosters, isGifPath, posterPathFor } from "./gif-poster.mjs";
 
 export const LANGS = ["zh", "en"];
 const OFFICIAL_DOCS = "https://deepseek-harness.github.io/deepseek-harness/";
@@ -74,16 +73,6 @@ const T = {
     notFoundTitle: "页面不存在",
     notFoundBody: "这个地址没有页面。旧的 DSH 开发索引已经下线，DSH 文档请看官方站点。",
     notFoundHome: "查看全部插件",
-    pauseAnimation: "暂停动画",
-    playAnimation: "播放动画",
-    pauseAllAnimations: "暂停全部动画",
-    playAllAnimations: "播放全部动画",
-    animationControls: "动画控制",
-    animatedDemosCount: (n) => `本页包含 ${n} 个动画演示`,
-    animationPaused: "动画已暂停",
-    animationPlaying: "动画已开始播放",
-    allAnimationsPaused: "已暂停本页全部动画",
-    allAnimationsPlaying: "已开始播放本页全部动画",
     diagramDescription: "图片文字说明",
   },
   en: {
@@ -151,16 +140,6 @@ const T = {
     notFoundTitle: "Page not found",
     notFoundBody: "Nothing lives at this address. The old DSH development index is gone; read the official site for DSH docs.",
     notFoundHome: "See all plugins",
-    pauseAnimation: "Pause animation",
-    playAnimation: "Play animation",
-    pauseAllAnimations: "Pause all animations",
-    playAllAnimations: "Play all animations",
-    animationControls: "Animation controls",
-    animatedDemosCount: (n) => `${n} animated demo${n === 1 ? "" : "s"} on this page`,
-    animationPaused: "Animation paused",
-    animationPlaying: "Animation playing",
-    allAnimationsPaused: "All animations paused",
-    allAnimationsPlaying: "All animations playing",
     diagramDescription: "Text description",
   },
 };
@@ -271,18 +250,12 @@ export function renderReadme(markdown, ctx) {
     const rel = assetRelPath(path);
     return rel !== undefined ? ctx.assetPages?.[rel] : undefined;
   };
-  const posterPage = (path) => {
-    const rel = assetRelPath(path);
-    if (rel === undefined || !isGifPath(rel)) return undefined;
-    return ctx.assetPages?.[posterPathFor(rel)];
-  };
   const svgDesc = (path) => {
     const rel = assetRelPath(path);
     return rel !== undefined ? ctx.svgDescriptions?.[rel] : undefined;
   };
   const uiLang = ctx.lang === "en" ? "en" : "zh";
   const ui = T[uiLang];
-  let gifCount = 0;
 
   const mapLink = (href) => {
     if (!href) return null;
@@ -325,45 +298,12 @@ export function renderReadme(markdown, ctx) {
         : t.type === "text" && SEPARATOR_TEXT.test(t.text),
     );
 
-  const imageTag = (src, alt, title) => {
+  const imageTag = (src, alt, title, { allowBlock = false } = {}) => {
     const url = mapImage(src);
     if (!url || !isSafeUrl(url)) return esc(alt);
-    const localPath = !/^https?:/i.test(src) && !/^[^/?#]*:/.test(src) ? toRepoPath(src).path : "";
-    const posterUrl = localPath ? posterPage(localPath) : undefined;
-    if (posterUrl && isSafeUrl(posterUrl)) {
-      gifCount++;
-      const cleanAlt = String(alt ?? "").trim();
-      const pauseAria = cleanAlt
-        ? (uiLang === "zh" ? `${ui.pauseAnimation}：${cleanAlt}` : `${ui.pauseAnimation}: ${cleanAlt}`)
-        : ui.pauseAnimation;
-      const playAria = cleanAlt
-        ? (uiLang === "zh" ? `${ui.playAnimation}：${cleanAlt}` : `${ui.playAnimation}: ${cleanAlt}`)
-        : ui.playAnimation;
-      const caption = cleanAlt ? `<figcaption class="gif-caption">${esc(cleanAlt)}</figcaption>` : "";
-      return (
-        `<figure class="gif-player" data-gif-state="playing">` +
-        `<picture>` +
-        `<source srcset="${esc(posterUrl)}" media="(prefers-reduced-motion: reduce)">` +
-        `<img src="${esc(url)}" alt="${esc(alt)}"${title ? ` title="${esc(title)}"` : ""} data-gif-src="${esc(url)}" data-poster-src="${esc(posterUrl)}" loading="lazy">` +
-        `</picture>` +
-        `<div class="gif-bar">` +
-        caption +
-        `<button type="button" class="gif-toggle" aria-pressed="false"` +
-        ` aria-label="${esc(pauseAria)}"` +
-        ` data-label-pause="${esc(ui.pauseAnimation)}"` +
-        ` data-label-play="${esc(ui.playAnimation)}"` +
-        ` data-aria-pause="${esc(pauseAria)}"` +
-        ` data-aria-play="${esc(playAria)}"` +
-        ` data-status-paused="${esc(ui.animationPaused)}"` +
-        ` data-status-playing="${esc(ui.animationPlaying)}">` +
-        `<span class="gif-toggle-icon" aria-hidden="true">❚❚</span>` +
-        `<span class="gif-toggle-label">${esc(ui.pauseAnimation)}</span>` +
-        `</button>` +
-        `</div>` +
-        `</figure>`
-      );
-    }
     const img = `<img src="${esc(url)}" alt="${esc(alt)}"${title ? ` title="${esc(title)}"` : ""} loading="lazy">`;
+    if (!allowBlock) return img;
+    const localPath = !/^https?:/i.test(src) && !/^[^/?#]*:/.test(src) ? toRepoPath(src).path : "";
     const desc = localPath ? svgDesc(localPath) : "";
     if (desc) {
       return (
@@ -399,11 +339,16 @@ export function renderReadme(markdown, ctx) {
         return imageTag(href, text, title);
       },
       paragraph({ tokens }) {
-        const inner = this.parser.parseInline(tokens).trim();
-        if (/^<(?:figure|div)\b[^>]*class="(?:gif-player|diagram-figure)"[\s\S]*<\/(?:figure|div)>$/.test(inner)) {
-          return `${inner}\n`;
+        const meaningful = tokens.filter((t) => !(t.type === "text" && t.text.trim() === ""));
+        if (meaningful.length === 1 && meaningful[0].type === "image") {
+          const { href, title, text } = meaningful[0];
+          const rendered = imageTag(href, text, title, { allowBlock: true });
+          if (rendered.startsWith('<div class="diagram-figure">')) {
+            return `${rendered}\n`;
+          }
+          return `<p>${rendered}</p>\n`;
         }
-        return `<p>${inner}</p>\n`;
+        return `<p>${this.parser.parseInline(tokens)}</p>\n`;
       },
       code({ text, lang }) {
         const language = (lang ?? "").split(/\s/)[0];
@@ -417,9 +362,11 @@ export function renderReadme(markdown, ctx) {
           if (/^<img\b/i.test(source.trim())) return imageTag(attr(source, "src"), attr(source, "alt"));
           return "";
         }
-        const images = [...source.matchAll(/<img\b[^>]*>/gi)].map((m) => imageTag(attr(m[0], "src"), attr(m[0], "alt")));
+        const images = [...source.matchAll(/<img\b[^>]*>/gi)].map((m) =>
+          imageTag(attr(m[0], "src"), attr(m[0], "alt"), "", { allowBlock: true }),
+        );
         const rest = source.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-        const hasBlockMedia = images.some((item) => /^<(?:figure|div)\b/i.test(item));
+        const hasBlockMedia = images.some((item) => item.startsWith('<div class="diagram-figure">'));
         const mediaWrap = images.length
           ? (hasBlockMedia ? `<div class="readme-figure">${images.join(" ")}</div>` : `<p class="readme-figure">${images.join(" ")}</p>`)
           : "";
@@ -531,7 +478,7 @@ export function renderReadme(markdown, ctx) {
     .parser(tokens)
     .replaceAll("<table>", '<div class="table-wrap"><table>')
     .replaceAll("</table>", "</table></div>");
-  return { html, toc, gifCount };
+  return { html, toc };
 }
 
 // ---------------------------------------------------------------------------
@@ -854,21 +801,8 @@ function detailPage(ctx, plugin, lang) {
         lang: readmeLang,
         stripSiteChrome: true,
       })
-    : { html: `<p>${t.readmeMissing}</p>`, toc: [], gifCount: 0 };
+    : { html: `<p>${t.readmeMissing}</p>`, toc: [] };
   const readmeNote = readme && !own ? t.readmeFallback : "";
-  const gifToolbar = rendered.gifCount >= 2
-    ? `<div class="gif-toolbar" role="region" aria-label="${esc(t.animationControls)}">` +
-      `<button type="button" class="gif-toggle gif-toggle-all" aria-pressed="false"` +
-      ` data-label-pause="${esc(t.pauseAllAnimations)}"` +
-      ` data-label-play="${esc(t.playAllAnimations)}"` +
-      ` data-status-paused="${esc(t.allAnimationsPaused)}"` +
-      ` data-status-playing="${esc(t.allAnimationsPlaying)}">` +
-      `<span class="gif-toggle-icon" aria-hidden="true">❚❚</span>` +
-      `<span class="gif-toggle-label">${esc(t.pauseAllAnimations)}</span>` +
-      `</button>` +
-      `<span class="gif-toolbar-count">${esc(t.animatedDemosCount(rendered.gifCount))}</span>` +
-      `</div>\n`
-    : "";
   const readmeBody = readme && !own ? `<div lang="${T[other].htmlLang}">\n${rendered.html}</div>\n` : rendered.html;
 
   const list = (items) => items.map((p) => `<a href="${pageFor(p)}">${esc(p.title[lang])}</a>`).join("、");
@@ -976,7 +910,7 @@ ${history}
 <article class="readme" aria-labelledby="about-title">
 <h2 id="about-title" class="sr-only">${t.about}</h2>
 ${readmeNote ? `<p class="readme-note">${esc(readmeNote)}</p>
-` : ""}${gifToolbar}${readmeBody}
+` : ""}${readmeBody}
 </article>
 </div>
 </div>
@@ -1103,9 +1037,6 @@ function llmsTxt(ctx) {
 /** Returns Map<relativePath, string>. */
 export function renderSite(catalog, data, { generatedAt, assetVersion = "0" }) {
   validateCatalog(catalog);
-  for (const pkg of Object.values(data ?? {})) {
-    ensureGifPosters(pkg?.assets);
-  }
   const plugins = derive(catalog, data);
   const ctx = { catalog, plugins, generatedAt, assetVersion };
   const out = new Map();

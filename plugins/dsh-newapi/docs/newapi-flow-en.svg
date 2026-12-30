@@ -62,7 +62,7 @@
   <rect x="526" y="84" width="194" height="176" rx="12" fill="#ffffff" stroke="#10b981" stroke-width="1.5"/>
   <rect x="526" y="84" width="194" height="34" rx="12" fill="#ecfdf5"/>
   <rect x="526" y="106" width="194" height="12" fill="#ecfdf5"/>
-  <circle cx="546" cy="101" r="10" fill="#059669"/>
+  <circle cx="546" cy="101" r="10" fill="#047857"/>
   <text x="546" y="105" text-anchor="middle" class="font" font-size="11" font-weight="700" fill="#ffffff">3</text>
   <text x="564" y="106" class="font" font-size="13" font-weight="700" fill="#064e3b">Auto Group Token</text>
 

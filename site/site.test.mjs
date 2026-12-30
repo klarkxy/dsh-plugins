@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { JSDOM } from "jsdom";
-import { extractGifPosterPng, posterPathFor } from "./gif-poster.mjs";
 import { overlayLocalDocs } from "./local.mjs";
 import { derive, extractSvgDesc, marketIndex, renderReadme, renderSite, validateCatalog } from "./render.mjs";
 
@@ -831,66 +830,7 @@ test("site.js queues rapid copy announcements, scopes README headings, respects 
   }
 });
 
-test("GIF poster extraction, accessible GIF player markup, and page-level toolbar guardrails", () => {
-  const repoRoot = fileURLToPath(new URL("../", import.meta.url));
-  const data = fixture();
-  overlayLocalDocs(catalog, data, repoRoot);
-  const files = renderSite(catalog, data, { generatedAt: "2026-03-01T00:00:00.000Z" });
-
-  // Every GIF asset in the catalog must have a valid sibling static PNG poster emitted.
-  const gifAssetPaths = [...files.keys()].filter((p) => p.startsWith("assets/packages/") && p.endsWith(".gif"));
-  assert.ok(gifAssetPaths.length >= 17, `expected at least 17 catalog GIF assets, got ${gifAssetPaths.length}`);
-  for (const gifPath of gifAssetPaths) {
-    const posterPath = posterPathFor(gifPath);
-    const png = files.get(posterPath);
-    assert.ok(Buffer.isBuffer(png) && png.length > 32, `missing PNG poster for ${gifPath}`);
-    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], `invalid PNG signature for ${posterPath}`);
-    const direct = extractGifPosterPng(files.get(gifPath));
-    assert.equal(direct.readUInt32BE(16), png.readUInt32BE(16));
-    assert.equal(direct.readUInt32BE(20), png.readUInt32BE(20));
-  }
-
-  // Every rendered GIF across all HTML pages must live inside .gif-player with a reduced-motion <picture> source and toggle button.
-  let totalGifFigures = 0;
-  for (const [pagePath, html] of files) {
-    if (!pagePath.endsWith(".html") || pagePath === "404.html") continue;
-    const dom = new JSDOM(html);
-    try {
-      const doc = dom.window.document;
-      const gifImgs = [...doc.querySelectorAll('img[src$=".gif"]')];
-      for (const img of gifImgs) {
-        const figure = img.closest("figure.gif-player");
-        assert.ok(figure, `${pagePath}: GIF ${img.getAttribute("src")} must be wrapped in figure.gif-player`);
-        const source = figure.querySelector('picture > source[media="(prefers-reduced-motion: reduce)"]');
-        assert.ok(source, `${pagePath}: GIF figure must include reduced-motion <source>`);
-        assert.ok(source.getAttribute("srcset")?.endsWith(".poster.png"), `${pagePath}: <source srcset> must point to .poster.png`);
-        assert.equal(img.getAttribute("data-gif-src"), img.getAttribute("src"));
-        assert.equal(img.getAttribute("data-poster-src"), source.getAttribute("srcset"));
-        const toggle = figure.querySelector('button.gif-toggle[type="button"][aria-pressed="false"]');
-        assert.ok(toggle, `${pagePath}: GIF figure must include a toggle button with aria-pressed="false"`);
-        const visibleLabel = toggle.querySelector(".gif-toggle-label")?.textContent?.trim() ?? "";
-        const ariaLabel = toggle.getAttribute("aria-label") ?? "";
-        assert.ok(visibleLabel.length > 0 && ariaLabel.startsWith(visibleLabel), `${pagePath}: toggle aria-label must start with visible label`);
-      }
-      totalGifFigures += gifImgs.length;
-      const toolbar = doc.querySelector(".gif-toolbar .gif-toggle-all");
-      if (gifImgs.length >= 2) {
-        assert.ok(toolbar, `${pagePath}: pages with 2+ GIFs must include a page-level pause-all button`);
-      } else {
-        assert.equal(toolbar, null, `${pagePath}: pages with fewer than 2 GIFs should not render the pause-all toolbar`);
-      }
-    } finally {
-      dom.window.close();
-    }
-  }
-  assert.ok(totalGifFigures >= 30, `expected at least 30 rendered GIF figures across catalog pages, got ${totalGifFigures}`);
-
-  // Deep View renders 5 GIFs and localized pause-all toolbars in both English and Chinese.
-  assert.match(files.get("en/plugins/deep-view/index.html"), /Pause all animations[\s\S]*5 animated demos on this page/);
-  assert.match(files.get("plugins/deep-view/index.html"), /暂停全部动画[\s\S]*本页包含 5 个动画演示/);
-});
-
-test("all visual SVG diagrams include <title>, <desc>, passing normal-text contrast, and catalog text descriptions", () => {
+test("all visual SVG diagrams include <title>, <desc>, passing WCAG foreground/background contrast, and catalog text descriptions", () => {
   const repoRoot = fileURLToPath(new URL("../", import.meta.url));
   const visualSvgs = [
     "docs/assets/ecosystem-en.svg",
@@ -906,22 +846,88 @@ test("all visual SVG diagrams include <title>, <desc>, passing normal-text contr
   ].sort();
   assert.ok(visualSvgs.length >= 36, `expected at least 36 visual SVG diagrams, got ${visualSvgs.length}`);
 
-  const lum = (hex) => {
-    const h = hex.replace("#", "");
-    const [r, g, b] = [0, 2, 4].map((i) => {
-      const v = parseInt(h.slice(i, i + 2), 16) / 255;
+  const parseColor = (str) => {
+    if (!str || str === "none" || str === "transparent") return null;
+    const s = str.trim().toLowerCase();
+    if (/^#[0-9a-f]{6}$/.test(s)) {
+      return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16), 1];
+    }
+    if (/^#[0-9a-f]{3}$/.test(s)) {
+      return [parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16), parseInt(s[3] + s[3], 16), 1];
+    }
+    const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/.exec(s);
+    if (m) return [+m[1], +m[2], +m[3], m[4] !== undefined ? +m[4] : 1];
+    if (s === "white") return [255, 255, 255, 1];
+    if (s === "black") return [0, 0, 0, 1];
+    return null;
+  };
+  const blend = (fg, bg) => {
+    const a = fg[3];
+    return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
+  };
+  const toHex = ([r, g, b]) => "#" + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+  const lum = ([r, g, b]) => {
+    const [rl, gl, bl] = [r, g, b].map((c) => {
+      const v = c / 255;
       return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
     });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return 0.2126 * rl + 0.7152 * gl + 0.0722 * bl;
   };
   const contrast = (a, b) => {
     const l1 = lum(a);
     const l2 = lum(b);
     return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
   };
+  const parseStyleRules = (css) => {
+    const rules = new Map();
+    for (const m of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+      const decls = {};
+      for (const decl of m[2].split(";")) {
+        const idx = decl.indexOf(":");
+        if (idx === -1) continue;
+        const k = decl.slice(0, idx).trim().toLowerCase();
+        const v = decl.slice(idx + 1).trim();
+        if (k && v) decls[k] = v;
+      }
+      for (const sel of m[1].split(",").map((s) => s.trim()).filter(Boolean)) {
+        rules.set(sel, { ...(rules.get(sel) || {}), ...decls });
+      }
+    }
+    return rules;
+  };
+  const getTranslate = (el) => {
+    let tx = 0;
+    let ty = 0;
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      const tr = cur.getAttribute("transform") || "";
+      for (const m of tr.matchAll(/translate\(\s*([-\d.]+)(?:[\s,]+([-\d.]+))?\s*\)/g)) {
+        tx += parseFloat(m[1]) || 0;
+        ty += parseFloat(m[2]) || 0;
+      }
+      cur = cur.parentElement;
+    }
+    return [tx, ty];
+  };
+  const getProp = (el, prop, rules) => {
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      const style = cur.getAttribute("style") || "";
+      const sm = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, "i").exec(style);
+      if (sm) return sm[1].trim();
+      const attrVal = cur.getAttribute(prop);
+      if (attrVal) return attrVal.trim();
+      for (const c of (cur.getAttribute("class") || "").split(/\s+/).filter(Boolean)) {
+        if (rules.get(`.${c}`)?.[prop]) return rules.get(`.${c}`)[prop];
+      }
+      if (rules.get(cur.tagName.toLowerCase())?.[prop]) return rules.get(cur.tagName.toLowerCase())[prop];
+      cur = cur.parentElement;
+    }
+    return null;
+  };
 
-  // Known failing normal-text fills on light card surfaces must not reappear in <text> elements.
-  const forbiddenLightCardTextFills = new Set(["#d97706", "#3b82f6", "#0d9488", "#059669"]);
+  let totalTextNodesChecked = 0;
+  const contrastFailures = [];
   for (const rel of visualSvgs) {
     const xml = readFileSync(join(repoRoot, rel), "utf8");
     const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(xml);
@@ -929,25 +935,96 @@ test("all visual SVG diagrams include <title>, <desc>, passing normal-text contr
     const desc = extractSvgDesc(xml);
     assert.ok(desc.length >= 40, `${rel}: missing substantive <desc>`);
 
-    for (const m of xml.matchAll(/<text\b[^>]*fill="(#[0-9a-fA-F]{6})"[^>]*>/g)) {
-      const col = m[1].toLowerCase();
-      assert.equal(forbiddenLightCardTextFills.has(col), false, `${rel}: low-contrast normal-text fill ${col}`);
+    const dom = new JSDOM(xml, { contentType: "image/svg+xml" });
+    try {
+      const doc = dom.window.document;
+      const rules = parseStyleRules([...doc.querySelectorAll("style")].map((s) => s.textContent).join("\n"));
+      const shapes = [];
+      const checkTextEl = (node, parentX, parentY) => {
+        const [tx, ty] = getTranslate(node);
+        const fg = parseColor(getProp(node, "fill", rules) || "#000000");
+        if (!fg) return;
+        totalTextNodesChecked++;
+        const fontSize = parseFloat(getProp(node, "font-size", rules) || "14") || 14;
+        const baseline = (getProp(node, "dominant-baseline", rules) || "").toLowerCase();
+        const x = node.hasAttribute("x") ? (parseFloat(node.getAttribute("x")) || 0) + tx : parentX;
+        const y = node.hasAttribute("y") ? (parseFloat(node.getAttribute("y")) || 0) + ty : parentY;
+        const anchor = (getProp(node, "text-anchor", rules) || "start").toLowerCase();
+        const sampleX = anchor === "start" ? x + 2 : anchor === "end" ? x - 2 : x;
+        const sampleY =
+          baseline === "central" || baseline === "middle"
+            ? y
+            : baseline === "hanging"
+              ? y + fontSize * 0.5
+              : y - fontSize * 0.35;
+        let bg = [255, 255, 255, 1];
+        for (const sh of shapes) {
+          const hit =
+            sh.kind === "rect"
+              ? sampleX >= sh.x && sampleX <= sh.x + sh.w && sampleY >= sh.y && sampleY <= sh.y + sh.h
+              : (sampleX - sh.cx) ** 2 + (sampleY - sh.cy) ** 2 <= sh.r ** 2;
+          if (hit) bg = blend(sh.color, bg);
+        }
+        const op = parseFloat(getProp(node, "fill-opacity", rules) ?? getProp(node, "opacity", rules) ?? "1");
+        const effectiveFg = blend([fg[0], fg[1], fg[2], fg[3] * (Number.isFinite(op) ? op : 1)], bg);
+        const ratio = contrast(effectiveFg, bg);
+        if (ratio < 4.5) {
+          contrastFailures.push(
+            `${rel}: "${node.textContent.trim().slice(0, 32)}" fg=${toHex(effectiveFg)} bg=${toHex(bg)} ratio=${ratio.toFixed(2)}:1 (< 4.5:1)`,
+          );
+        }
+      };
+      const walk = (node) => {
+        if (node.nodeType !== 1) return;
+        const tag = node.tagName.toLowerCase();
+        const [tx, ty] = getTranslate(node);
+        if (tag === "rect") {
+          const col = parseColor(getProp(node, "fill", rules));
+          if (col) {
+            const op = parseFloat(getProp(node, "fill-opacity", rules) ?? getProp(node, "opacity", rules) ?? "1");
+            shapes.push({
+              kind: "rect",
+              x: (parseFloat(node.getAttribute("x")) || 0) + tx,
+              y: (parseFloat(node.getAttribute("y")) || 0) + ty,
+              w: parseFloat(node.getAttribute("width")) || 0,
+              h: parseFloat(node.getAttribute("height")) || 0,
+              color: [col[0], col[1], col[2], col[3] * (Number.isFinite(op) ? op : 1)],
+            });
+          }
+        } else if (tag === "circle") {
+          const col = parseColor(getProp(node, "fill", rules));
+          if (col) {
+            const op = parseFloat(getProp(node, "fill-opacity", rules) ?? getProp(node, "opacity", rules) ?? "1");
+            shapes.push({
+              kind: "circle",
+              cx: (parseFloat(node.getAttribute("cx")) || 0) + tx,
+              cy: (parseFloat(node.getAttribute("cy")) || 0) + ty,
+              r: parseFloat(node.getAttribute("r")) || 0,
+              color: [col[0], col[1], col[2], col[3] * (Number.isFinite(op) ? op : 1)],
+            });
+          }
+        } else if (tag === "text") {
+          const x = (parseFloat(node.getAttribute("x")) || 0) + tx;
+          const y = (parseFloat(node.getAttribute("y")) || 0) + ty;
+          const tspans = [...node.querySelectorAll("tspan")];
+          if (tspans.length) {
+            const directText = [...node.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+            if (directText) checkTextEl(node, x, y);
+            for (const ts of tspans) if (ts.textContent.trim()) checkTextEl(ts, x, y);
+          } else if (node.textContent.trim()) {
+            checkTextEl(node, x, y);
+          }
+          return;
+        }
+        for (const ch of node.children) walk(ch);
+      };
+      walk(doc.documentElement);
+    } finally {
+      dom.window.close();
     }
-    // Check that #ef4444 is not used as a filled badge background behind white text.
-    assert.doesNotMatch(xml, /<rect\b[^>]*fill="#ef4444"[^>]*\/>\s*<text\b[^>]*fill="#ffffff"/i, `${rel}: #ffffff text on #ef4444 badge fails 4.5:1`);
-    // Check that #64748b is not used for text directly after a #f1f5f9 fill rect.
-    assert.doesNotMatch(xml, /<rect\b[^>]*fill="#f1f5f9"[^>]*\/>\s*<text\b[^>]*fill="#64748b"/i, `${rel}: #64748b text on #f1f5f9 fails 4.5:1`);
   }
-
-  // Verify the replacement palette meets WCAG 2.2 AA (>= 4.5:1).
-  assert.ok(contrast("#b45309", "#f8fafc") >= 4.5);
-  assert.ok(contrast("#1d4ed8", "#eff6ff") >= 4.5);
-  assert.ok(contrast("#0f766e", "#f1f5f9") >= 4.5);
-  assert.ok(contrast("#0f766e", "#f0fdfa") >= 4.5);
-  assert.ok(contrast("#047857", "#f8fafc") >= 4.5);
-  assert.ok(contrast("#047857", "#ffffff") >= 4.5);
-  assert.ok(contrast("#ffffff", "#dc2626") >= 4.5);
-  assert.ok(contrast("#475569", "#f1f5f9") >= 4.5);
+  assert.ok(totalTextNodesChecked >= 1000, `expected at least 1000 SVG text nodes checked, got ${totalTextNodesChecked}`);
+  assert.deepEqual(contrastFailures, [], `SVG text contrast failures:\n${contrastFailures.join("\n")}`);
 
   // Verify SVG diagrams on the catalog site render collapsed <details class="diagram-desc"> disclosures.
   const data = fixture();
@@ -957,6 +1034,36 @@ test("all visual SVG diagrams include <title>, <desc>, passing normal-text contr
   assert.match(enContextCleaner, /<details class="diagram-desc"><summary>Text description<\/summary><p>[\s\S]*128\.4k[\s\S]*<\/p><\/details>/);
   const zhGitCommit = files.get("plugins/git-commit/index.html");
   assert.match(zhGitCommit, /<details class="diagram-desc"><summary>图片文字说明<\/summary><p>[\s\S]*本地提交[\s\S]*<\/p><\/details>/);
+});
+
+test("renderReadme only emits block diagram-figure for standalone SVGs, never inside <a> or mixed <p>", () => {
+  const { html } = renderReadme(
+    [
+      "![Standalone diagram](docs/flow.svg)",
+      "",
+      "[![Linked diagram](docs/flow.svg)](https://example.com)",
+      "",
+      "Inline ![Small diagram](docs/flow.svg) inside paragraph.",
+    ].join("\n"),
+    {
+      ...ctx,
+      assetPages: { "docs/flow.svg": "../../assets/packages/memory/docs/flow.svg" },
+      svgDescriptions: { "docs/flow.svg": "Detailed flow description." },
+      lang: "en",
+    },
+  );
+  const dom = new JSDOM(html);
+  try {
+    const doc = dom.window.document;
+    assert.equal(doc.querySelectorAll(".diagram-figure").length, 1);
+    assert.equal(doc.querySelector("p .diagram-figure"), null);
+    assert.equal(doc.querySelector("a .diagram-figure"), null);
+    assert.equal(doc.querySelectorAll("details.diagram-desc").length, 1);
+    assert.ok(doc.querySelector('a[href="https://example.com"] > img[alt="Linked diagram"]'));
+    assert.ok(doc.querySelector('p > img[alt="Small diagram"]'));
+  } finally {
+    dom.window.close();
+  }
 });
 
 test("no README GIF embed uses generic placeholder alt text", () => {
@@ -992,95 +1099,4 @@ test("no README GIF embed uses generic placeholder alt text", () => {
     }
   }
   assert.ok(checked >= 50, `expected at least 50 README GIF embeds checked, got ${checked}`);
-});
-
-test("site.js toggles per-GIF and page-level animation controls, respects reduced motion, and announces changes", async () => {
-  const siteJs = readFileSync(new URL("./assets/site.js", import.meta.url), "utf8");
-  const repoRoot = fileURLToPath(new URL("../", import.meta.url));
-  const data = fixture();
-  overlayLocalDocs(catalog, data, repoRoot);
-  const files = renderSite(catalog, data, { generatedAt: "2026-03-01T00:00:00.000Z" });
-
-  // 1. Default motion: starts playing, per-GIF toggle and Pause-all toggle swap src and announce.
-  {
-    const dom = new JSDOM(files.get("en/plugins/deep-view/index.html"), {
-      runScripts: "outside-only",
-      url: "https://example.test/en/plugins/deep-view/",
-    });
-    const { window } = dom;
-    window.matchMedia = () => ({ matches: false });
-    window.eval(siteJs);
-
-    const live = window.document.querySelector('[role="status"]');
-    const figures = [...window.document.querySelectorAll(".gif-player")];
-    const toggleAll = window.document.querySelector(".gif-toggle-all");
-    assert.equal(figures.length, 5);
-    assert.ok(toggleAll);
-    assert.equal(toggleAll.getAttribute("aria-pressed"), "false");
-
-    const firstFig = figures[0];
-    const firstImg = firstFig.querySelector("img");
-    const firstBtn = firstFig.querySelector("button.gif-toggle");
-    const gifSrc = firstImg.dataset.gifSrc;
-    const posterSrc = firstImg.dataset.posterSrc;
-    assert.equal(firstImg.getAttribute("src"), gifSrc);
-
-    // Pause single GIF.
-    firstBtn.click();
-    assert.equal(firstFig.dataset.gifState, "paused");
-    assert.equal(firstImg.getAttribute("src"), posterSrc);
-    assert.equal(firstBtn.getAttribute("aria-pressed"), "true");
-    assert.match(firstBtn.textContent, /Play animation/);
-    assert.equal(toggleAll.getAttribute("aria-pressed"), "false");
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(live.textContent, "Animation paused");
-
-    // Pause all animations.
-    toggleAll.click();
-    assert.equal(toggleAll.getAttribute("aria-pressed"), "true");
-    assert.match(toggleAll.textContent, /Play all animations/);
-    for (const fig of figures) {
-      assert.equal(fig.dataset.gifState, "paused");
-      assert.equal(fig.querySelector("img").getAttribute("src"), fig.querySelector("img").dataset.posterSrc);
-    }
-    await new Promise((r) => setTimeout(r, 180));
-    assert.equal(live.textContent, "All animations paused");
-
-    // Resume single GIF flips Pause-all button back to aria-pressed="false".
-    firstBtn.click();
-    assert.equal(firstFig.dataset.gifState, "playing");
-    assert.equal(firstImg.getAttribute("src"), gifSrc);
-    assert.equal(firstBtn.getAttribute("aria-pressed"), "false");
-    assert.equal(toggleAll.getAttribute("aria-pressed"), "false");
-    assert.match(toggleAll.textContent, /Pause all animations/);
-    dom.window.close();
-  }
-
-  // 2. Reduced motion: initializes paused on poster and allows opting in to play a single GIF.
-  {
-    const dom = new JSDOM(files.get("en/plugins/deep-view/index.html"), {
-      runScripts: "outside-only",
-      url: "https://example.test/en/plugins/deep-view/",
-    });
-    const { window } = dom;
-    window.matchMedia = (q) => ({ matches: q.includes("prefers-reduced-motion: reduce") });
-    window.eval(siteJs);
-
-    const figures = [...window.document.querySelectorAll(".gif-player")];
-    const toggleAll = window.document.querySelector(".gif-toggle-all");
-    assert.equal(toggleAll.getAttribute("aria-pressed"), "true");
-    for (const fig of figures) {
-      assert.equal(fig.dataset.gifState, "paused");
-      assert.equal(fig.querySelector("img").getAttribute("src"), fig.querySelector("img").dataset.posterSrc);
-      assert.equal(fig.querySelector("button.gif-toggle").getAttribute("aria-pressed"), "true");
-    }
-
-    // Opt in to play the first GIF: <source> media is disabled so <picture> displays the animated GIF.
-    const firstFig = figures[0];
-    firstFig.querySelector("button.gif-toggle").click();
-    assert.equal(firstFig.dataset.gifState, "playing");
-    assert.equal(firstFig.querySelector("img").getAttribute("src"), firstFig.querySelector("img").dataset.gifSrc);
-    assert.equal(firstFig.querySelector("picture > source").getAttribute("media"), "not all");
-    dom.window.close();
-  }
 });

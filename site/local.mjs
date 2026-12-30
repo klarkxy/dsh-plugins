@@ -2,7 +2,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, posix, resolve, sep } from "node:path";
 import { Marked } from "marked";
-import { isGifPath, posterPathFor, tryExtractGifPosterPng } from "./gif-poster.mjs";
 
 const MAX_TEXT = 2 * 1024 * 1024;
 const MAX_ASSET = 5 * 1024 * 1024;
@@ -132,14 +131,6 @@ export function overlayLocalDocs(catalog, packagesData, repoRoot) {
         if (!buf) continue;
         assets[relPosix] = buf.toString("base64");
         files.add(`/${relPosix}`);
-        if (isGifPath(relPosix)) {
-          const poster = tryExtractGifPosterPng(buf);
-          if (poster) {
-            const posterRel = posterPathFor(relPosix);
-            assets[posterRel] = poster.toString("base64");
-            files.add(`/${posterRel}`);
-          }
-        }
       }
       pkgData.assets = assets;
       pkgData.files = [...files].sort();
