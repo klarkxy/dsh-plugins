@@ -366,6 +366,7 @@ export function TitleSettings(props: {
 
     <FormField
       id={promptId}
+      className="ct-prompt-field"
       label={text.prompt}
       testId="current-title-prompt"
       hint={text.promptHint}
@@ -498,7 +499,9 @@ export function TitleSettingsItem(props: {
  * rows: 16px padding, a 0.5px l2 rule, 24px label-control gutter). */
 export const currentTitleOwnCss = `
 .ct-root.ct-body { display: flex; flex-direction: column; gap: 12px; }
-.ct-root .ct-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.ct-root .ct-prompt-field > .dsh-ui-label,
+.ct-root .ct-prompt-field > .dsh-ui-label-row { align-items: center; min-height: 24px; }
+.ct-root .ct-prompt-field > .dsh-ui-hint { line-height: 1.6; color: var(--dsw-alias-label-secondary); }
 .ct-root .ct-prompt { min-height: 186px; line-height: 1.55; }
 .ct-root .ct-reset { flex-shrink: 0; }
 .ct-root .ct-feedback { justify-content: space-between; flex-wrap: wrap; }

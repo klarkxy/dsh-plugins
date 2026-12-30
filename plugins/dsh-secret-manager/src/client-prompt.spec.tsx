@@ -275,8 +275,10 @@ describe('SecretToolView prompt window', () => {
       expect(dom.window.document.querySelector('label label')).toBeNull()
 
       const input = dom.window.document.querySelector<HTMLInputElement>('input[type="password"]')!
+      expect(input.id).toBe('sm-secret-input')
       const label = dom.window.document.querySelector<HTMLLabelElement>(`label[for="${input.id}"]`)
       expect(label).not.toBeNull()
+      expect(label?.id).toBe('sm-secret-input-label')
       expect(input.getAttribute('aria-invalid')).toBeNull()
       const initialDescribedBy = (input.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean)
       expect(initialDescribedBy.length).toBeGreaterThanOrEqual(1)

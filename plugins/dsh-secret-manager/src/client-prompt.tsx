@@ -250,6 +250,7 @@ export function SecretPromptDialog(props: {
         {expiryText ? <p className="dsh-ui-hint">{t('expiry', { at: expiryText })}</p> : null}
         <div className="sm-separator" />
         <FormField
+          id="sm-secret-input"
           label={t('inputLabel')}
           hint={<>{reuse ? t('reuseHint', { slot: pending.slot }) : t('requiredHint', { slot: pending.slot })}<br />{t('valueGoesToHost')}</>}
           error={fixedError === 'submit' ? t('submitFailed') : undefined}

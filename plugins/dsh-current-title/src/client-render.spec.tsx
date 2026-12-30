@@ -8,7 +8,7 @@ import { renderToString } from 'react-dom/server'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_TITLE_PROMPTS } from './contracts.ts'
-import { TitleSettings, TitleSettingsItem, apply } from './client.tsx'
+import { TitleSettings, TitleSettingsItem, apply, currentTitleOwnCss } from './client.tsx'
 import { titleCopy } from './client-work.ts'
 import { createTitleClientMarker } from './marker.ts'
 
@@ -135,6 +135,11 @@ describe('current title settings seat', () => {
       expect(cadenceHintId && dom.window.document.getElementById(cadenceHintId)?.textContent).toBe(copy.cadenceHint)
 
       // Full native default prompt pre-filled; Reset button hidden until customized.
+      expect(promptBlock.classList.contains('ct-prompt-field')).toBe(true)
+      expect(currentTitleOwnCss).not.toContain('.ct-prompt-head')
+      expect(currentTitleOwnCss).toContain('.ct-prompt-field > .dsh-ui-label-row')
+      expect(currentTitleOwnCss).toContain('min-height: 24px')
+      expect(currentTitleOwnCss).toContain('.ct-prompt-field > .dsh-ui-hint')
       const textarea = promptBlock.querySelector('textarea')!
       expect(textarea.value).toBe(DEFAULT_TITLE_PROMPTS.zh)
       expect(promptBlock.textContent).not.toContain(copy.resetPrompt)

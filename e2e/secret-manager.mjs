@@ -956,16 +956,16 @@ async function runBrowserHalf() {
     await waitForPending(handler, 'session-e2e-1', toolCallId)
     await page.evaluate(id => window.mountTool(id), toolCallId)
 
-    // Wait for the dialog's own masked field, located by its label rather
-    // than by "any input on the page": the card, the checkboxes and the modal
-    // mount at different times.
-    const secretInput = page.locator('input[aria-labelledby="sm-secret-input-label"]')
+    // Wait for the dialog's own masked field, located by its stable FormField
+    // id rather than by "any input on the page": the card, the checkboxes and
+    // the modal mount at different times.
+    const secretInput = page.locator('input#sm-secret-input')
     await secretInput.waitFor({ state: 'visible', timeout: 20000 }).catch(async error => {
       await captureDiagnostics(page, 'tool-dialog-missing')
       throw new Error(`the secret dialog never showed its masked field: ${error.message.split('\n')[0]}`)
     })
     const toolInput = await page.evaluate((codes) => {
-      const input = document.querySelector('input[aria-labelledby="sm-secret-input-label"]')
+      const input = document.querySelector('input#sm-secret-input')
       if (!input) return null
       return {
         typeCodes: [...input.getAttribute('type') ?? ''].map(ch => ch.codePointAt(0)).join(','),
