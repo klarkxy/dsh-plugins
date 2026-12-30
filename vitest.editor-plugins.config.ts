@@ -37,7 +37,6 @@ export default defineConfig({
       "@klarkxy/dsh-plugin-kit/model-settings-changes": root + "plugins/dsh-plugin-kit/src/model-settings-changes.ts",
       "@klarkxy/dsh-plugin-kit/model-settings-client": root + "plugins/dsh-plugin-kit/src/model-settings-client.ts",
       "@klarkxy/dsh-plugin-kit/client-utils": root + "plugins/dsh-plugin-kit/src/client-utils.ts",
-      "@klarkxy/dsh-plugin-kit/model-menu": root + "plugins/dsh-plugin-kit/src/model-menu.ts",
       "@klarkxy/dsh-plugin-kit/model-picker": root + "plugins/dsh-plugin-kit/src/model-picker.tsx",
       "@klarkxy/dsh-plugin-kit/llm-call": root + "plugins/dsh-plugin-kit/src/llm-call.ts",
       "@klarkxy/dsh-plugin-kit/auxiliary-context": root + "plugins/dsh-plugin-kit/src/auxiliary-context.ts",
