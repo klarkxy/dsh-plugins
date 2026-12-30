@@ -1692,7 +1692,7 @@ describe('native model pane compatibility', () => {
       await env.click(effort)
       expect(select).not.toHaveBeenCalled()
       await act(async () => set({ routable: true }))
-      await act(async () => keyDown(card.querySelector('.dsh-model-picker-cardBody')!, 'Enter'))
+      await env.click(card.querySelector('.dsh-model-picker-cardBody')!)
       expect(select).not.toHaveBeenCalled()
       await env.click(effort)
       expect(select).toHaveBeenCalledOnce()
@@ -1867,9 +1867,24 @@ describe('PeriodicCardMenu overlay and provider listbox accessibility', () => {
       await act(async () => { keyDown(menu, 'ArrowUp') })
       expect(document.activeElement).toBe(enabledItems.at(-1))
 
+      // Clicking the active card's actions button again (real mousedown + click)
+      // closes the menu instead of closing on mousedown and reopening on click.
+      const actionsIcon = actionsBtn.querySelector('span')!
+      await act(async () => {
+        actionsIcon.dispatchEvent(new env.dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      })
+      await env.click(actionsIcon)
+      expect(document.querySelector('.dsh-model-picker-cardMenu')).toBeNull()
+      expect(actionsBtn.getAttribute('aria-expanded')).toBe('false')
+
+      // Reopen via actions button and verify roving focus + Escape focus restoration.
+      await env.click(actionsBtn)
+      const reopenedMenu = document.querySelector<HTMLElement>('.dsh-model-picker-cardMenu[role="menu"]')!
+      expect(reopenedMenu).not.toBeNull()
+
       // Escape closes the card menu without closing the outer dialog and restores focus to actionsBtn.
       await act(async () => {
-        menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+        reopenedMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
       })
       expect(document.querySelector('.dsh-model-picker-cardMenu')).toBeNull()
       expect(document.querySelector('[role="dialog"]')).not.toBeNull()
@@ -1964,7 +1979,8 @@ describe('PeriodicCardMenu overlay and provider listbox accessibility', () => {
     expect(modelPickerCss).toMatch(/\.dsh-model-picker-filterClear\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/)
     expect(modelPickerCss).toMatch(/\.dsh-model-picker-provBtn\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/)
     expect(modelPickerCss).toMatch(/\.dsh-model-picker-cardActionsBtn\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/)
-    expect(modelPickerCss).toMatch(/\.dsh-model-picker-effortCell\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/)
+    expect(modelPickerCss).toMatch(/\.dsh-model-picker-effortBar\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(24px,\s*1fr\)\);/)
+    expect(modelPickerCss).toMatch(/\.dsh-model-picker-effortCell\s*\{[^}]*box-sizing:\s*border-box;[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/)
     expect(modelPickerCss).toContain('.dsh-model-picker-cardActionsBtn:focus-visible')
     expect(modelPickerCss).toContain('.dsh-model-picker-provBtn:focus-visible')
     expect(modelPickerCss).toContain('.dsh-model-picker-effortCell:focus-visible')

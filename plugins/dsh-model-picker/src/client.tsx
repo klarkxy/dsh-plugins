@@ -776,6 +776,7 @@ export const modelPickerCss = `${modelMenuCss}
 }
 .dsh-model-picker-effortBar {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(24px, 1fr));
   border-top: 0.5px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-2);
   border-radius: 0 0 calc(var(--dsw-radius-md) - 1px) calc(var(--dsw-radius-md) - 1px);
@@ -783,6 +784,7 @@ export const modelPickerCss = `${modelMenuCss}
   margin-top: auto;
 }
 .dsh-model-picker-effortCell {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -791,6 +793,7 @@ export const modelPickerCss = `${modelMenuCss}
   border: 0;
   padding: 4px 2px;
   background: transparent;
+  box-shadow: 0.5px 0 0 var(--dsw-alias-border-l2), 0 -0.5px 0 var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-tertiary);
   font-family: var(--ds-font-family-code);
   font-size: 10.5px;
@@ -799,9 +802,6 @@ export const modelPickerCss = `${modelMenuCss}
   cursor: pointer;
   transition: background-color var(--ds-transition-duration) var(--ds-ease-in-out),
     color var(--ds-transition-duration) var(--ds-ease-in-out);
-}
-.dsh-model-picker-effortCell + .dsh-model-picker-effortCell {
-  border-left: 0.5px solid var(--dsw-alias-border-l2);
 }
 .dsh-model-picker-effortCell:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);

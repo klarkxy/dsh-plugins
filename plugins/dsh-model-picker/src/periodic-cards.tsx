@@ -412,8 +412,16 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
     const onOutside = (event: MouseEvent): void => {
       const target = event.target as Node
       // A mousedown outside the open context menu closes just the menu; only a
-      // mousedown fully outside the panel closes the panel itself.
-      if (contextMenu !== null && !contextMenuRef.current?.contains(target)) setContextMenu(null)
+      // mousedown fully outside the panel closes the panel itself. Exclude the
+      // active card's actions trigger button so clicking it again toggles closed
+      // instead of closing on mousedown and immediately reopening on click.
+      if (
+        contextMenu !== null
+        && !contextMenuRef.current?.contains(target)
+        && !actionTriggerRefs.current.get(contextMenu.key)?.contains(target)
+      ) {
+        setContextMenu(null)
+      }
       if (inline || rootRef.current?.contains(target) || panelRef.current?.contains(target)) return
       onOpenChange(false)
     }
@@ -1124,10 +1132,7 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                     )}
 
                     {route.efforts.length > 0 ? (
-                      <div
-                        className="dsh-model-picker-effortBar"
-                        style={{ gridTemplateColumns: `repeat(${route.efforts.length}, minmax(0, 1fr))` }}
-                      >
+                      <div className="dsh-model-picker-effortBar">
                         {route.efforts.map(effort => {
                           const cellSelected = isActive && activeEffort === effort.id
                           const localized = modelMenuEffortLabel(effort, locale)
