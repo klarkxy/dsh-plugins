@@ -1,11 +1,22 @@
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { AskButton } from './ask.tsx'
-import { flowGraph, routeDiagram, type DiagramNode, type Point } from './flow-diagram.ts'
+import { flowGraph, routeDiagram, routeDragPreview, type DiagramNode, type Point } from './flow-diagram.ts'
 import { FlowSteps, flowSteps, preferDiagram } from './flow-steps.tsx'
 import type { RichNodeProps } from './rich-types.ts'
 import { english, LineIcon } from './ui.tsx'
 
-type Drag = { id: string; start: Point; origin: Point; pointer: number; moved: boolean }
+type Drag = { id: string; start: Point; origin: Point; pointer: number; moved: boolean; position?: Point }
+type DragPreview = { id: string; position: Point }
+
+function scheduleFrame(callback: FrameRequestCallback): number {
+  const raf = globalThis.requestAnimationFrame ?? globalThis.window?.requestAnimationFrame
+  return raf(callback)
+}
+
+function cancelScheduledFrame(id: number): void {
+  const cancel = globalThis.cancelAnimationFrame ?? globalThis.window?.cancelAnimationFrame
+  cancel(id)
+}
 
 function pointerInDiagram(event: PointerEvent<SVGGElement>): Point | undefined {
   const matrix = event.currentTarget.ownerSVGElement?.getScreenCTM?.()
@@ -31,14 +42,25 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
   const [expanded, setExpanded] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [moved, setMoved] = useState(() => new Map<string, Point>())
+  const [preview, setPreview] = useState<DragPreview | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const drag = useRef<Drag | null>(null)
+  const raf = useRef<number | null>(null)
   const suppressClick = useRef<number | undefined>(undefined)
+  const cancelFrame = () => {
+    if (raf.current !== null) {
+      cancelScheduledFrame(raf.current)
+      raf.current = null
+    }
+  }
   const cancelDrag = () => {
+    cancelFrame()
     drag.current = null
     fixed.current = undefined
     suppressClick.current = undefined
+    setPreview(null)
   }
+  useEffect(() => cancelFrame, [])
   const select = (id: string) => {
     if (!editable) { setInspected(id); return }
     setPicked(id)
@@ -76,7 +98,11 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
     if (focus === edge.target) related.add(edge.source)
   }
 
-  const layout = useMemo(() => showDiagram ? routeDiagram(graph, moved) : undefined, [graph, moved, showDiagram])
+  const baseLayout = useMemo(() => showDiagram ? routeDiagram(graph, moved) : undefined, [graph, moved, showDiagram])
+  const layout = useMemo(
+    () => baseLayout && preview ? routeDragPreview(graph, baseLayout, preview.id, preview.position) : baseLayout,
+    [graph, baseLayout, preview],
+  )
   const bounds = layout?.bounds
   const startDrag = (event: PointerEvent<SVGGElement>, item: DiagramNode) => {
     if (drag.current) return
@@ -101,14 +127,29 @@ export function FlowView({ node, lookup, setInput, t = english, editable = true,
     if (!d.moved) fixed.current = bounds
     d.moved = true
     suppressClick.current = d.pointer
-    const position = { x: d.origin.x + dx, y: d.origin.y + dy }
-    setMoved(previous => new Map(previous).set(d.id, position))
+    d.position = { x: d.origin.x + dx, y: d.origin.y + dy }
+    if (raf.current === null) {
+      raf.current = scheduleFrame(() => {
+        raf.current = null
+        const activeDrag = drag.current
+        if (!activeDrag || !activeDrag.moved || !activeDrag.position) return
+        setPreview({ id: activeDrag.id, position: activeDrag.position })
+      })
+    }
   }
   const stop = (event: PointerEvent<SVGGElement>) => {
-    if (drag.current?.pointer !== event.pointerId) return
-    if (drag.current?.moved) setMoved(previous => new Map(previous))
+    const d = drag.current
+    if (!d || d.pointer !== event.pointerId) return
+    cancelFrame()
     drag.current = null
     fixed.current = undefined
+    if (d.moved && d.position) {
+      const { id, position } = d
+      setPreview(null)
+      setMoved(previous => new Map(previous).set(id, position))
+    } else {
+      setPreview(null)
+    }
   }
   const changeMode = (next: boolean) => {
     cancelDrag()
