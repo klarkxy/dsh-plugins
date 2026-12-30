@@ -12,6 +12,18 @@ export const styles = `
   font-size: var(--dsh-content-font-size-secondary);
   line-height: 20px;
 }
+.tgr-root .tgr-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
 .tgr-root .tgr-rail { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .tgr-root .tgr-rows {
   list-style: none;
@@ -164,6 +176,7 @@ export const styles = `
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
+.tgr-root .tgr-block:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 .tgr-root .tgr-block div { min-height: 18px; }
 .tgr-root .tgr-line-add {
   padding: 0 6px;
@@ -179,6 +192,10 @@ export const styles = `
 }
 .tgr-root .tgr-line-mute { color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary)); }
 .tgr-root .tgr-more {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
   margin: 6px 0 0;
   padding: 0;
   border: 0;
@@ -278,6 +295,9 @@ export const styles = `
     --_bg: Canvas;
   }
   .tgr-root .tgr-detail { border-color: CanvasText; }
+  .tgr-root .tgr-block:focus-visible,
+  .tgr-root .tgr-more:focus-visible { outline-color: Highlight; }
+  .tgr-root .tgr-more { color: ButtonText; }
   .tgr-root .tgr-glyph.tgr-glyph-error,
   .tgr-root .tgr-glyph-core.tgr-glyph-error { fill: CanvasText; }
   .tgr-root .tgr-ring.tgr-glyph-error,

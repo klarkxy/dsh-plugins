@@ -17,6 +17,14 @@ function hostFixture(options: { flush?: () => Promise<boolean>; followup?: (mess
 }
 const interactiveView = { type: 'options', id: 'pick', options: [{ label: 'One' }, { label: 'Two' }] }
 describe('Deep View skill', () => {
+  it('only exposes the opt-in flag to the client', async () => {
+    const { host } = hostFixture()
+    const signal = new AbortController().signal
+    expect(await createRpc(host, new Map())('preferences', {}, signal)).toEqual({ ok: true, value: { selectionFollowups: false } })
+    const enabled = createRpc(host, new Map(), undefined, undefined, undefined, undefined, undefined, true)
+    expect(await enabled('preferences', {}, signal)).toEqual({ ok: true, value: { selectionFollowups: true } })
+    expect(await enabled('pending', {}, signal)).toMatchObject({ ok: false })
+  })
   it('registers the advanced reference without embedding its instructions in the tool schema', async () => {
     const registrations: Record<string, unknown>[] = []
     const disposers: Array<() => void> = []

@@ -1,0 +1,5 @@
+# ACP CLI agents as DSH model routes.
+- insert:
+    - id: acp-agents
+      name: '@klarkxy/dsh-acp-agents'
+      disabled: false

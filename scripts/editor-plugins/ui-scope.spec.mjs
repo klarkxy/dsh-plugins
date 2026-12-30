@@ -8,6 +8,7 @@ const plugins = fileURLToPath(new URL('../../plugins/', import.meta.url))
 // Independent of the CSS being checked: deriving roots from its selectors
 // would allow a newly introduced global rule to approve itself.
 const roots = {
+  'dsh-acp-agents': ['.dsh-acp-agents-root'],
   'dsh-context-cleaner': ['.lc-root'],
   'dsh-current-title': ['.ct-root'],
   'dsh-deep-view': ['.dvui-root'],
