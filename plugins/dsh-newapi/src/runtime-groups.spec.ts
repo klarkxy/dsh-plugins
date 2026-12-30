@@ -1264,3 +1264,289 @@ describe('provider and plugin lifecycle cleanup regressions', () => {
     runtime.dispose()
   })
 })
+
+describe('bounded parallel sync and group provisioning', () => {
+  function enableGroupsInSite(site: NewapiSite, groups: string[]) {
+    for (const group of groups) {
+      site.groupProviders[group] = {
+        group,
+        providerId: `newapi-${site.id}-${group}`,
+        credentialRef: `NEWAPI_${site.id.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_${group.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`,
+        enabled: true,
+        tokenStatus: 'ready',
+        createdAt: 1,
+        updatedAt: 1,
+      }
+    }
+  }
+
+  function configureRemoteGroups(remote: ReturnType<typeof fakeNewApi>, groups: string[]) {
+    remote.remoteCatalog.userGroups = Object.fromEntries(groups.map(group => [group, { desc: group, ratio: 1 }]))
+    remote.remoteCatalog.groupRatio = Object.fromEntries(groups.map(group => [group, 1]))
+    remote.remoteCatalog.usableGroup = Object.fromEntries(groups.map(group => [group, group]))
+    remote.remoteCatalog.pricingItems = [
+      { model_name: 'mock-reasoner', quota_type: 0, model_ratio: 1, completion_ratio: 1, model_price: 0, enable_groups: groups, supported_endpoint_types: ['openai'] },
+    ]
+  }
+
+  it('overlaps getNotice and modelsDev.ensureFresh with initial doSyncSite requests and tolerates their failures', async () => {
+    const settings = memorySettings()
+    const { runtime } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+
+    let releasePricing!: () => void
+    const pricingGate = new Promise<void>(resolve => { releasePricing = resolve })
+    let noticeStartedDuringPricing = false
+    let modelsDevStartedDuringPricing = false
+    let pricingInFlight = false
+    let markOverlap!: () => void
+    const overlapReady = new Promise<void>(resolve => { markOverlap = resolve })
+
+    const checkOverlap = () => {
+      if (noticeStartedDuringPricing && modelsDevStartedDuringPricing) markOverlap()
+    }
+
+    const ensureFreshSpy = vi.spyOn(runtime.modelsDev, 'ensureFresh').mockImplementation(async () => {
+      if (pricingInFlight) {
+        modelsDevStartedDuringPricing = true
+        checkOverlap()
+      }
+      throw new Error('models.dev unavailable')
+    })
+
+    remote.hooks.onRequest = async url => {
+      if (url.pathname === '/api/pricing') {
+        pricingInFlight = true
+        await pricingGate
+        pricingInFlight = false
+      }
+      if (url.pathname === '/api/notice') {
+        if (pricingInFlight) {
+          noticeStartedDuringPricing = true
+          checkOverlap()
+        }
+        throw new Error('notice unavailable')
+      }
+    }
+
+    const syncPromise = runtime.syncSite('site-a')
+    await overlapReady
+    releasePricing()
+
+    await expect(syncPromise).resolves.toEqual({ ok: true })
+    expect(noticeStartedDuringPricing).toBe(true)
+    expect(modelsDevStartedDuringPricing).toBe(true)
+    expect(ensureFreshSpy).toHaveBeenCalledTimes(1)
+    expect(runtime.snapshots.get('site-a')?.noticeText).toBe('')
+    runtime.dispose()
+  })
+
+  it('aborts and awaits modelsDev.ensureFresh when a primary doSyncSite request fails', async () => {
+    const settings = memorySettings()
+    const { runtime } = await setup(settings)
+    const remote = fakeNewApi()
+    vi.stubGlobal('fetch', remote.fetchImpl)
+
+    let modelsDevAborted = false
+    let modelsDevSettled = false
+    const ensureFreshSpy = vi.spyOn(runtime.modelsDev, 'ensureFresh').mockImplementation(async (signal) => {
+      await new Promise<void>((resolve) => {
+        if (signal?.aborted) {
+          modelsDevAborted = true
+          resolve()
+          return
+        }
+        signal?.addEventListener('abort', () => {
+          modelsDevAborted = true
+          resolve()
+        }, { once: true })
+      })
+      modelsDevSettled = true
+    })
+
+    remote.hooks.onRequest = async url => {
+      if (url.pathname === '/api/pricing') {
+        throw new Error('pricing failed 500')
+      }
+    }
+
+    const result = await runtime.syncSite('site-a')
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('pricing failed 500')
+    expect(ensureFreshSpy).toHaveBeenCalledTimes(1)
+    expect(modelsDevAborted).toBe(true)
+    expect(modelsDevSettled).toBe(true)
+    runtime.dispose()
+  })
+
+  it('bounds provisionEnabledGroups concurrency to 4 across 7 enabled groups and preserves deterministic keys order', async () => {
+    const settings = memorySettings()
+    const groups = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7']
+    const { runtime, credentials, site } = await setup(settings)
+    const remote = fakeNewApi()
+    configureRemoteGroups(remote, groups)
+    vi.stubGlobal('fetch', remote.fetchImpl)
+
+    enableGroupsInSite(site, groups)
+    const keyToGroup = new Map<string, string>()
+    for (const group of groups) {
+      const key = `sk-xxxx-${group}-0000000000000001`
+      keyToGroup.set(key, group)
+      credentials.refs.set(site.groupProviders[group].credentialRef, key)
+      remote.state.validKeys.add(key)
+    }
+
+    let activeVerify = 0
+    let maxActiveVerify = 0
+    const delays: Record<string, number> = { g1: 45, g2: 10, g3: 35, g4: 5, g5: 30, g6: 15, g7: 5 }
+    remote.hooks.onRequest = async (url, init) => {
+      if (url.pathname !== '/v1/models') return
+      const auth = String((init?.headers as Record<string, string> | undefined)?.authorization ?? '')
+      const group = keyToGroup.get(auth.replace(/^Bearer /, '')) ?? ''
+      activeVerify += 1
+      maxActiveVerify = Math.max(maxActiveVerify, activeVerify)
+      try {
+        await new Promise(resolve => setTimeout(resolve, delays[group] ?? 10))
+      } finally {
+        activeVerify -= 1
+      }
+    }
+
+    const keys = await runtime.provisionEnabledGroups(site, await runtime.clientFor(site), new Set(groups))
+    expect(maxActiveVerify).toBeGreaterThan(1)
+    expect(maxActiveVerify).toBeLessThanOrEqual(4)
+    expect([...keys.keys()]).toEqual(groups)
+    for (const group of groups) {
+      expect(site.groupProviders[group].tokenStatus).toBe('ready')
+    }
+    runtime.dispose()
+  })
+
+  it('isolates per-group errors in provisionEnabledGroups while keeping remaining groups ordered', async () => {
+    const settings = memorySettings()
+    const groups = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6']
+    const { runtime, site } = await setup(settings)
+    const remote = fakeNewApi()
+    configureRemoteGroups(remote, groups)
+    vi.stubGlobal('fetch', remote.fetchImpl)
+
+    enableGroupsInSite(site, groups)
+    remote.hooks.onRequest = async (url, init) => {
+      if (url.pathname === '/api/token/' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { group: string }
+        if (body.group === 'g3') throw new Error('simulated failure for g3')
+      }
+    }
+
+    const keys = await runtime.provisionEnabledGroups(site, await runtime.clientFor(site), new Set(groups))
+    expect([...keys.keys()]).toEqual(['g1', 'g2', 'g4', 'g5', 'g6'])
+    expect(site.groupProviders.g3.tokenStatus).toBe('missing')
+    expect(site.groupProviders.g3.lastError).toContain('simulated failure for g3')
+    for (const group of ['g1', 'g2', 'g4', 'g5', 'g6']) {
+      expect(site.groupProviders[group].tokenStatus).toBe('ready')
+    }
+    runtime.dispose()
+  })
+
+  it('aborts queued and in-flight provisioning workers when a site is removed mid-sync', async () => {
+    const settings = memorySettings()
+    const groups = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7']
+    const { runtime, credentials, site, llm } = await setup(settings)
+    const remote = fakeNewApi()
+    configureRemoteGroups(remote, groups)
+    vi.stubGlobal('fetch', remote.fetchImpl)
+
+    enableGroupsInSite(site, groups)
+    for (const group of groups) {
+      const key = `sk-xxxx-${group}-0000000000000001`
+      credentials.refs.set(site.groupProviders[group].credentialRef, key)
+      remote.state.validKeys.add(key)
+    }
+
+    let verifyCount = 0
+    let releaseVerify!: () => void
+    let markBatchFull!: () => void
+    const verifyGate = new Promise<void>(resolve => { releaseVerify = resolve })
+    const batchFull = new Promise<void>(resolve => { markBatchFull = resolve })
+
+    remote.hooks.onRequest = async url => {
+      if (url.pathname === '/v1/models') {
+        verifyCount += 1
+        if (verifyCount === 4) markBatchFull()
+        await verifyGate
+      }
+    }
+
+    const syncPromise = runtime.syncSite('site-a')
+    await batchFull
+    const removePromise = runtime.removeSite('site-a')
+    releaseVerify()
+
+    await expect(syncPromise).resolves.toEqual({ ok: false, error: 'site removed or disabled' })
+    await removePromise
+    expect(verifyCount).toBe(4)
+    expect(llm!.listProviders()).toEqual([])
+    expect(runtime.state.sites).toEqual([])
+    runtime.dispose()
+  })
+
+  it('bounds reconcileSiteProfiles credential reads to 4 and drops groups whose epoch bumps mid-reconcile', async () => {
+    const settings = memorySettings()
+    const groups = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6']
+    const { runtime, credentials, site, llm } = await setup(settings)
+    const remote = fakeNewApi()
+    configureRemoteGroups(remote, groups)
+    vi.stubGlobal('fetch', remote.fetchImpl)
+
+    runtime.catalogs.set(site.id, catalog(site.id, groups))
+    enableGroupsInSite(site, groups)
+    for (const group of groups) {
+      credentials.refs.set(site.groupProviders[group].credentialRef, `sk-xxxx-${group}-0000000000000001`)
+    }
+
+    const rawRead = runtime.groupKeys.readGroupToken.bind(runtime.groupKeys)
+    let activeReads = 0
+    let maxActiveReads = 0
+    let releaseG2!: () => void
+    let markG2Entered!: () => void
+    const g2Gate = new Promise<void>(resolve => { releaseG2 = resolve })
+    const g2Entered = new Promise<void>(resolve => { markG2Entered = resolve })
+    let armedG2 = true
+
+    runtime.groupKeys.readGroupToken = async (sid, grp) => {
+      activeReads += 1
+      maxActiveReads = Math.max(maxActiveReads, activeReads)
+      try {
+        const value = await rawRead(sid, grp)
+        if (armedG2 && grp === 'g2') {
+          armedG2 = false
+          markG2Entered()
+          await g2Gate
+        } else {
+          await new Promise(resolve => setTimeout(resolve, 15))
+        }
+        return value
+      } finally {
+        activeReads -= 1
+      }
+    }
+
+    const reconcilePromise = runtime.reconcileSiteProfiles(site)
+    await g2Entered
+    // Bump g2's epoch while keeping g2 enabled and its token intact so only the groupEpochs/readEpochs
+    // staleness check can drop g2 during this reconcile pass.
+    ;(runtime as unknown as { bumpGroupEpoch(siteId: string, group: string): number }).bumpGroupEpoch('site-a', 'g2')
+    releaseG2()
+
+    await reconcilePromise
+    expect(maxActiveReads).toBeGreaterThan(1)
+    expect(maxActiveReads).toBeLessThanOrEqual(4)
+    expect(site.groupProviders.g2.enabled).toBe(true)
+    expect(llm!.listProviders().map(p => p.id)).toEqual(
+      ['g1', 'g3', 'g4', 'g5', 'g6'].map(group => site.groupProviders[group].providerId),
+    )
+    expect(runtime.bridge.registeredProfiles()[site.groupProviders.g2.providerId]).toBeUndefined()
+    runtime.dispose()
+  })
+})

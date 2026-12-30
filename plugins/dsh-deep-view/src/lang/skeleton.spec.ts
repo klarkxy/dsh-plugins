@@ -211,13 +211,9 @@ describe('streaming skeleton styles', () => {
     expect(viewStyles).not.toContain('.dvui-root .dvui-stack > *,.dvui-root .dvui-row > * { animation:')
   })
 
-  it('keeps the stagger cancelled once the fence has finished streaming', () => {
-    // A delay that went from 0 back to 40-280ms would fade a node that is
-    // already on screen in again, so the marker outlives the stream.
-    expect(viewStyles).toContain('.dvui-root .dvui-view[data-dvui-instant] .dvui-body > .dvui-stack > *,.dvui-root .dvui-view[data-dvui-instant] .dvui-body > * { animation-delay:0s }')
-    // It has to come after the nth-child delays it overrides.
-    expect(viewStyles.indexOf('animation-delay:40ms')).toBeGreaterThan(-1)
-    expect(viewStyles.indexOf('[data-dvui-instant]')).toBeGreaterThan(viewStyles.indexOf('animation-delay:40ms'))
+  it('never replays staggered entrance motion on finalized cards', () => {
+    expect(viewStyles).not.toContain('animation-delay:')
+    expect(viewStyles).not.toMatch(/\.dvui-view \{[^}]*animation:/)
   })
 
   it('promises each shape a height its component can fill', () => {
