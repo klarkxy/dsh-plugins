@@ -313,7 +313,7 @@ export function ToolCallView(props: SharedViewProps) {
       settled={answer !== null || inactive} answer={answer} t={viewT(t)} labels={labels} Markdown={ViewMarkdown}
       localOnly={answer === null && shown.interactive && !canAnswer}
       values={sharedValues} onValuesChange={onValuesChange} resolveImage={resolveImage}
-      actions={{ copyMarkdown: true }} />
+      actions={{ copyMarkdown: true }} scrollableBody={props.surface === 'dock'} />
     {status ? <p className={status.state === 'failed' ? 'dvui-tool-error' : 'dvui-status'} role={status.state === 'failed' ? 'alert' : 'status'}>{status.copyKey ? t(status.copyKey) : status.text}</p> : null}
     {askStatus ? <p className={askStatus === 'filled' ? 'dvui-status' : 'dvui-tool-error'} role={askStatus === 'filled' ? 'status' : 'alert'}>{t(askStatus)}</p> : null}
     {askFill.pending !== undefined ? <ComposerDraftChoice t={t as (key: string, params?: Record<string, unknown>) => string} onReplace={() => { settleAsk(true) }} onAppend={() => { settleAsk(false) }} onCancel={() => { askFill.cancel(); setAskStatus(undefined) }} /> : null}
@@ -378,7 +378,7 @@ export function ActivityDock(props: ToolViewProps & { call(endpoint: string, pay
       </div> : null}
     </DvuiRoot>
   }
-  if (running && progress) return <DvuiRoot className="dvui-dock dvui-activity"><WidgetCard key={progress.callId} title={progress.title} view={progress.view} ButtonComponent={Button} t={viewT(t)} labels={labels} Markdown={ViewMarkdown} resolveImage={resolveImage} /></DvuiRoot>
+  if (running && progress) return <DvuiRoot className="dvui-dock dvui-activity"><WidgetCard key={progress.callId} title={progress.title} view={progress.view} ButtonComponent={Button} t={viewT(t)} labels={labels} Markdown={ViewMarkdown} resolveImage={resolveImage} scrollableBody /></DvuiRoot>
   return null
 }
 

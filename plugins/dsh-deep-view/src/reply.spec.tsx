@@ -360,4 +360,45 @@ describe('cards in the final reply', () => {
     expect(document.querySelector('.dvui-dock')).toBeNull()
     await act(async () => root.unmount())
   })
+  it('makes .dvui-body keyboard-focusable in dock cards but not inline cards', async () => {
+    const one = card('dock-focus')
+    const call = vi.fn(async (endpoint: string) => endpoint === 'pending'
+      ? { ok: true, value: { id: 'dock-focus', sessionId: 'session', callId: 'dock-focus', title: 'Choose', view } }
+      : { ok: true, value: null })
+    const p = props([one], call)
+    const root = createRoot(document.getElementById('root')!)
+
+    // Inline ToolCallView does not add a Tab stop on .dvui-body
+    await act(async () => root.render(
+      <ToolCallView sessionId="session" callId="inline-card" phase="result" block={card('inline-card')} t={p.t} store={p.store} call={call} surface="inline" />,
+    ))
+    const inlineBody = document.querySelector('.dvui-body')!
+    expect(inlineBody.getAttribute('tabindex')).toBeNull()
+    expect(inlineBody.getAttribute('role')).toBeNull()
+
+    // Pending interactive dock card makes .dvui-body a focusable named region
+    await act(async () => root.render(<main>
+      <ToolCallStatus sessionId="session" callId="dock-focus" phase="result" block={one} t={p.t} store={p.store} call={call} useSession={p.useSession} />
+      <ActivityDock sessionId="session" callId="dock-focus" phase="result" block={one} t={p.t} store={p.store} call={call} useSession={p.useSession} useInput={p.useInput} inputActions={p.inputActions} />
+    </main>))
+    const dockBody = document.querySelector('.dvui-dock .dvui-body')!
+    expect(dockBody.getAttribute('tabindex')).toBe('0')
+    expect(dockBody.getAttribute('role')).toBe('region')
+    expect(dockBody.getAttribute('aria-labelledby')).toBe(document.querySelector('.dvui-dock .dvui-title')?.id)
+
+    // Live progress dock card also makes .dvui-body a focusable named region
+    const steps = { type: 'steps' as const, items: [{ label: 'Working', status: 'active' as const }] }
+    const progressBlock = { callId: 'progress-focus', kind: 'tool-result' as const, meta: { owner: 'dsh-deep-view', title: 'Progress', view: steps, interactive: false, awaitReply: false } }
+    const p2 = props([], vi.fn(async () => ({ ok: true, value: null })))
+    await act(async () => root.render(<main>
+      <ToolCallStatus sessionId="session" callId="progress-focus" phase="result" block={progressBlock} t={p2.t} store={p2.store} call={p2.call} useSession={p2.useSession} />
+      <ActivityDock sessionId="session" callId="progress-focus" phase="result" block={progressBlock} t={p2.t} store={p2.store} call={p2.call} useSession={p2.useSession} useInput={p2.useInput} inputActions={p2.inputActions} />
+    </main>))
+    const progressBody = document.querySelector('.dvui-dock.dvui-activity .dvui-body')!
+    expect(progressBody.getAttribute('tabindex')).toBe('0')
+    expect(progressBody.getAttribute('role')).toBe('region')
+    expect(progressBody.getAttribute('aria-labelledby')).toBe(document.querySelector('.dvui-dock.dvui-activity .dvui-title')?.id)
+
+    await act(async () => root.unmount())
+  })
 })
