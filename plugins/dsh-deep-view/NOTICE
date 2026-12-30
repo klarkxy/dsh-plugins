@@ -8,7 +8,7 @@ Source files and migration boundaries:
 - src/core/views.js: deep-view/src/core/views.js (validation, evaluation and answers; html removed).
 - src/ui.tsx: deep-view/src/react/ui.js (labels and simple controls).
 - src/chart.tsx: deep-view/src/react/chart.js (SVG chart calculations and interaction).
-- src/widget.tsx: deep-view/src/react/card.js (view composition and local input).
+- src/widget.tsx and src/widget-display.tsx: deep-view/src/react/card.js (view composition and local input).
 
 The upstream package is licensed under Apache License 2.0. See LICENSE for the
 complete license text supplied with the upstream source. No upstream NOTICE file
@@ -54,25 +54,18 @@ address grammar in src/file-address.ts.
 
 Bundled third-party components retain their original license notices and metadata.
 The list below names every package that is inlined into the published
-lib/client.js, grouped by the licence each one carries:
+lib/client.js and the on-demand lib/client.map.js, grouped by the licence each one carries:
 
-- BSD 3-Clause: MapLibre GL JS and its bundled worker, Copyright (c) 2023,
+- BSD 3-Clause: MapLibre GL JS and its on-demand bundled worker, Copyright (c) 2023,
   MapLibre contributors.
 - BSD 2-Clause: entities. Copyright (c) Felix Böhm.
-- ISC: d3-dispatch, d3-drag, d3-ease, d3-interpolate, d3-color, d3-selection,
-  d3-timer, d3-transition, and d3-zoom (and related d3-* helpers pulled by
-  Mafs / @xyflow/react). Copyright 2010-2026 Mike Bostock. jsonrepair: Copyright
-  (c) 2020-2026 by Jos de Jong.
-- MIT: Mafs, Copyright 2021 Steven Petryk; KaTeX, Copyright (c) 2013-2020 Khan
-  Academy and other contributors; React Flow (@xyflow/react) and @xyflow/system,
-  Copyright (c) 2019-2025 webkid GmbH; @dagrejs/dagre, Copyright (c) 2012-2014
+- ISC: jsonrepair, Copyright (c) 2020-2026 by Jos de Jong.
+- MIT: Mafs, Copyright 2021 Steven Petryk; @dagrejs/dagre, Copyright (c) 2012-2014
   Chris Pettitt; parse5, Copyright (c) 2013-2019 Ivan Nikulin
   (ifaaan@gmail.com, https://github.com/inikulin); @use-gesture/core and
-  @use-gesture/react, Copyright (c) 2018-present Paul Henschel; classcat,
-  Copyright © Jorge Bucaran; tiny-invariant, Copyright (c) 2019 Alex Reardon;
-  use-resize-observer, Copyright 2018 Viktor Hubert; use-sync-external-store,
-  Copyright (c) Meta Platforms, Inc. and affiliates; zustand, Copyright (c) 2019
-  Paul Henschel.
+  @use-gesture/react, Copyright (c) 2018-present Paul Henschel;
+  tiny-invariant, Copyright (c) 2019 Alex Reardon;
+  use-resize-observer, Copyright 2018 Viktor Hubert.
 
 These notices supplement, and do not replace, the licenses distributed with the
 corresponding pinned npm dependencies.
@@ -119,8 +112,8 @@ Changes for this package: the vendored text is upstream's file verbatim with
 only a one-line banner comment prepended, and it is never loaded by the Host.
 
 Visual component adaptations additionally draw on the projects below.
-Each section names the copyright holder from that project's upstream
-LICENSE. Tremor is Apache-2.0 (see LICENSE); the other four are MIT.
+Each section names the copyright holder from that project's upstream LICENSE.
+Tremor is Apache-2.0 (see LICENSE). The other projects are MIT.
 
 ## Tremor (Apache License 2.0)
 
@@ -236,38 +229,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## React Flow UI and examples (MIT License)
-
-Base node and animated edge treatment in src/flow.tsx and
-src/rich-styles.ts is adapted from React Flow UI and examples,
-https://ui.reactflow.dev and
-https://reactflow.dev/examples/edges/animating-edges
-(xyflow LICENSE).
-
-```text
-MIT License
-
-Copyright (c) 2019-2025 webkid GmbH
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ## Sandbox runtime SDK and preset design system
 
 The sandbox runtime (`window.dv`, src/canvas/dv-runtime.ts and
@@ -288,33 +249,3 @@ https://www.openstreetmap.org/copyright). The map data is OpenStreetMap data,
 licensed under the Open Database License (ODbL); see
 https://www.openstreetmap.org/copyright. OpenFreeMap itself is MIT licensed
 (https://github.com/hyperknot/openfreemap).
-
-## Magic UI (MIT License)
-
-Travelling beam edge treatment in src/flow.tsx and src/rich-styles.ts is
-adapted from Magic UI Animated Beam, https://magicui.design
-(magicuidesign/magicui LICENSE.md).
-
-```text
-MIT License
-
-Copyright (c) Magic UI
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```

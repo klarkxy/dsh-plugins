@@ -22,8 +22,9 @@ import {
   type SegmentedTab,
 } from '@deepseek-ai/dsh-client-ui-primitives';
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
+import { useHostLocale } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { LiveRegion, StatusBanner, useFieldIds } from '@klarkxy/dsh-plugin-kit/ui-helpers'
-import { clientText, translator, useHostLocale, useT, useZhihuLocale, ZhihuLocaleContext, type HostLocaleService, type Translate, type ClientText } from './client-locale.ts'
+import { clientText, translator, useT, useZhihuLocale, zhihuLocale, ZhihuLocaleContext, type HostLocaleService, type Translate, type ClientText } from './client-locale.ts'
 import { isZhihuToolScope, ZHIHU_CREDENTIAL_REF, ZHIHU_RPC_CHANNEL, type ZhihuRpcResult, type ZhihuToolScope } from './contracts.ts'
 import { createZhihuClientState, type ZhihuClientState } from './client-state.ts'
 import { zhihuClientStyles } from './client-styles.ts'
@@ -1747,7 +1748,7 @@ function ZhihuSettings(props: { rpc: RpcCaller; credentials: CredentialsApi }) {
 /** Settings root: resolves the host locale once and hands it to every section. */
 export function ZhihuSettingsRoot(props: Parameters<typeof ZhihuSettings>[0] & { locale?: HostLocaleService }) {
   const { locale, ...rest } = props
-  const active = useHostLocale(locale)
+  const active = zhihuLocale(useHostLocale(locale, 'zh'))
   return <ZhihuLocaleContext.Provider value={active}><ZhihuSettings {...rest} /></ZhihuLocaleContext.Provider>
 }
 

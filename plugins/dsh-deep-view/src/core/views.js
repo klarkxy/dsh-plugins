@@ -204,51 +204,28 @@ function autoLayoutFlow(nodes, edges, direction, groups) {
   if (!allMissing && !allZero && !anyBothMissing) return { nodes, groups: flowGroupBoxes(list, nodes) }
 
   const ids = nodes.map(item => (typeof item.id === 'string' ? item.id : ''))
-  const indexById = new Map(ids.map((id, index) => [id, index]))
-  const outgoing = Array.from({ length: nodes.length }, () => [])
-  const indegree = new Array(nodes.length).fill(0)
-  const links = []
-  for (const edge of Array.isArray(edges) ? edges : []) {
-    if (!isRecord(edge)) continue
-    const u = indexById.get(edge.source)
-    const v = indexById.get(edge.target)
-    if (u === undefined || v === undefined || u === v) continue
-    outgoing[u].push(v)
-    indegree[v] += 1
-    links.push([edge.source, edge.target])
-  }
-
-  const rank = new Array(nodes.length).fill(0)
-  const remaining = [...indegree]
-  const settled = new Array(nodes.length).fill(false)
-  let processed = 0
-  while (processed < nodes.length) {
-    const queue = []
-    for (let index = 0; index < nodes.length; index += 1) if (!settled[index] && remaining[index] <= 0) queue.push(index)
-    if (queue.length === 0) {
-      const next = settled.findIndex(value => !value)
-      if (next >= 0) queue.push(next)
-    }
-    for (const u of queue) {
-      settled[u] = true
-      processed += 1
-      for (const v of outgoing[u]) {
-        if (!settled[v]) rank[v] = Math.max(rank[v], Math.min(nodes.length - 1, rank[u] + 1))
-        remaining[v] -= 1
-      }
-    }
-  }
-  const rankdir = direction === 'LR' || direction === 'TB' ? direction : Math.max(...rank, 0) >= 4 ? 'TB' : 'LR'
+  // Rank vertical flows from their inputs. Reversing both the graph and
+  // the drawing axis keeps shortcut branches near their fork instead of
+  // pushing them down to the eventual join. Only Dagre sees reversed links.
+  const vertical = direction !== 'LR'
+  const known = new Set(ids.filter(Boolean))
+  const links = Array.isArray(edges) ? edges.filter(edge =>
+    isRecord(edge) && edge.source !== edge.target && known.has(edge.source) && known.has(edge.target)) : []
+  const labelled = links.some(edge => edge.label)
+  const ranksep = vertical ? (labelled ? 44 : 24) : (labelled ? 120 : 64)
 
   let graph
   try {
     graph = new dagre.graphlib.Graph({ directed: true, multigraph: false, compound: list.length > 0 })
-    graph.setGraph({ rankdir, nodesep: 44, ranksep: 76, marginx: 0, marginy: 0 })
+    graph.setGraph({ rankdir: vertical ? 'BT' : 'LR', ranker: 'longest-path', nodesep: 24, ranksep, marginx: 0, marginy: 0 })
     graph.setDefaultEdgeLabel(() => ({}))
     for (const id of ids) if (id !== '') graph.setNode(id, { width: FLOW_NODE_WIDTH, height: FLOW_NODE_HEIGHT })
     for (const group of list) graph.setNode(`group:${group.id}`, {})
     for (const group of list) for (const nodeId of group.nodes) if (graph.hasNode(nodeId)) graph.setParent(nodeId, `group:${group.id}`)
-    for (const [source, target] of links) if (graph.hasNode(source) && graph.hasNode(target)) graph.setEdge(source, target)
+    for (const { source, target } of vertical ? links.reverse() : links) {
+      if (vertical) graph.setEdge(target, source)
+      else graph.setEdge(source, target)
+    }
     dagre.layout(graph)
   } catch {
     return { nodes, groups: flowGroupBoxes(list, nodes) }

@@ -70,8 +70,8 @@
       },
       "versions": [
         {
-          "version": "0.3.21",
-          "publishTimestamp": 1798378559,
+          "version": "0.3.22",
+          "publishTimestamp": 1798605375,
           "source": {
             "type": "npm"
           },
@@ -113,8 +113,8 @@
       },
       "versions": [
         {
-          "version": "0.3.21",
-          "publishTimestamp": 1798378604,
+          "version": "0.4.0",
+          "publishTimestamp": 1798605360,
           "source": {
             "type": "npm"
           },
@@ -162,8 +162,8 @@
       },
       "versions": [
         {
-          "version": "0.3.21",
-          "publishTimestamp": 1798378575,
+          "version": "0.3.22",
+          "publishTimestamp": 1798605441,
           "source": {
             "type": "npm"
           },
@@ -211,8 +211,8 @@
       },
       "versions": [
         {
-          "version": "0.3.17",
-          "publishTimestamp": 1798378611,
+          "version": "0.3.18",
+          "publishTimestamp": 1798605347,
           "source": {
             "type": "npm"
           },
@@ -255,8 +255,8 @@
       },
       "versions": [
         {
-          "version": "0.5.21",
-          "publishTimestamp": 1798378580,
+          "version": "0.5.22",
+          "publishTimestamp": 1798605375,
           "source": {
             "type": "npm"
           },
@@ -300,8 +300,8 @@
       },
       "versions": [
         {
-          "version": "0.2.23",
-          "publishTimestamp": 1798378561,
+          "version": "0.2.24",
+          "publishTimestamp": 1798605379,
           "source": {
             "type": "npm"
           },
@@ -345,8 +345,8 @@
       },
       "versions": [
         {
-          "version": "0.2.21",
-          "publishTimestamp": 1798378554,
+          "version": "0.2.22",
+          "publishTimestamp": 1798605352,
           "source": {
             "type": "npm"
           },
@@ -390,8 +390,8 @@
       },
       "versions": [
         {
-          "version": "0.4.17",
-          "publishTimestamp": 1798378570,
+          "version": "0.4.18",
+          "publishTimestamp": 1798605387,
           "source": {
             "type": "npm"
           },
@@ -472,8 +472,8 @@
       },
       "versions": [
         {
-          "version": "0.4.13",
-          "publishTimestamp": 1798428190,
+          "version": "0.4.15",
+          "publishTimestamp": 1798605425,
           "source": {
             "type": "npm"
           },
@@ -516,8 +516,8 @@
       },
       "versions": [
         {
-          "version": "0.1.19",
-          "publishTimestamp": 1798378545,
+          "version": "0.1.20",
+          "publishTimestamp": 1798605361,
           "source": {
             "type": "npm"
           },
@@ -559,8 +559,8 @@
       },
       "versions": [
         {
-          "version": "0.1.16",
-          "publishTimestamp": 1798378556,
+          "version": "0.1.17",
+          "publishTimestamp": 1798605371,
           "source": {
             "type": "npm"
           },
@@ -597,8 +597,8 @@
       },
       "versions": [
         {
-          "version": "0.1.15",
-          "publishTimestamp": 1798378568,
+          "version": "0.1.16",
+          "publishTimestamp": 1798605385,
           "source": {
             "type": "npm"
           },
@@ -639,8 +639,8 @@
       },
       "versions": [
         {
-          "version": "0.1.12",
-          "publishTimestamp": 1798378663,
+          "version": "0.1.13",
+          "publishTimestamp": 1798605418,
           "source": {
             "type": "npm"
           },
@@ -682,8 +682,8 @@
       },
       "versions": [
         {
-          "version": "0.1.10",
-          "publishTimestamp": 1798378675,
+          "version": "0.1.11",
+          "publishTimestamp": 1798605461,
           "source": {
             "type": "npm"
           },
@@ -724,8 +724,8 @@
       },
       "versions": [
         {
-          "version": "0.1.9",
-          "publishTimestamp": 1798378567,
+          "version": "0.1.11",
+          "publishTimestamp": 1798605383,
           "source": {
             "type": "npm"
           },

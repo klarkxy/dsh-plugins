@@ -4,17 +4,19 @@ import {
 } from '@klarkxy/dsh-model-route'
 import { ModelCatalogStatus, ModelMenu, modelMenuCss, useModelCatalog } from '@klarkxy/dsh-model-route/ui'
 import { renderModelPicker, useModelMenuAnchor, type RenderFactorySlot } from '@klarkxy/dsh-plugin-kit/model-picker'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, IconChevronDownOutlineRegular, IconRefreshOutlineRegular, Switch, Tooltip, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useAnchoredPosition } from './anchored-position.ts'
+import {
+  callPluginRpc, RpcError, toPanelError, useAnchoredPosition, useHostLocale, usePortalContainsRef,
+} from '@klarkxy/dsh-plugin-kit/client-utils'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { useOverlayA11y } from '@klarkxy/dsh-plugin-kit/overlay-a11y'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { createModelSettingsSubscriber, mountModelSettingsChanges } from '@klarkxy/dsh-plugin-kit/model-settings-client'
 import {
   GIT_COMMIT_CLIENT_SERVICE, PLUGIN_NAME, RPC_CHANNEL, type CommitModelRoute, type CommitRunResult,
-  type GitCommitSettings, type GitCommitStatus, type PartialCommitResult, type RpcResult,
+  type GitCommitSettings, type GitCommitStatus, type PartialCommitResult,
 } from './contracts.ts'
 
 export const name = 'dsh-git-commit-client'
@@ -118,18 +120,6 @@ interface UseSessionLike {
   <T>(selector: (snapshot: SessionSnapshotLike) => T): T
 }
 
-/** A failed RPC keeps its code so the panel can explain a rejection in its own words. */
-class RpcError extends Error {
-  readonly code: string
-  readonly partial?: PartialCommitResult
-  constructor(code: string, message: string, partial?: PartialCommitResult) {
-    super(message)
-    this.name = 'RpcError'
-    this.code = code
-    this.partial = partial
-  }
-}
-
 export interface GitCommitActionProps {
   sessionId: string
   useSession: UseSessionLike
@@ -140,18 +130,6 @@ export interface GitCommitActionProps {
   subscribeSettings?: (change: () => void, error?: (message: string) => void) => () => void
   /** Framework-composed factory renderer; absent in tests that render the button alone. */
   renderFactorySlot?: RenderFactorySlot
-}
-
-async function rpc<T>(
-  call: GitCommitActionProps['call'], endpoint: string, payload: unknown = {}, fallback = '',
-): Promise<T> {
-  const result = await call(endpoint, payload) as RpcResult<T> | undefined
-  if (!result || result.ok !== true) {
-    const failed = result && 'error' in result ? result.error : undefined
-    throw new RpcError(failed?.code ?? 'unknown', failed?.message ? failed.message : fallback,
-      failed && 'partial' in failed ? failed.partial : undefined)
-  }
-  return result.value
 }
 
 function reasonText(t: Translate, status: GitCommitStatus): string {
@@ -175,12 +153,6 @@ function errorText(t: Translate, error: { code: string; message: string }): stri
   }
   const key = keys[error.code]
   return key ? t(key) : error.message || t('failed')
-}
-
-function panelError(reason: unknown): { code: string; message: string } {
-  return reason instanceof RpcError
-    ? { code: reason.code, message: reason.message }
-    : { code: 'unknown', message: reason instanceof Error ? reason.message : String(reason) }
 }
 
 function GitBranchIcon() {
@@ -244,17 +216,7 @@ export function GitCommitAction({ sessionId, useSession, call, t, client, subscr
   // portal.current.contains(node) — the ref's element type is irrelevant — so
   // this proxy widens "inside" to any open menu portal carrying our list
   // class while still satisfying RefObject<HTMLElement>.
-  const panelPortalRef = useMemo((): { current: HTMLElement | null } => ({
-    get current() {
-      const panel = panelRef.current
-      if (!panel) return null
-      return {
-        contains: (node: Node | null): boolean =>
-          panel.contains(node)
-          || [...document.querySelectorAll('.gcm-menu-portal')].some(menu => menu.contains(node)),
-      } as unknown as HTMLElement
-    },
-  }), [])
+  const panelPortalRef = usePortalContainsRef(panelRef, '.gcm-menu-portal')
 
   const changeOpen = useCallback((next: boolean) => {
     // Closing mid-write is refused: a dead panel cannot apply the settled row,
@@ -313,13 +275,13 @@ export function GitCommitAction({ sessionId, useSession, call, t, client, subscr
     setLoading(true)
     setError(null)
     try {
-      const next = await rpc<GitCommitStatus>(call, 'status', { sessionId })
+      const next = await callPluginRpc<GitCommitStatus>(call, 'status', { sessionId })
       if (generationRef.current !== generation) return
       setStatus(next)
     } catch (reason) {
       if (generationRef.current !== generation) return
       setStatus(undefined)
-      setError(panelError(reason))
+      setError(toPanelError(reason))
     } finally {
       if (generationRef.current === generation) setLoading(false)
     }
@@ -340,17 +302,17 @@ export function GitCommitAction({ sessionId, useSession, call, t, client, subscr
     setResult(null)
     setError(null)
     try {
-      const value = await rpc<CommitRunResult>(call, 'commit', { sessionId })
+      const value = await callPluginRpc<CommitRunResult>(call, 'commit', { sessionId })
       if (generationRef.current !== generation) return
       setResult(value)
     } catch (reason) {
       if (generationRef.current !== generation) return
-      if (reason instanceof RpcError && reason.partial) setResult(reason.partial)
-      setError(panelError(reason))
+      if (reason instanceof RpcError && reason.detail?.partial) setResult(reason.detail.partial as PartialCommitResult)
+      setError(toPanelError(reason))
     } finally {
       if (generationRef.current === generation) {
         // Even a rejected run may have durable commits or changed the index.
-        const next = await rpc<GitCommitStatus>(call, 'status', { sessionId }).catch(() => undefined)
+        const next = await callPluginRpc<GitCommitStatus>(call, 'status', { sessionId }).catch(() => undefined)
         if (generationRef.current === generation) {
           setStatus(next)
           setRunning(false)
@@ -523,16 +485,6 @@ type Client = Context & {
   }
 }
 
-/** Host UI language, following live switches with the host's English fallback. */
-function useHostLocale(client: Client): string {
-  const subscribe = useCallback(
-    (listener: () => void) => client.locale.subscribe?.(listener) ?? (() => {}),
-    [client],
-  )
-  const snapshot = useCallback(() => client.locale.getSnapshot?.().active ?? 'en', [client])
-  return useSyncExternalStore(subscribe, snapshot, snapshot)
-}
-
 const settingsZh = {
   model: '提交规划模型',
   modelDefault: '跟随当前会话模型',
@@ -592,7 +544,7 @@ export function GitCommitSettingsPanel(props: {
   onReady?: () => void
   onSaved?: (settings: GitCommitSettings) => void
 }) {
-  const hostLocale = useHostLocale(props.client)
+  const hostLocale = useHostLocale(props.client.locale)
   const text = settingsCopy(props.locale ?? hostLocale)
   const language = String(props.locale ?? hostLocale).toLowerCase().startsWith('zh') ? 'zh' : 'en'
   const [settings, setSettings] = useState<GitCommitSettings | undefined>(undefined)
@@ -620,7 +572,7 @@ export function GitCommitSettingsPanel(props: {
     if (state.reading || state.writing) { state.pending = true; return }
     state.pending = false; state.reading = true; setBusy(true)
     const epoch = state.epoch
-    void rpc<GitCommitSettings>(call, 'settings', {}, text.failed).then(next => {
+    void callPluginRpc<GitCommitSettings>(call, 'settings', {}, text.failed).then(next => {
       if (state.active && state.epoch === epoch && !state.pending) {
         setSettings(next); setError('')
         // The stored row is now on screen: the parent may allow commits. A
@@ -666,7 +618,7 @@ export function GitCommitSettingsPanel(props: {
     // Synchronous: the parent's commit click handler reads this flag before the
     // next render, so a click landing mid-write is still refused.
     props.onSaving?.(true)
-    void rpc<GitCommitSettings>(call, 'settings.update', {
+    void callPluginRpc<GitCommitSettings>(call, 'settings.update', {
       settings: {
         model: patch.model ?? settings.model,
         allowFallback: patch.allowFallback ?? settings.allowFallback,
