@@ -2,8 +2,10 @@ import { act } from 'react'
 import { JSDOM } from 'jsdom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ViewNode } from './contracts.ts'
-import { flowGraph, routeDiagram } from './flow-diagram.ts'
+import { flowGraph, routeDiagram, routeDragPreview } from './flow-diagram.ts'
 import { checkShownView } from './core/index.js'
+
+vi.mock('./flow-diagram.ts', { spy: true })
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
 vi.stubGlobal('window', dom.window)
@@ -294,5 +296,306 @@ describe('FlowView steps', () => {
     await act(async () => root.render(<FlowView node={grouped} lookup={lookup} setInput={vi.fn()} t={t} />))
     expect(document.querySelector('.dvui-flow-mode')).toBeNull()
     await act(async () => root.unmount())
+  })
+})
+
+describe('FlowView drag throttling and preview routing', () => {
+  const dragDiagram: ViewNode = {
+    type: 'flow',
+    id: 'drag-test',
+    nodes: [
+      { id: 'a', label: 'Alpha', x: 0, y: 0 },
+      { id: 'b', label: 'Beta', x: 240, y: 0 },
+      { id: 'c', label: 'Gamma', x: 0, y: 160 },
+      { id: 'd', label: 'Delta', x: 240, y: 160 },
+    ],
+    edges: [
+      { id: 'e-ab', source: 'a', target: 'b', label: 'ab' },
+      { id: 'e-ac', source: 'a', target: 'c', label: 'ac' },
+      { id: 'e-bd', source: 'b', target: 'd', label: 'bd' },
+      { id: 'e-cd', source: 'c', target: 'd', label: 'cd' },
+    ],
+  }
+
+  function installPointerGeometry(svg: SVGSVGElement, node: SVGGElement) {
+    class MockDOMPoint {
+      x: number
+      y: number
+      constructor(x = 0, y = 0) { this.x = x; this.y = y }
+      matrixTransform() { return { x: this.x, y: this.y } }
+    }
+    vi.stubGlobal('DOMPoint', MockDOMPoint)
+    Object.defineProperty(svg, 'getScreenCTM', {
+      configurable: true,
+      value: () => ({ inverse: () => ({}) }),
+    })
+    Object.defineProperty(node, 'ownerSVGElement', {
+      configurable: true,
+      value: svg,
+    })
+    Object.defineProperty(node, 'setPointerCapture', {
+      configurable: true,
+      value: vi.fn(),
+    })
+  }
+
+  function pointerEvent(type: string, init: { clientX: number; clientY: number; pointerId?: number; button?: number; buttons?: number; pointerType?: string }) {
+    const event = new dom.window.MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      clientX: init.clientX,
+      clientY: init.clientY,
+      button: init.button ?? 0,
+      buttons: init.buttons ?? 1,
+    })
+    Object.defineProperty(event, 'pointerId', { value: init.pointerId ?? 1 })
+    Object.defineProperty(event, 'pointerType', { value: init.pointerType ?? 'mouse' })
+    return event
+  }
+
+  function createFrameQueue() {
+    let nextId = 1
+    const pending = new Map<number, FrameRequestCallback>()
+    const request = vi.fn((callback: FrameRequestCallback) => {
+      const id = nextId++
+      pending.set(id, callback)
+      return id
+    })
+    const cancel = vi.fn((id: number) => {
+      pending.delete(id)
+    })
+    vi.stubGlobal('requestAnimationFrame', request)
+    vi.stubGlobal('cancelAnimationFrame', cancel)
+    return {
+      request,
+      cancel,
+      pending,
+      flush: async () => {
+        const callbacks = [...pending.values()]
+        pending.clear()
+        await act(async () => {
+          for (const cb of callbacks) cb(16.67)
+        })
+      },
+    }
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.stubGlobal('window', dom.window)
+    vi.stubGlobal('document', dom.window.document)
+    vi.stubGlobal('navigator', dom.window.navigator)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  })
+
+  it('coalesces 30 rapid pointermove events into one preview update and settles once on pointerup with exact routeDiagram parity', async () => {
+    const frames = createFrameQueue()
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<FlowView node={dragDiagram} lookup={lookup} setInput={vi.fn()} t={t} />))
+
+    const svg = document.querySelector<SVGSVGElement>('svg.dvui-flow-svg')!
+    const nodeA = document.querySelector<SVGGElement>('.dvui-flow-node[data-id="a"]')!
+    installPointerGeometry(svg, nodeA)
+
+    const initialViewBox = svg.getAttribute('viewBox')
+    const initialEdgePaths = () => Array.from(svg.querySelectorAll<SVGPathElement>('path.dvui-flow-link'), el => el.getAttribute('d'))
+    const beforePaths = initialEdgePaths()
+
+    vi.mocked(routeDiagram).mockClear()
+    vi.mocked(routeDragPreview).mockClear()
+
+    await act(async () => {
+      nodeA.dispatchEvent(pointerEvent('pointerdown', { clientX: 100, clientY: 50, pointerId: 7, button: 0, buttons: 1 }))
+      for (let i = 1; i <= 30; i++) {
+        nodeA.dispatchEvent(pointerEvent('pointermove', { clientX: 100 + i * 3, clientY: 50 + i * 2, pointerId: 7, buttons: 1 }))
+      }
+    })
+
+    // 30 rapid pointermoves within one frame schedule at most one rAF and zero full routeDiagram calls.
+    expect(frames.request).toHaveBeenCalledTimes(1)
+    expect(routeDiagram).not.toHaveBeenCalled()
+    expect(routeDragPreview).not.toHaveBeenCalled()
+
+    const graph = flowGraph(dragDiagram)
+    const originA = graph.nodes.find(n => n.id === 'a')!
+    const expectedPos = { x: originA.x + 90, y: originA.y + 60 }
+
+    // Flushing the single animation frame applies one preview update for the latest coordinates.
+    await frames.flush()
+    expect(routeDiagram).not.toHaveBeenCalled()
+    expect(routeDragPreview).toHaveBeenCalledTimes(1)
+    expect(routeDragPreview).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'a', expectedPos)
+    expect(nodeA.getAttribute('transform')).toBe('translate(' + expectedPos.x + ' ' + expectedPos.y + ')')
+
+    // Viewport stays locked during active drag, incident edges update, non-incident edges stay unchanged.
+    expect(svg.getAttribute('viewBox')).toBe(initialViewBox)
+    const previewPaths = initialEdgePaths()
+    expect(previewPaths[0]).not.toBe(beforePaths[0]) // e-ab (incident to a)
+    expect(previewPaths[1]).not.toBe(beforePaths[1]) // e-ac (incident to a)
+    expect(previewPaths[2]).toBe(beforePaths[2])     // e-bd (non-incident)
+    expect(previewPaths[3]).toBe(beforePaths[3])     // e-cd (non-incident)
+
+    // Releasing the pointer settles via routeDiagram exactly once for the final coordinates.
+    await act(async () => {
+      nodeA.dispatchEvent(pointerEvent('pointerup', { clientX: 190, clientY: 110, pointerId: 7, buttons: 0 }))
+      nodeA.dispatchEvent(pointerEvent('lostpointercapture', { clientX: 190, clientY: 110, pointerId: 7, buttons: 0 }))
+    })
+
+    expect(routeDiagram).toHaveBeenCalledTimes(1)
+
+    // Final SVG nodes, edges, labels, and bounds match routeDiagram(graph, finalMoved) identically.
+    const expected = routeDiagram(graph, new Map([['a', expectedPos]]))
+
+    expect(svg.getAttribute('viewBox')).toBe([expected.bounds.x, expected.bounds.y, expected.bounds.width, expected.bounds.height].join(' '))
+    const actualTransforms = Array.from(svg.querySelectorAll<SVGGElement>('.dvui-flow-node'), el => el.getAttribute('transform'))
+    expect(actualTransforms).toEqual(expected.nodes.map(n => 'translate(' + n.x + ' ' + n.y + ')'))
+    expect(initialEdgePaths()).toEqual(expected.edges.map(e => e.path))
+    const actualLabelRects = Array.from(svg.querySelectorAll<SVGRectElement>('.dvui-flow-edge-label rect'), el => ({
+      x: Number(el.getAttribute('x')),
+      y: Number(el.getAttribute('y')),
+      width: Number(el.getAttribute('width')),
+      height: Number(el.getAttribute('height')),
+    }))
+    expect(actualLabelRects).toEqual(expected.edges.flatMap(e => e.label ? [{
+      x: e.label.x - e.label.width / 2,
+      y: e.label.y - e.label.height / 2,
+      width: e.label.width,
+      height: e.label.height,
+    }] : []))
+
+    await act(async () => root.unmount())
+  })
+
+  it('does not reroute on simple clicks or movements under the 4px threshold', async () => {
+    const frames = createFrameQueue()
+    const setInput = vi.fn()
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<FlowView node={dragDiagram} lookup={lookup} setInput={setInput} t={t} />))
+
+    const svg = document.querySelector<SVGSVGElement>('svg.dvui-flow-svg')!
+    const nodeA = document.querySelector<SVGGElement>('.dvui-flow-node[data-id="a"]')!
+    installPointerGeometry(svg, nodeA)
+
+    vi.mocked(routeDiagram).mockClear()
+    vi.mocked(routeDragPreview).mockClear()
+
+    await act(async () => {
+      nodeA.dispatchEvent(pointerEvent('pointerdown', { clientX: 50, clientY: 50, pointerId: 3, button: 0, buttons: 1 }))
+      nodeA.dispatchEvent(pointerEvent('pointermove', { clientX: 52, clientY: 51, pointerId: 3, buttons: 1 }))
+      nodeA.dispatchEvent(pointerEvent('pointerup', { clientX: 52, clientY: 51, pointerId: 3, buttons: 0 }))
+      nodeA.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(frames.request).not.toHaveBeenCalled()
+    expect(routeDiagram).not.toHaveBeenCalled()
+    expect(routeDragPreview).not.toHaveBeenCalled()
+    expect(setInput).toHaveBeenCalledWith('drag-test', 'a')
+
+    await act(async () => root.unmount())
+  })
+
+  it('cancels pending animation frames cleanly on cancelDrag and unmount without stale updates', async () => {
+    const frames = createFrameQueue()
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<FlowView node={dragDiagram} lookup={lookup} setInput={vi.fn()} t={t} />))
+
+    const svg = document.querySelector<SVGSVGElement>('svg.dvui-flow-svg')!
+    const nodeA = document.querySelector<SVGGElement>('.dvui-flow-node[data-id="a"]')!
+    installPointerGeometry(svg, nodeA)
+
+    vi.mocked(routeDiagram).mockClear()
+    vi.mocked(routeDragPreview).mockClear()
+
+    // Start dragging, then lose primary mouse button (buttons === 0) before rAF fires.
+    await act(async () => {
+      nodeA.dispatchEvent(pointerEvent('pointerdown', { clientX: 10, clientY: 10, pointerId: 9, button: 0, buttons: 1 }))
+      nodeA.dispatchEvent(pointerEvent('pointermove', { clientX: 40, clientY: 40, pointerId: 9, buttons: 1 }))
+      nodeA.dispatchEvent(pointerEvent('pointermove', { clientX: 45, clientY: 45, pointerId: 9, buttons: 0 }))
+    })
+
+    expect(frames.cancel).toHaveBeenCalledTimes(1)
+    expect(frames.pending.size).toBe(0)
+    expect(routeDiagram).not.toHaveBeenCalled()
+    expect(routeDragPreview).not.toHaveBeenCalled()
+
+    // Start another drag and unmount while rAF is pending.
+    await act(async () => {
+      nodeA.dispatchEvent(pointerEvent('pointerdown', { clientX: 10, clientY: 10, pointerId: 10, button: 0, buttons: 1 }))
+      nodeA.dispatchEvent(pointerEvent('pointermove', { clientX: 50, clientY: 50, pointerId: 10, buttons: 1 }))
+    })
+    expect(frames.pending.size).toBe(1)
+
+    await act(async () => root.unmount())
+    expect(frames.cancel).toHaveBeenCalledTimes(2)
+    expect(frames.pending.size).toBe(0)
+  })
+
+  it('reverts a flushed drag preview back to its pre-drag transform when cancelled', async () => {
+    const frames = createFrameQueue()
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<FlowView node={dragDiagram} lookup={lookup} setInput={vi.fn()} t={t} />))
+
+    const svg = document.querySelector<SVGSVGElement>('svg.dvui-flow-svg')!
+    const nodeA = document.querySelector<SVGGElement>('.dvui-flow-node[data-id="a"]')!
+    installPointerGeometry(svg, nodeA)
+
+    const initialTransform = nodeA.getAttribute('transform')
+    const edgePaths = () => Array.from(svg.querySelectorAll<SVGPathElement>('path.dvui-flow-link'), el => el.getAttribute('d'))
+    const initialPaths = edgePaths()
+    const originA = flowGraph(dragDiagram).nodes.find(n => n.id === 'a')!
+
+    vi.mocked(routeDiagram).mockClear()
+    vi.mocked(routeDragPreview).mockClear()
+
+    await act(async () => {
+      nodeA.dispatchEvent(pointerEvent('pointerdown', { clientX: 10, clientY: 10, pointerId: 11, button: 0, buttons: 1 }))
+      nodeA.dispatchEvent(pointerEvent('pointermove', { clientX: 70, clientY: 50, pointerId: 11, buttons: 1 }))
+    })
+    await frames.flush()
+
+    expect(routeDragPreview).toHaveBeenCalledTimes(1)
+    expect(nodeA.getAttribute('transform')).toBe('translate(' + (originA.x + 60) + ' ' + (originA.y + 40) + ')')
+    expect(edgePaths()[0]).not.toBe(initialPaths[0])
+
+    // Losing the primary mouse button cancels the drag and clears preview state via setPreview(null).
+    await act(async () => {
+      nodeA.dispatchEvent(pointerEvent('pointermove', { clientX: 75, clientY: 55, pointerId: 11, buttons: 0 }))
+    })
+
+    expect(nodeA.getAttribute('transform')).toBe(initialTransform)
+    expect(edgePaths()).toEqual(initialPaths)
+    expect(routeDiagram).not.toHaveBeenCalled()
+
+    await act(async () => root.unmount())
+  })
+
+  it('keeps routeDragPreview geometry finite on zero-gap and overlapping nodes', () => {
+    const graph = flowGraph(dragDiagram)
+    const base = routeDiagram(graph, new Map())
+    const nodeB = base.nodes.find(n => n.id === 'b')!
+
+    for (const pos of [
+      { x: nodeB.x, y: nodeB.y },                                  // exact overlap
+      { x: nodeB.x - (nodeB.width + base.nodes[0]!.width) / 2, y: nodeB.y }, // zero horizontal gap
+      { x: nodeB.x, y: nodeB.y - (nodeB.height + base.nodes[0]!.height) / 2 }, // zero vertical gap
+      { x: Number.NaN, y: Number.POSITIVE_INFINITY },             // non-finite guard
+    ]) {
+      const result = routeDragPreview(graph, base, 'a', pos)
+      for (const n of result.nodes) {
+        expect(Number.isFinite(n.x)).toBe(true)
+        expect(Number.isFinite(n.y)).toBe(true)
+      }
+      for (const e of result.edges) {
+        expect(e.path).not.toMatch(/NaN|Infinity/)
+        for (const p of e.points) {
+          expect(Number.isFinite(p.x)).toBe(true)
+          expect(Number.isFinite(p.y)).toBe(true)
+        }
+        if (e.label) {
+          expect(Number.isFinite(e.label.x)).toBe(true)
+          expect(Number.isFinite(e.label.y)).toBe(true)
+        }
+      }
+    }
   })
 })
