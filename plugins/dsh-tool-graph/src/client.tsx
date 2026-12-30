@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import {
   MIRROR_TOOLVIEW_SLOT, NATIVE_TOOLVIEW_SLOT, PLUGIN_NAME,
   copyLocale, toolVerb, trajectoryCopy, type CopyLocale, type TrajectoryCopy,
@@ -14,7 +14,7 @@ import {
 import { locationOf, toolRunEqual, toolRunFor, type RootSnap, type RootSnapNode, type RunMember } from './run.ts'
 import {
   argsRawOf, argsRecord, callText, changeStats, classifyPatchLines, displayPath,
-  editDiff, projectRun, toolNameOf, type ToolBlock,
+  compareEdit, editDiff, projectRun, toolNameOf, type ToolBlock,
 } from './project.ts'
 import { styles } from './styles.ts'
 
@@ -88,6 +88,31 @@ function boxesEqual(left: readonly RowBox[], right: readonly RowBox[]): boolean 
   return left.every((box, index) => box.top === right[index]?.top && box.height === right[index]?.height && box.anchor === right[index]?.anchor)
 }
 
+function extractHostProps(props: ToolGraphProps): Record<string, unknown> {
+  const {
+    nativeTree: _nativeTree,
+    locale: _locale,
+    onNativeError: _onNativeError,
+    logger: _logger,
+    node: _node,
+    renderSlot: _renderSlot,
+    ...rest
+  } = props
+  return rest
+}
+
+function shallowRecordEqual(left: Record<string, unknown>, right: Record<string, unknown>): boolean {
+  const leftKeys = Object.keys(left)
+  const rightKeys = Object.keys(right)
+  if (leftKeys.length !== rightKeys.length) return false
+  for (let index = 0; index < leftKeys.length; index++) {
+    const key = leftKeys[index]!
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false
+    if (!Object.is(left[key], right[key])) return false
+  }
+  return true
+}
+
 function soloMember(node: ToolGraphProps['node']): RunMember[] {
   const root = node.data?.root
   return root ? [{ key: node.key, root, location: locationOf(node) }] : []
@@ -130,10 +155,12 @@ export function ToolGraphNode(props: ToolGraphProps) {
     }
     return map
   }, [graph, projected, cwd])
-  const hostProps = useMemo(() => {
-    const { nativeTree: _nativeTree, locale: _locale, onNativeError: _onNativeError, logger: _logger, ...rest } = props
-    return rest
-  }, [props])
+  const hostPropsRef = useRef<Record<string, unknown> | undefined>(undefined)
+  const nextHostProps = extractHostProps(props)
+  if (!hostPropsRef.current || !shallowRecordEqual(hostPropsRef.current, nextHostProps)) {
+    hostPropsRef.current = nextHostProps
+  }
+  const hostProps = hostPropsRef.current
   const renderToolview = useCallback<SlotRenderFn>(
     (slotKey, owner, opts) => {
       if (slotKey === NATIVE_TOOLVIEW_SLOT && renderSlot) {
@@ -169,48 +196,134 @@ export function ToolGraphNode(props: ToolGraphProps) {
     })
   })
   const openKey = [...open].join('|')
-  useLayoutEffect(() => {
+  const hasList = selectedRun.leader && graph.rows.length > 0
+  const measureMetaRef = useRef({
+    logger,
+    rowCount: graph.rows.length,
+    useNative: nativeTree !== undefined,
+  })
+  measureMetaRef.current = {
+    logger,
+    rowCount: graph.rows.length,
+    useNative: nativeTree !== undefined,
+  }
+  const observerRef = useRef<ResizeObserver | null>(null)
+  const observedChildrenRef = useRef<Set<Element>>(new Set())
+  const rafIdRef = useRef<number | null>(null)
+  const microtaskScheduledRef = useRef(false)
+  const microtaskTokenRef = useRef(0)
+
+  const cancelScheduledMeasure = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafIdRef.current)
+      }
+      rafIdRef.current = null
+    }
+    if (microtaskScheduledRef.current) {
+      microtaskTokenRef.current += 1
+      microtaskScheduledRef.current = false
+    }
+  }, [])
+
+  const measure = useCallback(() => {
+    cancelScheduledMeasure()
     const list = listRef.current
     if (!list) return
-    const measure = () => {
-      if (logger) {
-        const burst = recordBurst(measureBurstRef.current, MEASURE_BURST_THRESHOLD)
-        if (burst !== null) {
-          logger.warn('layout.measure_burst', 'ToolGraphNode ResizeObserver measured unusually frequently within 1s.', undefined, {
-            count: burst,
-            rowCount: graph.rows.length,
-            useNative: nativeTree !== undefined,
-          })
+    const { logger: currentLogger, rowCount, useNative } = measureMetaRef.current
+    if (currentLogger) {
+      const burst = recordBurst(measureBurstRef.current, MEASURE_BURST_THRESHOLD)
+      if (burst !== null) {
+        currentLogger.warn('layout.measure_burst', 'ToolGraphNode ResizeObserver measured unusually frequently within 1s.', undefined, {
+          count: burst,
+          rowCount,
+          useNative,
+        })
+      }
+    }
+    const next = Array.from(list.children).map(child => {
+      const row = child as HTMLElement
+      const header = row.querySelector('[data-disclosure-header], [data-disclosure-row], .tgr-row-button')
+      let anchor = Math.min(row.offsetHeight / 2, ROW_HEIGHT / 2)
+      if (header instanceof HTMLElement) {
+        const rowRect = row.getBoundingClientRect()
+        const headerRect = header.getBoundingClientRect()
+        if (headerRect.height > 0 && rowRect.height > 0) {
+          anchor = (headerRect.top - rowRect.top) + headerRect.height / 2
+        } else if (header.offsetHeight > 0) {
+          anchor = header.offsetHeight / 2
         }
       }
-      const next = Array.from(list.children).map(child => {
-        const row = child as HTMLElement
-        const header = row.querySelector('[data-disclosure-header], [data-disclosure-row], .tgr-row-button')
-        let anchor = Math.min(row.offsetHeight / 2, ROW_HEIGHT / 2)
-        if (header instanceof HTMLElement) {
-          const rowRect = row.getBoundingClientRect()
-          const headerRect = header.getBoundingClientRect()
-          if (headerRect.height > 0 && rowRect.height > 0) {
-            anchor = (headerRect.top - rowRect.top) + headerRect.height / 2
-          } else if (header.offsetHeight > 0) {
-            anchor = header.offsetHeight / 2
-          }
-        }
-        return {
-          top: row.offsetTop,
-          height: row.offsetHeight,
-          anchor,
-        }
+      return {
+        top: row.offsetTop,
+        height: row.offsetHeight,
+        anchor,
+      }
+    })
+    setMeasured(prev => prev && boxesEqual(prev, next) ? prev : next)
+  }, [cancelScheduledMeasure])
+
+  const scheduleMeasure = useCallback(() => {
+    if (rafIdRef.current !== null || microtaskScheduledRef.current) return
+    if (typeof requestAnimationFrame === 'function') {
+      rafIdRef.current = requestAnimationFrame(() => {
+        rafIdRef.current = null
+        measure()
       })
-      setMeasured(prev => prev && boxesEqual(prev, next) ? prev : next)
+      return
     }
-    measure()
-    if (typeof ResizeObserver !== 'function') return
-    const observer = new ResizeObserver(measure)
+    const token = ++microtaskTokenRef.current
+    microtaskScheduledRef.current = true
+    queueMicrotask(() => {
+      if (microtaskTokenRef.current !== token) return
+      microtaskScheduledRef.current = false
+      measure()
+    })
+  }, [measure])
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!hasList || !list || typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(scheduleMeasure)
+    observerRef.current = observer
     observer.observe(list)
-    for (const child of Array.from(list.children)) observer.observe(child as Element)
-    return () => observer.disconnect()
-  }, [graph, openKey, logger, nativeTree])
+    return () => {
+      cancelScheduledMeasure()
+      observer.disconnect()
+      observerRef.current = null
+      observedChildrenRef.current.clear()
+    }
+  }, [hasList, scheduleMeasure, cancelScheduledMeasure])
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const observer = observerRef.current
+    if (!hasList || !list || !observer) return
+    const observed = observedChildrenRef.current
+    const currentChildren = new Set<Element>()
+    for (let child = list.firstElementChild; child !== null; child = child.nextElementSibling) {
+      currentChildren.add(child)
+      if (!observed.has(child)) {
+        observer.observe(child)
+        observed.add(child)
+      }
+    }
+    if (observed.size !== currentChildren.size) {
+      for (const prevChild of observed) {
+        if (!currentChildren.has(prevChild)) {
+          if (typeof observer.unobserve === 'function') {
+            observer.unobserve(prevChild)
+          }
+          observed.delete(prevChild)
+        }
+      }
+    }
+  }, [graph, hasList])
+
+  useLayoutEffect(() => {
+    if (!hasList || !listRef.current) return
+    measure()
+  }, [hasList, graph.rows.length, openKey, nativeTree, measure])
   const boxes = useMemo(() => boxesFor(graph.rows.length, measured), [graph.rows.length, measured])
   const height = boxes.length === 0 ? 0 : boxes[boxes.length - 1]!.top + boxes[boxes.length - 1]!.height
   const width = railWidth(graph.laneCount)
@@ -219,6 +332,13 @@ export function ToolGraphNode(props: ToolGraphProps) {
     const map = new Map<string, GraphBatch>()
     for (const batch of graph.batches) {
       if (!map.has(batch.id)) map.set(batch.id, batch)
+    }
+    return map
+  }, [graph])
+  const rowById = useMemo(() => {
+    const map = new Map<string, GraphRow>()
+    for (const row of graph.rows) {
+      map.set(row.id, row)
     }
     return map
   }, [graph])
@@ -239,13 +359,30 @@ export function ToolGraphNode(props: ToolGraphProps) {
           <Glyph key={row.id} row={row} cx={laneX(row.lane)} cy={rowAnchor(boxes, index)} />
         ))}
       </svg>
-      <ol className="tgr-rows" ref={listRef} style={{ paddingLeft: `${width}px` }}>
+      <ol className="tgr-rows" ref={listRef} aria-label={copy.timelineLabel} style={{ paddingLeft: `${width}px` }}>
         {graph.rows.map(row => {
           const block = projected.blocks.get(row.id)
           const text = texts.get(row.id)
-          const stats = block ? changeStats(block) : undefined
           const batch = row.batchId ? batchById.get(row.batchId) : undefined
           const parallel = row.fork && batch && batch.memberIds.length >= 2 ? batch.memberIds.length : 0
+          const hierarchyParts: string[] = []
+          if (row.lane > 0) hierarchyParts.push(copy.branchDepth(row.lane))
+          if (row.call.parentId !== null) {
+            const parentRow = rowById.get(row.call.parentId)
+            if (parentRow) {
+              const parentVerb = toolVerb(parentRow.call.name, locale)
+              const parentSummary = texts.get(parentRow.id)?.summary
+              const parentLabel = parentVerb && parentSummary
+                ? `${parentVerb} ${parentSummary}`
+                : (parentVerb || parentSummary)
+              if (parentLabel) hierarchyParts.push(copy.childOf(parentLabel))
+            }
+          }
+          if (batch && batch.memberIds.length >= 2) {
+            const memberIndex = batch.memberIds.indexOf(row.id)
+            if (memberIndex >= 0) hierarchyParts.push(copy.parallelMember(memberIndex + 1, batch.memberIds.length))
+          }
+          const hierarchyText = hierarchyParts.join(copy.listSeparator)
           const expanded = open.has(row.id)
           const preparing = row.call.preparing === true
           const live = !preparing && row.call.end === null
@@ -254,7 +391,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
           const rawName = row.call.name || row.id
           const useNative = nativeTree !== undefined && block !== undefined && failedRows.get(row.id) !== resetKey
           const fallbackRow = (
-            <>
+            <FallbackChanges block={block}>{(stats, edit) => <>
               <button
                 type="button"
                 className="tgr-row-button"
@@ -274,6 +411,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
                 <span className="tgr-name" title={rawName}>{toolVerb(row.call.name, locale) || row.id}</span>
                 {text?.summary ? <span className="tgr-sep" aria-hidden="true" /> : null}
                 {text?.summary ? <span className="tgr-arg">{text.summary}</span> : null}
+                {hierarchyText ? <span className="tgr-sr-only">{`${copy.listSeparator}${hierarchyText}`}</span> : null}
                 <span className="tgr-meta">
                   {stats?.added ? <span className="tgr-diff-add">+{stats.added}</span> : null}
                   {stats?.removed ? <span className="tgr-diff-remove">−{stats.removed}</span> : null}
@@ -286,8 +424,8 @@ export function ToolGraphNode(props: ToolGraphProps) {
                   </svg>
                 </span>
               </button>
-              {expanded && block ? <Detail block={block} text={text} copy={copy} cwd={cwd} /> : null}
-            </>
+              {expanded && block ? <Detail block={block} edit={edit} text={text} copy={copy} cwd={cwd} /> : null}
+            </>}</FallbackChanges>
           )
           return (
             <li
@@ -328,6 +466,7 @@ export function ToolGraphNode(props: ToolGraphProps) {
                   }}
                 >
                   <div className="tgr-native-host">
+                    {hierarchyText ? <span className="tgr-sr-only">{hierarchyText}</span> : null}
                     <NativeToolRow
                       NativeTree={nativeTree}
                       hostProps={hostProps}
@@ -392,7 +531,23 @@ function Glyph(props: { row: GraphRow; cx: number; cy: number }) {
   )
 }
 
+// Native rows never mount this component. Retain the match indices across
+// layout, expansion and streaming updates and build line objects only on demand.
+type EditComparison = ReturnType<typeof compareEdit>
+function FallbackChanges({ block, children }: {
+  block: ToolBlock | undefined
+  children(stats: ReturnType<typeof changeStats>, edit?: EditComparison): ReactNode
+}) {
+  const args = useMemo(() => block && toolNameOf(block) === 'edit' ? argsRecord(block) : undefined, [block])
+  const before = args?.old_string ?? args?.oldString
+  const after = args?.new_string ?? args?.newString
+  const edit = useMemo(() => args ? compareEdit(before, after) : undefined, [!!args, before, after])
+  const stats = useMemo(() => block ? changeStats(block, edit) : undefined, [block, edit])
+  return children(stats, edit)
+}
+
 interface DetailProps {
+  readonly edit?: EditComparison
   readonly block: ToolBlock
   readonly text: ReturnType<typeof callText> | undefined
   readonly copy: TrajectoryCopy
@@ -417,13 +572,10 @@ function Detail(props: DetailProps) {
     if (result) sections.push(<LineBlock key="output" copy={copy} label={copy.output} lines={linesOf(result)} />)
   } else if (name === 'edit') {
     sections.push(<PathLine key="path" path={stringArg(args, 'path') || stringArg(args, 'file_path')} copy={copy} cwd={props.cwd} />)
-    const oldText = stringArg(args, 'old_string') || stringArg(args, 'oldString')
-    const newText = stringArg(args, 'new_string') || stringArg(args, 'newString')
-    const changed = editDiff(oldText, newText)
-    const diff = [
-      ...changed.removed.map(text => ({ text: `- ${text}`, tone: 'remove' })),
-      ...changed.added.map(text => ({ text: `+ ${text}`, tone: 'add' })),
-    ]
+    const diff = (props.edit ? editDiff(props.edit) : []).map(({ kind, text }) => ({
+      text: (kind === 'add' ? '+ ' : kind === 'remove' ? '- ' : '  ') + text,
+      tone: kind === 'context' ? '' : kind,
+    }))
     if (diff.length) sections.push(<LineBlock key="diff" copy={copy} label={copy.diff} lines={diff} />)
     if (args?.replace_all === true) sections.push(<div key="replace-all" className="tgr-detail-note">{copy.replaceAll}</div>)
     if (result) sections.push(<LineBlock key="result" copy={copy} label={copy.result} lines={linesOf(result)} />)
@@ -489,12 +641,13 @@ function normalizeLines(lines: readonly DetailLine[]): { text: string; tone?: st
 
 function LineBlock(props: { label: string; lines: readonly DetailLine[]; copy: TrajectoryCopy }) {
   const [all, setAll] = useState(false)
+  const labelId = useId()
   const lines = normalizeLines(props.lines)
   const shown = all ? lines : lines.slice(0, 12)
   return (
     <section className="tgr-detail-section">
-      <div className="tgr-detail-label">{props.label}</div>
-      <div className="tgr-block">{shown.map((line, index) => (
+      <div id={labelId} className="tgr-detail-label">{props.label}</div>
+      <div className="tgr-block" tabIndex={0} role="region" aria-labelledby={labelId}>{shown.map((line, index) => (
         <div key={index} className={line.tone ? `tgr-line-${line.tone}` : undefined}>{line.text || ' '}</div>
       ))}</div>
       {lines.length > 12 ? (

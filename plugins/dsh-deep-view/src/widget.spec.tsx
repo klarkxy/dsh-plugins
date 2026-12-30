@@ -162,7 +162,7 @@ describe('widget interactions without a browser', () => {
     const root = createRoot(document.getElementById('root')!)
     const onSubmit = vi.fn()
     const onFillDraft = vi.fn()
-    await act(async () => root.render(<WidgetView view={{ type: 'submit', id: 'go', label: 'Send' }} t={t} labels={labels} onSubmit={onSubmit} onFillDraft={onFillDraft} closed registerChart={() => {}} refreshCharts={() => {}} />))
+    await act(async () => root.render(<WidgetView view={{ type: 'submit', id: 'go', label: 'Send' }} t={t} labels={labels} onSubmit={onSubmit} onFillDraft={onFillDraft} closed />))
     expect(document.querySelectorAll('button').length).toBe(0)
     expect(onSubmit).not.toHaveBeenCalled()
     expect(onFillDraft).not.toHaveBeenCalled()
@@ -173,7 +173,7 @@ describe('widget interactions without a browser', () => {
     const onSubmit = vi.fn()
     const onFillDraft = vi.fn()
     const view = { type: 'options' as const, id: 'pick', options: [{ label: 'One' }, { label: 'Two' }] }
-    await act(async () => root.render(<WidgetView view={view} t={t} labels={labels} onSubmit={onSubmit} onFillDraft={onFillDraft} closed registerChart={() => {}} refreshCharts={() => {}} />))
+    await act(async () => root.render(<WidgetView view={view} t={t} labels={labels} onSubmit={onSubmit} onFillDraft={onFillDraft} closed />))
     expect(document.querySelectorAll('.dvui-actions button').length).toBe(0)
     for (const option of document.querySelectorAll<HTMLElement>('.dvui-option')) {
       await act(async () => option.click())
@@ -240,60 +240,19 @@ describe('widget interactions without a browser', () => {
     await act(async () => bar.click())
     expect(bar.getAttribute('aria-expanded')).toBe('true')
     expect(document.querySelector('.dvui-view.dvui-collapsed')).toBeNull()
+    const body = document.querySelector('.dvui-body')
+    await act(async () => bar.click())
+    await act(async () => bar.click())
+    expect(document.querySelector('.dvui-body')).toBe(body)
     await act(async () => root.unmount())
   })
-  it('counts a metric up in whole units for an integer target and retargets from the shown value', async () => {
-    // A deterministic frame pump: rAF callbacks are queued and flushed by hand,
-    // and performance.now is frozen at the test's own clock.
-    const callbacks = new Map<number, FrameRequestCallback>()
-    let nextId = 0
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { nextId += 1; callbacks.set(nextId, callback); return nextId })
-    vi.stubGlobal('cancelAnimationFrame', (id: number) => { callbacks.delete(id) })
-    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
-    let now = 1000
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
-    const restore = () => {
-      clock.mockRestore()
-      vi.unstubAllGlobals()
-      vi.stubGlobal('window', dom.window)
-      vi.stubGlobal('document', dom.window.document)
-      vi.stubGlobal('navigator', dom.window.navigator)
-      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  it('shows the actual number on first paint and every update', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    for (const value of [42, 82.5, -17, 0]) {
+      await act(async () => root.render(<WidgetCard view={{ type: 'metric', label: 'Total', value }} />))
+      expect(document.querySelector('.dvui-metric-value')?.textContent).toBe(String(value))
     }
-    try {
-      const root = createRoot(document.getElementById('root')!)
-      const card = (value: number) => <WidgetCard view={{ type: 'metric' as const, label: 'Total', value }} t={t} labels={labels} />
-      const text = () => document.querySelector('.dvui-metric-value')!.textContent!
-      const pump = async (ms: number) => {
-        now += ms
-        const batch = [...callbacks.values()]
-        callbacks.clear()
-        await act(async () => { for (const callback of batch) callback(now) })
-      }
-      await act(async () => root.render(card(100)))
-      // 100ms into the 600ms count-up: eased ratio ≈ 0.42, and an integer
-      // target must not gain fractional digits on the way.
-      await pump(100)
-      expect(text()).toBe('42')
-      expect(text()).not.toContain('.')
-      // Retarget mid-animation: the new run continues from 42 on screen, not
-      // from the previous target or zero.
-      await act(async () => root.render(card(200)))
-      await pump(0)
-      expect(text()).toBe('42')
-      await pump(600)
-      expect(text()).toBe('200')
-      await act(async () => root.unmount())
-
-      const zeroRoot = createRoot(document.getElementById('root')!)
-      const rafBefore = nextId
-      await act(async () => zeroRoot.render(card(0)))
-      expect(nextId).toBe(rafBefore)
-      expect(text()).toBe('0')
-      await act(async () => zeroRoot.unmount())
-    } finally {
-      restore()
-    }
+    await act(async () => root.unmount())
   })
   it('lets the stylesheet own step rail colours and keeps untitled callouts frameless', async () => {
     const root = createRoot(document.getElementById('root')!)
@@ -447,15 +406,16 @@ describe('tabs container', () => {
     const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role=tab]')]
     expect(tabs.map(tab => tab.textContent)).toEqual(['概览', '细节'])
     expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
-    // Every panel stays mounted so an input the reader has not sent yet
-    // survives a trip to another tab; only the chosen one is shown.
+    // Unopened panels should not create a map, chart or inputs.
     const panels = [...document.querySelectorAll<HTMLElement>('[role=tabpanel]')]
     expect(panels.map(panel => panel.hidden)).toEqual([false, true])
     expect(panels[0]!.textContent).toContain('概览内容')
-    expect(panels[1]!.textContent).toContain('细节内容')
+    expect(panels[1]!.textContent).toBe('')
     await act(async () => { tabs[1]!.click() })
     expect(tabs[1]!.getAttribute('aria-selected')).toBe('true')
     expect(panels.map(panel => panel.hidden)).toEqual([true, false])
+    expect(panels[1]!.textContent).toContain('细节内容')
+    expect(panels[0]!.textContent).toContain('概览内容')
     await act(async () => root.unmount())
   })
 })
@@ -467,22 +427,20 @@ describe('visual overhaul CSS contracts', () => {
     expect(bare).toBeGreaterThan(chrome)
     expect(viewStyles).toContain('.dvui-root .dvui-view > .dvui-head { z-index:2; }')
   })
-  it('uses host fills first and gates tone gradients behind light-dark support', () => {
+  it('uses host fills and keeps static cards free of glow and idle animations', () => {
     expect(viewStyles).toContain('.dvui-root .dvui-progress[data-tone=good] .dvui-progress-fill { background: var(--dsw-alias-state-success-primary); }')
     expect(viewStyles).toContain('.dvui-root .dvui-step[data-status=done] .dvui-step-dot { background: var(--dsw-alias-state-success-primary); }')
-    expect(viewStyles).toContain('@supports (color: light-dark(black, white))')
-    expect(viewStyles).toMatch(/@supports \(color: light-dark\(black, white\)\)[\s\S]*dvui-progress\[data-tone=good\] \.dvui-progress-fill \{ background:linear-gradient/)
-    expect(viewStyles).toMatch(/@supports \(color: light-dark\(black, white\)\)[\s\S]*dvui-step\[data-status=active\] \.dvui-step-line \{ background:linear-gradient/)
+    expect(viewStyles + themeStyles + richStyles).not.toMatch(/-glow|dvui-breathe|dvui-pulse-ring|animation-delay:/)
+    expect(richStyles).not.toContain('dvui-flow-legend')
   })
-  it('leaves the segmented indicator as the only selected background', () => {
-    expect(viewStyles).toMatch(/\.dvui-seg button\[aria-pressed=true\] \{ background: transparent;/)
-    expect(viewStyles).toMatch(/\.dvui-seg button\[aria-pressed=true\] \{ background:transparent;/)
+  it('styles selection directly and draws static lines without an animation', () => {
+    expect(viewStyles).toContain('.dvui-seg button[aria-pressed=true] { background: var(--dsw-alias-bg-base)')
+    expect(viewStyles).not.toMatch(/dvui-seg-indicator|dvui-chart-draw/)
   })
   it('caps the composer dock and scrolls only the card body inside it', () => {
     expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \{[^}]*max-height: clamp\(200px, 34vh, 300px\)[^}]*overflow: hidden/)
     expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-view > \.dvui-body \{[^}]*overflow-y: auto/)
     expect(viewStyles).not.toMatch(/\.dvui-root\.dvui-dock \{[^}]*max-height: none/)
-    expect(viewStyles).toContain('.dvui-root.dvui-dock-owned .dvui-view > .dvui-body { display: none; }')
   })
   it('keeps the dock on the transcript column width axis', () => {
     expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \{[^}]*max-width: var\(--dsh-chat-content-width\)[^}]*margin-inline: auto/)
@@ -491,14 +449,97 @@ describe('visual overhaul CSS contracts', () => {
   it('keeps the dock answer button visible while the card body scrolls', () => {
     expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-body > \.dvui-stack > \.dvui-actions:last-child \{[^}]*position: sticky[^}]*bottom: 0/)
     expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-body > \.dvui-actions:last-child \{[^}]*position: sticky[^}]*bottom: 0/)
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-view > \.dvui-body \{[^}]*scroll-padding-bottom: var\(--_dvui-dock-scroll-pad-bottom, 56px\)/)
   })
-  it('scrolls flowing edge dashes at a specificity that beats animation:none', () => {
-    expect(richStyles).toContain('@keyframes dvui-flow-dash')
-    expect(richStyles).toContain('.react-flow__edge-path.dvui-flow-dash { animation:dvui-flow-dash')
-    const noneAt = richStyles.indexOf('.react-flow__edge[data-id] .react-flow__edge-path { animation:none; }')
-    const dashAt = richStyles.indexOf('.react-flow__edge[data-id] .react-flow__edge-path.dvui-flow-dash { animation:dvui-flow-dash')
-    expect(noneAt).toBeGreaterThan(-1)
-    expect(dashAt).toBeGreaterThan(noneAt)
+  it('syncs --_dvui-dock-scroll-pad-bottom from sticky .dvui-actions height and clears it without sticky actions', async () => {
+    const callbacks: Array<() => void> = []
+    const observed = new Set<Element>()
+    const prevResizeObserver = globalThis.ResizeObserver
+    class MockResizeObserver {
+      private cb: () => void
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = () => cb([], this as unknown as ResizeObserver)
+        callbacks.push(this.cb)
+      }
+      observe(el: Element) { observed.add(el) }
+      unobserve(el: Element) { observed.delete(el) }
+      disconnect() { observed.clear() }
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+    const root = createRoot(document.getElementById('root')!)
+    try {
+      const readOnlyView = { type: 'text' as const, text: 'Progress details' }
+      await act(async () => root.render(<WidgetCard title="Progress" view={readOnlyView} labels={labels} scrollableBody />))
+      expect((document.querySelector('.dvui-body') as HTMLElement).style.getPropertyValue('--_dvui-dock-scroll-pad-bottom')).toBe('0px')
+
+      const formView = {
+        type: 'stack' as const,
+        children: [
+          { type: 'toggle' as const, id: 'flag', label: 'Flag', value: false },
+          { type: 'submit' as const, id: 'go', label: 'Use these assumptions and continue generating the implementation plan' },
+        ],
+      }
+      await act(async () => root.render(<WidgetCard title="Plan" view={formView} labels={labels} onSubmit={vi.fn()} onFillDraft={vi.fn()} scrollableBody />))
+      const body = document.querySelector('.dvui-body') as HTMLElement
+      const actions = document.querySelector('.dvui-actions') as HTMLElement
+      expect(observed.has(actions)).toBe(true)
+
+      let actionsHeight = 46
+      vi.spyOn(actions, 'getBoundingClientRect').mockImplementation(() => ({
+        x: 0, y: 0, top: 0, left: 0, right: 360, bottom: actionsHeight, width: 360, height: actionsHeight, toJSON: () => ({}),
+      }))
+      await act(async () => { callbacks.forEach(cb => cb()) })
+      expect(body.style.getPropertyValue('--_dvui-dock-scroll-pad-bottom')).toBe('56px')
+
+      // Simulate buttons wrapping onto two rows in a narrow 390px dock.
+      actionsHeight = 86
+      await act(async () => { callbacks.forEach(cb => cb()) })
+      expect(body.style.getPropertyValue('--_dvui-dock-scroll-pad-bottom')).toBe('96px')
+
+      // Inline cards (scrollableBody=false) do not write the dock CSS variable.
+      await act(async () => root.render(<WidgetCard title="Inline" view={formView} labels={labels} onSubmit={vi.fn()} onFillDraft={vi.fn()} />))
+      expect((document.querySelector('.dvui-body') as HTMLElement).style.getPropertyValue('--_dvui-dock-scroll-pad-bottom')).toBe('')
+    } finally {
+      await act(async () => root.unmount())
+      vi.stubGlobal('ResizeObserver', prevResizeObserver)
+    }
+  })
+  it('styles focusable card bodies with the official focus ring and inset offset in the dock', () => {
+    expect(viewStyles).toMatch(/\.dvui-root button:focus-visible[^}]*\.dvui-root \.dvui-body:focus-visible \{[^}]*outline:/)
+    expect(viewStyles).toMatch(/\.dvui-root\.dvui-dock \.dvui-view > \.dvui-body:focus-visible \{[^}]*outline-offset: -2px/)
+  })
+  it('makes .dvui-body a focusable named region only when scrollableBody is true', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const simpleView = { type: 'text' as const, text: 'Progress details' }
+
+    await act(async () => root.render(<WidgetCard title="Inline Card" view={simpleView} labels={labels} />))
+    const inlineBody = document.querySelector('.dvui-body')!
+    expect(inlineBody.getAttribute('tabindex')).toBeNull()
+    expect(inlineBody.getAttribute('role')).toBeNull()
+    expect(inlineBody.getAttribute('aria-labelledby')).toBeNull()
+    expect(inlineBody.getAttribute('aria-label')).toBeNull()
+
+    await act(async () => root.render(<WidgetCard title="Dock Card" view={simpleView} labels={labels} scrollableBody />))
+    const titledBody = document.querySelector('.dvui-body')!
+    const titleId = document.querySelector('.dvui-title')?.id
+    expect(titleId).toBeTruthy()
+    expect(titledBody.getAttribute('tabindex')).toBe('0')
+    expect(titledBody.getAttribute('role')).toBe('region')
+    expect(titledBody.getAttribute('aria-labelledby')).toBe(titleId)
+    expect(titledBody.getAttribute('aria-label')).toBeNull()
+
+    await act(async () => root.render(<WidgetCard view={simpleView} labels={labels} scrollableBody />))
+    const untitledBody = document.querySelector('.dvui-body')!
+    expect(untitledBody.getAttribute('tabindex')).toBe('0')
+    expect(untitledBody.getAttribute('role')).toBe('region')
+    expect(untitledBody.getAttribute('aria-labelledby')).toBeNull()
+    expect(untitledBody.getAttribute('aria-label')).toBe('View')
+
+    await act(async () => root.unmount())
+  })
+  it('animates only explicitly moving SVG paths when motion is allowed', () => {
+    expect(richStyles).toMatch(/@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.dvui-root \.dvui-flow-link\[data-motion\]/)
+    expect(richStyles).toContain('[data-motion=reverse] { animation-direction: reverse; }')
   })
   it('defines opaque light hex and a dark scheme that is not near-white', () => {
     expect(themeStyles).toContain('color-scheme: light')
@@ -535,14 +576,29 @@ describe('element follow-ups', () => {
     { key: 'team', label: 'Team' }, { key: 'count', label: 'Count' }, { key: 'growth', label: 'Growth' },
   ], rows: [['Core', 68, '+23.6%'], ['Edge', 47, '+20.5%']] }
 
+  it('does not transfer an expanded follow-up to a replacement row at the same index', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const onAsk = vi.fn()
+    const renderTable = (view: typeof tableView) => root.render(<WidgetCard view={view} t={tt} labels={labels} onAsk={onAsk} />)
+    await act(async () => renderTable(tableView))
+    await act(async () => document.querySelector<HTMLElement>('tbody tr')!.click())
+    expect(document.querySelector('.dvui-ask')).not.toBeNull()
+    await act(async () => renderTable({ ...tableView, rows: [...tableView.rows].reverse() }))
+    expect(document.querySelector('.dvui-ask')).toBeNull()
+    await act(async () => root.unmount())
+  })
+
   it('asks about a table row with the card title and the row values, and stays out without a handler', async () => {
     const root = createRoot(document.getElementById('root')!)
     const onAsk = vi.fn()
     await act(async () => root.render(<WidgetCard title="Sales" view={tableView} t={tt} labels={labels} onAsk={onAsk} />))
-    const asks = [...document.querySelectorAll<HTMLButtonElement>('.dvui-ask')]
-    expect(asks.map(button => button.getAttribute('aria-label'))).toEqual(['Ask about Core', 'Ask about Edge'])
-    expect(asks.map(button => button.textContent)).toEqual(['Ask this', 'Ask this'])
-    await act(async () => asks[1]!.click())
+    const rows = document.querySelectorAll('tbody tr')
+    expect(rows[0]!.children).toHaveLength(3)
+    expect(document.querySelector('.dvui-ask')).toBeNull()
+    await act(async () => { rows[1]!.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    expect(document.querySelectorAll('.dvui-ask')).toHaveLength(1)
+    expect(document.querySelector('.dvui-ask')?.getAttribute('aria-label')).toBe('Ask about Edge')
+    await act(async () => document.querySelector<HTMLButtonElement>('.dvui-ask')!.click())
     expect(onAsk).toHaveBeenCalledWith('About Edge in Sales (Count 47 · Growth +20.5%):')
     await act(async () => root.render(<WidgetCard title="Sales" view={tableView} t={tt} labels={labels} />))
     expect(document.querySelectorAll('.dvui-ask')).toHaveLength(0)
@@ -565,9 +621,11 @@ describe('element follow-ups', () => {
     expect(onAsk).toHaveBeenLastCalledWith('About Q1 in Sales (Revenue 120 万元):')
     await act(async () => (document.querySelector('.dvui-more') as HTMLButtonElement).click())
     await act(async () => [...document.querySelectorAll('[role=menuitem]')].find(button => button.textContent === 'View as table')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
-    const rows = [...document.querySelectorAll<HTMLButtonElement>('.dvui-table tbody .dvui-ask')]
-    expect(rows.map(button => button.getAttribute('aria-label'))).toEqual(['Ask about Q1', 'Ask about Q2'])
-    await act(async () => rows[1]!.click())
+    expect(document.querySelector('.dvui-table tbody .dvui-ask')).toBeNull()
+    await act(async () => document.querySelectorAll<HTMLElement>('.dvui-table tbody tr')[1]!.click())
+    const row = document.querySelector<HTMLButtonElement>('.dvui-table tbody .dvui-ask')!
+    expect(row.getAttribute('aria-label')).toBe('Ask about Q2')
+    await act(async () => row.click())
     expect(onAsk).toHaveBeenLastCalledWith('About Q2 in Sales (Revenue 150 万元):')
     await act(async () => root.unmount())
 
@@ -593,6 +651,7 @@ describe('element follow-ups', () => {
     const root = createRoot(document.getElementById('root')!)
     const empty = composer()
     await act(async () => root.render(<Card sessionId="s" callId="c" presentation={presentation} inputActions={empty} useInput={useInput({ draft: '', phase: 'plain' })} />))
+    await act(async () => document.querySelector<HTMLElement>('.dvui-table tbody tr')!.click())
     await act(async () => (document.querySelector('.dvui-ask') as HTMLButtonElement).click())
     expect(empty.setDraft).toHaveBeenCalledWith('About Core in Sales (Count 68 · Growth +23.6%): ')
     expect(empty.persistDraft).toHaveBeenCalledOnce()
@@ -603,6 +662,7 @@ describe('element follow-ups', () => {
     const second = createRoot(document.getElementById('root')!)
     const busy = composer()
     await act(async () => second.render(<Card sessionId="s" callId="c" presentation={presentation} inputActions={busy} useInput={useInput({ draft: 'keep me', phase: 'plain' })} />))
+    await act(async () => document.querySelector<HTMLElement>('.dvui-table tbody tr')!.click())
     await act(async () => (document.querySelector('.dvui-ask') as HTMLButtonElement).click())
     expect(busy.setDraft).not.toHaveBeenCalled()
     expect(busy.insertText).not.toHaveBeenCalled()
@@ -615,6 +675,7 @@ describe('element follow-ups', () => {
     const third = createRoot(document.getElementById('root')!)
     const fillDraft = vi.fn(async () => 'filled' as const)
     await act(async () => third.render(<Card sessionId="s" callId="c" presentation={presentation} fillDraft={fillDraft} />))
+    await act(async () => document.querySelector<HTMLElement>('.dvui-table tbody tr')!.click())
     await act(async () => (document.querySelector('.dvui-ask') as HTMLButtonElement).click())
     expect(fillDraft).toHaveBeenCalledWith({ sessionId: 's', text: 'About Core in Sales (Count 68 · Growth +23.6%): ', viewId: 'c' })
     await act(async () => third.unmount())
@@ -647,6 +708,21 @@ describe('element follow-ups', () => {
     await act(async () => root.unmount())
   })
 
+  it('keeps controls local to each chart in a multi-chart card', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<WidgetCard view={{ type: 'stack', children: [
+      { ...chartNode, caption: 'First' }, { ...chartNode, caption: 'Second' },
+    ] }} />))
+    const charts = document.querySelectorAll('.dvui-chart')
+    expect(charts).toHaveLength(2)
+    expect(charts[0]!.querySelector('.dvui-more')?.getAttribute('aria-label')).toContain('First')
+    expect(charts[1]!.querySelector('.dvui-more')?.getAttribute('aria-label')).toContain('Second')
+    await act(async () => charts[1]!.querySelector<HTMLButtonElement>('.dvui-more')!.click())
+    await act(async () => document.querySelector<HTMLElement>('[role=menuitem]')!.click())
+    expect(charts[0]!.querySelector('.dvui-chart-svg')).not.toBeNull()
+    expect(charts[1]!.querySelector('.dvui-table')).not.toBeNull()
+    await act(async () => root.unmount())
+  })
   it('uses host Menu for ViewMenu with arrow-key navigation and Escape focus restoration', async () => {
     const root = createRoot(document.getElementById('root')!)
     await act(async () => root.render(<WidgetCard view={chartNode} t={t} labels={labels} />))

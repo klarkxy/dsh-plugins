@@ -1052,9 +1052,11 @@ export function createRpc(
   waiters: Map<string, PendingWaiter> = new Map(),
   latest: Map<string, ViewSnapshot> = new Map(),
   canvasProbes: Map<string, CanvasProbeWaiter> = new Map(),
+  selectionFollowups = false,
 ) {
   const claims = new Set<string>()
   return async (endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult> => {
+    if (endpoint === 'preferences') return ok({ selectionFollowups })
     if (!isRecord(payload) || !short(payload.sessionId, 200)) return fail('bad-request', 'A bounded sessionId is required')
     const sessionId = resolveSessionId(redirects, payload.sessionId)
     if (endpoint === 'canvas.probe') {
@@ -1405,5 +1407,5 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
     pending.delete(resolvedId)
     supersedeSessionWaiters(waiters, resolvedId, 'The question card was superseded by a new user message.')
   }), 'deep-view.close-pending')
-  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes), { logger }), 'deep-view.rpc')
+  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes, config?.selectionFollowups === true), { logger }), 'deep-view.rpc')
 }
