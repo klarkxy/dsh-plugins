@@ -38,7 +38,7 @@ Replace `web` with your profile name and restart the profile.
 ## Quick Start
 
 1. **Temporary Workspace & Defaults**: Pick **Temporary Workspace** in the new-session menu; your agent preset, permission preset, and Auto-continue mode are remembered for future sessions (except `Auto` and `Custom`).
-2. **Suggestions & Auto-Continue**: Press `Tab` in an empty composer to accept suggestions; pick **Auto-continue** (**Off / Cautious / Bold**) before the first message (locks once started).
+2. **Suggestions & Auto-Continue**: Press Right Arrow (`→`) in an empty composer to accept suggestions; pick **Auto-continue** (**Off / Cautious / Bold**) before the first message (locks once started).
 3. **Welcome Back & Compaction**: Session recaps are cached after each turn and appear immediately on return after idle time (default 15 min); past 60 min adds **Compact context** and **Continue in a new session** actions.
 4. **Edit & Resend + Context Menu**: Right-click sidebar sessions for quick actions (including **Delete chat**); edit any sent user message inline to branch and regenerate while archiving the prior version.
 5. **Zero Extra Model Setup**: Model-generated suggestions, auto-continue, and recaps reuse the active conversation model and its warm prefix cache in a single combined post-turn request; toggle **Allow self-fork** directly in Settings.
