@@ -47,8 +47,10 @@ describe('parseHandleTarget', () => {
     expect(parseHandleTarget('a_really_long_12')).toBeUndefined()
   })
 
-  it('accepts id:<rest_id>', () => {
+  it('accepts id:<rest_id> up to 25 digits', () => {
     expect(parseHandleTarget('id:1234567890')).toBe('id:1234567890')
+    expect(parseHandleTarget('id:1234567890123456789012345')).toBe('id:1234567890123456789012345')
+    expect(parseHandleTarget('id:12345678901234567890123456')).toBeUndefined()
     expect(parseHandleTarget('id:')).toBeUndefined()
     expect(parseHandleTarget('id:abc')).toBeUndefined()
   })
