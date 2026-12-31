@@ -786,7 +786,7 @@ function checkSubmitRow(node, path, depth, ctx) {
   return undefined
 }
 
-function checkValue(node, key, path, ctx, kind, { required = false, max = MAX_TEXT } = {}) {
+function checkValue(node, key, path, ctx, kind, { required = false, max = MAX_TEXT, unknown = 'tone' } = {}) {
   const value = node[key]
   const at = `${path}.${key}`
   if (value === undefined) return required ? `${at}: ${expected(kind)}` : undefined
@@ -795,7 +795,7 @@ function checkValue(node, key, path, ctx, kind, { required = false, max = MAX_TE
     return undefined
   }
   if (kind === 'number') return isNumber(value) ? undefined : `${at}: ${expected(kind)}`
-  if (Array.isArray(kind)) return kind.includes(value) ? undefined : `${at}: unknown tone ${quoted(value)}; allowed: ${allowed(kind)}`
+  if (Array.isArray(kind)) return kind.includes(value) ? undefined : `${at}: unknown ${unknown} ${quoted(value)}; allowed: ${allowed(kind)}`
   if (kind === 'string') {
     if (typeof value !== 'string') return `${at}: ${expected(kind)}`
     return value.length > max ? `${at}: ${value.length} characters exceeds the limit of ${max}` : undefined
@@ -831,7 +831,7 @@ function checkText(node, path, ctx) {
 function checkCallout(node, path, ctx) {
   return checkValue(node, 'text', path, ctx, 'string', { required: true })
     ?? checkValue(node, 'tone', path, ctx, CALLOUT_TONES)
-    ?? checkValue(node, 'live', path, ctx, CALLOUT_LIVE)
+    ?? checkValue(node, 'live', path, ctx, CALLOUT_LIVE, { unknown: 'value' })
 }
 
 function checkBadge(node, path, ctx) {

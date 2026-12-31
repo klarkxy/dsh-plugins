@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { checkShownView, validateView, validateViewAnswer, viewInputs, viewSummary } from './core/index.js'
 import { compileDeepUiLang } from './lang/index.ts'
+import { SKELETON_MIN_HEIGHT } from './lang/skeleton.ts'
 import type { ViewNode } from './contracts.ts'
 import { themeStyles } from './theme-styles.ts'
 import { viewStyles } from './styles.ts'
@@ -209,8 +210,10 @@ describe('callout live regions and submit-row container', () => {
     expect(validateView({ type: 'callout', text: 'Saved', live: 'polite' })).toEqual({ ok: true, interactive: false })
     expect(validateView({ type: 'callout', text: 'Failed', live: 'assertive' })).toEqual({ ok: true, interactive: false })
     expect(validateView({ type: 'callout', text: 'Plain' })).toEqual({ ok: true, interactive: false })
-    expect(validateView({ type: 'callout', text: 'Saved', live: 'loud' }).error).toContain('live')
-    expect(validateView({ type: 'callout', text: 'Saved', live: true }).error).toContain('live')
+    expect(validateView({ type: 'callout', text: 'Saved', live: 'loud' }).error).toBe('view.live: unknown value "loud"; allowed: polite, assertive')
+    expect(validateView({ type: 'callout', text: 'Saved', live: true }).error).toBe('view.live: unknown value true; allowed: polite, assertive')
+    // Tone wording is unchanged for real tone props.
+    expect(validateView({ type: 'callout', text: 'Saved', tone: 'loud' }).error).toBe('view.tone: unknown tone "loud"; allowed: info, good, warn, bad')
     const normalized = checkShownView('', { type: 'callout', text: 'Saved', live: 'polite' })
     expect(normalized).not.toHaveProperty('error')
     if ('error' in normalized) throw new Error(normalized.error)
@@ -312,6 +315,116 @@ describe('callout live regions and submit-row container', () => {
       input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     })
     expect(onSubmit).toHaveBeenCalledWith('second', { inputs: { note: 'hi' } })
+  })
+
+  it('never answers from a host-built submit without a usable id', async () => {
+    const render = await mount()
+    const onSubmit = vi.fn()
+    const onFillDraft = vi.fn()
+    const view: ViewNode = {
+      type: 'stack',
+      children: [
+        { type: 'submit', label: 'No id' },
+        { type: 'submit', id: '', label: 'Empty id' },
+        { type: 'submit', id: 42 as unknown as string, label: 'Numeric id' },
+        { type: 'submit-row', children: [
+          { type: 'submit', label: 'Row no id' },
+          { type: 'submit', id: '', label: 'Row empty id' },
+        ] },
+      ],
+    }
+    await render(<WidgetCard view={view} onSubmit={onSubmit} onFillDraft={onFillDraft} t={t} labels={labels} />)
+    expect(document.querySelector('.dvui-actions')).toBeNull()
+    expect(document.querySelector('button')).toBeNull()
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(onFillDraft).not.toHaveBeenCalled()
+
+    // Only the button carrying a usable id draws and answers.
+    const mixed: ViewNode = {
+      type: 'submit-row',
+      children: [
+        { type: 'submit', label: 'No id' },
+        { type: 'submit', id: 'keep', label: 'Keep' },
+      ],
+    }
+    await render(<WidgetCard view={mixed} onSubmit={onSubmit} t={t} labels={labels} />)
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('.dvui-actions button')]
+    expect(buttons.map(button => button.textContent)).toEqual(['Keep'])
+    await act(async () => buttons[0]!.click())
+    expect(onSubmit).toHaveBeenCalledWith('keep', {})
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+
+    // Enter in a card whose only submit has no id answers nothing.
+    const form: ViewNode = {
+      type: 'stack',
+      children: [
+        { type: 'input', id: 'note', label: 'Note' },
+        { type: 'submit', label: 'No id' },
+      ],
+    }
+    await render(<WidgetCard view={form} onSubmit={onSubmit} t={t} labels={labels} />)
+    const input = document.querySelector('input') as HTMLInputElement
+    await act(async () => {
+      input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders no row when every submit in a host-built submit-row is hidden', async () => {
+    const render = await mount()
+    const onSubmit = vi.fn()
+    const view: ViewNode = {
+      type: 'submit-row',
+      children: [
+        { type: 'submit', id: 'a', label: 'A', when: false },
+        { type: 'submit', id: 'b', label: 'B', when: false },
+      ],
+    }
+    await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} />)
+    expect(document.querySelector('.dvui-actions')).toBeNull()
+    expect(document.querySelector('button')).toBeNull()
+  })
+
+  it('keeps one placeholder per unwritten submit-row slot beside the parsed buttons', async () => {
+    const render = await mount()
+    const onSubmit = vi.fn()
+    const view: ViewNode = { type: 'submit-row', children: [{ type: 'submit', id: 'save', label: 'Save' }] }
+    await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} skeletons={[{ path: [], index: 1, shape: 'block' }]} />)
+    const row = document.querySelector('.dvui-actions')!
+    expect(row.children).toHaveLength(2)
+    const placeholder = row.children[1] as HTMLElement
+    expect(placeholder.className).toBe('dvui-skeleton')
+    expect(placeholder.getAttribute('data-dvui-skeleton')).toBe('block')
+    expect(placeholder.getAttribute('aria-hidden')).toBe('true')
+    expect(placeholder.style.minHeight).toBe(`${SKELETON_MIN_HEIGHT.block}px`)
+    expect(placeholder.querySelector('button')).toBeNull()
+    await act(async () => placeholder.click())
+    expect(onSubmit).not.toHaveBeenCalled()
+    const button = row.querySelector('button') as HTMLButtonElement
+    expect(button.textContent).toBe('Save')
+    await act(async () => button.click())
+    expect(onSubmit).toHaveBeenCalledWith('save', {})
+
+    // A skeleton whose shape stands for something else still keeps its slot.
+    await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} skeletons={[{ path: [], index: 1, shape: 'metric' }]} />)
+    expect((document.querySelector('.dvui-actions')!.children[1] as HTMLElement).getAttribute('data-dvui-skeleton')).toBe('metric')
+
+    // Zero parsed buttons with skeletons still draws the pending slots.
+    await render(<WidgetCard view={{ type: 'submit-row', children: [] }} onSubmit={onSubmit} t={t} labels={labels} skeletons={[{ path: [], index: 0, shape: 'block' }, { path: [], index: 1, shape: 'block' }]} />)
+    expect(document.querySelector('.dvui-actions')!.children).toHaveLength(2)
+
+    // More skeletons than parsed buttons keep every pending slot before the button.
+    await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} skeletons={[{ path: [], index: 0, shape: 'block' }, { path: [], index: 1, shape: 'block' }]} />)
+    const slots = [...document.querySelector('.dvui-actions')!.children] as HTMLElement[]
+    expect(slots.map(slot => slot.getAttribute('data-dvui-skeleton'))).toEqual(['block', 'block', null])
+    expect(slots[2]!.textContent).toBe('Save')
+
+    // Settled and closed cards draw no row at all.
+    const skeletons = [{ path: [], index: 1, shape: 'block' }] as const
+    await render(<WidgetCard view={view} onSubmit={onSubmit} settled t={t} labels={labels} skeletons={skeletons} />)
+    expect(document.querySelector('.dvui-actions')).toBeNull()
+    await render(<WidgetCard view={view} onSubmit={onSubmit} closed t={t} labels={labels} skeletons={skeletons} />)
+    expect(document.querySelector('.dvui-actions')).toBeNull()
   })
 })
 

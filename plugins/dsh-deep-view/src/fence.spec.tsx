@@ -303,6 +303,25 @@ describe('streaming skeletons', () => {
     expect(slots().map(slot => slot.textContent)).toEqual(['A', 'B'])
     await act(async () => root.unmount())
   })
+  it('keeps a slot for a submit button that has not been written yet', async () => {
+    const root = createRoot(document.getElementById('root')!)
+    const partial = 'root = SubmitRow([save, remove])\nsave = Submit("Save")\n'
+    await act(async () => root.render(<DeepViewFence code={partial} streaming t={t} />))
+    const row = () => document.querySelector('.dvui-actions')!
+    // The row already holds its unwritten slot, so it does not widen later.
+    expect(row().children).toHaveLength(2)
+    expect([...row().children].map(slot => slot.getAttribute('data-dvui-skeleton'))).toEqual([null, 'block'])
+    const placeholder = row().children[1] as HTMLElement
+    expect(placeholder.getAttribute('aria-hidden')).toBe('true')
+    expect(placeholder.querySelector('button')).toBeNull()
+    expect(row().querySelector('button')!.textContent).toBe('Save')
+
+    await act(async () => root.render(<DeepViewFence code={`${partial}remove = Submit("Remove")\n`} streaming={false} t={t} />))
+    expect(document.querySelector('[data-dvui-skeleton]')).toBeNull()
+    expect(row().children).toHaveLength(2)
+    expect([...row().querySelectorAll('button')].map(button => button.textContent)).toEqual(['Save', 'Remove'])
+    await act(async () => root.unmount())
+  })
   it('gives each skeleton the shape of the component it stands for', async () => {
     const root = createRoot(document.getElementById('root')!)
     const code = [

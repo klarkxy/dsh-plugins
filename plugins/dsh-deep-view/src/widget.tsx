@@ -96,6 +96,9 @@ const directAnswer = (ctx: Ctx) => ctx.onSubmit !== undefined || ctx.onFillDraft
 const ACTION_TONES = new Set(['neutral', 'primary', 'accent', 'warn', 'bad'])
 const MAX_ACTION_TEXT = 2000
 const isVisible = (node: ViewNode, lookup: (name: string) => unknown): boolean => isNodeVisible(node, lookup)
+// A host-built card can skip validation; a submit without a usable id has no
+// action to answer or fill with, so it never reaches a callback.
+const submitActionId = (node: ViewNode): string | undefined => typeof node.id === 'string' && node.id !== '' ? node.id : undefined
 const optionsOf = (node: ViewNode) => (Array.isArray(node.options) ? node.options : []) as { label: string; value?: string | number | boolean; description?: string }[]
 const sameDefault = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right)
 function hasType(node: ViewNode, types: ReadonlySet<string>): boolean {
@@ -581,13 +584,15 @@ function DisclosureNode({ node, ctx, Markdown, labels, t, path, skeletons }: Chi
 
 function SubmitButtons({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
   const { lookup } = ctx
+  const actionId = submitActionId(node)
+  if (actionId === undefined) return null
   const toneValue = resolve(node.tone, lookup)
   const tone = toneValue === 'neutral' || toneValue === 'danger' ? toneValue : 'primary'
   const busy = node.busy === true
   const blocked = busy || node.disabled === true
   return <>
-    {ctx.onFillDraft ? <ActionButton host={ctx.ButtonComponent} primary={!directAnswer(ctx) && tone !== 'neutral'} disabled={ctx.fillLocked || blocked} aria-busy={busy || undefined} data-tone={!directAnswer(ctx) ? tone : undefined} onClick={() => ctx.onFillDraft?.(node.id!, {})}>{directAnswer(ctx) ? t('Fill composer') : node.label || t('Fill composer')}</ActionButton> : null}
-    {directAnswer(ctx) ? <ActionButton host={ctx.ButtonComponent} primary={tone !== 'neutral'} disabled={ctx.answerLocked || blocked} aria-busy={busy || undefined} data-tone={tone} onClick={() => ctx.onSubmit?.(node.id!, {})}>{node.label || t('Send')}</ActionButton> : null}
+    {ctx.onFillDraft ? <ActionButton host={ctx.ButtonComponent} primary={!directAnswer(ctx) && tone !== 'neutral'} disabled={ctx.fillLocked || blocked} aria-busy={busy || undefined} data-tone={!directAnswer(ctx) ? tone : undefined} onClick={() => ctx.onFillDraft?.(actionId, {})}>{directAnswer(ctx) ? t('Fill composer') : node.label || t('Fill composer')}</ActionButton> : null}
+    {directAnswer(ctx) ? <ActionButton host={ctx.ButtonComponent} primary={tone !== 'neutral'} disabled={ctx.answerLocked || blocked} aria-busy={busy || undefined} data-tone={tone} onClick={() => ctx.onSubmit?.(actionId, {})}>{node.label || t('Send')}</ActionButton> : null}
   </>
 }
 
@@ -620,16 +625,28 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
     case 'input': return <TextInput node={node} ctx={ctx} />
     case 'action': return <ActionNode node={node} ctx={ctx} />
     case 'submit': {
-      if (ctx.settled || ctx.closed) return null
+      if (ctx.settled || ctx.closed || submitActionId(node) === undefined) return null
       return <div className="dvui-actions"><SubmitButtons node={node} ctx={ctx} t={t} /></div>
     }
     case 'submit-row': {
       if (ctx.settled || ctx.closed) return null
-      const buttons = (node.children ?? []).filter(child => child.type === 'submit' && isVisible(child, lookup))
-      if (buttons.length === 0) return null
-      return <div className="dvui-actions">
-        {buttons.map((child, index) => <SubmitButtons key={child.id ?? `${child.type}-${index}`} node={child} ctx={ctx} t={t} />)}
-      </div>
+      const children = node.children ?? []
+      const slots = skeletons(path)
+      // A button the body has not written yet keeps its slot as a skeleton, as
+      // in ChildSlots, so the row does not widen when the button arrives.
+      const drawn: ReactNode[] = []
+      for (let position = 0, cursor = 0; position < children.length + slots.length; position += 1) {
+        if (cursor < slots.length && slots[cursor]!.index === position) {
+          drawn.push(<ViewSkeleton key={`skeleton-${position}`} shape={slots[cursor]!.shape} />)
+          cursor += 1
+          continue
+        }
+        const child = children[position - cursor]
+        if (child === undefined || !isVisible(child, lookup) || child.type !== 'submit' || submitActionId(child) === undefined) continue
+        drawn.push(<SubmitButtons key={child.id ?? `${child.type}-${position}`} node={child} ctx={ctx} t={t} />)
+      }
+      if (drawn.length === 0) return null
+      return <div className="dvui-actions">{drawn}</div>
     }
     case 'options': return ctx.settled || !ctx.onSubmit && !ctx.onFillDraft ? <SettledOptions node={node} answer={ctx.answer} t={t} /> : <OptionsInput node={node} ctx={ctx} t={t} />
     case 'math': case 'flow': case 'map': return <RichNode node={node} lookup={lookup} setInput={ctx.setInput} editable={ctx.editable} t={t} ask={ctx.ask} />
@@ -874,7 +891,10 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
     while (stack.length > 0) {
       const current = stack.pop()!
       if (!isVisible(current, lookup)) continue
-      if (current.type === 'submit' && current.id && current.disabled !== true && current.busy !== true) return current.id
+      if (current.type === 'submit' && current.disabled !== true && current.busy !== true) {
+        const actionId = submitActionId(current)
+        if (actionId !== undefined) return actionId
+      }
       if (Array.isArray(current.children)) {
         for (let index = current.children.length - 1; index >= 0; index -= 1) stack.push(current.children[index]!)
       }
