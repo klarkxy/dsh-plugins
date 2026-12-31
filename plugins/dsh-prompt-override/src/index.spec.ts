@@ -111,6 +111,39 @@ describe('rewriteSections', () => {
     expect(text(out, 'deep-view:x')).toBe('plugin text')
   })
 
+  it('corrects Windows shell references without losing terminal or collaboration rules', () => {
+    const panel = 'Keep control. Use terminals; keep using bash for short commands. If denied, run it with bash instead. Never type passwords.'
+    const input = presentation([
+      ...nativeSections(),
+      { name: 'tool:pty-panel', text: panel, interpolate: true },
+      { name: 'tool:subagent', text: 'Bash, formatters, and scripts can overwrite concurrent edits.' },
+      { name: 'custom', text: panel },
+    ])
+    const out = rewriteSections(input, defaults)
+    expect(text(out, CORE_SECTION)).toContain('native tool interface')
+    expect(text(out, 'tool:pwsh')).toContain('PowerShell syntax')
+    expect(out.sections.find(s => s.name === 'tool:pty-panel')).toMatchObject({
+      interpolate: true,
+      text: 'Keep control. Use terminals; use `pwsh` when available for short commands. If denied, use `pwsh` instead if available. Never type passwords.',
+    })
+    expect(text(out, 'tool:subagent')).toBe('Shell commands, formatters, and scripts can overwrite concurrent edits.')
+    expect(text(out, 'custom')).toBe(panel)
+    expect(text(input, 'tool:pty-panel')).toBe(panel)
+    for (const options of [{ tools: false }, { sections: { 'tool:pwsh': null } }, { sections: { 'tool:pty-panel': panel } }]) {
+      expect(text(rewriteSections(input, { ...defaults, ...options }), 'tool:pty-panel')).toBe(panel)
+    }
+  })
+
+  it.each([['native', ''], ['native', 'native'], ['', '']])('keeps native terminal guidance for bash=%s pwsh=%s', (bash, pwsh) => {
+    const panel = 'keep using bash for short commands'
+    const out = rewriteSections(presentation([
+      { name: 'tool:bash', text: bash },
+      { name: 'tool:pwsh', text: pwsh },
+      { name: 'tool:pty-panel', text: panel },
+    ]), defaults)
+    expect(text(out, 'tool:pty-panel')).toBe(panel)
+  })
+
   it('appends shell discipline to native bash/pwsh text instead of replacing it', () => {
     const out = rewriteSections(presentation(nativeSections()), defaults)
     const pwsh = text(out, 'tool:pwsh')!
