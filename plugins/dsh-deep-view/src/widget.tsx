@@ -557,10 +557,12 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
   </div>
 }
 
-// Collapsible group rendered around child views. Children mount on first open;
-// their values stay in the card scope, so collapsing never loses an input.
+// Collapsible group rendered around child views. Children mount on first open
+// and stay mounted while collapsed, so child-local drafts survive a collapse.
 function DisclosureNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProps) {
   const [open, setOpen] = useState(node.defaultOpen === true)
+  const [visited, setVisited] = useState(node.defaultOpen === true)
+  useEffect(() => { if (open) setVisited(true) }, [open])
   const summary = asText(resolve(node.summary, ctx.lookup, ''))
   const toneRaw = resolve(node.tone, ctx.lookup)
   const tone = toneRaw === 'info' || toneRaw === 'warn' || toneRaw === 'bad' ? toneRaw : 'neutral'
@@ -571,7 +573,7 @@ function DisclosureNode({ node, ctx, Markdown, labels, t, path, skeletons }: Chi
     onToggle={event => setOpen(event.currentTarget.open)}
   >
     <summary className="dvui-disclosure-summary">{summary}</summary>
-    {open ? <div className="dvui-disclosure-body">
+    {open || visited ? <div className="dvui-disclosure-body">
       <ChildSlots node={node} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={path} skeletons={skeletons} />
     </div> : null}
   </details>

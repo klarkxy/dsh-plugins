@@ -302,16 +302,18 @@ function normalizeComponent(out, depth, state) {
 
   if (typeof out.title === 'string') {
     const trimmed = out.title.trim()
-    if (PROPS[type].includes('title')) {
+    if (depth === 0) {
+      // A root title is the card title, read before normalization. Drop it
+      // from the node so the card and the node never show it twice.
+      delete out.title
+    } else if (PROPS[type].includes('title')) {
       setOwn(out, 'title', trimmed)
     } else {
       delete out.title
       if (trimmed !== '') {
         if (type === 'disclosure' && out.summary === undefined) setOwn(out, 'summary', trimmed)
-        else if (depth > 0) {
-          if (PROPS[type].includes('label') && out.label === undefined) setOwn(out, 'label', trimmed)
-          else if (PROPS[type].includes('caption') && out.caption === undefined) setOwn(out, 'caption', trimmed)
-        }
+        else if (PROPS[type].includes('label') && out.label === undefined) setOwn(out, 'label', trimmed)
+        else if (PROPS[type].includes('caption') && out.caption === undefined) setOwn(out, 'caption', trimmed)
       }
     }
   }

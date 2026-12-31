@@ -103,7 +103,7 @@ export type ViewNode = {
   /** `disclosure`: the summary label and initial open state. */
   summary?: string
   defaultOpen?: boolean
-  /** `submit`: in-flight and unavailable states passed by the host. */
+  /** `submit`: in-flight and unavailable states accepted from the host or a model-sent view; either disables the button. */
   busy?: boolean
   disabled?: boolean
   columns?: { key: string; label: string; format?: TableFormat; currency?: string }[]

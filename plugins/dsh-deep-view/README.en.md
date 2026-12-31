@@ -50,7 +50,7 @@ Replace `web` with your profile name, then restart the profile and reload the pa
 ## Limitations
 
 - Declarative cards run no arbitrary JavaScript and enforce item/depth bounds; never collect passwords, secrets, or tokens in cards.
-- Long code and structured diff blocks scroll inside the card; collapsible groups start closed unless the card opens them, mounting their children when expanded.
+- Long code and structured diff blocks scroll inside the card; collapsible groups start closed unless the card opens them, mount their children on first open, and keep drafts while collapsed.
 - Maps load on demand using OpenFreeMap and WebGL. The location list stays usable offline, without WebGL, or on hosts that lack on-demand loading.
 - In-memory pending views clear on restart, while saved cards and transcripts remain visible in session history.
 - `deepui-html` and `show_canvas` run in opaque `sandbox="allow-scripts"` frames without network access (`deepui-html` source is capped at 131072 characters); `show_canvas` packs direct relative classic scripts, stylesheets, and static images only (no local ES module relative imports).

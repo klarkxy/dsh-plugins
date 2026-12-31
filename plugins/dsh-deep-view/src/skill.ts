@@ -70,7 +70,7 @@ document.getElementById("bars").innerHTML=rows.map(function(r){return '<div>'+r[
 | \`Image(src, alt, caption?)\` | \`src\` is a workspace-relative image path (read from session workspace) or \`https\` URL |
 | \`Code(code, { language?, title?, lineNumbers?, maxLines?, wrap? })\` | 1–2000 character code string; \`maxLines\` scrolls longer blocks |
 | \`Diff(hunks, { stat?, maxLines? })\` | 1–16 hunks, up to 200 lines total; each line is \`{ type, text }\` |
-| \`Disclosure(summary, children, { defaultOpen?, tone? })\` | 1–16 child components; children render only while open |
+| \`Disclosure(summary, children, { defaultOpen?, tone? })\` | 1–16 child components; children mount on first open and stay mounted while collapsed so drafts survive |
 | \`Action(label, { set, tone? })\` | local state/input mutation button (\`set\`: 1–16 targets, \`tone\`: \`neutral\\|primary\\|accent\\|warn\\|bad\`, optional \`when\`); never triggers reply |
 | \`Chart("scatter", { ... })\` | object form: \`{ id, data, xKey, yKey, colorKey?, select?: "point" }\` (1–200 flat scalar rows) |
 | \`Math({ ... })\` | object form only: \`{ id, mathPoints, curves?, vectors?, intervals?, domain?, range?, panZoom?, caption? }\` |

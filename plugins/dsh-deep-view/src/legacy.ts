@@ -51,6 +51,10 @@ export function readLegacyView(title: unknown, sent: unknown): LegacyViewSummary
     const lowerType = rawType.toLowerCase()
     if (lowerType !== '' && REMOVED_COMPONENT_SET.has(lowerType)) {
       types.add(rawType)
+    } else if (lowerType === 'diff' && !Array.isArray(record.hunks)
+      && (typeof record.original === 'string' || typeof record.modified === 'string')) {
+      // Historical diff cards carried `original`/`modified` text instead of hunks.
+      types.add(rawType)
     } else if (lowerType === 'chart' && typeof record.kind === 'string') {
       const kind = record.kind.trim().toLowerCase()
       if (REMOVED_CHART_KIND_SET.has(kind)) types.add(`chart:${kind}`)
@@ -126,7 +130,11 @@ export function readLegacyFence(code: string): LegacyViewSummary | null {
       if (node.k === 'Comp') {
         const lower = node.name.trim().toLowerCase()
         if (REMOVED_COMPONENT_SET.has(lower)) types.add(node.name)
-        else if (lower === 'chart' && node.args.length > 0) {
+        else if (lower === 'diff' && node.args.length >= 2 && node.args[1]!.k !== 'Obj') {
+          // Historical `Diff(original, modified, ...)` takes text where the current
+          // shape takes a props object as its second argument.
+          types.add(node.name)
+        } else if (lower === 'chart' && node.args.length > 0) {
           const firstArg = node.args[0]!
           let rawKind: string | undefined
           const firstLit = literalValue(firstArg)

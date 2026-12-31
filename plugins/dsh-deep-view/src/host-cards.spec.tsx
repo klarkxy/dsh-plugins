@@ -49,7 +49,7 @@ describe('host surface exports', () => {
 })
 
 describe('code, diff and disclosure validation', () => {
-  it('accepts code props, keeps its title and normalizes string booleans and numbers', () => {
+  it('accepts code props, lifts its root title to the card title once and normalizes string booleans and numbers', () => {
     const shown = checkShownView('', {
       type: 'code',
       code: 'const x = 1',
@@ -61,7 +61,44 @@ describe('code, diff and disclosure validation', () => {
     })
     expect(shown).not.toHaveProperty('error')
     if ('error' in shown) throw new Error(shown.error)
-    expect(shown.view).toMatchObject({ type: 'code', code: 'const x = 1', language: 'ts', title: 'Example', lineNumbers: true, maxLines: 12, wrap: false })
+    expect(shown.title).toBe('Example')
+    expect(shown.view).toMatchObject({ type: 'code', code: 'const x = 1', language: 'ts', lineNumbers: true, maxLines: 12, wrap: false })
+    expect(shown.view.title).toBeUndefined()
+  })
+
+  it('shows a root title once and only aliases node titles below the root', () => {
+    const rootDisclosure = checkShownView('', {
+      type: 'disclosure',
+      title: 'Card title',
+      summary: 'Details',
+      children: [{ type: 'text', text: 'x' }],
+    })
+    expect(rootDisclosure).not.toHaveProperty('error')
+    if ('error' in rootDisclosure) throw new Error(rootDisclosure.error)
+    expect(rootDisclosure.title).toBe('Card title')
+    expect(rootDisclosure.view.title).toBeUndefined()
+    expect(rootDisclosure.view.summary).toBe('Details')
+
+    const titleOnly = checkShownView('', { type: 'disclosure', title: 'More', children: [{ type: 'text', text: 'x' }] })
+    expect('error' in titleOnly && titleOnly.error).toContain('summary')
+
+    const explicit = checkShownView('Outer', { type: 'code', code: 'x', title: 'Inner' })
+    expect(explicit).not.toHaveProperty('error')
+    if ('error' in explicit) throw new Error(explicit.error)
+    expect(explicit.title).toBe('Outer')
+    expect(explicit.view.title).toBeUndefined()
+
+    const nested = checkShownView('', {
+      type: 'stack',
+      children: [
+        { type: 'disclosure', title: 'More', children: [{ type: 'text', text: 'x' }] },
+        { type: 'code', code: 'x', title: 'Snippet' },
+      ],
+    })
+    expect(nested).not.toHaveProperty('error')
+    if ('error' in nested) throw new Error(nested.error)
+    expect(nested.view.children?.[0]?.summary).toBe('More')
+    expect(nested.view.children?.[1]?.title).toBe('Snippet')
   })
 
   it('rejects broken code props', () => {
@@ -119,9 +156,9 @@ describe('code, diff and disclosure validation', () => {
     if ('error' in shown) throw new Error(shown.error)
     expect(viewSummary(shown.view)).toContain('disclosure: Details')
     expect(viewInputs(shown.view).map(node => node.id)).toEqual(['note'])
-    const aliased = checkShownView('', { type: 'disclosure', title: 'More', children: [{ type: 'text', text: 'x' }] })
+    const aliased = checkShownView('', { type: 'stack', children: [{ type: 'disclosure', title: 'More', children: [{ type: 'text', text: 'x' }] }] })
     expect(aliased).not.toHaveProperty('error')
-    if (!('error' in aliased)) expect(aliased.view.summary).toBe('More')
+    if (!('error' in aliased)) expect(aliased.view.children?.[0]?.summary).toBe('More')
     expect(validateView({ type: 'disclosure', summary: 'S', children: [] }).error).toContain('1 to 16 children')
     expect(validateView({ type: 'disclosure', summary: 'S', children: Array.from({ length: 17 }, () => ({ type: 'text', text: 'x' })) }).error).toContain('1 to 16 children')
     expect(validateView({ type: 'disclosure', children: [{ type: 'text', text: 'x' }] }).error).toContain('summary')
@@ -226,7 +263,7 @@ describe('code, diff and disclosure rendering', () => {
     expect(document.querySelector('.dvui-diff-line')?.getAttribute('data-type')).toBe('context')
   })
 
-  it('collapses disclosure children until open and keeps nested inputs in scope', async () => {
+  it('mounts disclosure children on first open and keeps them in scope after collapse', async () => {
     const render = await mount()
     const view = {
       type: 'stack' as const,
@@ -252,6 +289,59 @@ describe('code, diff and disclosure rendering', () => {
     })
     expect(details.querySelector('.dvui-disclosure-body')).toBeTruthy()
     expect((details.querySelector('input') as HTMLInputElement).value).toBe('kept')
+
+    await act(async () => {
+      details.open = false
+      details.dispatchEvent(new dom.window.Event('toggle'))
+    })
+    expect(details.open).toBe(false)
+    expect(details.querySelector('.dvui-disclosure-body')).toBeTruthy()
+    expect((details.querySelector('input') as HTMLInputElement).value).toBe('kept')
+  })
+
+  it('keeps staged Options selections and Fill composer state across disclosure collapse', async () => {
+    const render = await mount()
+    const onFillDraft = vi.fn()
+    const view = {
+      type: 'disclosure' as const,
+      summary: 'Pick',
+      children: [{
+        type: 'options' as const,
+        id: 'pick',
+        multi: true,
+        options: [{ label: 'One' }, { label: 'Two' }, { label: 'Three' }],
+      }],
+    }
+    await render(<WidgetCard view={view} onFillDraft={onFillDraft} t={t} labels={labels} />)
+    const details = document.querySelector('details.dvui-disclosure') as HTMLDetailsElement
+    expect(details.querySelector('.dvui-options')).toBeNull()
+    const toggle = async (next: boolean) => {
+      await act(async () => {
+        details.open = next
+        details.dispatchEvent(new dom.window.Event('toggle'))
+      })
+    }
+    const fillButton = () => [...details.querySelectorAll('button')].find(button => button.textContent === 'Fill composer') as HTMLButtonElement | undefined
+
+    await toggle(true)
+    const buttons = [...details.querySelectorAll<HTMLButtonElement>('button.dvui-option')]
+    expect(buttons).toHaveLength(3)
+    await act(async () => { buttons[0]!.click(); buttons[1]!.click() })
+    expect(buttons.map(button => button.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false'])
+    expect(fillButton()?.disabled).toBe(false)
+
+    await toggle(false)
+    expect(details.open).toBe(false)
+    expect(details.querySelector('.dvui-disclosure-body')).toBeTruthy()
+    expect(fillButton()?.disabled).toBe(false)
+    expect([...details.querySelectorAll('button.dvui-option')].map(button => button.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false'])
+
+    await toggle(true)
+    const reopened = [...details.querySelectorAll<HTMLButtonElement>('button.dvui-option')]
+    expect(reopened.map(button => button.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false'])
+    expect(fillButton()?.disabled).toBe(false)
+    await act(async () => fillButton()!.click())
+    expect(onFillDraft).toHaveBeenCalledWith('pick', { selected: ['One', 'Two'] })
   })
 
   it('renders deep disclosure trees and more than 64 nodes without throwing', async () => {
