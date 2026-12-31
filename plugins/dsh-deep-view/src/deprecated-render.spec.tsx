@@ -84,6 +84,28 @@ describe('legacy JSON forms, fence aliases, and retired components', () => {
     expect(readLegacyFence('root = Diff([{ lines: [{ type: "add", text: "x" }] }], { stat: { added: 1, removed: 0 } })')).toBeNull()
   })
 
+  it('treats only two-string Diff calls as historical, not current ref props or hunks', () => {
+    for (const code of ['root = Diff("a", "b")', 'root = Diff("a", "b", "ts", "cap")']) {
+      const legacy = readLegacyFence(code)
+      expect(legacy, code).not.toBeNull()
+      expect(legacy!.types).toEqual(['Diff'])
+    }
+    const refProps = ['opts = { stat: { added: 1, removed: 0, total: 1 } }', 'root = Diff([{ lines: [{ type: "add", text: "x" }] }], opts)'].join('\n')
+    expect(readLegacyFence(refProps)).toBeNull()
+    const compiled = compileDeepUi(refProps, true)
+    expect(compiled.state).toBe('invalid')
+    if (compiled.state === 'invalid') {
+      expect(compiled.error).toContain('stat.total')
+      expect(compiled.error).toContain('unknown property')
+    }
+    for (const current of [
+      'root = Diff([{ lines: [{ type: "add", text: "x" }] }])',
+      'root = Diff([{ lines: [{ type: "add", text: "x" }] }], { stat: { added: 1, removed: 0 } })',
+    ]) {
+      expect(readLegacyFence(current), current).toBeNull()
+    }
+  })
+
   it('recognises retired chart kinds in both positional and object-form deepui-lang calls', () => {
     const positional = readLegacyFence('root = Chart("sankey", { links: [] })')
     expect(positional?.types).toEqual(['chart:sankey'])

@@ -655,13 +655,14 @@ export function checkShownView(title, sent) {
   try { bytes = viewBytes(title, sent) } catch { return { error: 'The view is not JSON data.' } }
   if (bytes > VIEW_BYTE_LIMIT) return { error: `The view is ${bytes} bytes; the limit is ${VIEW_BYTE_LIMIT}.` }
   if (title !== undefined && title !== null && typeof title !== 'string') return { error: 'title: expected a string' }
-  const inlineTitle = (title === undefined || title === null || title.trim() === '')
+  const explicitTitle = typeof title === 'string' && title.trim() !== '' ? title : undefined
+  const inlineTitle = explicitTitle === undefined
     && isRecord(sent) && typeof sent.type === 'string' && typeof sent.title === 'string'
     ? sent.title : undefined
   if (isRecord(sent) && Object.hasOwn(sent, 'title') && sent.title !== undefined && sent.title !== null && typeof sent.title !== 'string') {
     return { error: 'title: expected a string' }
   }
-  const named = String(title || inlineTitle || '').trim()
+  const named = String(explicitTitle ?? inlineTitle ?? '').trim()
   let view
   let checked
   try {

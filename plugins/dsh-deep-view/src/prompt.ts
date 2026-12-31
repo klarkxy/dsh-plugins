@@ -29,7 +29,7 @@ Chart("scatter", {data, xKey, yKey, colorKey?})
 Flow(nodes, edges, caption?), Node(label, detail?), Edge(source, target, label?)
 Slider(label, min, max, value, step?, unit?), Number(label, value, min?, max?, step?)
 Choice(label, options, value?), Toggle(label, value), Input(label, placeholder?, value?)
-Code(code, {language?, title?, lineNumbers?, maxLines?, wrap?}), Diff(hunks, {stat?, maxLines?})
+Code(code, {language?, title?, lineNumbers?, maxLines?, wrap?}), Diff(hunks, {stat?: {added, removed}, maxLines?})
 Disclosure(summary, children, {defaultOpen?, tone?})
 Options(options), Submit(label?, {tone?, busy?, disabled?})
 

@@ -130,10 +130,12 @@ export function readLegacyFence(code: string): LegacyViewSummary | null {
       if (node.k === 'Comp') {
         const lower = node.name.trim().toLowerCase()
         if (REMOVED_COMPONENT_SET.has(lower)) types.add(node.name)
-        else if (lower === 'diff' && node.args.length >= 2 && node.args[1]!.k !== 'Obj') {
-          // Historical `Diff(original, modified, ...)` takes text where the current
-          // shape takes a props object as its second argument.
-          types.add(node.name)
+        else if (lower === 'diff' && node.args.length >= 2) {
+          // Historical `Diff(original, modified, ...)` passes two text literals;
+          // the current shape passes hunks and an optional trailing props object.
+          const original = literalValue(node.args[0]!)
+          const modified = literalValue(node.args[1]!)
+          if (typeof original?.v === 'string' && typeof modified?.v === 'string') types.add(node.name)
         } else if (lower === 'chart' && node.args.length > 0) {
           const firstArg = node.args[0]!
           let rawKind: string | undefined

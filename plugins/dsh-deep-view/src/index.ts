@@ -234,7 +234,10 @@ function resolveView(title: unknown, view: unknown, base: ViewSnapshot | undefin
   // the title statement alone keeps the heading the current card already shows
   // instead of the empty or older title the merged source compiles to.
   const inherited = base !== undefined && patch !== undefined && !patchRewritesTitle(view) ? base.title : undefined
-  const shown = checkedShown(title === undefined || title === null ? (inherited ?? compiled.shown.title) : title, compiled.shown.view)
+  // A blank tool title defers to the compiled card title. Re-validating the
+  // normalized view cannot recover a root node title, so never pass it empty.
+  const missingTitle = title === undefined || title === null || (typeof title === 'string' && title.trim() === '')
+  const shown = checkedShown(missingTitle ? (inherited ?? compiled.shown.title) : title, compiled.shown.view)
   if (!isShown(shown)) return { error: shown.error }
   // The stored source is what the next patch merges into, so it keeps the
   // heading this card actually showed.

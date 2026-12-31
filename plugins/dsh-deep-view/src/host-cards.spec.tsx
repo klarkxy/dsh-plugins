@@ -99,6 +99,15 @@ describe('code, diff and disclosure validation', () => {
     if ('error' in nested) throw new Error(nested.error)
     expect(nested.view.children?.[0]?.summary).toBe('More')
     expect(nested.view.children?.[1]?.title).toBe('Snippet')
+
+    const blank = checkShownView('   ', { type: 'code', code: 'x', title: 'Snippet' })
+    expect(blank).not.toHaveProperty('error')
+    if ('error' in blank) throw new Error(blank.error)
+    expect(blank.title).toBe('Snippet')
+    expect(blank.view.title).toBeUndefined()
+    const rechecked = checkShownView(blank.title, blank.view)
+    expect(rechecked).not.toHaveProperty('error')
+    if (!('error' in rechecked)) expect(rechecked.title).toBe('Snippet')
   })
 
   it('rejects broken code props', () => {

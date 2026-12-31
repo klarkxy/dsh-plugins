@@ -108,7 +108,12 @@ export function readToolCall(props: Pick<ToolViewProps, 'phase' | 'block'>): { p
   if (compiled.state !== 'complete') {
     return { title, view, viewReady, phase, isError, invalid: compiled.state === 'invalid' ? compiled.error : 'Deep View Lang did not compile to a complete card' }
   }
-  return { title: title === undefined || title === null ? compiled.shown.title : title, view: compiled.shown.view, viewReady, phase, isError }
+  // Re-validating the normalized view cannot recover a root node title, so a
+  // blank tool title must fall back to the compiled card title here.
+  const effectiveTitle = title === undefined || title === null || (typeof title === 'string' && title.trim() === '')
+    ? compiled.shown.title
+    : title
+  return { title: effectiveTitle, view: compiled.shown.view, viewReady, phase, isError }
 }
 type ViewStore = ReturnType<typeof createViewStateStore>
 type SharedViewProps = ToolViewProps & {

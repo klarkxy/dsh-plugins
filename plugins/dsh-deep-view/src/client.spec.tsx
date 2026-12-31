@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { apply, inject, readToolCall, readWidgetCall, viewT } from './client.tsx'
 import { uiEn, uiZh } from './copy.ts'
 import { DEEP_VIEW_FENCE_LANGUAGES, DEEP_VIEW_HTML_FENCE_LANGUAGES } from './parser.ts'
+import { checkShownView } from './core/index.js'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Button: (props: Record<string, unknown>) => <button {...props} />,
@@ -61,6 +62,19 @@ describe('tool.call.toolview contract', () => {
     expect(readToolCall({ phase: 'result', block: { callId: 'c', kind: 'tool-result', meta: null, args: argsView({ view: source }) } }).view).toBe(source)
     expect(readToolCall({ phase: 'start', block: { callId: 'c', name: 'show_view', args: argsView({ view: 'root = Nope(', view_id: 'v1' }) } }).invalid).toBeUndefined()
     expect(readToolCall({ phase: 'start', block: { callId: 'c', name: 'ask_view', args: argsView({ view: source, view_id: 'v1' }) } }).view).toMatchObject({ type: 'stack' })
+  })
+  it('keeps a root inline Code title when the tool title is blank', () => {
+    const source = 'root = Code("x", { title: "Snippet" })'
+    for (const title of ['', '   ']) {
+      const read = readToolCall({ phase: 'start', block: { callId: 'c', args: argsView({ title, view: source }) } })
+      expect(read.title, JSON.stringify(title)).toBe('Snippet')
+      expect(read.invalid).toBeUndefined()
+      expect(read.view).toMatchObject({ type: 'code', code: 'x' })
+      expect((read.view as { title?: string }).title).toBeUndefined()
+      const checked = checkShownView(read.title, read.view)
+      expect(checked).not.toHaveProperty('error')
+      if (!('error' in checked)) expect(checked.title).toBe('Snippet')
+    }
   })
   it('marks a settled show_widget result without a card and without text as failed', () => {
     expect(readWidgetCall({ phase: 'result', block: { callId: 'c', kind: 'tool-result', isError: true, error: { name: 'Error', code: 'boom' } } }))
