@@ -7,7 +7,7 @@ const ALLOWED_HOST_PATTERN = /^(?:[a-z0-9-]+\.)*(?:x|twitter|fxtwitter|fixupx|vx
 const BARE_POST_ID_PATTERN = /^\d{1,25}$/
 const HANDLE_PATTERN = /^[A-Za-z0-9_]{1,15}$/
 const REST_ID_PATTERN = /^id:(\d+)$/
-const POST_PATH_PATTERN = /(?:^|\/)(?:status|statuses)\/(\d+)(?=\/|$)/
+const POST_PATH_PATTERN = /(?:^|\/)(?:status|statuses)\/(\d{1,25})(?=\/|$)/
 const RESERVED_HANDLES = new Set([
   'home',
   'search',

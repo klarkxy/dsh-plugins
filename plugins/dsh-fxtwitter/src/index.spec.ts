@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { apply, name } from './index.ts'
+import { apply, inject, name } from './index.ts'
 import { TOOL_NAMES } from './tools.ts'
 
 function createFakeContext() {
   const registered = new Map<string, ToolDefinition>()
-  const injectCalls: string[][] = []
   const effectLabels: string[] = []
   const disposeEffects: Array<() => void> = []
   const host = {
@@ -21,23 +20,22 @@ function createFakeContext() {
         return () => { registered.delete(definition.name) }
       },
     },
-    inject(deps: string[], callback: (scoped: typeof host) => void) {
-      injectCalls.push(deps)
-      callback(host)
-    },
   }
-  return { host, registered, injectCalls, effectLabels, disposeEffects }
+  return { host, registered, effectLabels, disposeEffects }
 }
 
 describe('plugin entry', () => {
-  it('registers all six tools through ctx.inject([tools]) and unregisters on disposal', () => {
+  it('declares inject [tools] and registers all six read-only tools through ctx.effect', () => {
+    expect(inject).toEqual(['tools'])
     const fake = createFakeContext()
     apply(fake.host as never)
     expect(name).toBe('@klarkxy/dsh-fxtwitter')
-    expect(fake.injectCalls).toEqual([['tools']])
     expect([...fake.registered.keys()].sort()).toEqual([...TOOL_NAMES].sort())
-    expect(fake.effectLabels).toHaveLength(6)
+    expect(fake.effectLabels).toEqual([...TOOL_NAMES].map(toolName => `fxtwitter.register.${toolName}`))
     expect(fake.disposeEffects).toHaveLength(6)
+    for (const definition of fake.registered.values()) {
+      expect((definition as unknown as { hostEffect?: string }).hostEffect).toBe('read-only')
+    }
     for (const dispose of fake.disposeEffects) dispose()
     expect(fake.registered.size).toBe(0)
   })

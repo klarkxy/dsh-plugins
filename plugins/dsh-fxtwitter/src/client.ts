@@ -45,27 +45,62 @@ type BodyRead =
   | { ok: true; text: string }
   | { ok: false; tooLarge: true }
 
-async function readCappedBody(response: Response, limit: number): Promise<BodyRead> {
+interface ChunkReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>
+}
+
+function readChunk(reader: ChunkReader, signal: AbortSignal): Promise<{ done: boolean; value?: Uint8Array }> {
+  if (signal.aborted) return Promise.reject(abortError(signal.reason))
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(abortError(signal.reason))
+    signal.addEventListener('abort', onAbort, { once: true })
+    reader.read().then(
+      (chunk) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(chunk)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
+async function readCappedBody(response: Response, limit: number, signal: AbortSignal): Promise<BodyRead> {
   const body = response.body
-  if (!body) return { ok: true, text: '' }
+  if (!body) {
+    if (signal.aborted) throw abortError(signal.reason)
+    return { ok: true, text: '' }
+  }
   const reader = body.getReader()
   const chunks: Uint8Array[] = []
   let total = 0
+  let complete = false
+  let tooLarge = false
   try {
     for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
+      const { done, value } = await readChunk(reader, signal)
+      if (done) {
+        complete = true
+        break
+      }
       if (!value || value.byteLength === 0) continue
       total += value.byteLength
       if (total > limit) {
-        try { await reader.cancel() } catch {}
-        return { ok: false, tooLarge: true }
+        tooLarge = true
+        break
       }
       chunks.push(value)
     }
   } finally {
+    if (!complete) {
+      try { await reader.cancel() } catch {}
+    }
     reader.releaseLock()
   }
+  if (signal.aborted) throw abortError(signal.reason)
+  if (tooLarge) return { ok: false, tooLarge: true }
   const merged = new Uint8Array(total)
   let offset = 0
   for (const chunk of chunks) {
@@ -120,7 +155,8 @@ export async function fxRequest(
       signal: combined,
       redirect: 'follow',
     })
-    const read = await readCappedBody(response, FX_MAX_RESPONSE_BYTES)
+    const read = await readCappedBody(response, FX_MAX_RESPONSE_BYTES, combined)
+    if (options.signal?.aborted) throw abortError(options.signal.reason)
     if (!read.ok) return { ok: false, message: `response too large (limit ${FX_MAX_RESPONSE_BYTES} bytes)` }
     bodyText = read.text
   } catch (error) {

@@ -73,6 +73,10 @@ describe('tool creation and metadata', () => {
     ])
   })
 
+  it('marks every definition read-only for the host retry policy', () => {
+    for (const item of createFxTwitterTools()) expect(item.hostEffect).toBe('read-only')
+  })
+
   it('describes the read-only nature, search outage, and broken timeline endpoint', () => {
     for (const item of createFxTwitterTools()) {
       expect(item.description).toContain('Read-only')

@@ -36,6 +36,14 @@ export interface FxTwitterToolOptions {
   fetch?: FetchLike | typeof fetch
 }
 
+export type FxTwitterToolDefinition = ToolDefinition & { readonly hostEffect: 'read-only' }
+
+// Attach after defineTool: the standard host drops unknown options, while
+// the thread-management host records this field before deciding retry safety.
+function readOnlyTool(definition: ToolDefinition): FxTwitterToolDefinition {
+  return { ...definition, hostEffect: 'read-only' }
+}
+
 const OUTPUT = {
   schema: { type: 'object' as const, additionalProperties: true as const },
   render: (_args: unknown, value: unknown) => [
@@ -112,7 +120,7 @@ function listValue(posts: NormalizedPost[], nextCursor: string | undefined, rend
   return success(value)
 }
 
-export function createFxTwitterTools(options: FxTwitterToolOptions = {}): ToolDefinition[] {
+export function createFxTwitterTools(options: FxTwitterToolOptions = {}): FxTwitterToolDefinition[] {
   const request = (
     path: string,
     params: Record<string, string | undefined>,
@@ -120,7 +128,7 @@ export function createFxTwitterTools(options: FxTwitterToolOptions = {}): ToolDe
     subject: 'post' | 'account',
   ) => fxRequest(path, params, { fetch: options.fetch, signal, subject })
 
-  const xPost = defineTool({
+  const xPost = readOnlyTool(defineTool({
     name: X_POST,
     description: `Fetch one X/Twitter post by URL or numeric id from the public FxTwitter API and return the normalized post plus readable text. ${LIMITS_NOTICE}`,
     parameters: {
@@ -145,9 +153,9 @@ export function createFxTwitterTools(options: FxTwitterToolOptions = {}): ToolDe
         return failure(X_POST, errorMessage(error))
       }
     },
-  })
+  }))
 
-  const xThread = defineTool({
+  const xThread = readOnlyTool(defineTool({
     name: X_THREAD,
     description: `Unroll an X/Twitter thread from its post URL or numeric id through the public FxTwitter API, returning the focal post, the full thread, and readable text. ${LIMITS_NOTICE}`,
     parameters: {
@@ -173,9 +181,9 @@ export function createFxTwitterTools(options: FxTwitterToolOptions = {}): ToolDe
         return failure(X_THREAD, errorMessage(error))
       }
     },
-  })
+  }))
 
-  const xConversation = defineTool({
+  const xConversation = readOnlyTool(defineTool({
     name: X_CONVERSATION,
     description: `Read an X/Twitter post with its thread context and replies through the public FxTwitter API. ranking_mode likes is the default; recency orders replies by time. Pass next_cursor back as cursor to fetch the next page. ${LIMITS_NOTICE}`,
     parameters: {
@@ -211,9 +219,9 @@ export function createFxTwitterTools(options: FxTwitterToolOptions = {}): ToolDe
         return failure(X_CONVERSATION, errorMessage(error))
       }
     },
-  })
+  }))
 
-  const xProfile = defineTool({
+  const xProfile = readOnlyTool(defineTool({
     name: X_PROFILE,
     description: `Read one X/Twitter account profile through the public FxTwitter API and return the normalized profile plus readable text. The handle may be @name, a bare name, a profile URL, or id:<rest_id>. ${LIMITS_NOTICE}`,
     parameters: {
@@ -236,9 +244,9 @@ export function createFxTwitterTools(options: FxTwitterToolOptions = {}): ToolDe
         return failure(X_PROFILE, errorMessage(error))
       }
     },
-  })
+  }))
 
-  const xUserMedia = defineTool({
+  const xUserMedia = readOnlyTool(defineTool({
     name: X_USER_MEDIA,
     description: `List an X/Twitter account's posts that carry media through the public FxTwitter API. count is 1-50 and defaults to 20; upstream may return fewer posts than requested. Pass next_cursor back as cursor to fetch the next page. ${LIMITS_NOTICE}`,
     parameters: {
@@ -273,9 +281,9 @@ export function createFxTwitterTools(options: FxTwitterToolOptions = {}): ToolDe
         return failure(X_USER_MEDIA, errorMessage(error))
       }
     },
-  })
+  }))
 
-  const xUserArticles = defineTool({
+  const xUserArticles = readOnlyTool(defineTool({
     name: X_USER_ARTICLES,
     description: `List an X/Twitter account's articles through the public FxTwitter API. count is 1-50 and defaults to 20; upstream may return fewer posts than requested. Pass next_cursor back as cursor to fetch the next page. ${LIMITS_NOTICE}`,
     parameters: {
@@ -310,7 +318,7 @@ export function createFxTwitterTools(options: FxTwitterToolOptions = {}): ToolDe
         return failure(X_USER_ARTICLES, errorMessage(error))
       }
     },
-  })
+  }))
 
   return [xPost, xThread, xConversation, xProfile, xUserMedia, xUserArticles]
 }

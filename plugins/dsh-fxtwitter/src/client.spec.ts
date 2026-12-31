@@ -182,4 +182,71 @@ describe('response body cap', () => {
     expect(cancelled).toBe(true)
     expect(pulls).toBeLessThanOrEqual(6)
   })
+
+  it('rethrows when the caller aborts while the body stream is still open', async () => {
+    const controller = new AbortController()
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(encoder.encode('{"code":200,"status":{"id":"1"}}'))
+      },
+      pull() {
+        controller.abort(new Error('caller stopped'))
+        return new Promise<void>(() => {})
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const result = fxRequest('/2/status/1234567890', {}, {
+      signal: controller.signal,
+      fetch: async () => new Response(stream, { status: 200 }),
+    })
+    await expect(result).rejects.toThrow('caller stopped')
+    expect(cancelled).toBe(true)
+  })
+
+  it('rethrows when the caller aborts while an oversize cancel is pending', async () => {
+    const controller = new AbortController()
+    const megabyte = new Uint8Array(1024 * 1024).fill(0x20)
+    let cancelStarted = false
+    let releaseCancel!: () => void
+    const cancelPending = new Promise<void>(resolve => { releaseCancel = resolve })
+    const stream = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        for (let index = 0; index < 5; index++) streamController.enqueue(megabyte)
+      },
+      async cancel() {
+        cancelStarted = true
+        controller.abort(new Error('caller stopped'))
+        await cancelPending
+      },
+    })
+    const result = fxRequest('/2/status/1234567890', {}, {
+      signal: controller.signal,
+      fetch: async () => new Response(stream, { status: 200 }),
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(cancelStarted).toBe(true)
+    releaseCancel()
+    await expect(result).rejects.toThrow('caller stopped')
+  })
+
+  it('rethrows when the caller aborts after the last chunk', async () => {
+    const controller = new AbortController()
+    const stream = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(encoder.encode(JSON.stringify({ code: 200, status: { id: '1' } })))
+      },
+      pull(streamController) {
+        streamController.close()
+        queueMicrotask(() => controller.abort(new Error('caller stopped')))
+      },
+    })
+    const result = fxRequest('/2/status/1234567890', {}, {
+      signal: controller.signal,
+      fetch: async () => new Response(stream, { status: 200 }),
+    })
+    await expect(result).rejects.toThrow('caller stopped')
+  })
 })

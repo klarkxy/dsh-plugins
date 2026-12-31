@@ -20,12 +20,14 @@ describe('parsePostTarget', () => {
     expect(parsePostTarget('https://twittpr.com/alice/status/1234567890')).toBe('1234567890')
     expect(parsePostTarget('https://x.com/i/flow/status/1234567890')).toBe('1234567890')
     expect(parsePostTarget('https://x.com/alice/status/123')).toBe('123')
+    expect(parsePostTarget('https://x.com/alice/status/1234567890123456789012345')).toBe('1234567890123456789012345')
   })
 
   it('rejects unsupported hosts, paths, and non-post inputs', () => {
     expect(parsePostTarget('')).toBeUndefined()
     expect(parsePostTarget('1234')).toBe('1234')
     expect(parsePostTarget('12345678901234567890123456')).toBeUndefined()
+    expect(parsePostTarget('https://x.com/alice/status/12345678901234567890123456')).toBeUndefined()
     expect(parsePostTarget('abc123456')).toBeUndefined()
     expect(parsePostTarget('https://example.com/alice/status/1234567890')).toBeUndefined()
     expect(parsePostTarget('https://x.com.evil.example/alice/status/1234567890')).toBeUndefined()
