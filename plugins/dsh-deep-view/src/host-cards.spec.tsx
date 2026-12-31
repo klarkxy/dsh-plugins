@@ -35,9 +35,6 @@ describe('host surface exports', () => {
     for (const selector of ['.dvui-root .dvui-code', '.dvui-root .dvui-diff', '.dvui-root .dvui-disclosure', '.dvui-root .dvui-submit[data-tone=danger]']) {
       expect(deepViewStyles).toContain(selector)
     }
-    // The action-row placeholder carries the button-sized rule: sm Button height
-    // and an em width that scales with the font.
-    expect(viewStyles).toMatch(/\.dvui-root \.dvui-actions > \.dvui-skeleton-slot \{[^}]*flex:none; width:4em; min-height:28px; height:28px; padding:0 10px; gap:4px; border-radius:var\(--dsw-radius-sm\)/)
   })
 
   it('exports the .dvui-root wrapper and keeps the old name as an alias', async () => {
@@ -387,40 +384,40 @@ describe('callout live regions and submit-row container', () => {
     expect(document.querySelector('button')).toBeNull()
   })
 
-  it('keeps one placeholder per unwritten submit-row slot beside the parsed buttons', async () => {
+  it('renders no row while any submit-row slot is still pending', async () => {
     const render = await mount()
     const onSubmit = vi.fn()
     const view: ViewNode = { type: 'submit-row', children: [{ type: 'submit', id: 'save', label: 'Save' }] }
+    // A pending slot beside a parsed button holds the whole row back: drawing
+    // the button now would shift it once the missing button arrives.
     await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} skeletons={[{ path: [], index: 1, shape: 'block' }]} />)
-    const row = document.querySelector('.dvui-actions')!
-    expect(row.children).toHaveLength(2)
-    const placeholder = row.children[1] as HTMLElement
-    expect(placeholder.className).toBe('dvui-skeleton dvui-skeleton-slot')
-    expect(placeholder.getAttribute('data-dvui-skeleton')).toBe('block')
-    expect(placeholder.getAttribute('aria-hidden')).toBe('true')
-    // The stylesheet sizes the slot; the block min-height would override it.
-    expect(placeholder.style.minHeight).toBe('')
-    expect(placeholder.querySelector('button')).toBeNull()
-    await act(async () => placeholder.click())
+    expect(document.querySelector('.dvui-actions')).toBeNull()
+    expect(document.querySelector('button')).toBeNull()
+    expect(document.querySelector('[data-dvui-skeleton]')).toBeNull()
     expect(onSubmit).not.toHaveBeenCalled()
-    const button = row.querySelector('button') as HTMLButtonElement
+
+    // A skeleton whose shape stands for something else holds the row back too.
+    await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} skeletons={[{ path: [], index: 1, shape: 'metric' }]} />)
+    expect(document.querySelector('.dvui-actions')).toBeNull()
+    expect(document.querySelector('button')).toBeNull()
+
+    // Zero parsed buttons with skeletons stay pending the same way.
+    await render(<WidgetCard view={{ type: 'submit-row', children: [] }} onSubmit={onSubmit} t={t} labels={labels} skeletons={[{ path: [], index: 0, shape: 'block' }, { path: [], index: 1, shape: 'block' }]} />)
+    expect(document.querySelector('.dvui-actions')).toBeNull()
+    expect(document.querySelector('button')).toBeNull()
+
+    // More skeletons than parsed buttons keep the whole row pending.
+    await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} skeletons={[{ path: [], index: 0, shape: 'block' }, { path: [], index: 1, shape: 'block' }]} />)
+    expect(document.querySelector('.dvui-actions')).toBeNull()
+    expect(document.querySelector('button')).toBeNull()
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    // Every slot filled: the row draws its button at its final width and answers.
+    await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} />)
+    const button = document.querySelector('.dvui-actions button') as HTMLButtonElement
     expect(button.textContent).toBe('Save')
     await act(async () => button.click())
     expect(onSubmit).toHaveBeenCalledWith('save', {})
-
-    // A skeleton whose shape stands for something else still keeps its slot.
-    await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} skeletons={[{ path: [], index: 1, shape: 'metric' }]} />)
-    expect((document.querySelector('.dvui-actions')!.children[1] as HTMLElement).getAttribute('data-dvui-skeleton')).toBe('metric')
-
-    // Zero parsed buttons with skeletons still draws the pending slots.
-    await render(<WidgetCard view={{ type: 'submit-row', children: [] }} onSubmit={onSubmit} t={t} labels={labels} skeletons={[{ path: [], index: 0, shape: 'block' }, { path: [], index: 1, shape: 'block' }]} />)
-    expect(document.querySelector('.dvui-actions')!.children).toHaveLength(2)
-
-    // More skeletons than parsed buttons keep every pending slot before the button.
-    await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} skeletons={[{ path: [], index: 0, shape: 'block' }, { path: [], index: 1, shape: 'block' }]} />)
-    const slots = [...document.querySelector('.dvui-actions')!.children] as HTMLElement[]
-    expect(slots.map(slot => slot.getAttribute('data-dvui-skeleton'))).toEqual(['block', 'block', null])
-    expect(slots[2]!.textContent).toBe('Save')
 
     // Settled and closed cards draw no row at all.
     const skeletons = [{ path: [], index: 1, shape: 'block' }] as const

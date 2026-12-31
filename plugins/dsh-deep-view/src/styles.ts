@@ -328,10 +328,6 @@ export const viewStyles = `
 .dvui-root .dvui-skeleton { animation:dvui-card-in var(--dvui-dur-fast) ease-out backwards; position:relative; display:flex; flex-direction:column; justify-content:center; gap:8px; min-width:0; padding:13px 14px 12px; overflow:hidden; border:.5px solid var(--dsw-alias-border-l1); border-radius:var(--dvui-radius-ctl); background:var(--dsw-alias-bg-layer-2) }
 .dvui-root .dvui-skeleton::after { content:""; position:absolute; inset:0; width:42%; border-radius:inherit; background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent); animation:dvui-shimmer 1.4s ease-in-out infinite; pointer-events:none }
 .dvui-root .dvui-skeleton-bar { display:block; flex:none; height:10px; border-radius:999px; background:var(--dsw-alias-bg-layer-3) }
-/* A submit-row placeholder mirrors the sm Button it stands in for: the same
-   28px height and 10px side padding. Its label is unknown until the button
-   arrives, so its width is a fixed 4em that scales with the font. */
-.dvui-root .dvui-actions > .dvui-skeleton-slot { flex:none; width:4em; min-height:28px; height:28px; padding:0 10px; gap:4px; border-radius:var(--dsw-radius-sm) }
 .dvui-root .dvui-skeleton[data-dvui-skeleton=metric] .dvui-skeleton-bar:last-child { height:26px }
 .dvui-root .dvui-skeleton[data-dvui-skeleton=rows] .dvui-skeleton-bar { height:14px }
 .dvui-root .dvui-skeleton[data-dvui-skeleton=chart] .dvui-skeleton-bar { flex:1 1 auto; height:auto; min-height:100px; border-radius:var(--dsw-radius-sm) }

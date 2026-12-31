@@ -137,10 +137,8 @@ function skeletonLookup(list: readonly LangSkeleton[] | undefined): SkeletonAt {
   return path => byPath.get(path.join('.')) ?? NO_SKELETONS
 }
 
-// `slot` marks a skeleton that stands in for an action-row button: the
-// stylesheet sizes it like the button, so it drops the block min-height.
-function ViewSkeleton({ shape, slot = false }: { shape: SkeletonShape; slot?: boolean }) {
-  return <div className={slot ? 'dvui-skeleton dvui-skeleton-slot' : 'dvui-skeleton'} data-dvui-skeleton={shape} aria-hidden="true" style={slot ? undefined : { minHeight: SKELETON_MIN_HEIGHT[shape] }}>
+function ViewSkeleton({ shape }: { shape: SkeletonShape }) {
+  return <div className="dvui-skeleton" data-dvui-skeleton={shape} aria-hidden="true" style={{ minHeight: SKELETON_MIN_HEIGHT[shape] }}>
     {SKELETON_BARS[shape].map((width, index) => <span key={index} className="dvui-skeleton-bar" style={{ width }} />)}
   </div>
 }
@@ -632,19 +630,15 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
     }
     case 'submit-row': {
       if (ctx.settled || ctx.closed) return null
+      // The row is right-aligned and its buttons size to their labels, so a
+      // slot reserved for an unwritten button cannot match the width the label
+      // later takes and would shift the buttons already drawn. Wait instead
+      // until every button of the row is known.
+      if (skeletons(path).length > 0) return null
       const children = node.children ?? []
-      const slots = skeletons(path)
-      // A button the body has not written yet keeps its slot as a skeleton, as
-      // in ChildSlots, shaped like a button so the row keeps its height and a
-      // predictable width until the label arrives and sets the final width.
       const drawn: ReactNode[] = []
-      for (let position = 0, cursor = 0; position < children.length + slots.length; position += 1) {
-        if (cursor < slots.length && slots[cursor]!.index === position) {
-          drawn.push(<ViewSkeleton key={`skeleton-${position}`} shape={slots[cursor]!.shape} slot />)
-          cursor += 1
-          continue
-        }
-        const child = children[position - cursor]
+      for (let position = 0; position < children.length; position += 1) {
+        const child = children[position]
         if (child === undefined || !isVisible(child, lookup) || child.type !== 'submit' || submitActionId(child) === undefined) continue
         drawn.push(<SubmitButtons key={child.id ?? `${child.type}-${position}`} node={child} ctx={ctx} t={t} />)
       }
