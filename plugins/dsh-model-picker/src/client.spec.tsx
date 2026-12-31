@@ -1901,6 +1901,18 @@ describe('PeriodicCardMenu overlay and provider listbox accessibility', () => {
       expect(document.activeElement).toBe(
         document.querySelector<HTMLButtonElement>('[data-card-key="grok-4.6"] .dsh-model-picker-cardActionsBtn'),
       )
+
+      // Hiding a non-selected card unmounts its trigger; post-commit focus restoration
+      // falls back to the filter input instead of dropping to document.body.
+      const updatedActionsBtn = document.querySelector<HTMLButtonElement>('[data-card-key="grok-4.6"] .dsh-model-picker-cardActionsBtn')!
+      await env.click(updatedActionsBtn)
+      const menu3 = document.querySelector<HTMLElement>('.dsh-model-picker-cardMenu[role="menu"]')!
+      const hideItem = [...menu3.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+        .find(btn => btn.textContent === 'Hide')!
+      await env.click(hideItem)
+      expect(document.querySelector('.dsh-model-picker-cardMenu')).toBeNull()
+      expect(document.querySelector('[data-card-key="grok-4.6"]')).toBeNull()
+      expect(document.activeElement).toBe(document.querySelector<HTMLInputElement>('.dsh-model-picker-filter input'))
     } finally {
       await env.done(root)
     }

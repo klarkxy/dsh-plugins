@@ -257,6 +257,9 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
   /* Rename-cancel flag: a ref (not state) so the flag is visible to the blur
    * commit even when Escape and the unmount-triggered blur share one batch. */
   const editingCancelledRef = useRef(false)
+  /* Pending card key to restore focus to after the context menu closes and
+   * React commits any card unmount (e.g. hiding a non-selected card). */
+  const pendingFocusKeyRef = useRef<string | null>(null)
   /* A symbol single-click may still turn into a double-click rename; the
    * selection is held for the double-click window and cancelled on rename. */
   const pendingPickRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -309,6 +312,7 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
       setDropState(null)
       setQuery('')
       setShowHidden(false)
+      pendingFocusKeyRef.current = null
       setContextMenu(null)
     }
   }, [open])
@@ -323,6 +327,7 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
       cancelPendingPick()
       setDragSrcIndex(null)
       setDropState(null)
+      pendingFocusKeyRef.current = null
       setContextMenu(null)
     }
   }, [gated])
@@ -334,13 +339,9 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
   }, [open])
 
   const closeContextMenu = (restoreFocus: boolean): void => {
-    const key = contextMenu?.key
+    const key = contextMenu?.key ?? null
+    pendingFocusKeyRef.current = restoreFocus ? key : null
     setContextMenu(null)
-    if (restoreFocus && key) {
-      const trigger = actionTriggerRefs.current.get(key)
-      if (trigger?.isConnected) trigger.focus({ preventScroll: true })
-      else filterInputRef.current?.focus({ preventScroll: true })
-    }
   }
 
   const dismissCardState = (): 'trigger' | 'filter' | false => {
@@ -545,9 +546,25 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
   }, [inline, open])
 
   // Measure the freshly mounted context menu, clamp it inside the panel, and
-  // hand focus to its first enabled item for keyboard users.
+  // hand focus to its first enabled item for keyboard users. When the menu
+  // closes after an action or Escape, restore focus post-commit so hiding a
+  // card (which unmounts its trigger) falls back cleanly to the filter input.
   useLayoutEffect(() => {
-    if (!contextMenu) { setContextMenuPos(null); return }
+    if (!contextMenu) {
+      setContextMenuPos(null)
+      const pendingKey = pendingFocusKeyRef.current
+      if (pendingKey !== null) {
+        pendingFocusKeyRef.current = null
+        if (openRef.current && !gated) {
+          const trigger = actionTriggerRefs.current.get(pendingKey)
+          if (trigger?.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true })
+          else if (filterInputRef.current?.isConnected && !filterInputRef.current.disabled) {
+            filterInputRef.current.focus({ preventScroll: true })
+          }
+        }
+      }
+      return
+    }
     const menu = contextMenuRef.current
     const panel = panelRef.current
     if (menu && panel) {
@@ -1192,13 +1209,9 @@ export function PeriodicCardMenu(props: PeriodicCardMenuProps): ReactNode {
                 const card = contextCard
                 const run = (action: () => void, options?: { restoreFocus?: boolean }) => (): void => {
                   const shouldRestore = options?.restoreFocus !== false
+                  pendingFocusKeyRef.current = shouldRestore ? card.canonicalKey : null
                   setContextMenu(null)
                   if (!gated) action()
-                  if (shouldRestore) {
-                    const trigger = actionTriggerRefs.current.get(card.canonicalKey)
-                    if (trigger?.isConnected) trigger.focus({ preventScroll: true })
-                    else filterInputRef.current?.focus({ preventScroll: true })
-                  }
                 }
                 const isFirst = fullArrangedKeys[0] === card.canonicalKey
                 const isLast = fullArrangedKeys[fullArrangedKeys.length - 1] === card.canonicalKey
