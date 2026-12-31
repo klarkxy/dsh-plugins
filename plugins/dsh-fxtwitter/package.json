@@ -75,5 +75,8 @@
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
+  },
+  "dshRelease": {
+    "contentHash": "84a532adbf17de0ab7341fe681077ef256a4ffc594e0c8c7cc5120ae4360a4e0"
   }
 }

@@ -411,10 +411,15 @@
     },
     {
       "name": "@klarkxy/dsh-fxtwitter",
-      "state": "testing",
+      "state": "published",
       "reason": {
-        "zh": "六个只读 X/Twitter 工具已通过构建、测试与真实接口验收；首次 npm 发布走手动 first_release 流程。",
-        "en": "Six read-only X/Twitter tools passed build, tests and live API acceptance; the first npm release goes through the manual first_release workflow."
+        "zh": "已有 npm 发布记录；后续版本按正常更新流程维护。",
+        "en": "Published on npm; subsequent versions follow the normal update workflow."
+      },
+      "publication": {
+        "version": "0.1.0",
+        "publishedAt": "2026-12-31T15:30:43.115Z",
+        "integrity": "sha512-VJQ4VMRkvFkmHomEteczPWdR9IA8cgm7SviY9zZ+YHZthhg5BDoRDAWAO9/zCrwmva7Loya+laezAcg0+5BkfA=="
       }
     }
   ]

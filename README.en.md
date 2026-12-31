@@ -63,7 +63,7 @@ Published cataloged packages listed above follow the normal update workflow; the
 | Package | Lifecycle | Notes |
 | --- | --- | --- |
 | [@klarkxy/dsh-acp-agents](plugins/dsh-acp-agents/README.en.md) | Draft (`draft`) | The ACP agent bridge is still in development and has not entered release acceptance. |
-| [@klarkxy/dsh-fxtwitter](plugins/dsh-fxtwitter/README.en.md) | Testing (`testing`) | Six read-only X/Twitter tools passed build, tests and live API acceptance; the first npm release goes through the manual first_release workflow. |
+| [@klarkxy/dsh-fxtwitter](plugins/dsh-fxtwitter/README.en.md) | Published (`published`) | Published on npm; subsequent versions follow the normal update workflow. |
 | [@klarkxy/dsh-quick-review](plugins/dsh-quick-review/README.en.md) | Testing (`testing`) | Read-only review session and sidebar tab passed first-release acceptance; the first npm release goes through the manual first_release workflow. |
 <!-- plugin-release-states:end -->
 
