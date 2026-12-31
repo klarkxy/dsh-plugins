@@ -2,9 +2,8 @@ import { act } from 'react'
 import { JSDOM } from 'jsdom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
-import { checkShownView, validateView, validateViewAnswer, viewInputs, viewSummary } from './core/index.js'
+import { CONTAINER_TYPES, checkShownView, validateView, validateViewAnswer, viewInputs, viewSummary } from './core/index.js'
 import { compileDeepUiLang } from './lang/index.ts'
-import { SKELETON_MIN_HEIGHT } from './lang/skeleton.ts'
 import type { ViewNode } from './contracts.ts'
 import { themeStyles } from './theme-styles.ts'
 import { viewStyles } from './styles.ts'
@@ -36,6 +35,9 @@ describe('host surface exports', () => {
     for (const selector of ['.dvui-root .dvui-code', '.dvui-root .dvui-diff', '.dvui-root .dvui-disclosure', '.dvui-root .dvui-submit[data-tone=danger]']) {
       expect(deepViewStyles).toContain(selector)
     }
+    // The action-row placeholder carries the button-sized rule: sm Button height
+    // and an em width that scales with the font.
+    expect(viewStyles).toMatch(/\.dvui-root \.dvui-actions > \.dvui-skeleton-slot \{[^}]*flex:none; width:4em; min-height:28px; height:28px; padding:0 10px; gap:4px; border-radius:var\(--dsw-radius-sm\)/)
   })
 
   it('exports the .dvui-root wrapper and keeps the old name as an alias', async () => {
@@ -393,10 +395,11 @@ describe('callout live regions and submit-row container', () => {
     const row = document.querySelector('.dvui-actions')!
     expect(row.children).toHaveLength(2)
     const placeholder = row.children[1] as HTMLElement
-    expect(placeholder.className).toBe('dvui-skeleton')
+    expect(placeholder.className).toBe('dvui-skeleton dvui-skeleton-slot')
     expect(placeholder.getAttribute('data-dvui-skeleton')).toBe('block')
     expect(placeholder.getAttribute('aria-hidden')).toBe('true')
-    expect(placeholder.style.minHeight).toBe(`${SKELETON_MIN_HEIGHT.block}px`)
+    // The stylesheet sizes the slot; the block min-height would override it.
+    expect(placeholder.style.minHeight).toBe('')
     expect(placeholder.querySelector('button')).toBeNull()
     await act(async () => placeholder.click())
     expect(onSubmit).not.toHaveBeenCalled()
@@ -425,6 +428,25 @@ describe('callout live regions and submit-row container', () => {
     expect(document.querySelector('.dvui-actions')).toBeNull()
     await render(<WidgetCard view={view} onSubmit={onSubmit} closed t={t} labels={labels} skeletons={skeletons} />)
     expect(document.querySelector('.dvui-actions')).toBeNull()
+  })
+
+  it('traverses submit-row children like stack, row and disclosure children', () => {
+    expect(CONTAINER_TYPES.has('submit-row')).toBe(true)
+    const view: ViewNode = {
+      type: 'stack',
+      children: [
+        { type: 'input', id: 'note', label: 'Note' },
+        { type: 'submit-row', children: [{ type: 'submit', id: 'go', label: 'Go' }] },
+      ],
+    }
+    // Answers find the submit through the submit-row container, values see the
+    // sibling input, and the summary lists the submit like a stack child.
+    expect(validateViewAnswer(view, 'go', { inputs: { note: 'hi' } })).toEqual({ inputs: { note: 'hi' } })
+    expect(viewInputs(view).map(node => node.id)).toEqual(['note'])
+    expect(viewSummary({ type: 'stack', children: [view.children![1]!] })).toBe('submit: Go')
+    // A host-built view skipping validation still exposes inputs under a row.
+    const nested: ViewNode = { type: 'submit-row', children: [{ type: 'input', id: 'inner', label: 'Inner' }] }
+    expect(viewInputs(nested).map(node => node.id)).toEqual(['inner'])
   })
 })
 

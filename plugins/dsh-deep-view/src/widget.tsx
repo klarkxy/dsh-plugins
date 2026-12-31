@@ -137,8 +137,10 @@ function skeletonLookup(list: readonly LangSkeleton[] | undefined): SkeletonAt {
   return path => byPath.get(path.join('.')) ?? NO_SKELETONS
 }
 
-function ViewSkeleton({ shape }: { shape: SkeletonShape }) {
-  return <div className="dvui-skeleton" data-dvui-skeleton={shape} aria-hidden="true" style={{ minHeight: SKELETON_MIN_HEIGHT[shape] }}>
+// `slot` marks a skeleton that stands in for an action-row button: the
+// stylesheet sizes it like the button, so it drops the block min-height.
+function ViewSkeleton({ shape, slot = false }: { shape: SkeletonShape; slot?: boolean }) {
+  return <div className={slot ? 'dvui-skeleton dvui-skeleton-slot' : 'dvui-skeleton'} data-dvui-skeleton={shape} aria-hidden="true" style={slot ? undefined : { minHeight: SKELETON_MIN_HEIGHT[shape] }}>
     {SKELETON_BARS[shape].map((width, index) => <span key={index} className="dvui-skeleton-bar" style={{ width }} />)}
   </div>
 }
@@ -633,11 +635,12 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
       const children = node.children ?? []
       const slots = skeletons(path)
       // A button the body has not written yet keeps its slot as a skeleton, as
-      // in ChildSlots, so the row does not widen when the button arrives.
+      // in ChildSlots, shaped like a button so the row keeps its height and a
+      // predictable width until the label arrives and sets the final width.
       const drawn: ReactNode[] = []
       for (let position = 0, cursor = 0; position < children.length + slots.length; position += 1) {
         if (cursor < slots.length && slots[cursor]!.index === position) {
-          drawn.push(<ViewSkeleton key={`skeleton-${position}`} shape={slots[cursor]!.shape} />)
+          drawn.push(<ViewSkeleton key={`skeleton-${position}`} shape={slots[cursor]!.shape} slot />)
           cursor += 1
           continue
         }

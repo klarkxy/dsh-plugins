@@ -19,7 +19,7 @@ Tier 1 — Native cards
 
 Common signatures
 Stack(children), Row(children), SubmitRow(children), Tabs(label, children)
-Text(text, tone?), Callout(text, tone?, live?), Badge(text, tone?) live: polite/assertive
+Text(text, tone?), Badge(text, tone?), Callout(text, tone?, live?) live: polite/assertive
 Metric(label, value, unit?, tone?), Progress(label, percent, tone?)
 Steps([Step(label, status?, detail?)]), status done/active/pending/blocked
 Sources([Source(label, url)]), Image(src, alt, caption?) for workspace image paths or HTTPS

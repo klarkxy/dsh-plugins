@@ -312,6 +312,8 @@ describe('streaming skeletons', () => {
     expect(row().children).toHaveLength(2)
     expect([...row().children].map(slot => slot.getAttribute('data-dvui-skeleton'))).toEqual([null, 'block'])
     const placeholder = row().children[1] as HTMLElement
+    expect(placeholder.className).toBe('dvui-skeleton dvui-skeleton-slot')
+    expect(placeholder.style.minHeight).toBe('')
     expect(placeholder.getAttribute('aria-hidden')).toBe('true')
     expect(placeholder.querySelector('button')).toBeNull()
     expect(row().querySelector('button')!.textContent).toBe('Save')
