@@ -1,7 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { Button, MarkdownText, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
-import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { checkShownView, validateViewAnswer } from './core/index.js'
 import { createClientPluginLogger, installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { CANVAS_OWNER, PLUGIN_NAME, RPC_CHANNEL, VIEW_OWNER, WIDGET_OWNER, clampCanvasPreferredWidth, isRecord, type CanvasProbeDescriptor, type CanvasSurface, type PendingView, type RpcResult, type ShownView, type ViewNode, type ViewPresentation } from './contracts.ts'
@@ -11,10 +10,7 @@ import type { ToolViewProps, ToolArgsView, ReplyViewProps, ReplySnapshot } from 
 import { LegacyViewCard, WidgetCard, type Answer } from './widget.tsx'
 import { DvuiRoot } from './ui.tsx'
 import { readLegacyView, type LegacyViewSummary } from './legacy.ts'
-import { themeStyles } from './theme-styles.ts'
-import { viewStyles } from './styles.ts'
-import { mathStyles } from './math-styles.ts'
-import { richStyles } from './rich-styles.ts'
+import { deepViewStyles } from './host-styles.ts'
 import { checkedAnswer, replyAnswers, sameAnswers } from './answers.ts'
 import { uiEn, uiZh } from './copy.ts'
 import { createViewT } from './view-keys.ts'
@@ -112,7 +108,12 @@ export function readToolCall(props: Pick<ToolViewProps, 'phase' | 'block'>): { p
   if (compiled.state !== 'complete') {
     return { title, view, viewReady, phase, isError, invalid: compiled.state === 'invalid' ? compiled.error : 'Deep View Lang did not compile to a complete card' }
   }
-  return { title: title === undefined || title === null ? compiled.shown.title : title, view: compiled.shown.view, viewReady, phase, isError }
+  // Re-validating the normalized view cannot recover a root node title, so a
+  // blank tool title must fall back to the compiled card title here.
+  const effectiveTitle = title === undefined || title === null || (typeof title === 'string' && title.trim() === '')
+    ? compiled.shown.title
+    : title
+  return { title: effectiveTitle, view: compiled.shown.view, viewReady, phase, isError }
 }
 type ViewStore = ReturnType<typeof createViewStateStore>
 type SharedViewProps = ToolViewProps & {
@@ -1291,7 +1292,7 @@ export function apply(ctx: Context): void {
     if (typeof document === 'undefined') return () => {}
     const style = document.createElement('style')
     style.setAttribute('data-plugin', PLUGIN_NAME)
-    style.textContent = officialUiCss(['dvui-root']) + themeStyles + viewStyles + mathStyles + richStyles
+    style.textContent = deepViewStyles
     document.head.appendChild(style)
     return () => { style.remove() }
   }, 'deep-view.styles')

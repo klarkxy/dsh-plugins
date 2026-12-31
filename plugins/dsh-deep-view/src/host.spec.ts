@@ -134,6 +134,28 @@ describe('show_view Host boundary', () => {
       view: { type: 'steps', items: [{ label: '构建', status: 'done' }, { label: '测试', status: 'active' }] },
     })
   })
+  it('keeps a root inline Code title when the tool title is blank', async () => {
+    const { host, agent } = hostFixture()
+    const tool = createShowViewTool(host, new Map(), () => 'code-title', undefined, new Map()) as {
+      execute(args: unknown, exec: unknown): Promise<Record<string, unknown>>
+      output: { presentationMeta(args: unknown, value: unknown): unknown }
+    }
+    const source = 'root = Code("x", { title: "Snippet" })'
+    const value = await tool.execute({ title: '', view: source }, { agent, callId: 'code-title', concludeTurn() {} })
+    expect(value).toMatchObject({ owner: 'dsh-deep-view', status: 'shown', viewId: 'code-title', revision: 1 })
+    const snapshot = value.snapshot as { title: string; view: { type: string; code?: string; title?: string }; source?: string }
+    expect(snapshot.title).toBe('Snippet')
+    expect(snapshot.view).toMatchObject({ type: 'code', code: 'x' })
+    expect(snapshot.view.title).toBeUndefined()
+    expect(snapshot.source).toBe(source)
+    expect(snapshot.source).not.toContain('title = ""')
+    expect(tool.output.presentationMeta({}, value)).toMatchObject({ title: 'Snippet' })
+
+    const whitespace = await tool.execute({ title: '   ', view: source }, { agent, callId: 'code-title-ws', concludeTurn() {} })
+    expect(whitespace).toMatchObject({ status: 'shown' })
+    expect((whitespace.snapshot as { title: string }).title).toBe('Snippet')
+    expect((whitespace.snapshot as { source?: string }).source).toBe(source)
+  })
   it('returns an invalid result with line numbers when Deep View Lang does not compile', async () => {
     const { host, agent } = hostFixture()
     const tool = createShowViewTool(host, new Map()) as { execute(args: unknown, exec: unknown): Promise<Record<string, unknown>> }

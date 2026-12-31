@@ -43,6 +43,12 @@ describe('model-facing Deep View protocols', () => {
     }
   })
 
+  it('attaches the callout live values to Callout, not to the last Badge signature', () => {
+    expect(DEEP_VIEW_PROMPT).toContain('Callout(text, tone?, live?) live: polite/assertive')
+    expect(DEEP_VIEW_PROMPT).not.toContain('Badge(text, tone?) live')
+    expect(DEEP_VIEW_PROMPT).toContain('Badge(text, tone?)')
+  })
+
   it('keeps both resident sections under 4.5 KB and delegates advanced details', () => {
     expect(Buffer.byteLength(DEEP_VIEW_POLICY + DEEP_VIEW_PROMPT, 'utf8')).toBeLessThan(4500)
     expect(DEEP_VIEW_PROMPT).not.toContain('flow: "forward"')
