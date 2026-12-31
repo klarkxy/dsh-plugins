@@ -579,6 +579,18 @@ function DisclosureNode({ node, ctx, Markdown, labels, t, path, skeletons }: Chi
   </details>
 }
 
+function SubmitButtons({ node, ctx, t }: { node: ViewNode; ctx: Ctx; t: ViewT }) {
+  const { lookup } = ctx
+  const toneValue = resolve(node.tone, lookup)
+  const tone = toneValue === 'neutral' || toneValue === 'danger' ? toneValue : 'primary'
+  const busy = node.busy === true
+  const blocked = busy || node.disabled === true
+  return <>
+    {ctx.onFillDraft ? <ActionButton host={ctx.ButtonComponent} primary={!directAnswer(ctx) && tone !== 'neutral'} disabled={ctx.fillLocked || blocked} aria-busy={busy || undefined} data-tone={!directAnswer(ctx) ? tone : undefined} onClick={() => ctx.onFillDraft?.(node.id!, {})}>{directAnswer(ctx) ? t('Fill composer') : node.label || t('Fill composer')}</ActionButton> : null}
+    {directAnswer(ctx) ? <ActionButton host={ctx.ButtonComponent} primary={tone !== 'neutral'} disabled={ctx.answerLocked || blocked} aria-busy={busy || undefined} data-tone={tone} onClick={() => ctx.onSubmit?.(node.id!, {})}>{node.label || t('Send')}</ActionButton> : null}
+  </>
+}
+
 function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node: ViewNode; ctx: Ctx; Markdown: ComponentType<MarkdownProps>; labels: ViewLabels; t: ViewT; path: readonly number[]; skeletons: SkeletonAt }) {
   const { lookup } = ctx
   if (!isVisible(node, lookup)) return null
@@ -609,13 +621,14 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
     case 'action': return <ActionNode node={node} ctx={ctx} />
     case 'submit': {
       if (ctx.settled || ctx.closed) return null
-      const toneValue = resolve(node.tone, lookup)
-      const tone = toneValue === 'neutral' || toneValue === 'danger' ? toneValue : 'primary'
-      const busy = node.busy === true
-      const blocked = busy || node.disabled === true
+      return <div className="dvui-actions"><SubmitButtons node={node} ctx={ctx} t={t} /></div>
+    }
+    case 'submit-row': {
+      if (ctx.settled || ctx.closed) return null
+      const buttons = (node.children ?? []).filter(child => child.type === 'submit' && isVisible(child, lookup))
+      if (buttons.length === 0) return null
       return <div className="dvui-actions">
-        {ctx.onFillDraft ? <ActionButton host={ctx.ButtonComponent} primary={!directAnswer(ctx) && tone !== 'neutral'} disabled={ctx.fillLocked || blocked} aria-busy={busy || undefined} data-tone={!directAnswer(ctx) ? tone : undefined} onClick={() => ctx.onFillDraft?.(node.id!, {})}>{directAnswer(ctx) ? t('Fill composer') : node.label || t('Fill composer')}</ActionButton> : null}
-        {directAnswer(ctx) ? <ActionButton host={ctx.ButtonComponent} primary={tone !== 'neutral'} disabled={ctx.answerLocked || blocked} aria-busy={busy || undefined} data-tone={tone} onClick={() => ctx.onSubmit?.(node.id!, {})}>{node.label || t('Send')}</ActionButton> : null}
+        {buttons.map((child, index) => <SubmitButtons key={child.id ?? `${child.type}-${index}`} node={child} ctx={ctx} t={t} />)}
       </div>
     }
     case 'options': return ctx.settled || !ctx.onSubmit && !ctx.onFillDraft ? <SettledOptions node={node} answer={ctx.answer} t={t} /> : <OptionsInput node={node} ctx={ctx} t={t} />

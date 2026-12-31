@@ -22,7 +22,7 @@ Stream native charts, node graphs, interactive math, maps, inline HTML cards, an
 
 | Surface | Best for | Interaction |
 | --- | --- | --- |
-| **`deepui` reply cards** | Architecture graphs, trends, comparisons, code and diff blocks, collapsible groups, adjustable estimates (27 native components + 9 SVG charts) | Streams with shape-matched skeletons; **Fill composer** writes a draft for review before sending |
+| **`deepui` reply cards** | Architecture graphs, trends, comparisons, code and diff blocks, submit button rows, collapsible groups, adjustable estimates (28 native components + 9 SVG charts) | Streams with shape-matched skeletons; **Fill composer** writes a draft for review before sending |
 | **Flows** | Follow a sequence or inspect connections | Expand a step for details or switch to the graph. Branches and cycles open in a zoomable graph. |
 | **`ask_view` / `show_view`** | Blocking multi-question decisions or non-blocking live progress views | Submits directly to resume the turn, or **Continue first** to defer asynchronously |
 | **`deepui-html` inline cards** | Self-contained custom visuals without creating workspace files | Grows in place inside an opaque sandbox with theme sync and one-click **Download HTML** |

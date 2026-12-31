@@ -72,7 +72,7 @@ export function isStepItem(item: unknown): item is StepItem {
 }
 
 export type ViewNode = {
-  type: 'stack' | 'row' | 'tabs' | 'disclosure'
+  type: 'stack' | 'row' | 'tabs' | 'disclosure' | 'submit-row'
     | 'text' | 'callout' | 'badge' | 'metric' | 'progress' | 'table' | 'chart' | 'steps' | 'sources' | 'image'
     | 'code' | 'diff'
     | 'flow' | 'math' | 'map'
@@ -89,6 +89,8 @@ export type ViewNode = {
   label?: string
   value?: Value | Scalar[]
   tone?: Value
+  /** `callout`: live-region politeness; `polite` announces as status, `assertive` as alert. */
+  live?: 'polite' | 'assertive'
   caption?: Value
   /** `code`: monospace block; the host supplies untrusted-size content. */
   code?: string

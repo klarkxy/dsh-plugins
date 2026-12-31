@@ -9,7 +9,7 @@ import { themeStyles } from './theme-styles.ts'
 import { viewStyles } from './styles.ts'
 import { mathStyles } from './math-styles.ts'
 import { richStyles } from './rich-styles.ts'
-import { DeepViewRoot, DvuiRoot, WidgetCard, WidgetView, deepViewStyles } from './widget.tsx'
+import { DeepViewRoot, DvuiRoot, WidgetCard, WidgetView, deepViewStyles, settledCardSummary } from './widget.tsx'
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://local.test' })
 vi.stubGlobal('window', dom.window)
@@ -201,6 +201,117 @@ describe('code, diff and disclosure validation', () => {
     const view = compiled.shown.view
     expect(view.children?.map(node => node.type)).toEqual(['code', 'diff', 'disclosure'])
     expect(validateView(view)).toEqual({ ok: true, interactive: false })
+  })
+})
+
+describe('callout live regions and submit-row container', () => {
+  it('maps callout live to status or alert and accepts only polite and assertive', async () => {
+    expect(validateView({ type: 'callout', text: 'Saved', live: 'polite' })).toEqual({ ok: true, interactive: false })
+    expect(validateView({ type: 'callout', text: 'Failed', live: 'assertive' })).toEqual({ ok: true, interactive: false })
+    expect(validateView({ type: 'callout', text: 'Plain' })).toEqual({ ok: true, interactive: false })
+    expect(validateView({ type: 'callout', text: 'Saved', live: 'loud' }).error).toContain('live')
+    expect(validateView({ type: 'callout', text: 'Saved', live: true }).error).toContain('live')
+    const normalized = checkShownView('', { type: 'callout', text: 'Saved', live: 'polite' })
+    expect(normalized).not.toHaveProperty('error')
+    if ('error' in normalized) throw new Error(normalized.error)
+    expect(normalized.view).toMatchObject({ live: 'polite' })
+
+    const render = await mount()
+    await render(<WidgetCard view={{ type: 'callout', text: 'Saved', live: 'polite' }} t={t} labels={labels} />)
+    expect(document.querySelector('.dvui-callout')?.getAttribute('role')).toBe('status')
+    await render(<WidgetCard view={{ type: 'callout', text: 'Failed', live: 'assertive' }} t={t} labels={labels} />)
+    expect(document.querySelector('.dvui-callout')?.getAttribute('role')).toBe('alert')
+    await render(<WidgetCard view={{ type: 'callout', text: 'Plain' }} t={t} labels={labels} />)
+    expect(document.querySelector('.dvui-callout')?.hasAttribute('role')).toBe(false)
+  })
+
+  it('lowers submit-row and rejects non-submit children, empty rows and nested rows', () => {
+    const lowered = compileDeepUiLang([
+      'root = SubmitRow([save, remove])',
+      'save = Submit("保存", { tone: "primary" })',
+      'remove = Submit("删除", { tone: "danger", disabled: true })',
+    ].join('\n'), true)
+    if (lowered.state !== 'complete') throw new Error(lowered.state === 'invalid' ? lowered.error : lowered.state)
+    expect(lowered.shown.view).toMatchObject({ type: 'submit-row' })
+    expect(lowered.shown.view.children?.map(node => [node.type, node.id])).toEqual([['submit', 'save'], ['submit', 'remove']])
+    expect(validateView(lowered.shown.view)).toEqual({ ok: true, interactive: true })
+    expect(validateViewAnswer(lowered.shown.view, 'remove', {})).toEqual({})
+
+    const textChild = checkShownView('', { type: 'submit-row', children: [{ type: 'text', text: 'x' }] })
+    expect('error' in textChild && textChild.error).toContain('submit')
+    const nested = checkShownView('', { type: 'submit-row', children: [{ type: 'submit-row', children: [{ type: 'submit' }] }] })
+    expect('error' in nested && nested.error).toContain('submit-row')
+    expect(validateView({ type: 'submit-row', children: [] }).error).toContain('1 to 8 submit buttons')
+    expect(validateView({ type: 'submit-row', children: Array.from({ length: 9 }, (_, index) => ({ type: 'submit', id: `s${index}`, label: 'Go' })) }).error).toContain('1 to 8 submit buttons')
+    expect(validateView({ type: 'submit-row', children: [{ type: 'submit', id: 'ok' }], label: 'Actions' }).error).toContain('unknown property')
+  })
+
+  it('renders one actions row for submit-row buttons in order with per-button tones, busy and disabled', async () => {
+    const render = await mount()
+    const onSubmit = vi.fn()
+    const view: ViewNode = {
+      type: 'submit-row',
+      children: [
+        { type: 'submit', id: 'save', label: 'Save', tone: 'primary' },
+        { type: 'submit', id: 'remove', label: 'Remove', tone: 'danger', busy: true },
+        { type: 'submit', id: 'cancel', label: 'Cancel', tone: 'neutral', disabled: true },
+      ],
+    }
+    await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} />)
+    const actions = document.querySelectorAll('.dvui-actions')
+    expect(actions).toHaveLength(1)
+    const buttons = [...actions[0]!.querySelectorAll<HTMLButtonElement>('button')]
+    expect(buttons.map(button => button.textContent)).toEqual(['Save', 'Remove', 'Cancel'])
+    expect(buttons.map(button => button.getAttribute('data-tone'))).toEqual(['primary', 'danger', 'neutral'])
+    expect(buttons.map(button => button.disabled)).toEqual([false, true, true])
+    expect(buttons[1]!.getAttribute('aria-busy')).toBe('true')
+    expect(settledCardSummary('Card', view, { id: 'a1', action: 'remove', values: {} }, t)).toBe('Card · Remove')
+    await act(async () => buttons[0]!.click())
+    expect(onSubmit).toHaveBeenCalledWith('save', {})
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a standalone submit in its own actions row and groups only submit-row children', async () => {
+    const render = await mount()
+    const onSubmit = vi.fn()
+    const view: ViewNode = {
+      type: 'stack',
+      children: [
+        { type: 'submit-row', children: [
+          { type: 'submit', id: 'a', label: 'A' },
+          { type: 'submit', id: 'b', label: 'B' },
+        ] },
+        { type: 'submit', id: 'solo', label: 'Solo' },
+      ],
+    }
+    await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} />)
+    const actions = [...document.querySelectorAll('.dvui-actions')]
+    expect(actions).toHaveLength(2)
+    expect([...actions[0]!.querySelectorAll('button')].map(button => button.textContent)).toEqual(['A', 'B'])
+    expect([...actions[1]!.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Solo'])
+    await act(async () => (actions[1]!.querySelector('button') as HTMLButtonElement).click())
+    expect(onSubmit).toHaveBeenCalledWith('solo', {})
+  })
+
+  it('skips a disabled submit inside submit-row for Enter-key submission', async () => {
+    const render = await mount()
+    const onSubmit = vi.fn()
+    const view: ViewNode = {
+      type: 'stack',
+      children: [
+        { type: 'input', id: 'note', label: 'Note', value: 'hi' },
+        { type: 'submit-row', children: [
+          { type: 'submit', id: 'first', label: 'First', disabled: true },
+          { type: 'submit', id: 'second', label: 'Second', tone: 'danger' },
+        ] },
+      ],
+    }
+    await render(<WidgetCard view={view} onSubmit={onSubmit} t={t} labels={labels} />)
+    const input = document.querySelector('input') as HTMLInputElement
+    await act(async () => {
+      input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(onSubmit).toHaveBeenCalledWith('second', { inputs: { note: 'hi' } })
   })
 })
 

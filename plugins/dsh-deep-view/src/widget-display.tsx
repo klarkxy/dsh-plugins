@@ -211,7 +211,9 @@ export function WidgetMetric({ node, lookup, t = english }: { node: ViewNode; lo
 
 export function WidgetCallout({ node, lookup, Markdown, labels }: { node: ViewNode; lookup: (name: string) => unknown; Markdown: ComponentType<MarkdownProps>; labels: ViewLabels }) {
   const tone = resolve(node.tone, lookup)
-  return <div className="dvui-callout" data-tone={CALLOUT_TONES.includes(String(tone)) ? String(tone) : 'info'}><span className="dvui-callout-icon" aria-hidden="true"><InfoIcon /></span><div><Markdown text={asText(resolve(node.text, lookup, ''))} labels={labels} variant="compact" /></div></div>
+  const live = resolve(node.live, lookup)
+  const role = live === 'polite' ? 'status' : live === 'assertive' ? 'alert' : undefined
+  return <div className="dvui-callout" role={role} data-tone={CALLOUT_TONES.includes(String(tone)) ? String(tone) : 'info'}><span className="dvui-callout-icon" aria-hidden="true"><InfoIcon /></span><div><Markdown text={asText(resolve(node.text, lookup, ''))} labels={labels} variant="compact" /></div></div>
 }
 
 export function sourceHost(url: string): string {

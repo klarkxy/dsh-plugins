@@ -12,7 +12,7 @@ export const DEEP_VIEW_SKILL = `# Deep View incremental reference
 
 The reply context covers everyday use. Here are the complete signatures and specialized examples.
 
-### deepui-lang syntax & core components (27 native components)
+### deepui-lang syntax & core components (28 native components)
 
 Write one \`name = expression\` per line (\`#\`/\`//\` comments allowed; \`root\` required, \`title = "..."\` optional). \`ask_view\` / \`show_view\` accept the same lines in \`view\`; updates via \`view_id\` + \`base_revision\` need only changed statements (\`name = null\` deletes).
 - Positional args below; trailing or single \`{ ... }\` passes named props. Any component (and inline \`Table\` \`Badge\` cells) accepts \`{ when: expr }\` for conditional visibility while keeping hidden inputs in scope.
@@ -23,9 +23,10 @@ Write one \`name = expression\` per line (\`#\`/\`//\` comments allowed; \`root\
 | Component | Positional signature |
 |---|---|
 | \`Stack(children)\` / \`Row(children)\` | vertical stack or wrap row; outermost \`Stack\`/\`Row\` holds \`let\` & \`State\` |
+| \`SubmitRow(children)\` | 1–8 \`Submit\` buttons rendered in one action row (\`submit-row\`); non-\`Submit\` children and nested rows are rejected |
 | \`Tabs(label, children)\` | 2–8 labelled \`Stack\`/\`Row\` panels (\`Tabs({ children: [p1, p2] })\`) |
 | \`Disclosure(summary, children, { defaultOpen?, tone? })\` | collapsible group; \`tone\`: \`neutral\\|info\\|warn\\|bad\` |
-| \`Text(text, tone?)\` / \`Callout(text, tone?)\` | \`Text\` tone \`muted\`; \`Callout\` \`info\\|good\\|warn\\|bad\` |
+| \`Text(text, tone?)\` / \`Callout(text, tone?, live?)\` | \`Text\` tone \`muted\`; \`Callout\` \`info\\|good\\|warn\\|bad\`; \`live\`: \`polite\` (status) or \`assertive\` (alert) |
 | \`Badge(text, tone?)\` | \`neutral\\|good\\|warn\\|bad\\|accent\`; valid inside \`Table\` cells |
 | \`Metric(label, value, unit?, tone?, caption?)\` | \`tone\`: \`good\\|warn\\|bad\\|accent\`; \`{delta, deltaLabel, deltaTone, trend, target}\` |
 | \`Progress(label, percent, tone?)\` | \`{value, max}\`, \`{segments}\`, or \`{variant: "ring"}\` |
@@ -71,13 +72,14 @@ document.getElementById("bars").innerHTML=rows.map(function(r){return '<div>'+r[
 | \`Code(code, { language?, title?, lineNumbers?, maxLines?, wrap? })\` | 1–2000 character code string; \`maxLines\` scrolls longer blocks |
 | \`Diff(hunks, { stat?: { added, removed }, maxLines? })\` | 1–16 hunks, up to 200 lines total; each line is \`{ type, text }\`; \`stat\` is \`{ added, removed }\` with whole numbers from 0 up |
 | \`Disclosure(summary, children, { defaultOpen?, tone? })\` | 1–16 child components; children mount on first open and stay mounted while collapsed so drafts survive |
+| \`SubmitRow(children)\` | 1–8 \`Submit\` children rendered in document order inside one \`.dvui-actions\` row; nesting or non-\`Submit\` children are rejected |
 | \`Action(label, { set, tone? })\` | local state/input mutation button (\`set\`: 1–16 targets, \`tone\`: \`neutral\\|primary\\|accent\\|warn\\|bad\`, optional \`when\`); never triggers reply |
 | \`Chart("scatter", { ... })\` | object form: \`{ id, data, xKey, yKey, colorKey?, select?: "point" }\` (1–200 flat scalar rows) |
 | \`Math({ ... })\` | object form only: \`{ id, mathPoints, curves?, vectors?, intervals?, domain?, range?, panZoom?, caption? }\` |
 | \`Map({ ... })\` | object form only: \`{ id, locations, routes?, center?, zoom?, caption? }\` |
 
 - **Conditional visibility (\`when\`), local state (\`State\`), & mutation (\`Action\`)**:
-  - \`when?: boolean | expr\` works on all 27 components (including \`Tabs\` panels and inline \`Table\` \`Badge\` cells). When falsy, the node is hidden while declared input defaults and state stay in scope so formulas never break.
+  - \`when?: boolean | expr\` works on all 28 components (including \`Tabs\` panels and inline \`Table\` \`Badge\` cells). When falsy, the node is hidden while declared input defaults and state stay in scope so formulas never break.
   - \`state = State({ k: scalar, ... })\` (or \`{ state: { ... } }\` on root \`Stack\`/\`Row\`) declares up to 32 safe-identifier scalar keys; names cannot collide with input ids or \`let\` bindings, survive streaming updates once modified, and are excluded from \`Submit\`/\`Options\` answer payloads.
   - \`Action(label, { set, tone?, when? })\` mutates 1–16 declared \`state\` keys or editable inputs (\`Slider\`, \`Number\`, single \`Choice\`, \`Toggle\`, non-\`readOnly\` \`Input\`, \`Flow\`, \`Map\`, \`Math\` point coords). All \`set\` expressions read from a single pre-click snapshot (supporting atomic swaps like \`{ a: b, b: a }\`), clamp bounded numeric targets, and reject \`let\`, \`readOnly\` inputs, \`Submit\`/\`Options\` ids, and unknown keys. Cards with only \`State\`/\`Action\` stay local (\`interactive: false\`).
 - **Formatting formulas**: \`currency(value, code?)\` formats via \`en-US\` ISO currency (default \`"USD"\`, e.g. \`currency(1234.5)\` -> \`"$1,234.50"\`, \`currency(99, "EUR")\` -> \`"€99.00"\`); \`compact(value, digits?)\` formats K/M/B/T notation with trailing-zero trimming (default \`1\`, e.g. \`compact(1200)\` -> \`"1.2K"\`, \`compact(3400000)\` -> \`"3.4M"\`).
@@ -101,7 +103,7 @@ document.getElementById("bars").innerHTML=rows.map(function(r){return '<div>'+r[
 
 ## Composite \`ask_view\` / \`show_view\` answers
 
-- **\`Submit\`**: \`send = Submit("提交配置")\` packages all current local inputs (\`Slider\`, \`Number\`, \`Choice\` including \`{ multi: true }\` / \`{ allowCustom: true }\`, \`Toggle\`, \`Input\`, \`Math\`, \`Flow\`, \`Map\`, scatter \`Chart\`) into one validated answer.
+- **\`Submit\`**: \`send = Submit("提交配置")\` packages all current local inputs (\`Slider\`, \`Number\`, \`Choice\` including \`{ multi: true }\` / \`{ allowCustom: true }\`, \`Toggle\`, \`Input\`, \`Math\`, \`Flow\`, \`Map\`, scatter \`Chart\`) into one validated answer. Group related buttons with \`SubmitRow([save, discard])\` to lay them out in one action row while keeping each button's own answer id.
 - **\`ask_view\` vs \`show_view\`**: use \`ask_view\` when your turn requires the user's answer before continuing (suspends in composer dock until submitted or downgraded via "Continue first" to \`pending\`). Use \`show_view\` for non-blocking live progress cards (\`view_id\` + \`base_revision\`, sending only changed DSL lines) or optional end-of-turn cards. One active answer card exists per session; a new ordinary user message supersedes it.
 
 ## Canvas visual and motion discipline (\`show_canvas\` & \`deepui-html\`)

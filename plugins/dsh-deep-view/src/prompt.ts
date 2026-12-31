@@ -18,8 +18,8 @@ Tier 1 — Native cards
 - Use Flow for connected nodes, Steps for ordered tasks. Omit coordinates for automatic vertical layout. Keep labels short and move extra text into detail. Use Chart for comparisons or trends. Use Table for sorting, badges or calculated cells.
 
 Common signatures
-Stack(children), Row(children), Tabs(label, children)
-Text(text, tone?), Callout(text, tone?), Badge(text, tone?)
+Stack(children), Row(children), SubmitRow(children), Tabs(label, children)
+Text(text, tone?), Callout(text, tone?, live?), Badge(text, tone?) live: polite/assertive
 Metric(label, value, unit?, tone?), Progress(label, percent, tone?)
 Steps([Step(label, status?, detail?)]), status done/active/pending/blocked
 Sources([Source(label, url)]), Image(src, alt, caption?) for workspace image paths or HTTPS
@@ -32,6 +32,7 @@ Choice(label, options, value?), Toggle(label, value), Input(label, placeholder?,
 Code(code, {language?, title?, lineNumbers?, maxLines?, wrap?}), Diff(hunks, {stat?: {added, removed}, maxLines?})
 Disclosure(summary, children, {defaultOpen?, tone?})
 Options(options), Submit(label?, {tone?, busy?, disabled?})
+SubmitRow(children) groups 1-8 Submit buttons in one row (submit-row)
 
 \`\`\`deepui
 root = Flow([client, api, worker], [Edge(client, api, "HTTPS"), Edge(api, worker, "RPC")])

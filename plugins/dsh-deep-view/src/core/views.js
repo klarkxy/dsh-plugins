@@ -23,6 +23,7 @@ const VALUE_AXIS_KINDS = new Set(['bar', 'hbar', 'line', 'area', 'histogram', 'w
 const TONES = ['good', 'warn', 'bad', 'accent']
 const TEXT_TONES = ['muted']
 const CALLOUT_TONES = ['info', 'good', 'warn', 'bad']
+const CALLOUT_LIVE = ['polite', 'assertive']
 const BADGE_TONES = ['neutral', 'good', 'warn', 'bad', 'accent']
 const ACTION_TONES = ['neutral', 'primary', 'accent', 'warn', 'bad']
 const SUBMIT_TONES = ['primary', 'neutral', 'danger']
@@ -47,6 +48,7 @@ const MAX_COLUMNS = 8
 const MAX_ROWS = 50
 const MAX_OPTIONS = 8
 const MAX_PANELS = 8
+const MAX_SUBMIT_ROW = 8
 const MAX_STEPS = 12
 const MAX_DIFF_HUNKS = 16
 const MAX_DIFF_LINES = 200
@@ -701,6 +703,7 @@ function checkNode(node, path, depth, ctx) {
     case 'stack': case 'row': return checkLayout(node, path, depth, ctx)
     case 'tabs': return checkPanels(node, path, depth, ctx)
     case 'disclosure': return checkDisclosure(node, path, depth, ctx)
+    case 'submit-row': return checkSubmitRow(node, path, depth, ctx)
     case 'code': return checkCode(node, path)
     case 'diff': return checkDiff(node, path)
     case 'text': return checkText(node, path, ctx)
@@ -769,6 +772,20 @@ function checkLayout(node, path, depth, ctx) {
   return undefined
 }
 
+function checkSubmitRow(node, path, depth, ctx) {
+  if (!Array.isArray(node.children)) return `${path}.children: expected an array of 1 to ${MAX_SUBMIT_ROW} submit components`
+  if (node.children.length < 1 || node.children.length > MAX_SUBMIT_ROW) return `${path}.children: expected 1 to ${MAX_SUBMIT_ROW} submit buttons; got ${node.children.length}`
+  for (let index = 0; index < node.children.length; index += 1) {
+    const child = node.children[index], at = `${path}.children[${index}]`
+    if (!isRecord(child)) return `${at}: expected a submit component`
+    if (child.type === 'submit-row') return `${at}: a submit-row cannot be nested inside another submit-row`
+    if (child.type !== 'submit') return `${at}: a submit-row child must be a submit component; got ${quoted(child.type)}`
+    const childError = checkNode(child, at, depth + 1, ctx)
+    if (childError !== undefined) return childError
+  }
+  return undefined
+}
+
 function checkValue(node, key, path, ctx, kind, { required = false, max = MAX_TEXT } = {}) {
   const value = node[key]
   const at = `${path}.${key}`
@@ -814,6 +831,7 @@ function checkText(node, path, ctx) {
 function checkCallout(node, path, ctx) {
   return checkValue(node, 'text', path, ctx, 'string', { required: true })
     ?? checkValue(node, 'tone', path, ctx, CALLOUT_TONES)
+    ?? checkValue(node, 'live', path, ctx, CALLOUT_LIVE)
 }
 
 function checkBadge(node, path, ctx) {

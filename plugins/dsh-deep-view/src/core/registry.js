@@ -4,7 +4,7 @@
 // (widget.tsx) all derive their component lists from this registry.
 
 /**
- * Active Deep View component descriptors (27 types).
+ * Active Deep View component descriptors (28 types).
  * Each entry declares its category, DSL signature, allowed JSON props,
  * streaming required props, and UI/ID flags.
  */
@@ -37,6 +37,13 @@ export const COMPONENT_REGISTRY = {
     props: ['id', 'summary', 'children', 'defaultOpen', 'tone', 'when'],
     requiredProps: ['summary', 'children'],
   },
+  'submit-row': {
+    category: 'container',
+    dslName: 'SubmitRow',
+    dslParams: ['children'],
+    props: ['id', 'children', 'when'],
+    requiredProps: ['children'],
+  },
   text: {
     category: 'display',
     dslName: 'Text',
@@ -47,8 +54,8 @@ export const COMPONENT_REGISTRY = {
   callout: {
     category: 'display',
     dslName: 'Callout',
-    dslParams: ['text', 'tone'],
-    props: ['id', 'text', 'tone', 'when'],
+    dslParams: ['text', 'tone', 'live'],
+    props: ['id', 'text', 'tone', 'live', 'when'],
     requiredProps: ['text'],
   },
   badge: {
