@@ -734,6 +734,49 @@
           }
         }
       ]
+    },
+    {
+      "name": "@klarkxy/dsh-fxtwitter",
+      "title": {
+        "zh": "FX Twitter 工具",
+        "en": "FX Twitter Tools"
+      },
+      "description": {
+        "zh": "为智能体提供六个只读的 X/Twitter 读取工具：单条帖子、推文串、回复会话、账号资料、带媒体帖子与文章；基于公开的 FxTwitter 接口，无需登录或 API Key。",
+        "en": "Six read-only X/Twitter tools for agents: one post, an unrolled thread, a conversation with replies, a profile, an account's media posts and articles; backed by the public FxTwitter API with no login or API key."
+      },
+      "author": "klarkxy",
+      "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/fxtwitter/",
+      "repository": {
+        "url": "https://github.com/klarkxy/dsh-plugins",
+        "directory": "plugins/dsh-fxtwitter"
+      },
+      "metadata": {
+        "category": "models",
+        "keywords": [
+          "dsh",
+          "dsh-plugin",
+          "dsh-plugins",
+          "deepseek-harness",
+          "deepseek-harness-plugin",
+          "fxtwitter",
+          "twitter",
+          "x",
+          "tools"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1798731043,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.4.0-rc.1"
+          }
+        }
+      ]
     }
   ]
 }
