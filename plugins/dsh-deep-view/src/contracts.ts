@@ -49,6 +49,16 @@ export type TableFormat = 'number' | 'currency' | 'percent' | 'badge' | 'bar' | 
 export type ChartAnnotation = { label: string; value?: number; category?: string }
 export type MapLocation = { id: string; label: string; detail?: string; coordinates: [number, number] }
 export type MapRoute = { label?: string; coordinates: [number, number][] }
+/** A structured diff line: unchanged context, an addition or a deletion. */
+export type DiffLine = { type: 'context' | 'add' | 'del'; text: string }
+/** One diff hunk with an optional unified-diff header. */
+export type DiffHunk = { header?: string; lines: DiffLine[] }
+/** Optional line totals shown above a diff. */
+export type DiffStat = { added: number; removed: number }
+/** Button emphasis a submit control can declare. */
+export type SubmitTone = 'primary' | 'neutral' | 'danger'
+/** Collapsible container emphasis. */
+export type DisclosureTone = 'neutral' | 'info' | 'warn' | 'bad'
 export type ViewBinding = { id: string; value: unknown; kind?: 'input' | 'math' | 'flow' | 'scatter' | 'map'; node?: ViewNode }
 
 // The wire shares `items` between sources ({label,url}) and steps
@@ -62,8 +72,9 @@ export function isStepItem(item: unknown): item is StepItem {
 }
 
 export type ViewNode = {
-  type: 'stack' | 'row' | 'tabs'
+  type: 'stack' | 'row' | 'tabs' | 'disclosure'
     | 'text' | 'callout' | 'badge' | 'metric' | 'progress' | 'table' | 'chart' | 'steps' | 'sources' | 'image'
+    | 'code' | 'diff'
     | 'flow' | 'math' | 'map'
     | 'slider' | 'number' | 'choice' | 'toggle' | 'input'
     | 'action'
@@ -79,6 +90,22 @@ export type ViewNode = {
   value?: Value | Scalar[]
   tone?: Value
   caption?: Value
+  /** `code`: monospace block; the host supplies untrusted-size content. */
+  code?: string
+  language?: string
+  title?: string
+  lineNumbers?: boolean
+  maxLines?: number
+  wrap?: boolean
+  /** `diff`: structured hunks with optional totals. */
+  hunks?: DiffHunk[]
+  stat?: DiffStat
+  /** `disclosure`: the summary label and initial open state. */
+  summary?: string
+  defaultOpen?: boolean
+  /** `submit`: in-flight and unavailable states passed by the host. */
+  busy?: boolean
+  disabled?: boolean
   columns?: { key: string; label: string; format?: TableFormat; currency?: string }[]
   rows?: Value[][]
   kind?: 'bar' | 'hbar' | 'line' | 'area' | 'donut' | 'scatter' | 'sparkline' | 'histogram' | 'waterfall'

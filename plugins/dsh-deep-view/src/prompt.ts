@@ -29,7 +29,9 @@ Chart("scatter", {data, xKey, yKey, colorKey?})
 Flow(nodes, edges, caption?), Node(label, detail?), Edge(source, target, label?)
 Slider(label, min, max, value, step?, unit?), Number(label, value, min?, max?, step?)
 Choice(label, options, value?), Toggle(label, value), Input(label, placeholder?, value?)
-Options(options), Submit(label?)
+Code(code, {language, title, lineNumbers, maxLines, wrap}), Diff(hunks, {stat, maxLines})
+Disclosure(summary, children, {defaultOpen, tone})
+Options(options), Submit(label, {tone, busy, disabled})
 
 \`\`\`deepui
 root = Flow([client, api, worker], [Edge(client, api, "HTTPS"), Edge(api, worker, "RPC")])

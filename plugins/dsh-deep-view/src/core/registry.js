@@ -4,7 +4,7 @@
 // (widget.tsx) all derive their component lists from this registry.
 
 /**
- * Active Deep View component descriptors (24 types).
+ * Active Deep View component descriptors (27 types).
  * Each entry declares its category, DSL signature, allowed JSON props,
  * streaming required props, and UI/ID flags.
  */
@@ -29,6 +29,13 @@ export const COMPONENT_REGISTRY = {
     dslParams: ['label', 'children'],
     props: ['id', 'label', 'children', 'when'],
     requiredProps: ['children'],
+  },
+  disclosure: {
+    category: 'container',
+    dslName: 'Disclosure',
+    dslParams: ['summary', 'children'],
+    props: ['id', 'summary', 'children', 'defaultOpen', 'tone', 'when'],
+    requiredProps: ['summary', 'children'],
   },
   text: {
     category: 'display',
@@ -104,6 +111,20 @@ export const COMPONENT_REGISTRY = {
     dslParams: ['src', 'alt', 'caption'],
     props: ['id', 'src', 'alt', 'caption', 'when'],
     requiredProps: ['src', 'alt'],
+  },
+  code: {
+    category: 'display',
+    dslName: 'Code',
+    dslParams: ['code'],
+    props: ['id', 'code', 'language', 'title', 'lineNumbers', 'maxLines', 'wrap', 'when'],
+    requiredProps: ['code'],
+  },
+  diff: {
+    category: 'display',
+    dslName: 'Diff',
+    dslParams: ['hunks'],
+    props: ['id', 'hunks', 'stat', 'maxLines', 'when'],
+    requiredProps: ['hunks'],
   },
   flow: {
     category: 'input',
@@ -196,7 +217,7 @@ export const COMPONENT_REGISTRY = {
     category: 'answer',
     dslName: 'Submit',
     dslParams: ['label'],
-    props: ['id', 'label', 'when'],
+    props: ['id', 'label', 'tone', 'busy', 'disabled', 'when'],
     requiredProps: [],
     autoId: true,
     framed: true,
@@ -206,10 +227,10 @@ export const COMPONENT_REGISTRY = {
 /** Active chart kinds (9). */
 export const CHART_KINDS = ['bar', 'hbar', 'line', 'area', 'donut', 'scatter', 'sparkline', 'histogram', 'waterfall']
 
-/** Retired component types (29) handled by the read-only legacy fallback card. */
+/** Retired component types (28) handled by the read-only legacy fallback card. */
 export const REMOVED_COMPONENT_TYPES = [
   'grid', 'accordion', 'wizard', 'carousel', 'gauge', 'compare', 'decision',
-  'timeline', 'tree', 'kanban', 'diff', 'entity', 'gallery', 'beforeAfter',
+  'timeline', 'tree', 'kanban', 'entity', 'gallery', 'beforeAfter',
   'calendar', 'mermaid', 'explore', 'rank', 'range', 'rating', 'date',
   'likert', 'actions', 'confirm', 'form', 'suggestions', 'quiz', 'flashcard',
   'stepper',

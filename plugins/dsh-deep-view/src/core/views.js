@@ -25,6 +25,8 @@ const TEXT_TONES = ['muted']
 const CALLOUT_TONES = ['info', 'good', 'warn', 'bad']
 const BADGE_TONES = ['neutral', 'good', 'warn', 'bad', 'accent']
 const ACTION_TONES = ['neutral', 'primary', 'accent', 'warn', 'bad']
+const SUBMIT_TONES = ['primary', 'neutral', 'danger']
+const DISCLOSURE_TONES = ['neutral', 'info', 'warn', 'bad']
 const TABLE_FORMATS = ['number', 'currency', 'percent', 'badge', 'bar', 'sparkline']
 const STEP_STATUSES = ['done', 'active', 'pending', 'blocked']
 
@@ -32,7 +34,7 @@ const INTERACTIVE = ANSWER_TYPES
 const INPUTS = new Set(INPUT_TYPES)
 const DISPLAY_TYPES = new Set([
   ...LAYOUT_TYPES,
-  'text', 'metric', 'table', 'chart', 'progress', 'callout', 'sources', 'steps', 'badge', 'image',
+  'text', 'metric', 'table', 'chart', 'progress', 'callout', 'sources', 'steps', 'badge', 'image', 'code', 'diff',
 ])
 
 const MAX_DEPTH = 8
@@ -46,6 +48,9 @@ const MAX_ROWS = 50
 const MAX_OPTIONS = 8
 const MAX_PANELS = 8
 const MAX_STEPS = 12
+const MAX_DIFF_HUNKS = 16
+const MAX_DIFF_LINES = 200
+const MAX_SCROLL_LINES = 10000
 const MAX_STATE_KEYS = 32
 const MAX_ACTION_SETS = 16
 const SUMMARY_PART = 40
@@ -82,7 +87,7 @@ export function viewBytes(title, view) {
   return new TextEncoder().encode(`${JSON.stringify(view) ?? ''}${title ?? ''}`).length
 }
 
-const NUMERIC = ['value', 'percent', 'min', 'max', 'step', 'height']
+const NUMERIC = ['value', 'percent', 'min', 'max', 'step', 'height', 'maxLines']
 const numeric = value => (typeof value === 'string' && value.trim() !== '' && !Number.isNaN(Number(value)) ? Number(value) : value)
 
 const METRIC_TONE_ALIASES = {
@@ -284,11 +289,12 @@ function normalizeComponent(out, depth, state) {
             : type === 'math' ? ['mathPoints', 'curves', 'vectors', 'intervals']
               : type === 'progress' ? ['segments']
                 : type === 'map' ? ['locations', 'routes']
-                  : type === 'choice' || type === 'options' ? ['options'] : []
+                  : type === 'diff' ? ['hunks']
+                    : type === 'choice' || type === 'options' ? ['options'] : []
   for (const key of collections) if (Object.hasOwn(out, key)) setOwn(out, key, asArray(out[key]))
 
   for (const key of ['delta', 'target']) if (Object.hasOwn(out, key)) setOwn(out, key, numeric(out[key]))
-  for (const key of ['stacked', 'sortable', 'freezeFirstColumn', 'numbered', 'collapsible', 'panZoom', 'when']) {
+  for (const key of ['stacked', 'sortable', 'freezeFirstColumn', 'numbered', 'collapsible', 'panZoom', 'lineNumbers', 'wrap', 'defaultOpen', 'busy', 'disabled', 'when']) {
     if (Object.hasOwn(out, key)) setOwn(out, key, boolean(out[key]))
   }
   if (Array.isArray(out.trend)) setOwn(out, 'trend', out.trend.map(numeric))
@@ -296,10 +302,17 @@ function normalizeComponent(out, depth, state) {
 
   if (typeof out.title === 'string') {
     const trimmed = out.title.trim()
-    delete out.title
-    if (depth > 0 && trimmed !== '') {
-      if (PROPS[type].includes('label') && out.label === undefined) setOwn(out, 'label', trimmed)
-      else if (PROPS[type].includes('caption') && out.caption === undefined) setOwn(out, 'caption', trimmed)
+    if (PROPS[type].includes('title')) {
+      setOwn(out, 'title', trimmed)
+    } else {
+      delete out.title
+      if (trimmed !== '') {
+        if (type === 'disclosure' && out.summary === undefined) setOwn(out, 'summary', trimmed)
+        else if (depth > 0) {
+          if (PROPS[type].includes('label') && out.label === undefined) setOwn(out, 'label', trimmed)
+          else if (PROPS[type].includes('caption') && out.caption === undefined) setOwn(out, 'caption', trimmed)
+        }
+      }
     }
   }
 
@@ -318,6 +331,9 @@ function normalizeComponent(out, depth, state) {
     } else if (type === 'action') {
       const tone = out.tone.trim().toLowerCase()
       setOwn(out, 'tone', Object.hasOwn(ACTION_TONE_ALIASES, tone) ? ACTION_TONE_ALIASES[tone] : tone)
+    } else if (type === 'submit' || type === 'disclosure') {
+      const tone = out.tone.trim().toLowerCase()
+      setOwn(out, 'tone', tone === 'default' ? 'neutral' : tone)
     }
   }
 
@@ -337,6 +353,9 @@ function normalizeComponent(out, depth, state) {
 
   if ((type === 'text' || type === 'callout' || type === 'badge') && isScalar(out.text) && typeof out.text !== 'string') {
     setOwn(out, 'text', String(out.text))
+  }
+  if (type === 'code' && isScalar(out.code) && typeof out.code !== 'string') {
+    setOwn(out, 'code', String(out.code))
   }
   for (const key of ['label', 'caption', 'unit']) {
     if (isScalar(out[key]) && typeof out[key] !== 'string') setOwn(out, key, String(out[key]))
@@ -678,6 +697,9 @@ function checkNode(node, path, depth, ctx) {
   switch (type) {
     case 'stack': case 'row': return checkLayout(node, path, depth, ctx)
     case 'tabs': return checkPanels(node, path, depth, ctx)
+    case 'disclosure': return checkDisclosure(node, path, depth, ctx)
+    case 'code': return checkCode(node, path)
+    case 'diff': return checkDiff(node, path)
     case 'text': return checkText(node, path, ctx)
     case 'callout': return checkCallout(node, path, ctx)
     case 'badge': return checkBadge(node, path, ctx)
@@ -695,7 +717,8 @@ function checkNode(node, path, depth, ctx) {
     case 'input': return checkTextInput(node, path, ctx)
     case 'action': return checkAction(node, path, ctx)
     case 'options': return checkOptions(node, path, ctx)
-    default: return checkSubmit(node, path, ctx)
+    case 'submit': return checkSubmit(node, path, ctx)
+    default: return undefined
   }
 }
 
@@ -1330,10 +1353,97 @@ function checkOptions(node, path, ctx) {
   return undefined
 }
 
+function checkTextProp(node, key, path) {
+  const value = node[key]
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') return `${path}.${key}: expected a string`
+  return value.length > MAX_TEXT ? `${path}.${key}: ${value.length} characters exceeds the limit of ${MAX_TEXT}` : undefined
+}
+
+function checkMaxLines(node, path) {
+  if (node.maxLines === undefined) return undefined
+  return isNumber(node.maxLines) && Number.isInteger(node.maxLines) && node.maxLines >= 1 && node.maxLines <= MAX_SCROLL_LINES
+    ? undefined
+    : `${path}.maxLines: expected a whole number from 1 to ${MAX_SCROLL_LINES}`
+}
+
+function checkCode(node, path) {
+  if (node.code === undefined) return `${path}.code: expected a string`
+  const error = checkTextProp(node, 'code', path)
+    ?? checkTextProp(node, 'language', path)
+    ?? checkTextProp(node, 'title', path)
+    ?? checkMaxLines(node, path)
+  if (error !== undefined) return error
+  if (node.lineNumbers !== undefined && typeof node.lineNumbers !== 'boolean') return `${path}.lineNumbers: expected true or false`
+  if (node.wrap !== undefined && typeof node.wrap !== 'boolean') return `${path}.wrap: expected true or false`
+  return undefined
+}
+
+function checkDiff(node, path) {
+  if (!Array.isArray(node.hunks)) return `${path}.hunks: expected an array of diff hunks`
+  if (node.hunks.length < 1 || node.hunks.length > MAX_DIFF_HUNKS) return `${path}.hunks: expected 1 to ${MAX_DIFF_HUNKS} hunks; got ${node.hunks.length}`
+  let lineCount = 0
+  for (let index = 0; index < node.hunks.length; index += 1) {
+    const hunk = node.hunks[index], at = `${path}.hunks[${index}]`
+    if (!isRecord(hunk)) return `${at}: expected a hunk object`
+    for (const key of Object.keys(hunk)) {
+      if (key !== 'header' && key !== 'lines') return `${at}.${key}: unknown property ${quoted(key)}; allowed: header, lines`
+    }
+    const headerError = checkTextProp(hunk, 'header', at)
+    if (headerError !== undefined) return headerError
+    if (!Array.isArray(hunk.lines)) return `${at}.lines: expected an array of diff lines`
+    lineCount += hunk.lines.length
+    if (lineCount > MAX_DIFF_LINES) return `${path}.hunks: ${lineCount} lines exceeds the limit of ${MAX_DIFF_LINES}`
+    for (let lineIndex = 0; lineIndex < hunk.lines.length; lineIndex += 1) {
+      const line = hunk.lines[lineIndex], lineAt = `${at}.lines[${lineIndex}]`
+      if (!isRecord(line)) return `${lineAt}: expected a diff line object`
+      for (const key of Object.keys(line)) {
+        if (key !== 'type' && key !== 'text') return `${lineAt}.${key}: unknown property ${quoted(key)}; allowed: type, text`
+      }
+      if (line.type !== 'context' && line.type !== 'add' && line.type !== 'del') {
+        return `${lineAt}.type: unknown line type ${quoted(line.type)}; allowed: context, add, del`
+      }
+      const textError = checkTextProp(line, 'text', lineAt)
+      if (textError !== undefined) return textError
+      if (line.text === undefined) return `${lineAt}.text: expected a string`
+    }
+  }
+  if (node.stat !== undefined) {
+    if (!isRecord(node.stat)) return `${path}.stat: expected { added, removed }`
+    for (const key of Object.keys(node.stat)) {
+      if (key !== 'added' && key !== 'removed') return `${path}.stat.${key}: unknown property ${quoted(key)}; allowed: added, removed`
+    }
+    for (const key of ['added', 'removed']) {
+      const value = node.stat[key]
+      if (!isNumber(value) || !Number.isInteger(value) || value < 0) return `${path}.stat.${key}: expected a whole number from 0 up`
+    }
+  }
+  return checkMaxLines(node, path)
+}
+
+function checkDisclosure(node, path, depth, ctx) {
+  const summaryError = richLabel(node.summary, `${path}.summary`)
+  if (summaryError !== undefined) return summaryError
+  if (node.defaultOpen !== undefined && typeof node.defaultOpen !== 'boolean') return `${path}.defaultOpen: expected true or false`
+  const toneError = checkValue(node, 'tone', path, ctx, DISCLOSURE_TONES)
+  if (toneError !== undefined) return toneError
+  if (!Array.isArray(node.children)) return `${path}.children: expected an array of 1 to ${MAX_CHILDREN} components`
+  if (node.children.length < 1 || node.children.length > MAX_CHILDREN) return `${path}.children: expected 1 to ${MAX_CHILDREN} children; got ${node.children.length}`
+  for (let index = 0; index < node.children.length; index += 1) {
+    const childError = checkNode(node.children[index], `${path}.children[${index}]`, depth + 1, ctx)
+    if (childError !== undefined) return childError
+  }
+  return undefined
+}
+
 function checkSubmit(node, path, ctx) {
   const idError = checkId(node, path, ctx)
   if (idError !== undefined) return idError
   if (node.label !== undefined && typeof node.label !== 'string') return `${path}.label: expected a string`
+  const toneError = checkValue(node, 'tone', path, ctx, SUBMIT_TONES)
+  if (toneError !== undefined) return toneError
+  if (node.busy !== undefined && typeof node.busy !== 'boolean') return `${path}.busy: expected true or false`
+  if (node.disabled !== undefined && typeof node.disabled !== 'boolean') return `${path}.disabled: expected true or false`
   return undefined
 }
 
@@ -1478,9 +1588,15 @@ function isContainerNode(node) {
 }
 
 function walk(node, visit) {
-  if (!isRecord(node)) return
-  visit(node)
-  if (isContainerNode(node) && Array.isArray(node.children)) for (const child of node.children) walk(child, visit)
+  const stack = [node]
+  while (stack.length > 0) {
+    const current = stack.pop()
+    if (!isRecord(current)) continue
+    visit(current)
+    if (isContainerNode(current) && Array.isArray(current.children)) {
+      for (let index = current.children.length - 1; index >= 0; index -= 1) stack.push(current.children[index])
+    }
+  }
 }
 
 export function viewInputs(view) {
@@ -1618,6 +1734,9 @@ function componentSummary(node, lookup) {
     case 'sources': return `sources: ${(Array.isArray(node.items) ? node.items : []).map(item => item?.label).filter(Boolean).join('/')}`
     case 'steps': return `steps: ${(Array.isArray(node.items) ? node.items : []).map(item => item?.label).filter(Boolean).join('/')}`
     case 'image': return `image: ${node.alt ?? ''}`
+    case 'code': return `code: ${node.title || node.language || 'snippet'}`
+    case 'diff': return `diff: ${isRecord(node.stat) ? `+${node.stat.added ?? 0} -${node.stat.removed ?? 0}` : 'hunks'}`
+    case 'disclosure': return `disclosure: ${node.summary ?? ''}`
     case 'tabs': return `tabs: ${(Array.isArray(node.children) ? node.children : []).filter(child => isNodeVisible(child, lookup)).map(child => child?.label).filter(Boolean).join('/')}`
     case 'slider': case 'number': case 'choice': case 'toggle': case 'math': case 'flow': case 'map': case 'input':
       return `${node.type}: ${node.label || node.id}=${inputText(node, inputDefault(node))}`

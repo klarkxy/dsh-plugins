@@ -302,3 +302,123 @@ export function ImageNode({ node, lookup, t, resolveImage }: { node: ViewNode; l
   const caption = node.caption === undefined ? '' : asText(resolve(node.caption, lookup, ''))
   return <CardImage src={String(node.src ?? '')} alt={typeof node.alt === 'string' ? node.alt : ''} caption={caption} t={t} resolveImage={resolveImage} />
 }
+
+// Host-built cards bypass the model-facing validator, so the code and diff
+// renderers treat every prop as untrusted shape: coerce text, ignore malformed
+// lines, cap only the scroll window (never the content) and emit plain text.
+const CODE_LINE_HEIGHT = 20
+const DEFAULT_CODE_MAX_LINES = 24
+const DEFAULT_DIFF_MAX_LINES = 24
+const MAX_RENDERED_MAX_LINES = 10000
+
+function lineLimit(value: unknown, fallback: number): number {
+  const raw = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : Number.NaN
+  if (!Number.isFinite(raw) || raw <= 0) return fallback
+  return Math.max(1, Math.min(MAX_RENDERED_MAX_LINES, Math.floor(raw)))
+}
+
+const textOf = (value: unknown): string => (typeof value === 'string' ? value : value === null || value === undefined ? '' : asText(value))
+
+function codeLines(text: string): string[] {
+  const normalized = text.replace(/\r\n?/g, '\n')
+  const lines = normalized.split('\n')
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
+  return lines.length === 0 ? [''] : lines
+}
+
+export function CodeNode({ node, lookup }: { node: ViewNode; lookup: (name: string) => unknown }) {
+  const code = textOf(resolve(node.code, lookup, ''))
+  const language = textOf(resolve(node.language, lookup, ''))
+  const title = textOf(resolve(node.title, lookup, ''))
+  const lineNumbers = node.lineNumbers === true
+  const wrap = node.wrap === true
+  const maxHeight = lineLimit(node.maxLines, DEFAULT_CODE_MAX_LINES) * CODE_LINE_HEIGHT
+  const lines = lineNumbers ? codeLines(code) : []
+  return <div className="dvui-code" data-wrap={wrap ? '' : undefined} data-line-numbers={lineNumbers ? '' : undefined}>
+    {title !== '' || language !== '' ? <div className="dvui-code-head">
+      {title !== '' ? <span className="dvui-code-title">{title}</span> : null}
+      {language !== '' ? <span className="dvui-code-lang">{language}</span> : null}
+    </div> : null}
+    <div className="dvui-code-scroll" style={{ maxHeight: `${maxHeight}px` }}>
+      {lineNumbers
+        ? <div className="dvui-code-lines">{lines.map((line, index) => <div className="dvui-code-row" key={index}>
+          <span className="dvui-code-lineno" aria-hidden="true">{index + 1}</span>
+          <span className="dvui-code-text">{line}</span>
+        </div>)}</div>
+        : <pre className="dvui-code-pre"><code>{code}</code></pre>}
+    </div>
+  </div>
+}
+
+type SafeDiffLine = { type: 'context' | 'add' | 'del'; text: string }
+type SafeDiffHunk = { header?: string; lines: SafeDiffLine[] }
+
+function diffHunksOf(value: unknown): SafeDiffHunk[] {
+  if (!Array.isArray(value)) return []
+  const hunks: SafeDiffHunk[] = []
+  for (const rawHunk of value) {
+    if (rawHunk === null || typeof rawHunk !== 'object' || Array.isArray(rawHunk)) continue
+    const hunk = rawHunk as Record<string, unknown>
+    const lines: SafeDiffLine[] = []
+    if (Array.isArray(hunk.lines)) {
+      for (const rawLine of hunk.lines) {
+        if (rawLine !== null && typeof rawLine === 'object' && !Array.isArray(rawLine)) {
+          const line = rawLine as Record<string, unknown>
+          const type = line.type === 'add' || line.type === 'del' ? line.type : 'context'
+          lines.push({ type, text: textOf(line.text) })
+        } else if (typeof rawLine === 'string') {
+          lines.push({ type: 'context', text: rawLine })
+        }
+      }
+    }
+    const header = typeof hunk.header === 'string' ? hunk.header : undefined
+    hunks.push(header === undefined ? { lines } : { header, lines })
+  }
+  return hunks
+}
+
+function diffTotals(stat: unknown, hunks: readonly SafeDiffHunk[]): { added: number; removed: number; declared: boolean } {
+  if (stat !== null && typeof stat === 'object' && !Array.isArray(stat)) {
+    const record = stat as Record<string, unknown>
+    const added = Number(record.added), removed = Number(record.removed)
+    if (Number.isFinite(added) || Number.isFinite(removed)) {
+      return {
+        added: Number.isFinite(added) ? Math.max(0, Math.floor(added)) : 0,
+        removed: Number.isFinite(removed) ? Math.max(0, Math.floor(removed)) : 0,
+        declared: true,
+      }
+    }
+  }
+  let added = 0, removed = 0
+  for (const hunk of hunks) {
+    for (const line of hunk.lines) {
+      if (line.type === 'add') added += 1
+      else if (line.type === 'del') removed += 1
+    }
+  }
+  return { added, removed, declared: false }
+}
+
+export function DiffNode({ node }: { node: ViewNode }) {
+  const hunks = diffHunksOf(node.hunks)
+  const totals = diffTotals(node.stat, hunks)
+  const showStat = totals.declared || totals.added > 0 || totals.removed > 0
+  const maxHeight = lineLimit(node.maxLines, DEFAULT_DIFF_MAX_LINES) * CODE_LINE_HEIGHT
+  return <div className="dvui-diff">
+    {showStat ? <div className="dvui-diff-head">
+      <span className="dvui-diff-stat">
+        <span className="dvui-diff-count dvui-diff-added">+{totals.added}</span>
+        <span className="dvui-diff-count dvui-diff-removed">-{totals.removed}</span>
+      </span>
+    </div> : null}
+    <div className="dvui-diff-scroll" style={{ maxHeight: `${maxHeight}px` }}>
+      {hunks.map((hunk, hunkIndex) => <div className="dvui-diff-hunk" key={hunkIndex}>
+        {hunk.header !== undefined ? <div className="dvui-diff-hunk-header">{hunk.header}</div> : null}
+        {hunk.lines.map((line, lineIndex) => <div className="dvui-diff-line" data-type={line.type} key={lineIndex}>
+          <span className="dvui-diff-sign" aria-hidden="true">{line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}</span>
+          <span className="dvui-diff-text">{line.text}</span>
+        </div>)}
+      </div>)}
+    </div>
+  </div>
+}

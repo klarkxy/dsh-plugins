@@ -7,8 +7,10 @@ import { ANSWER_TYPES, FRAMED_TYPES, asText, choiceValue, hasActions, hasInputs,
 import type { Value, ViewNode } from './contracts.ts'
 import { WidgetChart } from './chart.tsx'
 import { CheckIcon, CopyIcon, Segmented, english, keyLetter, type ViewT } from './ui.tsx'
+export { DvuiRoot, DvuiRoot as DeepViewRoot } from './ui.tsx'
+export { deepViewStyles } from './host-styles.ts'
 import {
-  BadgeNode, ImageNode, WidgetCallout, WidgetMetric, WidgetProgress, WidgetSources,
+  BadgeNode, CodeNode, DiffNode, ImageNode, WidgetCallout, WidgetMetric, WidgetProgress, WidgetSources,
   WidgetSteps, WidgetTable, grouped,
 } from './widget-display.tsx'
 export { sourceHost } from './widget-display.tsx'
@@ -97,7 +99,13 @@ const isVisible = (node: ViewNode, lookup: (name: string) => unknown): boolean =
 const optionsOf = (node: ViewNode) => (Array.isArray(node.options) ? node.options : []) as { label: string; value?: string | number | boolean; description?: string }[]
 const sameDefault = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right)
 function hasType(node: ViewNode, types: ReadonlySet<string>): boolean {
-  return types.has(node.type) || (Array.isArray(node.children) && node.children.some(child => hasType(child, types)))
+  const stack: ViewNode[] = [node]
+  while (stack.length > 0) {
+    const current = stack.pop()!
+    if (types.has(current.type)) return true
+    if (Array.isArray(current.children)) for (const child of current.children) stack.push(child)
+  }
+  return false
 }
 const answerValues = (answer: Answer | null | undefined, node: ViewNode) => answer != null && answer.action === node.id ? answer.values : undefined
 const withUnit = (value: unknown, unit?: string) => `${asText(value)}${unit ? ` ${unit}` : ''}`
@@ -133,10 +141,13 @@ function ViewSkeleton({ shape }: { shape: SkeletonShape }) {
 }
 
 function findControl(view: ViewNode, id: string): ViewNode | undefined {
-  if (ANSWER_TYPES.has(view.type) && view.id === id) return view
-  for (const child of view.children ?? []) {
-    const found = findControl(child, id)
-    if (found) return found
+  const stack: ViewNode[] = [view]
+  while (stack.length > 0) {
+    const current = stack.pop()!
+    if (ANSWER_TYPES.has(current.type) && current.id === id) return current
+    if (Array.isArray(current.children)) {
+      for (let index = current.children.length - 1; index >= 0; index -= 1) stack.push(current.children[index]!)
+    }
   }
   return undefined
 }
@@ -546,12 +557,35 @@ function TabsNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProp
   </div>
 }
 
+// Collapsible group rendered around child views. Children mount on first open;
+// their values stay in the card scope, so collapsing never loses an input.
+function DisclosureNode({ node, ctx, Markdown, labels, t, path, skeletons }: ChildProps) {
+  const [open, setOpen] = useState(node.defaultOpen === true)
+  const summary = asText(resolve(node.summary, ctx.lookup, ''))
+  const toneRaw = resolve(node.tone, ctx.lookup)
+  const tone = toneRaw === 'info' || toneRaw === 'warn' || toneRaw === 'bad' ? toneRaw : 'neutral'
+  return <details
+    className="dvui-disclosure"
+    data-tone={tone}
+    open={open}
+    onToggle={event => setOpen(event.currentTarget.open)}
+  >
+    <summary className="dvui-disclosure-summary">{summary}</summary>
+    {open ? <div className="dvui-disclosure-body">
+      <ChildSlots node={node} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={path} skeletons={skeletons} />
+    </div> : null}
+  </details>
+}
+
 function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node: ViewNode; ctx: Ctx; Markdown: ComponentType<MarkdownProps>; labels: ViewLabels; t: ViewT; path: readonly number[]; skeletons: SkeletonAt }) {
   const { lookup } = ctx
   if (!isVisible(node, lookup)) return null
   switch (node.type) {
     case 'stack': case 'row': return <div className={node.type === 'row' ? 'dvui-row' : 'dvui-stack'}><ChildSlots node={node} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={path} skeletons={skeletons} /></div>
     case 'tabs': return <TabsNode node={node} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={path} skeletons={skeletons} />
+    case 'disclosure': return <DisclosureNode node={node} ctx={ctx} Markdown={Markdown} labels={labels} t={t} path={path} skeletons={skeletons} />
+    case 'code': return <CodeNode node={node} lookup={lookup} />
+    case 'diff': return <DiffNode node={node} />
     case 'text': {
       const text = <Markdown text={asText(resolve(node.text, lookup, ''))} labels={labels} variant="compact" />
       return node.tone === 'muted' ? <div className="dvui-muted">{text}</div> : text
@@ -571,10 +605,17 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
     case 'toggle': return <ToggleInput node={node} ctx={ctx} />
     case 'input': return <TextInput node={node} ctx={ctx} />
     case 'action': return <ActionNode node={node} ctx={ctx} />
-    case 'submit': return ctx.settled || ctx.closed ? null : <div className="dvui-actions">
-      {ctx.onFillDraft ? <ActionButton host={ctx.ButtonComponent} primary={!directAnswer(ctx)} disabled={ctx.fillLocked} onClick={() => ctx.onFillDraft?.(node.id!, {})}>{directAnswer(ctx) ? t('Fill composer') : node.label || t('Fill composer')}</ActionButton> : null}
-      {directAnswer(ctx) ? <ActionButton host={ctx.ButtonComponent} primary disabled={ctx.answerLocked} onClick={() => ctx.onSubmit?.(node.id!, {})}>{node.label || t('Send')}</ActionButton> : null}
-    </div>
+    case 'submit': {
+      if (ctx.settled || ctx.closed) return null
+      const toneValue = resolve(node.tone, lookup)
+      const tone = toneValue === 'neutral' || toneValue === 'danger' ? toneValue : 'primary'
+      const busy = node.busy === true
+      const blocked = busy || node.disabled === true
+      return <div className="dvui-actions">
+        {ctx.onFillDraft ? <ActionButton host={ctx.ButtonComponent} primary={!directAnswer(ctx) && tone !== 'neutral'} disabled={ctx.fillLocked || blocked} aria-busy={busy || undefined} data-tone={!directAnswer(ctx) ? tone : undefined} onClick={() => ctx.onFillDraft?.(node.id!, {})}>{directAnswer(ctx) ? t('Fill composer') : node.label || t('Fill composer')}</ActionButton> : null}
+        {directAnswer(ctx) ? <ActionButton host={ctx.ButtonComponent} primary={tone !== 'neutral'} disabled={ctx.answerLocked || blocked} aria-busy={busy || undefined} data-tone={tone} onClick={() => ctx.onSubmit?.(node.id!, {})}>{node.label || t('Send')}</ActionButton> : null}
+      </div>
+    }
     case 'options': return ctx.settled || !ctx.onSubmit && !ctx.onFillDraft ? <SettledOptions node={node} answer={ctx.answer} t={t} /> : <OptionsInput node={node} ctx={ctx} t={t} />
     case 'math': case 'flow': case 'map': return <RichNode node={node} lookup={lookup} setInput={ctx.setInput} editable={ctx.editable} t={t} ask={ctx.ask} />
     default: return null
@@ -814,27 +855,30 @@ export function WidgetView({ view, onSubmit, onFillDraft, settled = false, close
   }, [view, inputs, stateDefaults, publishControlled])
   const lookup = viewScope(view, current)
   const primaryId = (() => {
-    const visit = (node: ViewNode): string | undefined => {
-      if (!isVisible(node, lookup)) return undefined
-      if (node.type === 'submit' && node.id) return node.id
-      for (const child of node.children ?? []) {
-        const found = visit(child)
-        if (found !== undefined) return found
+    const stack: ViewNode[] = [view]
+    while (stack.length > 0) {
+      const current = stack.pop()!
+      if (!isVisible(current, lookup)) continue
+      if (current.type === 'submit' && current.id && current.disabled !== true && current.busy !== true) return current.id
+      if (Array.isArray(current.children)) {
+        for (let index = current.children.length - 1; index >= 0; index -= 1) stack.push(current.children[index]!)
       }
-      return undefined
     }
-    return visit(view)
+    return undefined
   })()
   const submitPrimary = primaryId === undefined || (submit === undefined && fill === undefined)
     ? undefined
     : () => { (submit ?? fill)!(primaryId, {}) }
   const charts = useMemo(() => {
     const numbers = new Map<ViewNode, string>()
-    const visit = (item: ViewNode) => {
-      if (item.type === 'chart') numbers.set(item, String(numbers.size + 1))
-      item.children?.forEach(visit)
+    const stack: ViewNode[] = [view]
+    while (stack.length > 0) {
+      const current = stack.pop()!
+      if (current.type === 'chart') numbers.set(current, String(numbers.size + 1))
+      if (Array.isArray(current.children)) {
+        for (let index = current.children.length - 1; index >= 0; index -= 1) stack.push(current.children[index]!)
+      }
     }
-    visit(view)
     return numbers
   }, [view])
   const ctx: Ctx = {
