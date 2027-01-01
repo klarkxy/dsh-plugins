@@ -588,24 +588,78 @@ describe('element follow-ups', () => {
     await act(async () => root.unmount())
   })
 
-  it('asks about a table row with the card title and the row values, and stays out without a handler', async () => {
+  it('asks about a table row with a disclosure button, supports Escape focus return, and stays out without a handler or label', async () => {
     const root = createRoot(document.getElementById('root')!)
     const onAsk = vi.fn()
-    await act(async () => root.render(<WidgetCard title="Sales" view={tableView} t={tt} labels={labels} onAsk={onAsk} />))
+    const viewWithBlankAndLink = {
+      ...tableView,
+      rows: [
+        ['[Core](https://example.com)', 68, '+23.6%'],
+        ['Edge', 47, '+20.5%'],
+        ['   ', 12, '+1.0%'],
+      ],
+    }
+    await act(async () => root.render(<WidgetCard title="Sales" view={viewWithBlankAndLink} t={tt} labels={labels} onAsk={onAsk} />))
     const rows = document.querySelectorAll('tbody tr')
     expect(rows[0]!.children).toHaveLength(3)
     expect(document.querySelector('.dvui-ask')).toBeNull()
-    await act(async () => { rows[1]!.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    for (const row of rows) {
+      expect(row.hasAttribute('aria-expanded')).toBe(false)
+      expect(row.hasAttribute('tabindex')).toBe(false)
+    }
+    expect(rows[0]!.hasAttribute('data-followup')).toBe(true)
+    expect(rows[1]!.hasAttribute('data-followup')).toBe(true)
+    expect(rows[2]!.hasAttribute('data-followup')).toBe(false)
+    expect(rows[2]!.querySelector('.dvui-row-toggle')).toBeNull()
+
+    // Markdown links in the first cell stay siblings of the disclosure button, never nested inside it.
+    const firstToggle = rows[0]!.querySelector<HTMLButtonElement>('.dvui-row-toggle')!
+    const firstLink = rows[0]!.querySelector<HTMLAnchorElement>('a')!
+    expect(firstToggle.contains(firstLink)).toBe(false)
+
+    // Activating the disclosure button expands the row without double-toggling via tr onClick.
+    const edgeToggle = rows[1]!.querySelector<HTMLButtonElement>('.dvui-row-toggle')!
+    expect(edgeToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(edgeToggle.getAttribute('aria-label')).toBe('Ask about Edge')
+    const controlsId = edgeToggle.getAttribute('aria-controls')
+    expect(controlsId).toBeTruthy()
+    await act(async () => edgeToggle.click())
+    expect(edgeToggle.getAttribute('aria-expanded')).toBe('true')
+    const actionRow = document.querySelector<HTMLTableRowElement>('.dvui-row-action')!
+    expect(actionRow.id).toBe(controlsId)
+    const askBtn = actionRow.querySelector<HTMLButtonElement>('.dvui-ask')!
     expect(document.querySelectorAll('.dvui-ask')).toHaveLength(1)
-    expect(document.querySelector('.dvui-ask')?.getAttribute('aria-label')).toBe('Ask about Edge')
-    await act(async () => document.querySelector<HTMLButtonElement>('.dvui-ask')!.click())
+    expect(askBtn.getAttribute('aria-label')).toBe('Ask about Edge')
+    await act(async () => askBtn.click())
     expect(onAsk).toHaveBeenCalledWith('About Edge in Sales (Count 47 · Growth +20.5%):')
+
+    // Pressing Escape from AskButton collapses the action row and restores focus to the toggle button.
+    askBtn.focus()
+    expect(document.activeElement).toBe(askBtn)
+    await act(async () => { askBtn.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(document.querySelector('.dvui-row-action')).toBeNull()
+    expect(edgeToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(edgeToggle)
+
+    // Pointer row click still expands, and Escape on the toggle button collapses too.
+    await act(async () => (rows[1]!.children[1] as HTMLElement).click())
+    expect(edgeToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(document.querySelector('.dvui-row-action')).not.toBeNull()
+    edgeToggle.focus()
+    await act(async () => { edgeToggle.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(document.querySelector('.dvui-row-action')).toBeNull()
+    expect(edgeToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(edgeToggle)
+
+    // Without an ask handler, neither disclosure buttons nor data-followup are rendered.
     await act(async () => root.render(<WidgetCard title="Sales" view={tableView} t={tt} labels={labels} />))
     expect(document.querySelectorAll('.dvui-ask')).toHaveLength(0)
+    expect(document.querySelectorAll('.dvui-row-toggle')).toHaveLength(0)
+    expect(document.querySelectorAll('tbody tr[data-followup]')).toHaveLength(0)
     await act(async () => root.unmount())
   })
 
-  it('asks about the active chart point, slice and table row', async () => {
+  it('asks about the active chart point, slice and table row in both standard and scatter chart tables', async () => {
     const root = createRoot(document.getElementById('root')!)
     const onAsk = vi.fn()
     const view = { type: 'chart' as const, kind: 'bar' as const, categories: ['Q1', 'Q2'], series: [{ name: 'Revenue', values: [120, 150] }], unit: '万元' }
@@ -622,12 +676,59 @@ describe('element follow-ups', () => {
     await act(async () => (document.querySelector('.dvui-more') as HTMLButtonElement).click())
     await act(async () => [...document.querySelectorAll('[role=menuitem]')].find(button => button.textContent === 'View as table')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
     expect(document.querySelector('.dvui-table tbody .dvui-ask')).toBeNull()
-    await act(async () => document.querySelectorAll<HTMLElement>('.dvui-table tbody tr')[1]!.click())
+    const standardRows = document.querySelectorAll<HTMLTableRowElement>('.dvui-table tbody tr')
+    for (const tr of standardRows) {
+      expect(tr.hasAttribute('aria-expanded')).toBe(false)
+      expect(tr.hasAttribute('tabindex')).toBe(false)
+    }
+    const q2Toggle = standardRows[1]!.querySelector<HTMLButtonElement>('th[scope="row"] .dvui-row-toggle')!
+    expect(q2Toggle.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => standardRows[1]!.click())
+    expect(q2Toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(document.querySelector('.dvui-row-action')?.id).toBe(q2Toggle.getAttribute('aria-controls'))
     const row = document.querySelector<HTMLButtonElement>('.dvui-table tbody .dvui-ask')!
     expect(row.getAttribute('aria-label')).toBe('Ask about Q2')
     await act(async () => row.click())
     expect(onAsk).toHaveBeenLastCalledWith('About Q2 in Sales (Revenue 150 万元):')
+    row.focus()
+    await act(async () => { row.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(document.querySelector('.dvui-row-action')).toBeNull()
+    expect(document.activeElement).toBe(q2Toggle)
     await act(async () => root.unmount())
+
+    const scatterRoot = createRoot(document.getElementById('root')!)
+    const scatterView = {
+      type: 'chart' as const,
+      kind: 'scatter' as const,
+      xKey: 'day',
+      yKey: 'cost',
+      colorKey: 'team',
+      data: [{ day: 1, cost: 12, team: 'Alpha' }, { day: 2, cost: 18, team: 'Beta' }],
+    }
+    await act(async () => scatterRoot.render(<WidgetCard title="Scatter" view={scatterView} t={tt} labels={labels} onAsk={onAsk} />))
+    await act(async () => (document.querySelector('.dvui-more') as HTMLButtonElement).click())
+    await act(async () => [...document.querySelectorAll('[role=menuitem]')].find(button => button.textContent === 'View as table')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    const scatterRows = document.querySelectorAll<HTMLTableRowElement>('.dvui-table tbody tr')
+    expect(scatterRows).toHaveLength(2)
+    for (const tr of scatterRows) {
+      expect(tr.hasAttribute('aria-expanded')).toBe(false)
+      expect(tr.hasAttribute('tabindex')).toBe(false)
+    }
+    const betaToggle = scatterRows[1]!.querySelector<HTMLButtonElement>('td .dvui-row-toggle')!
+    expect(betaToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(betaToggle.getAttribute('aria-label')).toBe('Ask about Beta')
+    await act(async () => betaToggle.click())
+    expect(betaToggle.getAttribute('aria-expanded')).toBe('true')
+    const scatterAction = document.querySelector<HTMLTableRowElement>('.dvui-row-action')!
+    expect(scatterAction.id).toBe(betaToggle.getAttribute('aria-controls'))
+    const scatterAsk = scatterAction.querySelector<HTMLButtonElement>('.dvui-ask')!
+    await act(async () => scatterAsk.click())
+    expect(onAsk).toHaveBeenLastCalledWith('About Beta in Scatter (day 2 · cost 18 · team Beta):')
+    scatterAsk.focus()
+    await act(async () => { scatterAsk.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(document.querySelector('.dvui-row-action')).toBeNull()
+    expect(document.activeElement).toBe(betaToggle)
+    await act(async () => scatterRoot.unmount())
 
     const donutRoot = createRoot(document.getElementById('root')!)
     await act(async () => donutRoot.render(<WidgetCard title="Share" view={{ type: 'chart', kind: 'donut', categories: ['A', 'B'], series: [{ values: [1, 3] }] }} t={tt} labels={labels} onAsk={onAsk} />))
