@@ -71,6 +71,34 @@ describe('NewApiClient AbortSignal handling', () => {
     expect(addListenerSpy).not.toHaveBeenCalled()
   })
 
+  it('classifies in-flight caller abort with custom reason as TIMEOUT', async () => {
+    const controller = new AbortController()
+    const fetchImpl = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          'abort',
+          () => reject(init.signal?.reason ?? new DOMException('Aborted', 'AbortError')),
+          { once: true },
+        )
+      })
+    })
+    const client = new NewApiClient({
+      baseUrl: 'http://newapi.test',
+      pat: 'nap_test',
+      userId: 1,
+      timeoutMs: 5_000,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    })
+
+    const pending = client.getStatus(controller.signal)
+    controller.abort(new Error('cancelled'))
+
+    const error = await pending.catch((err) => err)
+    expect(error).toBeInstanceOf(NewApiError)
+    expect(error).toMatchObject({ code: 'TIMEOUT' })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
   it('aborts in-flight requests with TIMEOUT when timeoutMs elapses', async () => {
     const fetchImpl = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
       return new Promise<Response>((_resolve, reject) => {

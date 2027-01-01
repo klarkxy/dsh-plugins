@@ -260,10 +260,6 @@ export async function syncRequest(
     let abortReject!: () => void
     const abortPromise = new Promise<never>((_, reject) => {
       abortReject = () => reject(combined.reason ?? new DOMException('aborted', 'AbortError'))
-      if (combined.aborted) {
-        abortReject()
-        return
-      }
       combined.addEventListener('abort', abortReject, { once: true })
     })
     // 未决 reject 被 GC 前无害：race 已结束后 abort 触发只产生未消费拒绝。

@@ -381,7 +381,7 @@ export class NewApiClient {
       const isAbort =
         (err as Error)?.name === 'AbortError' ||
         (err as Error)?.name === 'TimeoutError' ||
-        timeoutController.signal.aborted
+        requestSignal.aborted
       throw new NewApiError(
         `${path} 网络请求异常: ${(err as Error)?.message || String(err)}`,
         isAbort ? 'TIMEOUT' : 'NETWORK_ERROR',
