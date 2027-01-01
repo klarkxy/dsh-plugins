@@ -73,6 +73,7 @@ const zh = {
   deliveryFailed: '发回主会话失败',
   sessionDisposed: '评审会话已关闭',
   turnIncomplete: '评审轮次未完成',
+  pollRetrying: '状态同步失败，正在重试…',
   tabTitle: '快速评审',
 }
 
@@ -115,6 +116,7 @@ const en: Record<keyof typeof zh, string> = {
   deliveryFailed: 'Delivery to the main session failed',
   sessionDisposed: 'The review session was closed',
   turnIncomplete: 'The review turn did not complete',
+  pollRetrying: 'Status check failed; retrying…',
   tabTitle: 'Quick Review',
 }
 
@@ -151,6 +153,88 @@ function errorText(t: Translate, error: { code: string; message: string }): stri
   }
   const key = keys[error.code]
   return key ? t(key) : error.message || t('failed')
+}
+
+const STATUS_POLL_BASE_MS = 2000
+const STATUS_POLL_MAX_MS = 16000
+const STATUS_POLL_ERROR_THRESHOLD = 3
+
+function statusPollBackoffMs(consecutiveErrors: number): number {
+  const step = Math.max(0, consecutiveErrors - 1)
+  return Math.min(STATUS_POLL_BASE_MS * (2 ** step), STATUS_POLL_MAX_MS)
+}
+
+interface ReviewStatusPollState {
+  readonly pollError: { code: string; message: string } | null
+  readonly consecutiveErrors: number
+}
+
+function useReviewStatusPoll(
+  call: ((endpoint: string, payload: unknown) => Promise<unknown>) | undefined,
+  queryKey: 'sourceSessionId' | 'reviewSessionId',
+  queryId: string | undefined,
+  enabled: boolean,
+  onValue: (value: ReviewStatusValue) => void,
+): ReviewStatusPollState {
+  const onValueRef = useRef(onValue)
+  onValueRef.current = onValue
+  const [pollError, setPollError] = useState<{ code: string; message: string } | null>(null)
+  const [consecutiveErrors, setConsecutiveErrors] = useState(0)
+
+  useEffect(() => {
+    setPollError(null)
+    setConsecutiveErrors(0)
+    if (!enabled || call === undefined || queryId === undefined) return
+    let live = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let errors = 0
+    let keepPolling = true
+
+    const schedule = (delayMs: number) => {
+      if (!live) return
+      if (timer !== undefined) clearTimeout(timer)
+      timer = setTimeout(() => {
+        timer = undefined
+        void load()
+      }, delayMs)
+    }
+
+    const load = async () => {
+      try {
+        const value = await callPluginRpc<ReviewStatusValue>(call, 'status', { [queryKey]: queryId })
+        if (!live) return
+        errors = 0
+        setConsecutiveErrors(0)
+        setPollError(null)
+        onValueRef.current(value)
+        keepPolling = value.review?.state === 'running'
+        if (keepPolling) schedule(STATUS_POLL_BASE_MS)
+      } catch (reason) {
+        if (!live) return
+        const panelError = toPanelError(reason)
+        if (panelError.code === 'disposed') {
+          keepPolling = false
+          setPollError(panelError)
+          return
+        }
+        errors += 1
+        setConsecutiveErrors(errors)
+        setPollError(panelError)
+        if (keepPolling) schedule(statusPollBackoffMs(errors))
+      }
+    }
+
+    void load()
+    return () => {
+      live = false
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+    }
+  }, [call, queryKey, queryId, enabled])
+
+  return { pollError, consecutiveErrors }
 }
 
 function ReviewIcon() {
@@ -255,27 +339,16 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
 
   // Track the latest review for this source session so the button flips to a
   // running chip while one is in flight; polling stops as soon as it settles.
-  useEffect(() => {
-    if (blank || subagent) return
-    let live = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const load = async () => {
-      try {
-        const value = await callPluginRpc<ReviewStatusValue>(call, 'status', { sourceSessionId: sessionId })
-        if (!live) return
-        setIsReviewSession(value.isReview === true)
-        setReview(value.review)
-        if (value.review?.state === 'running') timer = setTimeout(load, 2000)
-      } catch {
-        if (!live) return
-      }
-    }
-    void load()
-    return () => {
-      live = false
-      if (timer !== undefined) clearTimeout(timer)
-    }
-  }, [call, sessionId, blank, subagent])
+  const { pollError, consecutiveErrors } = useReviewStatusPoll(
+    call,
+    'sourceSessionId',
+    sessionId,
+    !blank && !subagent,
+    (value) => {
+      setIsReviewSession(value.isReview === true)
+      setReview(value.review)
+    },
+  )
 
   useEffect(() => {
     if (!open) return
@@ -317,6 +390,7 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
   if (blank || subagent || isReviewSession) return null
 
   const reviewing = review?.state === 'running'
+  const showPollWarning = pollError !== null && consecutiveErrors >= STATUS_POLL_ERROR_THRESHOLD
   const scopeText = scope === undefined
     ? (loadingScope ? t('scopeLoading') : '')
     : scope.kind === 'session'
@@ -326,12 +400,12 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
   return (
     <div ref={rootRef} className="qrv-root">
       {reviewing ? (
-        <Tooltip label={t('title')} side="bottom" gap={4}>
+        <Tooltip label={showPollWarning ? `${t('title')} · ${t('pollRetrying')}` : t('title')} side="bottom" gap={4}>
           <Button
             variant="ghost"
             size="sm"
             icon={<ReviewIcon />}
-            aria-label={t('running')}
+            aria-label={showPollWarning ? `${t('running')} · ${t('pollRetrying')}` : t('running')}
             onClick={() => review && reveal(review.reviewSessionId)}
           >
             {t('running')}
@@ -686,26 +760,15 @@ export function QuickReviewTab({ useResource, useTabInfo, SessionProvider, rende
 
   const text = useCallback((key: Key) => (t ?? ((k: Key) => en[k]))(key), [t])
 
-  useEffect(() => {
-    if (reviewSessionId === undefined || call === undefined) return
-    let live = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const load = async () => {
-      try {
-        const value = await callPluginRpc<ReviewStatusValue>(call, 'status', { reviewSessionId })
-        if (!live) return
-        setStatus(value.review)
-        if (value.review?.state === 'running') timer = setTimeout(load, 2000)
-      } catch {
-        if (!live) return
-      }
-    }
-    void load()
-    return () => {
-      live = false
-      if (timer !== undefined) clearTimeout(timer)
-    }
-  }, [call, reviewSessionId])
+  const { pollError, consecutiveErrors } = useReviewStatusPoll(
+    call,
+    'reviewSessionId',
+    reviewSessionId,
+    reviewSessionId !== undefined && call !== undefined,
+    (value) => {
+      setStatus(value.review)
+    },
+  )
 
   const resend = useCallback(async () => {
     if (reviewSessionId === undefined || call === undefined) return
@@ -723,10 +786,15 @@ export function QuickReviewTab({ useResource, useTabInfo, SessionProvider, rende
 
   const label = stateText(status?.state, text)
   const reason = status?.state === 'failed' ? reasonText(status.error, text) : ''
+  const showPollWarning = pollError !== null && consecutiveErrors >= STATUS_POLL_ERROR_THRESHOLD
+  const statusText = [
+    label !== '' ? `${label}${reason !== '' ? ` · ${reason}` : ''}` : '',
+    showPollWarning ? text('pollRetrying') : '',
+  ].filter(Boolean).join(' · ')
   return (
     <div className="qrv-root qrv-tab" data-quick-review-tab="">
       <div className="qrv-tab-status">
-        {label !== '' && <span className="dsh-ui-hint" role="status">{label}{reason !== '' ? ` · ${reason}` : ''}</span>}
+        {statusText !== '' && <span className="dsh-ui-hint" role="status">{statusText}</span>}
         <span className="dsh-ui-spacer" />
         {call !== undefined && (
           <Button

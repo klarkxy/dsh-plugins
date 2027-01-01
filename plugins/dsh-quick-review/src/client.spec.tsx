@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it, vi } from 'vitest'
-import { QuickReviewAction, ReviewConversationPanel } from './client.tsx'
+import { QuickReviewAction, QuickReviewTab, ReviewConversationPanel } from './client.tsx'
 
 /**
  * Renders the header action for real (see client-render.spec.tsx in
@@ -201,6 +201,201 @@ describe('embedded review panel', () => {
       await input.onWorkspaceSelected('unrelated-workspace', adopt)
       expect(adopt).not.toHaveBeenCalled()
     } finally {
+      await restore()
+    }
+  })
+})
+
+const runningReview = {
+  reviewSessionId: 'review-1',
+  sourceSessionId: 's1',
+  state: 'running' as const,
+  model: { provider: 'p1', model: 'm1' },
+  scope: { kind: 'workspace' as const },
+}
+
+const sentReview = {
+  ...runningReview,
+  state: 'sent' as const,
+}
+
+describe('quick review status polling resilience', () => {
+  it('retries toolbar status polling after a transient RPC error and converges when completed', async () => {
+    vi.useFakeTimers()
+    const { dom, root, restore } = mount()
+    try {
+      let attempt = 0
+      const call = vi.fn(async (endpoint: string) => {
+        if (endpoint !== 'status') return { ok: true, value: {} }
+        attempt += 1
+        if (attempt === 1) return { ok: true, value: { review: runningReview } }
+        if (attempt === 2) throw new Error('transient network error')
+        return { ok: true, value: { review: sentReview } }
+      })
+      const useSession = ((selector: (snapshot: Record<string, unknown>) => unknown) => selector({})) as never
+      const t = ((key: string) => key) as never
+      const document = dom.window.document
+
+      await act(async () => {
+        root.render(
+          <QuickReviewAction
+            sessionId="s1"
+            useSession={useSession}
+            call={call}
+            t={t}
+          />,
+        )
+      })
+
+      expect(call).toHaveBeenCalledTimes(1)
+      expect(document.querySelector('button[aria-label="running"]')).not.toBeNull()
+
+      // Poll 2 fails with a transient error; UI stays in running state and schedules retry.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000)
+      })
+      expect(call).toHaveBeenCalledTimes(2)
+      expect(document.querySelector('button[aria-label="running"]')).not.toBeNull()
+
+      // Poll 3 succeeds with settled state; toolbar chip restores to the review trigger and stops polling.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000)
+      })
+      expect(call).toHaveBeenCalledTimes(3)
+      expect(document.querySelector('button[aria-label="running"]')).toBeNull()
+      expect(document.querySelector('button[aria-label="title"]')).not.toBeNull()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+      expect(call).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+      await restore()
+    }
+  })
+
+  it('applies bounded exponential backoff, surfaces persistent poll errors, and recovers in QuickReviewTab', async () => {
+    vi.useFakeTimers()
+    const { dom, root, restore } = mount()
+    try {
+      let attempt = 0
+      const call = vi.fn(async (endpoint: string) => {
+        if (endpoint !== 'status') return { ok: true, value: {} }
+        attempt += 1
+        if (attempt === 1) return { ok: true, value: { review: runningReview } }
+        if (attempt >= 2 && attempt <= 6) throw new Error(`transient error #${attempt}`)
+        if (attempt === 7) return { ok: true, value: { review: runningReview } }
+        return { ok: true, value: { review: sentReview } }
+      })
+      const t = ((key: string) => key) as never
+      const document = dom.window.document
+
+      await act(async () => {
+        root.render(
+          <QuickReviewTab
+            useResource={(() => ({ value: undefined })) as never}
+            useTabInfo={(() => ({ tab: { contentId: 'dsh-resource://quickreview/session/review-1?source=s1' } })) as never}
+            SessionProvider={(({ children }: { children: unknown }) => children) as never}
+            renderSlot={(() => null) as never}
+            call={call}
+            t={t}
+          />,
+        )
+      })
+
+      expect(call).toHaveBeenCalledTimes(1)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('statusRunning')
+
+      // Error 1 at +2000ms -> schedules +2000ms backoff.
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(call).toHaveBeenCalledTimes(2)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('statusRunning')
+
+      // Error 2 at +2000ms -> schedules +4000ms backoff.
+      await act(async () => { await vi.advanceTimersByTimeAsync(1999) })
+      expect(call).toHaveBeenCalledTimes(2)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(call).toHaveBeenCalledTimes(3)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('statusRunning')
+
+      // Error 3 at +4000ms -> schedules +8000ms backoff and surfaces retryable status without overwriting running.
+      await act(async () => { await vi.advanceTimersByTimeAsync(3999) })
+      expect(call).toHaveBeenCalledTimes(3)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(call).toHaveBeenCalledTimes(4)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('statusRunning · pollRetrying')
+
+      // Error 4 at +8000ms -> schedules +16000ms backoff.
+      await act(async () => { await vi.advanceTimersByTimeAsync(7999) })
+      expect(call).toHaveBeenCalledTimes(4)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(call).toHaveBeenCalledTimes(5)
+
+      // Error 5 at +16000ms -> capped at +16000ms backoff.
+      await act(async () => { await vi.advanceTimersByTimeAsync(15999) })
+      expect(call).toHaveBeenCalledTimes(5)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(call).toHaveBeenCalledTimes(6)
+
+      // Attempt 7 at +16000ms succeeds with running -> resets backoff to 2000ms and clears retry warning.
+      await act(async () => { await vi.advanceTimersByTimeAsync(15999) })
+      expect(call).toHaveBeenCalledTimes(6)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(call).toHaveBeenCalledTimes(7)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('statusRunning')
+
+      // Attempt 8 at +2000ms converges to sent and stops polling.
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(call).toHaveBeenCalledTimes(8)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('statusSent')
+      const resendButton = document.querySelector<HTMLButtonElement>('button')!
+      expect(resendButton.disabled).toBe(false)
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(20000) })
+      expect(call).toHaveBeenCalledTimes(8)
+    } finally {
+      vi.useRealTimers()
+      await restore()
+    }
+  })
+
+  it('clears the pending backoff retry timer on unmount', async () => {
+    vi.useFakeTimers()
+    const { root, restore } = mount()
+    try {
+      let attempt = 0
+      const call = vi.fn(async (endpoint: string) => {
+        if (endpoint !== 'status') return { ok: true, value: {} }
+        attempt += 1
+        if (attempt === 1) return { ok: true, value: { review: runningReview } }
+        throw new Error('transient error')
+      })
+      const useSession = ((selector: (snapshot: Record<string, unknown>) => unknown) => selector({})) as never
+      const t = ((key: string) => key) as never
+
+      await act(async () => {
+        root.render(
+          <QuickReviewAction
+            sessionId="s1"
+            useSession={useSession}
+            call={call}
+            t={t}
+          />,
+        )
+      })
+      expect(call).toHaveBeenCalledTimes(1)
+
+      // Poll 2 fails and schedules a retry timer.
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(call).toHaveBeenCalledTimes(2)
+
+      // Unmount during the pending backoff window; no further polls should fire.
+      await act(async () => root.unmount())
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+      expect(call).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
       await restore()
     }
   })
