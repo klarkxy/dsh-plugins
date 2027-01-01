@@ -1,11 +1,10 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, relative as relativePath, resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { OFFICIAL_THEME_TOKEN_NAMES, OFFICIAL_FOCUS_RING, officialElevation, officialFocus, officialUiCss } from './official-ui'
 
-const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
+const repoRoot = resolve(import.meta.dirname, '../../..')
 const pluginsRoot = join(repoRoot, 'plugins')
 
 /**
@@ -89,7 +88,7 @@ const DEFINITIONS = new Set([
 function filesWithStyling(): string[] {
   return sourceFiles(pluginsRoot)
     .filter(file => /--ds[wh]-/.test(readFileSync(file, 'utf8')))
-    .filter(file => !DEFINITIONS.has(file.slice(repoRoot.length).replaceAll('\\', '/')))
+    .filter(file => !DEFINITIONS.has(relativePath(repoRoot, file).replaceAll('\\', '/')))
 }
 
 describe('official UI contract', () => {
@@ -104,7 +103,7 @@ describe('official UI contract', () => {
   it('lets plugin styling reference nothing but official tokens', () => {
     const offenders: string[] = []
     for (const file of filesWithStyling()) {
-      const relative = file.slice(repoRoot.length)
+      const relative = relativePath(repoRoot, file)
       for (const token of new Set(customProperties(readFileSync(file, 'utf8')))) {
         // Private `--_name` custom properties (e.g. a component's animated
         // position channel, `--_p`) are author-owned values, not theme tokens.
@@ -201,7 +200,7 @@ describe('official UI contract', () => {
     // with a negative lookahead silently backtracks into the fallback itself.
     const offenders: string[] = []
     for (const file of filesWithStyling()) {
-      const relative = file.slice(repoRoot.length)
+      const relative = relativePath(repoRoot, file)
       const text = readFileSync(file, 'utf8')
       for (const match of text.matchAll(/var\(\s*(--ds[wh]?[a-z0-9-]*)\s*,\s*([^)]+)\)/g)) {
         const [, token, fallback] = match
@@ -224,7 +223,7 @@ describe('official UI contract', () => {
 
     const offenders: string[] = []
     for (const file of files) {
-      const relative = file.slice(repoRoot.length).replaceAll('\\', '/')
+      const relative = relativePath(repoRoot, file).replaceAll('\\', '/')
       offenders.push(...findFocusOutlineOffenders(readFileSync(file, 'utf8'), relative))
     }
     expect(offenders).toEqual([])

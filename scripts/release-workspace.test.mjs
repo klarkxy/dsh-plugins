@@ -2,12 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { orderedPackages, packRelease, publishManifest, releaseCandidates, releaseWorkspace } from './release-workspace.mjs';
 import { validateHeldDependencies } from './publish-npm.mjs';
 import { discoverPackages } from './release-target.mjs';
-import { fileURLToPath } from 'node:url';
 function fixture(t) { const root = mkdtempSync(join(tmpdir(), 'dsh-workspace-release-')); t.after(() => rmSync(root, { recursive: true, force: true })); return root; }
 function writePackage(root, name, dependencies = {}) {
   const directory = `plugins/${name.split('/').pop()}`;
@@ -131,7 +130,7 @@ test('review holds reject malformed, duplicate and unknown package entries', t =
 });
 
 test('this repository excludes review holds and private development packages', () => {
-  const root = fileURLToPath(new URL('../', import.meta.url));
+  const root = resolve(import.meta.dirname, '..');
   const holds = JSON.parse(readFileSync(join(root, 'scripts/npm-release-holds.json'), 'utf8'));
   const candidates = new Set(releaseWorkspace(root, discoverPackages(root)).candidates.map(pkg => pkg.name));
   for (const entry of holds.packages) assert.equal(candidates.has(entry.name), false, entry.name);

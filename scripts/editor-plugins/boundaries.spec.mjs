@@ -1,8 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const root = resolve(import.meta.dirname, '../..')
 const migration = JSON.parse(readFileSync(join(root, 'scripts/editor-plugin-migration.json'), 'utf8'))
 const selected = new Set(migration.packages.map(pkg => pkg.name))
 /** Shared support package every feature depends on; not an Editor plugin itself. */

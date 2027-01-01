@@ -24,7 +24,7 @@ import * as fs from 'node:fs/promises'
 import * as net from 'node:net'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 
 const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN|COOKIE/i
 const COLOR_SCHEMES = new Set(['light', 'dark', 'no-preference'])
@@ -41,7 +41,7 @@ const LOCKED_ENV_NAMES = new Set([
   'NPM_CONFIG_GLOBALCONFIG',
 ])
 const SKIP_MOUNT_ENTRIES = new Set(['node_modules', '.git', 'package.json'])
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
+const SCRIPT_DIR = import.meta.dirname
 const MOCK_SHELL_SCENARIO = path.join(SCRIPT_DIR, '..', 'references', 'mock-shell-scenario.mjs')
 
 export function redactTokens(input) {
@@ -1170,7 +1170,7 @@ export async function runIsolatedAcceptance(opts) {
 function invokedAsCli() {
   const entry = process.argv[1]
   if (!entry) return false
-  try { return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url)) } catch { return path.resolve(entry) === path.resolve(fileURLToPath(import.meta.url)) }
+  try { return realpathSync(entry) === realpathSync(import.meta.filename) } catch { return path.resolve(entry) === path.resolve(import.meta.filename) }
 }
 
 if (invokedAsCli()) {

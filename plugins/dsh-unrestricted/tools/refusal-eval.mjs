@@ -16,11 +16,11 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { isRefusalText } from '../src/refusal.ts'
 import { TAIL_REMINDER } from '../src/reminder.ts'
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
+const ROOT = dirname(import.meta.dirname)
 const PATCH = resolve(ROOT, 'cordis.patch.yml')
 
 /** Arguments accepted by the runner. */

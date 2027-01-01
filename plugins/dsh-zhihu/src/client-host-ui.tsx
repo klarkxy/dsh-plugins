@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { Button, DisclosureRow, IconChecklistOutlineRegular, Input as OfficialInput, type ButtonVariant } from '@deepseek-ai/dsh-client-ui-primitives';
 
 /**
@@ -143,8 +143,6 @@ const BUTTON_VARIANT: Record<NonNullable<ZhihuButtonProps['variant']>, ButtonVar
   icon: 'ghost',
 }
 
-export const ZhihuButton = forwardRef<HTMLButtonElement, ZhihuButtonProps>(
-  function ZhihuButton({ variant, className, ...rest }, ref) {
-    return <Button ref={ref} variant={BUTTON_VARIANT[variant ?? 'default']} className={className} {...rest} />
-  },
-)
+export function ZhihuButton({ variant, className, ref, ...rest }: ZhihuButtonProps & { ref?: Ref<HTMLButtonElement> }) {
+  return <Button ref={ref} variant={BUTTON_VARIANT[variant ?? 'default']} className={className} {...rest} />
+}

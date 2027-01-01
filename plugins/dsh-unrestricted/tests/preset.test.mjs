@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const patchUrl = new URL("../cordis.patch.yml", import.meta.url);
-const pkgRoot = fileURLToPath(new URL("..", import.meta.url));
+const pkgRoot = resolve(import.meta.dirname, "..");
 const patch = readFileSync(patchUrl, "utf8");
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const contracts = readFileSync(new URL("../src/contracts.ts", import.meta.url), "utf8");
@@ -388,7 +389,7 @@ test("package manifest declares the browser half the bundle row loads", () => {
 test("package manifest packs every declared file and credits upstream in NOTICE.md", () => {
   for (const name of ["icon.svg", "cordis.patch.yml", "README.md", "README.en.md",
     "NOTICE.md", "LICENSE", "locale/en.json", "locale/zh.json"]) {
-    assert.ok(existsSync(`${pkgRoot}${name}`), name);
+    assert.ok(existsSync(join(pkgRoot, name)), name);
   }
   for (const name of ["cordis.patch.yml", "icon.svg", "NOTICE.md", "LICENSE"]) {
     assert.ok(manifest.files.includes(name), name);

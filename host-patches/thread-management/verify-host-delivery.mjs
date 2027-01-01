@@ -3,8 +3,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const root = path.resolve(import.meta.dirname, '../..')
 const scratch = path.join(root, '.scratch/thread-management')
 const output = path.join(root, 'host-patches/thread-management')
 const manifest = JSON.parse(fs.readFileSync(path.join(output, 'manifest.json'), 'utf8'))

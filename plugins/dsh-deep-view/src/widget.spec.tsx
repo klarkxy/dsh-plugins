@@ -681,7 +681,7 @@ describe('element follow-ups', () => {
     await act(async () => third.unmount())
   })
 
-  it('guards OptionsInput keys and noMotion metrics', async () => {
+  it('guards OptionsInput keys and renders metrics immediately', async () => {
     const onSubmit = vi.fn()
     const root = createRoot(document.getElementById('root')!)
     await act(async () => root.render(<WidgetCard
@@ -694,7 +694,6 @@ describe('element follow-ups', () => {
         ],
       }}
       onSubmit={onSubmit}
-      noMotion
       labels={labels}
     />))
     expect(document.querySelector('.dvui-metric-value')?.textContent).toBe('98.5')

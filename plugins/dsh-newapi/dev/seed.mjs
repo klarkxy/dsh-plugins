@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 const username = process.env.NEWAPI_ADMIN_USER || 'dshdev'
 const password = process.env.NEWAPI_ADMIN_PASSWORD || 'dshdev12345'
-const defaultOut = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.scratch/newapi-dev/creds.json')
+const defaultOut = resolve(import.meta.dirname, '../../../.scratch/newapi-dev/creds.json')
 const outFile = resolve(process.env.NEWAPI_CREDS_OUT || defaultOut)
 const scopes = ['api_key:read', 'api_key:reveal', 'api_key:write', 'profile:read']
 

@@ -6,9 +6,7 @@ import { ZhihuButton, type ZhihuButtonProps } from './client-host-ui.tsx'
 
 type Props = ZhihuButtonProps
 function render(props: Props, ref: Ref<HTMLButtonElement> = null) {
-  return (ZhihuButton as unknown as {
-    render(props: Props, ref: Ref<HTMLButtonElement>): ReactElement<Props & { ref?: Ref<HTMLButtonElement> }>
-  }).render(props, ref)
+  return ZhihuButton({ ...props, ref }) as ReactElement<Props & { ref?: Ref<HTMLButtonElement> }>
 }
 
 describe('portable Zhihu button adapter', () => {

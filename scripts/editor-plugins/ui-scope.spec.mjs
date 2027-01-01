@@ -1,10 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
-const plugins = fileURLToPath(new URL('../../plugins/', import.meta.url))
+const plugins = resolve(import.meta.dirname, '../../plugins')
 // Independent of the CSS being checked: deriving roots from its selectors
 // would allow a newly introduced global rule to approve itself.
 const roots = {

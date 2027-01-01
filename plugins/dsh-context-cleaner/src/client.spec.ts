@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { beforeEach, describe, expect, it } from 'vitest'
 
@@ -10,11 +9,11 @@ import { beforeEach, describe, expect, it } from 'vitest'
  * exercised the way the host loads it: the file is evaluated in a fresh
  * context whose only global is the module loader.
  *
- * The path is resolved from `import.meta.url` rather than through `new URL`,
+ * The path is resolved from `import.meta.dirname` rather than through `new URL`,
  * because the jsdom environment replaces the global URL with one that resolves
  * against the document base.
  */
-const source = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '..', 'client.js'), 'utf8')
+const source = readFileSync(resolve(import.meta.dirname, '..', 'client.js'), 'utf8')
 
 type Registration = { id: string; factory: () => { apply: (ctx: unknown) => void } }
 

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { DEEP_VIEW_FENCE_LANGUAGES, compileDeepUi, parseDeepUi } from './parser.ts'
@@ -122,7 +122,7 @@ describe('legacy JSON forms, fence aliases, and retired components', () => {
   })
 
   it('keeps the inline show_canvas surface in the tool contract', () => {
-    const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8')
+    const source = readFileSync(join(import.meta.dirname, 'index.ts'), 'utf8')
     expect(source).toContain("enum: ['inline', 'sidebar']")
     expect(source).toContain("input.surface === 'inline'")
   })

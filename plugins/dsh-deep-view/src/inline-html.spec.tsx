@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { join, resolve } from 'node:path'
 import { act } from 'react'
 import { JSDOM, VirtualConsole } from 'jsdom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -290,12 +290,12 @@ describe('inline HTML card sandbox shell', () => {
     expect(MORPHDOM_SOURCE).toContain('morphdom 2.7.8')
     expect(MORPHDOM_SOURCE).toContain('MIT License')
     expect(MORPHDOM_SOURCE).toContain('Copyright (c) Patrick Steele-Idem')
-    const packageDir = fileURLToPath(new URL('../', import.meta.url))
-    const notice = readFileSync(`${packageDir}NOTICE`, 'utf8')
+    const packageDir = resolve(import.meta.dirname, '..')
+    const notice = readFileSync(join(packageDir, 'NOTICE'), 'utf8')
     expect(notice).toContain('## morphdom (MIT License)')
     expect(notice).toContain('dist/morphdom-umd.js')
     expect(notice).toContain('Copyright (c) Patrick Steele-Idem')
-    const vendored = readFileSync(`${packageDir}src/canvas/vendor-morphdom.ts`, 'utf8')
+    const vendored = readFileSync(join(packageDir, 'src/canvas/vendor-morphdom.ts'), 'utf8')
     expect(vendored).toContain('The MIT License (MIT)')
     expect(vendored).toContain('Copyright (c) Patrick Steele-Idem')
     expect(vendored).toContain('https://github.com/patrick-steele-idem/morphdom')

@@ -10,9 +10,9 @@
  */
 
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 
-const pkgRoot = fileURLToPath(new URL('..', import.meta.url))
+const pkgRoot = resolve(import.meta.dirname, '..')
 const ourPatch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 const hostManifest = import.meta.resolve('@deepseek-ai/dsh-web-app/package.json')
 const hostPatch = readFileSync(new URL('./presets/standard.patch.yml', hostManifest), 'utf8')

@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 // Keep the Git-published Discover index in sync with catalog.json and npm.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 
 import { fetchPackage } from "./npm.mjs";
 import { derive, marketIndex, validateCatalog } from "./render.mjs";
 
-const here = dirname(fileURLToPath(import.meta.url));
+const here = import.meta.dirname;
 const output = resolve(here, "..", "index.json");
 const check = process.argv.length === 3 && process.argv[2] === "--check";
 if (!check && process.argv.length !== 2) throw new Error("Usage: node site/market.mjs [--check]");

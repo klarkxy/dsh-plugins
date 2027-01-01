@@ -6,9 +6,8 @@
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const RANGE_API = "https://api.npmjs.org/downloads/range";
 
 export const AGGREGATE_SLUG = "all";
@@ -302,7 +301,7 @@ async function main() {
   console.log(`wrote ${written.length} charts to ${path.relative(REPO_ROOT, outDir)} (${rangeLabel})`);
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename;
 if (isMain) {
   main().catch((error) => {
     console.error(error.message);

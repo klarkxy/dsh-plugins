@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import { JSDOM } from "jsdom";
 import { overlayLocalDocs } from "./local.mjs";
@@ -447,7 +446,7 @@ test("overlayLocalDocs overlays in-repo READMEs, referenced assets, and legal fi
 });
 
 test("real workspace READMEs render cleanly with local overlay and stripSiteChrome", () => {
-  const repoRoot = fileURLToPath(new URL("../", import.meta.url));
+  const repoRoot = resolve(import.meta.dirname, "..");
   const data = fixture();
   overlayLocalDocs(catalog, data, repoRoot);
   const files = renderSite(catalog, data, { generatedAt: "2026-03-01T00:00:00.000Z" });

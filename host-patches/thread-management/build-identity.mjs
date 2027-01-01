@@ -2,7 +2,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { fileURLToPath } from 'node:url'
 
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex')
 const sorted = entries => Object.fromEntries(Object.entries(entries).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0))
@@ -101,7 +100,7 @@ export function assertBuildIdentity(host, manifest) {
   return current
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   const [host, manifestFile] = process.argv.slice(2)
   if (!host || !manifestFile) throw new Error('Usage: node build-identity.mjs <host directory> <accepted manifest.json>')
   console.log(JSON.stringify(createBuildIdentity(host, JSON.parse(fs.readFileSync(manifestFile, 'utf8'))), null, 2))

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { historyDigest, inputsAfter, isTaskInput, localTitle, messageKey, replayHeader, textOf } from './history.ts'
 import { existsSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import type { ContentBlock as AcpContentBlock, McpServer as AcpMcpServer, PromptResponse, SessionConfigOption, SessionNotification } from '@agentclientprotocol/sdk'
 import { isAgentLoopRequest, LlmAdapter, LlmError, QUOTA_EXCEEDED_CODE, resolveRetryPolicy, ToolCallId, type GenerateOptions, type LlmModelInfo, type LlmResolvedModelInfo, type LlmProviderInfo, type ResolvedRetryPolicy, type StreamChunk, type ContentBlock, type LlmFailure, type ToolSchema } from '@deepseek-ai/dsh-llm'
 import { Channel, streamWithCleanup, untilAbort } from './channel.ts'
@@ -344,9 +344,9 @@ function unavailableResult(reason = 'tool result unavailable'): McpToolResult {
 }
 
 function stdioForwarderPath(): string {
-  const built = fileURLToPath(new URL('./mcp-stdio-forwarder.js', import.meta.url))
+  const built = join(import.meta.dirname, 'mcp-stdio-forwarder.js')
   if (existsSync(built)) return built
-  return fileURLToPath(new URL('./mcp-stdio-forwarder.mjs', import.meta.url))
+  return join(import.meta.dirname, 'mcp-stdio-forwarder.mjs')
 }
 
 export class AcpLlmAdapter extends LlmAdapter {

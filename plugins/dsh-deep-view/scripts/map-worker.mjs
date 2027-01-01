@@ -1,10 +1,9 @@
 // Embed MapLibre's official browser worker as data in the on-demand map module.
 // DSH creates no extra module-table entries and the model never supplies code.
 import { readFileSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 
-const here = dirname(fileURLToPath(import.meta.url))
+const here = import.meta.dirname
 const source = resolve(here, '../../../node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs')
 const target = resolve(here, '../src/map-worker.generated.ts')
 const worker = readFileSync(source, 'utf8')

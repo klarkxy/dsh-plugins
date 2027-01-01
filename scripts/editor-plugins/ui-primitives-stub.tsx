@@ -32,22 +32,21 @@ export type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'toolbar'
  * carries the variant in a hashed CSS-module class rather than in an attribute —
  * so the double must not surface `variant` on the DOM either, or a spec
  * asserting that adapter-only props do not leak would see it. */
-export const Button = React.forwardRef<HTMLButtonElement, {
+export function Button({ variant = 'ghost', size, icon, className, children, ref, ...rest }: {
   variant?: ButtonVariant
   size?: 'md' | 'sm'
   icon?: React.ReactNode
   className?: string
   children?: React.ReactNode
-} & React.ButtonHTMLAttributes<HTMLButtonElement>>(function Button(
-  { variant = 'ghost', size, icon, className, children, ...rest }, ref,
-) {
+  ref?: React.Ref<HTMLButtonElement>
+} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return h('button', {
     ...rest,
     ref,
     type: rest.type ?? 'button',
     className: cx('dsh-stub-button', `dsh-stub-button--${variant}`, size && `dsh-stub-button--${size}`, className),
   }, icon, children)
-})
+}
 
 export type TagTone =
   | 'outline' | 'solid' | 'neutral' | 'quiet' | 'success' | 'info' | 'warning' | 'danger'
@@ -101,13 +100,14 @@ export function Switch({ checked, onChange, label, disabled, title, className }:
 }
 
 /** The real Input is a wrapper span around a native input; keep that shape. */
-export const Input = React.forwardRef<HTMLInputElement, {
+export function Input({ icon, className, ref, ...rest }: {
   icon?: React.ReactNode
   className?: string
-} & React.InputHTMLAttributes<HTMLInputElement>>(function Input({ icon, className, ...rest }, ref) {
+  ref?: React.Ref<HTMLInputElement>
+} & React.InputHTMLAttributes<HTMLInputElement>) {
   return h('span', { className: cx('dsh-stub-input', className) },
     icon, h('input', { ...rest, ref, className: 'dsh-stub-input__control' }))
-})
+}
 
 export function Pill({ active, className, children, onClick, ...rest }: {
   active?: boolean
@@ -369,12 +369,13 @@ export type MenuEntry =
   | { type: 'label'; id: string; text: string }
 
 /** MenuSurface double: carries the real material marker and children (no macOS backing). */
-export const MenuSurface = React.forwardRef<HTMLDivElement, {
+export function MenuSurface({ compact: _compact, children, ref, ...rest }: {
   compact?: boolean
   children?: React.ReactNode
-} & React.ComponentPropsWithoutRef<'div'>>(function MenuSurface({ compact: _compact, children, ...rest }, ref) {
+  ref?: React.Ref<HTMLDivElement>
+} & React.ComponentPropsWithoutRef<'div'>) {
   return h('div', { 'data-menu-material': 'translucent', ...rest, ref }, children)
-})
+}
 
 /** MenuGroup double: a section with role="group" named by its heading, matching the real primitive. */
 export function MenuGroup({ label, children }: { label: string; children?: React.ReactNode }) {

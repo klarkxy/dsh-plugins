@@ -2,9 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { assertBuildIdentity } from './build-identity.mjs'
-const directory = path.dirname(fileURLToPath(import.meta.url))
+const directory = import.meta.dirname
 const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8'))
 const host = path.resolve(process.env.DSH_THREAD_HOST_SOURCE ?? manifest.hostSource)
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex')

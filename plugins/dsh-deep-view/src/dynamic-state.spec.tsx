@@ -312,7 +312,7 @@ describe('WidgetCard runtime: State, Action, when, clamping, swaps, and streamin
     ))
 
     const root = createRoot(document.getElementById('root')!)
-    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} noMotion />))
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
 
     expect(document.querySelector('.dvui-metric-value')?.textContent).toBe('0')
     expect(document.querySelector('.dvui-callout')).toBeNull()
@@ -354,7 +354,7 @@ describe('WidgetCard runtime: State, Action, when, clamping, swaps, and streamin
     ))
 
     const root = createRoot(document.getElementById('root')!)
-    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} noMotion />))
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
 
     const metrics = () => [...document.querySelectorAll('.dvui-metric-value')].map(el => el.textContent)
     const range = () => document.querySelector<HTMLInputElement>('input[type=range]')!
@@ -386,7 +386,7 @@ describe('WidgetCard runtime: State, Action, when, clamping, swaps, and streamin
     ))
 
     const root = createRoot(document.getElementById('root')!)
-    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} noMotion />))
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
 
     // Slider is hidden, yet the metric referencing it still evaluates 25 + 10 = 35
     expect(document.querySelector('input[type=range]')).toBeNull()
@@ -414,14 +414,14 @@ describe('WidgetCard runtime: State, Action, when, clamping, swaps, and streamin
 
     const onSubmit = vi.fn()
     const root = createRoot(document.getElementById('root')!)
-    await act(async () => root.render(<WidgetCard view={v1} t={t} labels={labels} streaming noMotion onSubmit={onSubmit} />))
+    await act(async () => root.render(<WidgetCard view={v1} t={t} labels={labels} streaming onSubmit={onSubmit} />))
 
     await act(async () => document.querySelector<HTMLButtonElement>('button.dvui-action')!.click())
     expect(document.querySelector('.dvui-metric-value')?.textContent).toBe('1')
     expect(onSubmit).not.toHaveBeenCalled()
 
     // Stream update arrives: touched `count` stays 1, new `tag` state initializes to "v2"
-    await act(async () => root.render(<WidgetCard view={v2} t={t} labels={labels} streaming={false} noMotion onSubmit={onSubmit} />))
+    await act(async () => root.render(<WidgetCard view={v2} t={t} labels={labels} streaming={false} onSubmit={onSubmit} />))
     expect(document.querySelector('.dvui-metric-value')?.textContent).toBe('1')
     expect(document.querySelector('.dvui-badge')?.textContent).toBe('v2')
 
@@ -432,7 +432,7 @@ describe('WidgetCard runtime: State, Action, when, clamping, swaps, and streamin
     expect(validateViewAnswer(v2, 'send', { inputs: { qty: 3 } })).toEqual({ inputs: { qty: 3 } })
 
     // Closed/settled disables Action buttons
-    await act(async () => root.render(<WidgetCard view={v2} t={t} labels={labels} closed noMotion onSubmit={onSubmit} />))
+    await act(async () => root.render(<WidgetCard view={v2} t={t} labels={labels} closed onSubmit={onSubmit} />))
     expect(document.querySelector<HTMLButtonElement>('button.dvui-action')!.disabled).toBe(true)
 
     await act(async () => root.unmount())
@@ -460,7 +460,7 @@ describe('WidgetCard runtime: State, Action, when, clamping, swaps, and streamin
     }
 
     const root = createRoot(document.getElementById('root')!)
-    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} noMotion />))
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
 
     await act(async () => document.querySelector<HTMLButtonElement>('button.dvui-action')!.click())
     const inputs = [...document.querySelectorAll<HTMLInputElement>('input[type=text]')]
@@ -519,7 +519,7 @@ describe('WidgetCard runtime: State, Action, when, clamping, swaps, and streamin
     ))
 
     const root = createRoot(document.getElementById('root')!)
-    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} noMotion />))
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
 
     const selectedTab = () => document.querySelector<HTMLButtonElement>('[role=tab][aria-selected="true"]')?.textContent
     expect(selectedTab()).toBe('Overview')
@@ -561,7 +561,6 @@ describe('WidgetCard runtime: State, Action, when, clamping, swaps, and streamin
         view={view}
         t={t}
         labels={labels}
-        noMotion
         values={stored}
         onValuesChange={next => { stored = next; renderRev(view) }}
       />,
@@ -601,7 +600,7 @@ describe('WidgetCard runtime: State, Action, when, clamping, swaps, and streamin
     }
 
     const root = createRoot(document.getElementById('root')!)
-    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} noMotion />))
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} />))
 
     const customInput = () => document.querySelector<HTMLInputElement>('.dvui-custom-input')!
     expect(customInput().value).toBe('')
@@ -631,7 +630,7 @@ describe('WidgetCard runtime: State, Action, when, clamping, swaps, and streamin
 
     const onSubmit = vi.fn()
     const root = createRoot(document.getElementById('root')!)
-    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} noMotion onSubmit={onSubmit} />))
+    await act(async () => root.render(<WidgetCard view={view} t={t} labels={labels} onSubmit={onSubmit} />))
 
     const input = document.querySelector<HTMLInputElement>('input[type=text]')!
     await act(async () => {

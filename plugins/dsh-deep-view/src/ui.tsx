@@ -1,7 +1,7 @@
 // Migrated from deep-view/src/react/ui.js (Apache-2.0).
 // Small, host-neutral labels and SVG controls; no private color tokens.
-import { forwardRef, useSyncExternalStore } from 'react'
-import type { HTMLAttributes, ReactNode } from 'react'
+import { useSyncExternalStore } from 'react'
+import type { HTMLAttributes, ReactNode, Ref } from 'react'
 import { getDocumentColorSchemeSnapshot, subscribeDocumentColorScheme } from './canvas/theme-bridge.ts'
 
 export type ViewT = (key: string, params?: Record<string, unknown>) => string
@@ -20,11 +20,11 @@ export function useDvuiColorScheme(): 'light' | 'dark' {
 }
 
 /** Root container carrying `.dvui-root` and reactive `data-dvui-scheme`. */
-export const DvuiRoot = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(function DvuiRoot({ className, style, ...rest }, ref) {
+export function DvuiRoot({ className, style, ref, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement> }) {
   const scheme = useDvuiColorScheme()
   const classes = className ? `dvui-root ${className}` : 'dvui-root'
   return <div ref={ref} {...rest} className={classes} data-dvui-scheme={scheme} style={{ colorScheme: scheme, ...style }} />
-})
+}
 
 export function LineIcon({ paths }: { paths: string[] }) {
   return <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths.map((d, index) => <path key={index} d={d} />)}</svg>

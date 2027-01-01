@@ -10,7 +10,6 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 /** Marker that identifies the execution-mode block inside a persona prefix. */
 export const CONTRACT_MARKER = '## Unrestricted local execution mode'
@@ -31,7 +30,7 @@ export const PTC_NOTE = ' The unrestricted delivery contract above governs the c
  * @returns the directory containing this package's `package.json`.
  */
 export function packageRoot(): string {
-  let directory = dirname(fileURLToPath(import.meta.url))
+  let directory = import.meta.dirname
   for (let depth = 0; depth < 8; depth += 1) {
     if (existsSync(join(directory, 'package.json'))) return directory
     directory = dirname(directory)

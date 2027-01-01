@@ -67,8 +67,6 @@ export type WidgetCardProps = {
   actions?: WidgetCardActions
   /** Make the card body keyboard-focusable as a named scroll region (e.g. inside the capped composer dock). */
   scrollableBody?: boolean
-  /** @deprecated Numeric values always render immediately. */
-  noMotion?: boolean
 }
 type Ctx = {
   charts: Map<ViewNode, string>
@@ -651,10 +649,6 @@ function WidgetNode({ node, ctx, Markdown, labels, t, path, skeletons }: { node:
   }
 }
 export function WidgetView({ view, onSubmit, onFillDraft, settled = false, closed = false, answer = null, busy = false, ButtonComponent, t = english, labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }, Markdown = FallbackMarkdown, values: controlled, onValuesChange, skeletons, resolveImage, ask, scopeRef }: Omit<WidgetCardProps, 'title' | 'onAsk'> & {
-  /** @deprecated Charts now own their menus. */
-  registerChart?: unknown
-  /** @deprecated Charts refresh themselves. */
-  refreshCharts?: () => void
   ask?: AskHandler; /** Receives the live value scope, so a card-level copy reads current values. */ scopeRef?: { current: ((name: string) => unknown) | undefined } }) {
   const skeletonAt = useMemo(() => skeletonLookup(skeletons), [skeletons])
   const stateDefaults = useMemo(() => viewState(view), [view])

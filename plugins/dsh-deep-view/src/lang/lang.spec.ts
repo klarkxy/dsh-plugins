@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { resolve, viewScope } from '../core/index.js'
 import { T, compileDeepUiLang, mergePatch, mergeStatements, parseDeepUiLang, patchRewritesTitle, tokenize, withTitleStatement } from './index.ts'
@@ -583,8 +583,8 @@ describe('deepui-lang chart ids', () => {
 })
 
 describe('deepui-lang vendoring', () => {
-  const langDir = fileURLToPath(new URL('.', import.meta.url))
-  const read = (name: string) => readFileSync(`${langDir}${name}`, 'utf8')
+  const langDir = import.meta.dirname
+  const read = (name: string) => readFileSync(join(langDir, name), 'utf8')
   it('keeps the MIT notice, the copyright line and the upstream path in every vendored file', () => {
     const upstream: Record<string, string> = {
       'tokens.ts': 'packages/lang-core/src/parser/tokens.ts',
@@ -605,7 +605,7 @@ describe('deepui-lang vendoring', () => {
     }
   })
   it('attributes the vendored parser in NOTICE', () => {
-    const notice = readFileSync(`${langDir}../../NOTICE`, 'utf8')
+    const notice = readFileSync(join(langDir, '../../NOTICE'), 'utf8')
     expect(notice).toContain('thesysdev/openui')
     expect(notice).toContain('@openuidev/lang-core')
     expect(notice).toContain('Copyright (c) 2011-2024 Thesys Inc.')

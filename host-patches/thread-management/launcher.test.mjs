@@ -5,10 +5,9 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 import { createBuildIdentity } from './build-identity.mjs'
 
-const directory = path.dirname(fileURLToPath(import.meta.url))
+const directory = import.meta.dirname
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex')
 const compiled = {
   'apps/cli/lib/bin.js': 'throw new Error("check must not start the host")\n',

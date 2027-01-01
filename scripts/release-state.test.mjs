@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, basename } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, basename, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { discoverPackages } from './release-target.mjs';
@@ -315,7 +314,7 @@ test('docs sync exactly while preserving ordinary prose and repository registry 
   assert.ok(readFileSync(join(root,'README.md'),'utf8').startsWith('Original prose.\n'));
   assert.throws(()=>main(root,['--fingerprint','@klarkxy/dsh-missing']),/Unknown package/);
   writeFileSync(join(root,'README.md'),'Missing markers');assert.throws(()=>syncStateDocs(root,workspace(root),true),/expected one/);
-  const repo=fileURLToPath(new URL('../',import.meta.url));syncStateDocs(repo,workspace(repo));
+  const repo=resolve(import.meta.dirname,'..');syncStateDocs(repo,workspace(repo));
   for(const pkg of workspace(repo).inventory) {
     assert.match(readFileSync(join(repo,pkg.directory,'README.md'),'utf8'),/<!-- release-state-note -->/);
     assert.match(readFileSync(join(repo,pkg.directory,'README.en.md'),'utf8'),/<!-- release-state-note -->/);

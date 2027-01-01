@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 
 const require = createRequire(import.meta.url);
-const packageRoot = new URL('../', import.meta.url);
+const packageRoot = resolve(import.meta.dirname, '..');
 
 try {
   require.resolve('@klarkxy/dsh-plugin-kit/contracts');
@@ -31,7 +31,7 @@ if (!process.env.npm_execpath) {
   throw new Error('prepare must run through a package manager (npm_execpath is missing)');
 }
 const result = spawnSync(process.execPath, [process.env.npm_execpath, 'run', 'build'], {
-  cwd: fileURLToPath(packageRoot),
+  cwd: packageRoot,
   stdio: 'inherit',
 });
 if (result.error) throw result.error;

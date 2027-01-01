@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { Script } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { compileDeepUi, parseDeepUi } from './parser.ts'
@@ -121,9 +121,9 @@ describe('model-facing Deep View protocols', () => {
   })
 
   it('states the 131072-char inline HTML limit without retired features in READMEs', () => {
-    const packageDir = fileURLToPath(new URL('../', import.meta.url))
-    const zh = readFileSync(`${packageDir}README.md`, 'utf8')
-    const en = readFileSync(`${packageDir}README.en.md`, 'utf8')
+    const packageDir = join(import.meta.dirname, '..')
+    const zh = readFileSync(join(packageDir, 'README.md'), 'utf8')
+    const en = readFileSync(join(packageDir, 'README.en.md'), 'utf8')
     for (const text of [zh, en]) {
       expect(text).toContain('131072')
       expect(text).not.toContain('show_widget')

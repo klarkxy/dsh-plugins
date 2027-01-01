@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
 import semver from 'semver'
 
-const root = fileURLToPath(new URL('../', import.meta.url))
+const root = resolve(import.meta.dirname, '..')
 const read = path => JSON.parse(readFileSync(join(root, path), 'utf8'))
 const manifest = read('package.json')
 const official = name => /^@deepseek-ai\/dsh(?:-|$)/.test(name)

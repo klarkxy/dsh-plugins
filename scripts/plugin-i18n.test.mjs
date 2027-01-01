@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
 
-const root = fileURLToPath(new URL('../plugins/', import.meta.url))
+const root = resolve(import.meta.dirname, '../plugins')
 const packages = readdirSync(root, { withFileTypes: true })
   .filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, 'package.json'))).map(entry => {
   const directory = join(root, entry.name)

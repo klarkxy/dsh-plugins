@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, relative, resolve } from 'node:path'
 import test from 'node:test'
 
-const root = fileURLToPath(new URL('../', import.meta.url))
+const root = resolve(import.meta.dirname, '..')
 
 // Plugin business settings are grouped by ownership (see plugins/AGENTS.md):
 // preference items merge into native groups (settings.general.item,

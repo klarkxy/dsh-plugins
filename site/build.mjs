@@ -9,13 +9,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { renderSite, validateCatalog } from "./render.mjs";
 import { fetchPackage } from "./npm.mjs";
 import { overlayLocalDocs } from "./local.mjs";
 
-const here = dirname(fileURLToPath(import.meta.url));
+const here = import.meta.dirname;
 const args = process.argv.slice(2);
 const option = (name) => {
   const i = args.indexOf(name);
