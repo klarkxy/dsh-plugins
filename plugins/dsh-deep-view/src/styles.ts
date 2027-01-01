@@ -62,7 +62,7 @@ export const viewStyles = `
 .dvui-root .dvui-table tr[data-followup] { cursor: pointer; }
 .dvui-root .dvui-table .dvui-row-lead { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
 .dvui-root .dvui-table .dvui-row-cell { flex: 1 1 auto; min-width: 0; }
-.dvui-root .dvui-table .dvui-row-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-inline-start: -4px; padding: 0; border: 0; border-radius: var(--dsw-radius-sm, 4px); background: transparent; color: var(--dsw-alias-label-tertiary); cursor: pointer; }
+.dvui-root .dvui-table .dvui-row-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-inline-start: -4px; padding: 0; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-tertiary); cursor: pointer; }
 .dvui-root .dvui-table .dvui-row-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .dvui-root .dvui-table .dvui-row-toggle[aria-expanded=true] { color: var(--dsw-alias-label-primary); }
 .dvui-root .dvui-table .dvui-row-toggle svg { transition: transform .15s ease; }
