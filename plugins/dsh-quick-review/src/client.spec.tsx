@@ -399,4 +399,54 @@ describe('quick review status polling resilience', () => {
       await restore()
     }
   })
+
+  it('clears the retry warning and stops polling when disposed arrives after consecutive failures', async () => {
+    vi.useFakeTimers()
+    const { dom, root, restore } = mount()
+    try {
+      let attempt = 0
+      const call = vi.fn(async (endpoint: string) => {
+        if (endpoint !== 'status') return { ok: true, value: {} }
+        attempt += 1
+        if (attempt === 1) return { ok: true, value: { review: runningReview } }
+        if (attempt >= 2 && attempt <= 4) throw new Error(`transient error #${attempt}`)
+        return { ok: false, error: { code: 'disposed', message: 'plugin disposed' } }
+      })
+      const t = ((key: string) => key) as never
+      const document = dom.window.document
+
+      await act(async () => {
+        root.render(
+          <QuickReviewTab
+            useResource={(() => ({ value: undefined })) as never}
+            useTabInfo={(() => ({ tab: { contentId: 'dsh-resource://quickreview/session/review-1?source=s1' } })) as never}
+            SessionProvider={(({ children }: { children: unknown }) => children) as never}
+            renderSlot={(() => null) as never}
+            call={call}
+            t={t}
+          />,
+        )
+      })
+      expect(call).toHaveBeenCalledTimes(1)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('statusRunning')
+
+      // 3 consecutive transient errors trigger pollRetrying warning.
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+      expect(call).toHaveBeenCalledTimes(4)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('statusRunning · pollRetrying')
+
+      // Next poll receives disposed: stop polling and clear the retry warning.
+      await act(async () => { await vi.advanceTimersByTimeAsync(8000) })
+      expect(call).toHaveBeenCalledTimes(5)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('statusRunning')
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+      expect(call).toHaveBeenCalledTimes(5)
+    } finally {
+      vi.useRealTimers()
+      await restore()
+    }
+  })
 })

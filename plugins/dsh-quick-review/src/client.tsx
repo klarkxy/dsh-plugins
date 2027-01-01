@@ -214,6 +214,8 @@ function useReviewStatusPoll(
         const panelError = toPanelError(reason)
         if (panelError.code === 'disposed') {
           keepPolling = false
+          errors = 0
+          setConsecutiveErrors(0)
           setPollError(panelError)
           return
         }
@@ -390,7 +392,7 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
   if (blank || subagent || isReviewSession) return null
 
   const reviewing = review?.state === 'running'
-  const showPollWarning = pollError !== null && consecutiveErrors >= STATUS_POLL_ERROR_THRESHOLD
+  const showPollWarning = pollError !== null && pollError.code !== 'disposed' && consecutiveErrors >= STATUS_POLL_ERROR_THRESHOLD
   const scopeText = scope === undefined
     ? (loadingScope ? t('scopeLoading') : '')
     : scope.kind === 'session'
@@ -786,7 +788,7 @@ export function QuickReviewTab({ useResource, useTabInfo, SessionProvider, rende
 
   const label = stateText(status?.state, text)
   const reason = status?.state === 'failed' ? reasonText(status.error, text) : ''
-  const showPollWarning = pollError !== null && consecutiveErrors >= STATUS_POLL_ERROR_THRESHOLD
+  const showPollWarning = pollError !== null && pollError.code !== 'disposed' && consecutiveErrors >= STATUS_POLL_ERROR_THRESHOLD
   const statusText = [
     label !== '' ? `${label}${reason !== '' ? ` · ${reason}` : ''}` : '',
     showPollWarning ? text('pollRetrying') : '',
