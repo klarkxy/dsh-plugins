@@ -16,7 +16,9 @@ export function syncStateDocs(root, workspace, write = false) {
     const before = readFileSync(path, 'utf8');
     const marker = /<!-- plugin-release-states:start -->[\s\S]*?<!-- plugin-release-states:end -->/g;
     if ([...before.matchAll(marker)].length !== 1) throw new Error(`${filename}: expected one release states table`);
-    const table = `<!-- plugin-release-states:start -->\n${renderStateTable(workspace.inventory, workspace.states, language, catalog)}\n<!-- plugin-release-states:end -->`;
+    const eol = before.includes('\r\n') ? '\r\n' : '\n';
+    const rendered = renderStateTable(workspace.inventory, workspace.states, language, catalog).replace(/\r?\n/g, eol);
+    const table = `<!-- plugin-release-states:start -->${eol}${rendered}${eol}<!-- plugin-release-states:end -->`;
     const after = before.replace(marker, () => table);
     if (write) { if (after !== before) writeFileSync(path, after); }
     else if (after !== before) throw new Error(`${filename}: release states are outdated; run pnpm release:docs`);
