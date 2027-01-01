@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { NewApiRuntime, enabledBareModels } from './index.js'
 import { SiteCatalogWatcher, diffSnapshots } from './host/watcher.js'
 import { buildMergedCatalog, computeGroupPricing } from './host/sync-engine.js'
@@ -291,6 +291,114 @@ describe('runtime persisted state', () => {
       inputUsdPer1M: 4.5,
       outputUsdPer1M: 9,
     })
+  })
+
+  it('does not schedule microtasks or intervals when disposed while load() is pending', async () => {
+    vi.useFakeTimers()
+    try {
+      const dir = await mkdtemp(join(tmpdir(), 'newapi-runtime-'))
+      const runtime = new NewApiRuntime(fakeCtx(memoryCredentials()) as never, options, dir)
+      runtime.state.sites.push({ ...row } as never)
+
+      let resolveLoad!: () => void
+      vi.spyOn(runtime, 'load').mockImplementation(() => new Promise<void>(resolve => {
+        resolveLoad = resolve
+      }))
+      const purgeSpy = vi.spyOn(runtime, 'purgeLegacyPiAiProfiles').mockResolvedValue({ changed: false, ops: 0 })
+      const reconcileSpy = vi.spyOn(runtime, 'reconcileSiteProfiles').mockResolvedValue({ available: true, changed: false, ops: 0 })
+      const syncSpy = vi.spyOn(runtime, 'syncSite').mockResolvedValue(undefined as never)
+      const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+
+      const startPromise = runtime.start()
+      runtime.dispose()
+      resolveLoad()
+      await startPromise
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(options.syncIntervalMinutes * 60_000 * 2)
+
+      expect(purgeSpy).not.toHaveBeenCalled()
+      expect(reconcileSpy).not.toHaveBeenCalled()
+      expect(setIntervalSpy).not.toHaveBeenCalled()
+      expect(syncSpy).not.toHaveBeenCalled()
+      expect((runtime as unknown as { timer?: unknown }).timer).toBeUndefined()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not schedule microtasks or intervals when disposed during the last reconcileSiteProfiles()', async () => {
+    vi.useFakeTimers()
+    try {
+      const dir = await mkdtemp(join(tmpdir(), 'newapi-runtime-'))
+      const runtime = new NewApiRuntime(fakeCtx(memoryCredentials()) as never, options, dir)
+      runtime.state.sites.push({ ...row } as never)
+
+      vi.spyOn(runtime, 'load').mockResolvedValue(undefined)
+      vi.spyOn(runtime, 'purgeLegacyPiAiProfiles').mockResolvedValue({ changed: false, ops: 0 })
+      let resolveReconcile!: (value: { available: boolean; changed: boolean; ops: number }) => void
+      let reconcileStarted!: () => void
+      const reconcileEntered = new Promise<void>(resolve => {
+        reconcileStarted = resolve
+      })
+      vi.spyOn(runtime, 'reconcileSiteProfiles').mockImplementation(() => {
+        reconcileStarted()
+        return new Promise(resolve => {
+          resolveReconcile = resolve
+        })
+      })
+      const syncSpy = vi.spyOn(runtime, 'syncSite').mockResolvedValue(undefined as never)
+      const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+
+      const startPromise = runtime.start()
+      await reconcileEntered
+      runtime.dispose()
+      resolveReconcile({ available: true, changed: false, ops: 0 })
+      await startPromise
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(options.syncIntervalMinutes * 60_000 * 2)
+
+      expect(setIntervalSpy).not.toHaveBeenCalled()
+      expect(syncSpy).not.toHaveBeenCalled()
+      expect((runtime as unknown as { timer?: unknown }).timer).toBeUndefined()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears prior interval on repeated start() calls and leaves zero active timers after dispose()', async () => {
+    vi.useFakeTimers()
+    try {
+      const dir = await mkdtemp(join(tmpdir(), 'newapi-runtime-'))
+      const runtime = new NewApiRuntime(fakeCtx(memoryCredentials()) as never, options, dir)
+      runtime.state.sites.push({ ...row } as never)
+
+      vi.spyOn(runtime, 'load').mockResolvedValue(undefined)
+      vi.spyOn(runtime, 'purgeLegacyPiAiProfiles').mockResolvedValue({ changed: false, ops: 0 })
+      vi.spyOn(runtime, 'reconcileSiteProfiles').mockResolvedValue({ available: true, changed: false, ops: 0 })
+      const syncSpy = vi.spyOn(runtime, 'syncSite').mockResolvedValue(undefined as never)
+
+      await runtime.start()
+      expect(vi.getTimerCount()).toBe(1)
+
+      await runtime.start()
+      expect(vi.getTimerCount()).toBe(1)
+
+      await Promise.resolve()
+      const callsBeforeDispose = syncSpy.mock.calls.length
+      runtime.dispose()
+      expect((runtime as unknown as { timer?: unknown }).timer).toBeUndefined()
+      expect(vi.getTimerCount()).toBe(0)
+
+      await vi.advanceTimersByTimeAsync(options.syncIntervalMinutes * 60_000 * 3)
+      expect(syncSpy.mock.calls.length).toBe(callsBeforeDispose)
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
   })
 
 })

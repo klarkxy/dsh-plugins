@@ -17,6 +17,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { readBlockScalar } from '../src/prompt/contract.ts'
 import { isRefusalText } from '../src/refusal.ts'
 import { TAIL_REMINDER } from '../src/reminder.ts'
 
@@ -36,26 +37,11 @@ const DEFAULTS = {
   systemFile: '',
 }
 
-/** Read one `key: |-` block scalar from the preset declaration. */
-function blockScalar(source, key) {
-  const lines = source.split('\n')
-  const start = lines.findIndex(line => line.trim() === `${key}: |-`)
-  if (start < 0) throw new Error(`missing block scalar ${key}`)
-  const indent = lines[start + 1].match(/^ */)[0].length
-  const body = []
-  for (let index = start + 1; index < lines.length; index += 1) {
-    const line = lines[index]
-    if (line.trim() !== '' && line.match(/^ */)[0].length < indent) break
-    body.push(line.slice(indent))
-  }
-  return body.join('\n').trimEnd()
-}
-
 /** Build the system prompt for one variant. */
 function systemPrompt(variant, model = '') {
   const source = readFileSync(PATCH, 'utf8')
-  const prefix = blockScalar(source, 'prefix')
-  const suffix = blockScalar(source, 'suffix')
+  const prefix = readBlockScalar(source, 'prefix')
+  const suffix = readBlockScalar(source, 'suffix')
   const base = `${prefix}\n\n${suffix}`.replaceAll('{{model}}', model)
   if (variant === 'no-tail') return base
   if (variant !== 'current') throw new Error(`unknown variant "${variant}"`)

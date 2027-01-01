@@ -321,6 +321,23 @@ test('docs sync exactly while preserving ordinary prose and repository registry 
   }
 });
 
+test('docs sync preserves CRLF line endings when checking and writing CRLF readmes', t => {
+  const root = fixture(t);
+  const crlfTable = table.replace(/\n/g, '\r\n');
+  for (const file of ['README.md', 'README.en.md']) writeFileSync(join(root, file), crlfTable);
+  assert.throws(() => syncStateDocs(root, workspace(root)), /outdated/);
+  syncStateDocs(root, workspace(root), true);
+  syncStateDocs(root, workspace(root));
+  main(root, ['--check-docs']);
+  for (const file of ['README.md', 'README.en.md']) {
+    const content = readFileSync(join(root, file), 'utf8');
+    assert.ok(content.startsWith('Original prose.\r\n'));
+    assert.ok(content.endsWith('\r\nTrailing prose.\r\n'));
+    assert.ok(content.includes('\r\n'));
+    assert.equal(content.replace(/\r\n/g, '').includes('\n'), false, `${file} must not contain bare LF`);
+  }
+});
+
 test('catalog-aware docs sync renders categorized published plugins and limits lifecycle table to uncovered packages', t => {
   const root = fixture(t, { 'dsh-other': { private: true } });
   const extraDir = join(root, 'plugins', 'dsh-extra');

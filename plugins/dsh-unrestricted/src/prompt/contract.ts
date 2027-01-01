@@ -45,7 +45,7 @@ export function packageRoot(): string {
  * @returns the scalar body, trimmed at the end.
  */
 export function readBlockScalar(source: string, key: string): string {
-  const lines = source.split('\n')
+  const lines = source.replace(/\r\n/g, '\n').split('\n')
   const start = lines.findIndex(line => line.trim() === `${key}: |-`)
   if (start < 0) throw new Error(`dsh-unrestricted: missing block scalar ${key}`)
   const indent = lines[start + 1].match(/^ */)?.[0].length ?? 0

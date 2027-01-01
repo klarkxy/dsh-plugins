@@ -5,12 +5,14 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { readBlockScalar } from "../src/prompt/contract.ts";
 
+const normalizeLf = (text) => text.replace(/\r\n/g, "\n");
 const patchUrl = new URL("../cordis.patch.yml", import.meta.url);
 const pkgRoot = resolve(import.meta.dirname, "..");
-const patch = readFileSync(patchUrl, "utf8");
+const patch = normalizeLf(readFileSync(patchUrl, "utf8"));
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-const contracts = readFileSync(new URL("../src/contracts.ts", import.meta.url), "utf8");
+const contracts = normalizeLf(readFileSync(new URL("../src/contracts.ts", import.meta.url), "utf8"));
 /** The repository-wide development baseline every package's devDependencies pin to. */
 const workspaceBaseline = JSON.parse(
   readFileSync(new URL("../../../package.json", import.meta.url), "utf8"),
@@ -196,6 +198,16 @@ test("persona carries the contract byte-identical to upstream", () => {
     createHash("sha256").update(block, "utf8").digest("hex").slice(0, 16),
     CONTRACT_FINGERPRINT,
   );
+});
+
+test("readBlockScalar returns identical LF-only strings for LF and CRLF cordis.patch.yml", () => {
+  const crlfPatch = patch.replace(/\n/g, "\r\n");
+  for (const key of ["prefix", "suffix", "section"]) {
+    const lf = readBlockScalar(patch, key);
+    const crlf = readBlockScalar(crlfPatch, key);
+    assert.equal(crlf, lf);
+    assert.ok(!crlf.includes("\r"), `${key} must not contain carriage returns`);
+  }
 });
 
 test("contract carries the 0.2.8 delivery and creative-writing refinements", () => {
