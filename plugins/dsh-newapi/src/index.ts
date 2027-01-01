@@ -189,17 +189,25 @@ export class NewApiRuntime {
   }
 
   async start(): Promise<void> {
+    if (this.disposed) return
     await this.load()
+    if (this.disposed) return
     await this.purgeLegacyPiAiProfiles().catch(error => this.log('failed to clean legacy pi-ai profiles', error))
+    if (this.disposed) return
     for (const site of this.state.sites) {
       if (this.disposed) return
       await this.reconcileSiteProfiles(site).catch(error => this.log('failed to restore site routes', site.id, error))
     }
+    if (this.disposed) return
     const syncAll = () => {
       if (this.disposed) return
       for (const site of this.state.sites.filter(row => row.enabled !== false)) {
         void this.syncSite(site.id).catch(error => this.log('sync failed', site.id, error))
       }
+    }
+    if (this.timer) {
+      clearInterval(this.timer)
+      this.timer = undefined
     }
     queueMicrotask(syncAll)
     this.timer = setInterval(syncAll, Math.max(1, this.config.syncIntervalMinutes) * 60_000)
