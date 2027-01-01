@@ -687,6 +687,8 @@ describe('code, diff and disclosure rendering', () => {
 
   it('defines sr-only, ins/del text-decoration, and inset focus rules in deepViewStyles', () => {
     expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-sr-only\s*\{[^}]*clip-path:\s*inset\(50%\)[^}]*user-select:\s*none/)
+    expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-diff-scroll\s*\{[^}]*isolation:\s*isolate/)
+    expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-diff-line\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*-1/)
     expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-diff-text\s*\{[^}]*text-decoration:\s*none/)
     expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-code-scroll:focus-visible\s*\{[^}]*outline-offset:\s*-2px/)
     expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-diff-scroll:focus-visible\s*\{[^}]*outline-offset:\s*-2px/)
