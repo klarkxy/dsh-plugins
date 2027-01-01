@@ -621,10 +621,11 @@ describe('element follow-ups', () => {
     const edgeToggle = rows[1]!.querySelector<HTMLButtonElement>('.dvui-row-toggle')!
     expect(edgeToggle.getAttribute('aria-expanded')).toBe('false')
     expect(edgeToggle.getAttribute('aria-label')).toBe('Ask about Edge')
-    const controlsId = edgeToggle.getAttribute('aria-controls')
-    expect(controlsId).toBeTruthy()
+    expect(edgeToggle.hasAttribute('aria-controls')).toBe(false)
     await act(async () => edgeToggle.click())
     expect(edgeToggle.getAttribute('aria-expanded')).toBe('true')
+    const controlsId = edgeToggle.getAttribute('aria-controls')
+    expect(controlsId).toBeTruthy()
     const actionRow = document.querySelector<HTMLTableRowElement>('.dvui-row-action')!
     expect(actionRow.id).toBe(controlsId)
     const askBtn = actionRow.querySelector<HTMLButtonElement>('.dvui-ask')!
@@ -639,6 +640,7 @@ describe('element follow-ups', () => {
     await act(async () => { askBtn.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
     expect(document.querySelector('.dvui-row-action')).toBeNull()
     expect(edgeToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(edgeToggle.hasAttribute('aria-controls')).toBe(false)
     expect(document.activeElement).toBe(edgeToggle)
 
     // Pointer row click still expands, and Escape on the toggle button collapses too.
@@ -649,6 +651,7 @@ describe('element follow-ups', () => {
     await act(async () => { edgeToggle.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
     expect(document.querySelector('.dvui-row-action')).toBeNull()
     expect(edgeToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(edgeToggle.hasAttribute('aria-controls')).toBe(false)
     expect(document.activeElement).toBe(edgeToggle)
 
     // Without an ask handler, neither disclosure buttons nor data-followup are rendered.
@@ -683,6 +686,7 @@ describe('element follow-ups', () => {
     }
     const q2Toggle = standardRows[1]!.querySelector<HTMLButtonElement>('th[scope="row"] .dvui-row-toggle')!
     expect(q2Toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(q2Toggle.hasAttribute('aria-controls')).toBe(false)
     await act(async () => standardRows[1]!.click())
     expect(q2Toggle.getAttribute('aria-expanded')).toBe('true')
     expect(document.querySelector('.dvui-row-action')?.id).toBe(q2Toggle.getAttribute('aria-controls'))
@@ -716,6 +720,7 @@ describe('element follow-ups', () => {
     }
     const betaToggle = scatterRows[1]!.querySelector<HTMLButtonElement>('td .dvui-row-toggle')!
     expect(betaToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(betaToggle.hasAttribute('aria-controls')).toBe(false)
     expect(betaToggle.getAttribute('aria-label')).toBe('Ask about Beta')
     await act(async () => betaToggle.click())
     expect(betaToggle.getAttribute('aria-expanded')).toBe('true')

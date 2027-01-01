@@ -45,7 +45,7 @@ export function useRowFollowup(ask: AskHandler | undefined, t: ViewT, rows: unkn
       type="button"
       className="dvui-row-toggle"
       aria-expanded={expanded}
-      aria-controls={actionId}
+      aria-controls={expanded ? actionId : undefined}
       aria-label={askName(element, t)}
       onClick={toggle}
       onKeyDown={event => {
