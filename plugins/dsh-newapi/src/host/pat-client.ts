@@ -283,11 +283,19 @@ export class NewApiClient {
     signal?: AbortSignal,
     scope?: AccessScope,
   ): Promise<T> {
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError')
+    }
+
     const url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(new Error('Request timed out')), this.timeoutMs)
-    const onCallerAbort = () => controller.abort(signal?.reason)
-    signal?.addEventListener('abort', onCallerAbort, { once: true })
+    const timeoutController = new AbortController()
+    const timer = setTimeout(
+      () => timeoutController.abort(new DOMException('Request timed out', 'TimeoutError')),
+      this.timeoutMs,
+    )
+    const requestSignal = signal
+      ? AbortSignal.any([timeoutController.signal, signal])
+      : timeoutController.signal
 
     try {
       const headers = this.buildManagementHeaders(
@@ -299,7 +307,7 @@ export class NewApiClient {
         ...init,
         redirect: 'manual',
         headers,
-        signal: controller.signal,
+        signal: requestSignal,
       })
 
       if (res.status >= 300 && res.status < 400) {
@@ -370,14 +378,16 @@ export class NewApiClient {
       return parsed as T
     } catch (err) {
       if (err instanceof NewApiError) throw err
-      const isAbort = (err as Error)?.name === 'AbortError'
+      const isAbort =
+        (err as Error)?.name === 'AbortError' ||
+        (err as Error)?.name === 'TimeoutError' ||
+        timeoutController.signal.aborted
       throw new NewApiError(
         `${path} 网络请求异常: ${(err as Error)?.message || String(err)}`,
         isAbort ? 'TIMEOUT' : 'NETWORK_ERROR',
       )
     } finally {
       clearTimeout(timer)
-      signal?.removeEventListener('abort', onCallerAbort)
     }
   }
 
