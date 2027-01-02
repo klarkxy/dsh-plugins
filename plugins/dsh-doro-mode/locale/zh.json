@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Doro 模式",
+    "description": "与 PTC 模式平级的常驻 JavaScript 窗口模式（doro mode）：保留跨轮变量、冷归档恢复与软中断保活，并将全部官方工具与已安装插件统一接入窗口内按需发现和调用。"
+  }
+}

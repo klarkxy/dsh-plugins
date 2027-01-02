@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { apply as acpAgents } from '../../plugins/dsh-acp-agents/src/client.tsx'
 import { apply as currentTitle } from '../../plugins/dsh-current-title/src/client.tsx'
+import { apply as doroMode } from '../../plugins/dsh-doro-mode/src/client.tsx'
 import { apply as font } from '../../plugins/dsh-font/src/client.tsx'
 import { apply as gitCommit } from '../../plugins/dsh-git-commit/src/client.tsx'
 import { apply as modelHub } from '../../plugins/dsh-model-hub/src/client.tsx'
@@ -364,6 +365,7 @@ function createHost(initialSeats = []) {
 const plugins = [
   { pkg: '@klarkxy/dsh-acp-agents', apply: acpAgents },
   { pkg: '@klarkxy/dsh-current-title', apply: currentTitle },
+  { pkg: '@klarkxy/dsh-doro-mode', apply: doroMode },
   { pkg: '@klarkxy/dsh-font', apply: font, nativeCell: 'font-size' },
   { pkg: '@klarkxy/dsh-model-hub', apply: modelHub },
   { pkg: '@klarkxy/dsh-newapi', apply: newapi },

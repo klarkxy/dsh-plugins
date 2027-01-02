@@ -46,6 +46,7 @@ const nativeCellOverrides = new Map([
 const settingsPlugins = [
   'dsh-acp-agents',
   'dsh-current-title',
+  'dsh-doro-mode',
   'dsh-font',
   'dsh-model-hub',
   'dsh-newapi',

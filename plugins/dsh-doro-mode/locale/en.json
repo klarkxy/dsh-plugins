@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Doro mode",
+    "description": "A standalone agent mode on par with PTC mode, powered by a persistent JavaScript window (doro mode) with cross-turn state, cold archive recovery, soft interrupts, and progressive discovery of all DSH official tools and installed plugins."
+  }
+}
