@@ -469,7 +469,15 @@ export function buildMergedCatalog(input: SyncCatalogInput): SyncCatalogResult {
     })
 
     // Metadata resolution across 5 priority tiers
-    const uiOverride = modelMeta[bareModel]
+    const rawUiOverride = modelMeta[bareModel]
+    const uiOverride = rawUiOverride && (
+      rawUiOverride.contextWindow !== undefined ||
+      rawUiOverride.maxOutputTokens !== undefined ||
+      rawUiOverride.inputModalities !== undefined ||
+      rawUiOverride.reasoning !== undefined ||
+      rawUiOverride.reasoningEfforts !== undefined ||
+      rawUiOverride.toolCall !== undefined
+    ) ? rawUiOverride : undefined
     const staticOverride = configOverrides[bareModel]
     const gatewayMeta = parseNewApiItemMeta(item)
     const mdLookup = modelsDev?.lookup(bareModel)

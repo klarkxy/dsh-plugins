@@ -7,6 +7,8 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import type { ChangelogEvent, GroupRuntimeView, GroupTokenStatus, ManualModelMeta, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.js'
 import { guideFeatures, missingRequiredScopes, requiredAccessConfirmed, scopeLabel, scopesByArea, type SiteAccessState } from '../access.js'
 import { formatModelPriceTooltip, groupPricingOf, modelsForGroup } from '../pricing-format.js'
+import { NonChatCatalogSection, NonChatDefaultsCard } from './non-chat-defaults.js'
+import { registerMediaViews } from './media-cards.js'
 
 export const name = 'dsh-newapi-client'
 export const inject = ['slots', 'connection', 'locale'] as const
@@ -460,6 +462,7 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
       <div className="dsh-ui-actions"><Button variant="primary" disabled={busyKeys.has('add') || !baseUrl.trim() || !pat.trim() || !userId.trim()} aria-busy={busyKeys.has('add') || undefined} onClick={() => void addSite()}>{text(zh, '保存并同步', 'Save and sync')}</Button></div>
     </section> : null}
 
+    {ready ? <NonChatDefaultsCard zh={zh} sites={state.sites} defaults={state.nonChatDefaults} busy={busyKeys.has('nonchat:defaults')} client={client} run={(fn, okMessage) => run('nonchat:defaults', fn, okMessage)} /> : null}
     {ready && state.sites.length === 0 && !showAdd ? <div className="dsh-ui-empty">{text(zh, '尚未配置 New API 站点。', 'No New API site configured yet.')}</div> : null}
     {ready ? state.sites.map(site => <SiteCard key={site.siteId} zh={zh} locale={locale} site={site} activeAlerts={state.activeAlerts} busyKeys={busyKeys} run={run} client={client} />) : null}
   </div>
@@ -635,6 +638,8 @@ const SiteCard = memo(function SiteCard({ zh, locale, site, activeAlerts, busyKe
       </> : <p className="dsh-ui-muted">{text(zh, '同步后显示可用模型。', 'Available models appear after synchronization.')}</p>}
     </section>
 
+    <NonChatCatalogSection zh={zh} site={site} busy={busyKeys.has(`${site.siteId}:nonchat`)} client={client} run={(fn, okMessage) => run(`${site.siteId}:nonchat`, fn, okMessage)} />
+
     <Fold section="account" title={text(zh, '账号维护', 'Account')} icon={<IconSettingsOutlineRegular />}>
       <div className="dsh-ui-fields-grid">
         <Field label={text(zh, '站点别名', 'Site alias')} hint={text(zh, '留空则用站点地址作为名称。', 'Leave blank to use the site URL as the name.')}>
@@ -747,6 +752,14 @@ const ModelRow = memo(function ModelRow({ zh, busyKeys, client, run, siteId, mod
   const hiddenCount = model.groups.length - MODEL_TAG_PREVIEW
   const visibleGroups = tagsOpen || hiddenCount <= 0 ? model.groups : model.groups.slice(0, MODEL_TAG_PREVIEW)
   const toggling = busyKeys.has(`${siteId}:model:${model.bareModel}:enabled`)
+  const hasChatOverride = Boolean(override && (
+    override.contextWindow !== undefined ||
+    override.maxOutputTokens !== undefined ||
+    override.inputModalities !== undefined ||
+    override.reasoning !== undefined ||
+    override.reasoningEfforts !== undefined ||
+    override.toolCall !== undefined
+  ))
   const busyTitle = text(zh, '正在处理…', 'Working…')
   return <article className="newapi-block newapi-model-row" data-model={model.bareModel} data-disabled={disabled ? 'true' : undefined}>
     <div className="newapi-model-head">
@@ -755,7 +768,7 @@ const ModelRow = memo(function ModelRow({ zh, busyKeys, client, run, siteId, mod
           <Checkbox className="newapi-check newapi-model-check" checked={!disabled} disabled={toggling} label={model.bareModel} onChange={enabled => void run(`${siteId}:model:${model.bareModel}:enabled`, () => callRpc(client, 'newapi.models.setEnabled', { siteId, id: model.bareModel, enabled }), enabled ? text(zh, '模型已启用', 'Model enabled') : text(zh, '模型已停用', 'Model disabled'))} />
         </Acting>
       </div>
-      {override ? <Tag tone="neutral">{text(zh, '已覆盖', 'Overridden')}</Tag> : null}
+      {hasChatOverride ? <Tag tone="neutral">{text(zh, '已覆盖', 'Overridden')}</Tag> : null}
       <Button size="sm" variant="ghost" aria-expanded={capsOpen} onClick={() => setCapsOpen(open => !open)}>{capsOpen ? text(zh, '收起能力', 'Hide capabilities') : text(zh, '能力覆盖', 'Capabilities')}</Button>
     </div>
     <p className="dsh-ui-meta">{modelSummary(zh, model)}</p>
@@ -856,11 +869,12 @@ function CapabilityEditor({ zh, busyKeys, client, run, siteId, model, override }
     if (imageChanged) meta.inputModalities = image ? ['text', 'image'] : ['text']
     if (reasoningChanged) meta.reasoning = reasoning
     // The host drops an override whose every field is undefined, so that is what clearing sends.
-    const cleared = Object.values(meta).every(value => value === undefined)
+    const allCleared = Object.values(meta).every(value => value === undefined)
+    const chatCleared = meta.contextWindow === undefined && meta.maxOutputTokens === undefined && meta.inputModalities === undefined && meta.reasoning === undefined && meta.reasoningEfforts === undefined && meta.toolCall === undefined
     void run(`${siteId}:meta:${model.bareModel}`, async () => {
-      await callRpc(client, 'newapi.models.setMeta', { siteId, model: model.bareModel, meta: cleared ? undefined : meta })
+      await callRpc(client, 'newapi.models.setMeta', { siteId, model: model.bareModel, meta: allCleared ? undefined : meta })
       dirtyRef.current = { ctx: false, out: false, image: false, reasoning: false }
-    }, cleared ? text(zh, '能力覆盖已清除', 'Capability override cleared') : text(zh, '能力覆盖已保存', 'Capability override saved'))
+    }, chatCleared ? text(zh, '能力覆盖已清除', 'Capability override cleared') : text(zh, '能力覆盖已保存', 'Capability override saved'))
   }
   return <div className="newapi-caps" role="group" aria-labelledby={labelId}>
     <span id={labelId} className="dsh-ui-label">{text(zh, '能力覆盖', 'Capability override')}</span>
@@ -894,4 +908,5 @@ export function apply(ctx: unknown): void {
   ))
   if (client.effect) client.effect(register, 'newapi.settings')
   else register()
+  registerMediaViews(client as never)
 }

@@ -24,6 +24,10 @@ import { ReferenceGroupKeyStore } from './host/group-keys.js'
 import { buildPiAiProviderProfile, ensureGroupProviderRecord, type PiAiProviderProfileValue } from './host/pi-ai-profiles.js'
 import { hasNativePiAiProviderApi, PiAiAdapterBridge, type LlmRegistryLike } from './host/pi-ai-bridge.js'
 import { PiAiSettingsWriter } from './host/pi-ai-settings.js'
+import { MEDIA_ROUTE_PATH, isMediaServiceKind, type MediaServiceKind, type NonChatModelItem } from './media-protocol.js'
+import { buildNonChatCatalog } from './host/non-chat-catalog.js'
+import { MediaOperations } from './host/media-operations.js'
+import { registerMediaCommands, registerMediaTools, type CommandsLike, type ToolsLike } from './host/media-capabilities.js'
 
 export const name = '@klarkxy/dsh-newapi'
 export const inject = ['settings', 'credentials', 'webServer', 'connection'] as const
@@ -80,6 +84,7 @@ export interface SiteCatalogContext {
   quotaPerUnit?: number
   usableGroups: Array<{ name: string; ratio: number; description: string }>
   models: MergedModelCatalogItem[]
+  nonChatModels?: NonChatModelItem[]
 }
 
 export interface InferenceKeyVerification {
@@ -124,6 +129,8 @@ export class NewApiRuntime {
   readonly billing: DebouncedBalanceTracker
   readonly piAi: PiAiSettingsWriter
   readonly bridge: PiAiAdapterBridge
+  /** Non-chat service defaults, tools, and media runtime, attached by apply(). */
+  media?: MediaOperations
   state: PersistedState = emptyState()
   catalogs = new Map<string, SiteCatalogContext>()
   snapshots = new Map<string, SiteStateSnapshot>()
@@ -324,13 +331,20 @@ export class NewApiRuntime {
       userId: site.userId,
       enabled: site.enabled !== false,
       groups: this.groupViews(site),
-      catalog: { siteId: site.id, providerId: site.providerId, usableGroups: [], models: [] },
+      catalog: { siteId: site.id, providerId: site.providerId, usableGroups: [], models: [], nonChatModels: [] },
       modelsDevCoverage: { totalChatModels: 0, matched: 0 },
       syncStatus: 'idle', lastSyncAt: site.lastSyncAt, lastError: site.lastError,
       access: site.access ? clone(site.access) : undefined,
       disabledModels: [...site.disabledModels], modelMeta: clone(site.modelMeta),
       ...patch,
     }
+  }
+
+  private nonChatCatalogFor(site: NewapiSite, pricing: NewApiPricingResponse, userGroups: Record<string, NewApiGroupDescriptor> | null, userDefaultGroup: string): NonChatModelItem[] {
+    return buildNonChatCatalog({
+      siteId: site.id, userDefaultGroup, userGroups, pricing, modelMeta: site.modelMeta,
+      displayNameOf: bare => this.modelsDev.lookup(bare)?.entry?.displayName,
+    })
   }
 
   private catalogFromInput(site: NewapiSite, input: PersistedCatalogInput): SiteCatalogContext {
@@ -342,6 +356,7 @@ export class NewApiRuntime {
     return {
       siteId: site.id, providerId: site.providerId, displayName: site.alias || site.baseUrl, defaultGroup: input.userDefaultGroup,
       quotaPerUnit: input.quotaPerUnit, usableGroups: merged.usableGroups, models: merged.models,
+      nonChatModels: this.nonChatCatalogFor(site, input.pricing, input.userGroups, input.userDefaultGroup),
     }
   }
 
@@ -386,6 +401,7 @@ export class NewApiRuntime {
     return {
       siteId: site.id, providerId: site.providerId, displayName: site.alias || site.baseUrl, defaultGroup,
       quotaPerUnit: persisted.quotaPerUnit, usableGroups: merged.usableGroups, models: merged.models,
+      nonChatModels: this.nonChatCatalogFor(site, { data: persisted.payload.models, group_ratio: groupRatio, usable_group: usableGroup } as never, Object.fromEntries(persisted.payload.groups.map(group => [group.name, { ratio: group.ratio, desc: group.description }])) as never, defaultGroup),
     }
   }
 
@@ -419,7 +435,7 @@ export class NewApiRuntime {
       siteId: site.id, providerId: site.providerId, siteName: site.alias || site.baseUrl, baseUrl: site.baseUrl,
       relayBaseUrl: site.relayBaseUrl, userId: site.userId, enabled: site.enabled !== false,
       groups: this.groupViews(site, catalog.usableGroups),
-      catalog: { siteId: site.id, providerId: catalog.providerId, usableGroups: catalog.usableGroups, models: catalog.models },
+      catalog: { siteId: site.id, providerId: catalog.providerId, usableGroups: catalog.usableGroups, models: catalog.models, nonChatModels: catalog.nonChatModels ?? [] },
       modelsDevCoverage: { totalChatModels: catalog.models.length, matched: catalog.models.filter(model => model.metadataSource === 'models.dev').length },
       syncStatus, lastSyncAt: site.lastSyncAt, lastError: site.lastError,
       balance: this.billing.getBalance(site.id),
@@ -604,6 +620,7 @@ export class NewApiRuntime {
       const catalog: SiteCatalogContext = {
         siteId: site.id, providerId: site.providerId, displayName: site.alias || site.baseUrl, defaultGroup: self.group || 'default',
         quotaPerUnit: status.quota_per_unit, usableGroups: merged.usableGroups, models: merged.models,
+        nonChatModels: this.nonChatCatalogFor(site, pricing, userGroups, self.group || 'default'),
       }
       const previousCatalog = this.catalogs.get(site.id)
       this.catalogs.set(site.id, catalog)
@@ -852,6 +869,43 @@ export class NewApiRuntime {
     return reserved
   }
 
+  /** Provision or reuse a group sk- key for non-chat media calls without enabling a chat provider. */
+  async ensureMediaGroupKey(siteId: string, group: string, signal?: AbortSignal): Promise<string> {
+    const site = this.state.sites.find(row => row.id === siteId)
+    if (!site || this.removing.has(siteId) || this.disposed) throw new Error(`site not found: ${siteId}`)
+    if (site.enabled === false) throw new Error('site disabled')
+    const name = group.trim()
+    if (!name) throw new Error('group is required')
+    const epochKey = this.groupEpochKey(site.id, name)
+    const epoch = this.groupEpochs.get(epochKey) ?? 0
+    const isInvalidated = () => this.disposed || !this.isLive(site) || (this.groupEpochs.get(epochKey) ?? 0) !== epoch
+    await this.disablingGroups.get(epochKey)?.catch(() => {})
+    if (isInvalidated()) throw new Error('site or group state changed')
+    const catalog = this.catalogs.get(site.id)
+    if (catalog?.usableGroups?.length && !catalog.usableGroups.some(row => row.name === name)) {
+      throw new Error(`group is not available: ${name}`)
+    }
+    let record = site.groupProviders[name]
+    if (!record) {
+      record = ensureGroupProviderRecord(site, name, this.state.sites, this.reservedProviderIds())
+      record.enabled = false
+      await this.save()
+      if (isInvalidated()) throw new Error('site or group state changed')
+    }
+    const stored = await this.groupKeys.readGroupToken(site.id, name).catch(() => undefined)
+    if (isInvalidated()) throw new Error('site or group state changed')
+    if (stored && stored.trim() && !stored.includes('*')) return stored.trim()
+    const client = await this.clientFor(site)
+    if (isInvalidated()) throw new Error('site or group state changed')
+    const key = await this.tokens.getOrCreateGroupKey(site.id, name, client, signal)
+    if (isInvalidated()) {
+      await this.groupKeys.deleteCredentialRef(record.credentialRef).catch(() => {})
+      throw new Error('site or group state changed')
+    }
+    if (!key || !key.trim()) throw new Error(`分组 ${name} 的模型密钥为空`)
+    // Deliberately leave record.enabled and pi-ai chat profiles untouched.
+    return key.trim()
+  }
   async setGroupEnabled(siteId: string, group: string, enabled: boolean): Promise<StoredGroupProvider> {
     const site = this.state.sites.find(row => row.id === siteId)
     if (!site) throw new Error('site not found')
@@ -995,6 +1049,7 @@ export class NewApiRuntime {
       sites: this.state.sites.map(site => this.snapshots.get(site.id) ?? this.emptySnapshot(site)),
       activeAlerts: clone(this.activeAlerts),
       piAiAvailable: this.bridge.available,
+      ...(this.media ? { nonChatDefaults: this.media.defaults } : {}),
     }
   }
 
@@ -1024,15 +1079,28 @@ export class NewApiRuntime {
   async setModelMeta(siteId: string, model: string, meta?: ModelMetaOverride): Promise<void> {
     const site = this.state.sites.find(row => row.id === siteId)
     if (!site) throw new Error('site not found')
-    if (meta && Object.values(meta).some(value => value !== undefined)) site.modelMeta[model] = meta
-    else delete site.modelMeta[model]
+    const safeModel = model.trim()
+    if (!safeModel || safeModel === '__proto__' || safeModel === 'constructor' || safeModel === 'prototype') {
+      throw new Error('invalid model id')
+    }
+    const cleanMeta: ModelMetaOverride | undefined = meta ? { ...meta } : undefined
+    if (cleanMeta) {
+      if (cleanMeta.nonChatCapabilities !== undefined) {
+        const list = Array.isArray(cleanMeta.nonChatCapabilities) ? [...new Set(cleanMeta.nonChatCapabilities.filter(isMediaServiceKind))] : []
+        cleanMeta.nonChatCapabilities = list as MediaServiceKind[]
+      } else if (Object.hasOwn(site.modelMeta, safeModel) && site.modelMeta[safeModel]?.nonChatCapabilities !== undefined) {
+        cleanMeta.nonChatCapabilities = [...site.modelMeta[safeModel]!.nonChatCapabilities!]
+      }
+    }
+    if (cleanMeta && Object.values(cleanMeta).some(value => value !== undefined)) site.modelMeta[safeModel] = cleanMeta
+    else delete site.modelMeta[safeModel]
     await this.save()
     await this.syncing.get(siteId)?.catch(() => {})
     const catalog = await this.catalogFromSnapshot(site)
     if (catalog) {
       if (site.enabled !== false) this.catalogs.set(site.id, catalog)
       this.patchSnapshot(siteId, {
-        catalog: { siteId: site.id, providerId: catalog.providerId, usableGroups: catalog.usableGroups, models: catalog.models },
+        catalog: { siteId: site.id, providerId: catalog.providerId, usableGroups: catalog.usableGroups, models: catalog.models, nonChatModels: catalog.nonChatModels ?? [] },
         modelsDevCoverage: { totalChatModels: catalog.models.length, matched: catalog.models.filter(row => row.metadataSource === 'models.dev').length },
         modelMeta: clone(site.modelMeta),
       })
@@ -1055,14 +1123,44 @@ export function apply(ctx: Context, config: { syncIntervalMinutes: number; defau
   const profile = ctx.get('profileContext') as { dir?: string } | undefined
   if (!profile?.dir) throw new Error('dsh-newapi requires a profile directory')
   const runtime = new NewApiRuntime(ctx, config, join(profile.dir, 'newapi'))
+  const media = new MediaOperations(ctx as never, runtime as never)
+  runtime.media = media
   const adapterServices = hasNativePiAiProviderApi() ? ['llm', 'piAiProviders'] : ['llm']
   ctx.inject(adapterServices, (child) => {
     child.effect(() => runtime.attachLlm(child), 'dsh-newapi llm adapter')
   })
   ctx.effect(() => {
+    void media.load().catch(error => ctx.logger?.warn?.('dsh-newapi', 'failed to load non-chat defaults', error))
     void runtime.start().catch(error => ctx.logger?.warn?.('dsh-newapi', 'startup sync failed', error))
-    return () => runtime.dispose()
+    return () => { media.dispose(); runtime.dispose() }
   }, 'dsh-newapi runtime')
+  ctx.inject(['tools'], (child) => {
+    const tools = (child as unknown as { tools?: ToolsLike }).tools
+    if (!tools) return
+    child.effect(() => registerMediaTools(tools, media, ctx as never), 'dsh-newapi media tools')
+  })
+  ctx.inject(['commands'], (child) => {
+    const commands = (child as unknown as { commands?: CommandsLike }).commands
+    if (!commands) return
+    child.effect(() => registerMediaCommands(commands, media, ctx as never), 'dsh-newapi media commands')
+  })
+  ctx.inject(['webServer'], (child) => {
+    const webServer = (child as unknown as { webServer?: { register(route: unknown): () => void } }).webServer
+    if (!webServer) return
+    child.effect(() => {
+      try {
+        return webServer.register({
+          kind: 'exact',
+          path: MEDIA_ROUTE_PATH,
+          auth: 'required',
+          resource: (request: Request, peer?: { principal?: { kind?: string }; signal?: AbortSignal }) => media.serveAttachment(request, peer),
+        })
+      } catch (error) {
+        ctx.logger?.warn?.('dsh-newapi', 'media stream route unavailable on this host', error)
+        return () => {}
+      }
+    }, 'dsh-newapi media stream route')
+  })
   ctx.effect(() => registerHostRpc(ctx as unknown as HostRpcContext, CHANNEL, async (endpoint, payload) => {
     try {
       const row = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : {}
@@ -1077,6 +1175,7 @@ export function apply(ctx: Context, config: { syncIntervalMinutes: number; defau
       if (endpoint === 'newapi.changelog.dismissAlerts') return { ok: true, value: runtime.dismissAlerts(Array.isArray(row.ids) ? row.ids.map(String) : undefined) }
       if (endpoint === 'newapi.models.setEnabled') return { ok: true, value: await runtime.setModelEnabled(String(row.siteId ?? ''), String(row.id ?? ''), Boolean(row.enabled)) }
       if (endpoint === 'newapi.models.setMeta') return { ok: true, value: await runtime.setModelMeta(String(row.siteId ?? ''), String(row.model ?? ''), row.meta as ModelMetaOverride | undefined) }
+      if (endpoint === 'newapi.defaults.set') return { ok: true, value: await media.saveDefaults(row.defaults ?? row) }
       throw new Error(`Unknown endpoint: ${endpoint}`)
     } catch (error) {
       return { ok: false, error: { code: 'newapi/rejected', message: error instanceof Error ? error.message : String(error) } }
