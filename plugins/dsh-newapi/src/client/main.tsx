@@ -7,6 +7,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { ChangelogEvent, GroupRuntimeView, GroupTokenStatus, ManualModelMeta, MergedModelCatalogItem, NewapiStateSnapshot, SiteStateSnapshot } from '../protocol.js'
 import { guideFeatures, missingRequiredScopes, requiredAccessConfirmed, scopeLabel, scopesByArea, type SiteAccessState } from '../access.js'
 import { formatModelPriceTooltip, groupPricingOf, modelsForGroup } from '../pricing-format.js'
+import { NonChatCatalogSection, NonChatDefaultsCard } from './non-chat-defaults.js'
+import { registerMediaViews } from './media-cards.js'
 
 export const name = 'dsh-newapi-client'
 export const inject = ['slots', 'connection', 'locale'] as const
@@ -291,6 +293,7 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
       <div className="dsh-ui-actions"><Button variant="primary" disabled={busy || !baseUrl.trim() || !pat.trim() || !userId.trim()} onClick={() => void addSite()}>{text(zh, '保存并同步', 'Save and sync')}</Button></div>
     </section> : null}
 
+    <NonChatDefaultsCard zh={zh} sites={state.sites} defaults={state.nonChatDefaults} busy={busy} client={client} run={run} />
     {state.sites.length === 0 && !showAdd ? <div className="dsh-ui-empty">{text(zh, '尚未配置 New API 站点。', 'No New API site configured yet.')}</div> : null}
     {state.sites.map(site => <SiteCard key={site.siteId} zh={zh} site={site} state={state} busy={busy} run={run} client={client} />)}
   </section>
@@ -440,9 +443,22 @@ function SiteCard({ zh, site, state, busy, run, client }: {
           </Button>
         </div> : null}
         {showModels && filtered.length === 0 ? <p className="dsh-ui-muted">{text(zh, '没有匹配的模型。', 'No matching models.')}</p> : null}
-        {showModels ? filtered.map(model => <ModelRow key={model.bareModel} zh={zh} busy={busy} client={client} run={run} siteId={site.siteId} model={model} disabled={(site.disabledModels ?? []).includes(model.bareModel)} override={(site.modelMeta ?? {})[model.bareModel] as ManualModelMeta | undefined} />) : null}
+        {showModels ? filtered.map(model => {
+          const rawMeta = (site.modelMeta ?? {})[model.bareModel] as ManualModelMeta | undefined
+          const chatOverride = rawMeta && (
+            rawMeta.contextWindow !== undefined ||
+            rawMeta.maxOutputTokens !== undefined ||
+            rawMeta.inputModalities !== undefined ||
+            rawMeta.reasoning !== undefined ||
+            rawMeta.reasoningEfforts !== undefined ||
+            rawMeta.toolCall !== undefined
+          ) ? rawMeta : undefined
+          return <ModelRow key={model.bareModel} zh={zh} busy={busy} client={client} run={run} siteId={site.siteId} model={model} disabled={(site.disabledModels ?? []).includes(model.bareModel)} override={chatOverride} />
+        }) : null}
       </> : <p className="dsh-ui-muted">{text(zh, '同步后显示可用模型。', 'Available models appear after synchronization.')}</p>}
     </section>
+
+    <NonChatCatalogSection zh={zh} site={site} busy={busy} client={client} run={run} />
 
     <Fold section="account" title={text(zh, '账号维护', 'Account')} icon={<IconSettingsOutlineRegular />}>
       <div className="dsh-ui-fields-grid">
@@ -663,4 +679,5 @@ export function apply(ctx: unknown): void {
   ])
   if (client.effect) client.effect(register)
   else register()
+  registerMediaViews(client as never)
 }

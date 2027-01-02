@@ -1,6 +1,7 @@
 /** Shared host/client contracts for the New API account manager. */
 
 import type { SiteAccessState } from './access.js'
+import type { MediaServiceKind, NonChatDefaults, NonChatModelItem } from './media-protocol.js'
 
 export const PLUGIN_ID = 'dsh-newapi'
 export const PLUGIN_ROOT_CLASS = 'dsh-newapi-root'
@@ -16,6 +17,8 @@ export interface ManualModelMeta {
   reasoning?: boolean
   reasoningEfforts?: ReasoningEffortLevel[]
   toolCall?: boolean
+  /** Manual non-chat capability tags; undefined means automatic classification, [] explicitly hides non-chat use. */
+  nonChatCapabilities?: MediaServiceKind[]
 }
 
 export type GroupTokenStatus = 'unknown' | 'ready' | 'missing' | 'invalid'
@@ -156,6 +159,7 @@ export interface SiteStateSnapshot {
     providerId: string
     usableGroups: Array<{ name: string; ratio: number; description: string }>
     models: MergedModelCatalogItem[]
+    nonChatModels?: NonChatModelItem[]
   }
   modelsDevCoverage: { totalChatModels: number; matched: number }
   syncStatus: 'idle' | 'syncing' | 'error'
@@ -175,6 +179,8 @@ export interface NewapiStateSnapshot {
   activeAlerts: ChangelogEvent[]
   /** Whether the host llm runtime is mounted and accepting adapter registrations. */
   piAiAvailable: boolean
+  /** Global default non-chat services (image, TTS, STT, video). */
+  nonChatDefaults?: NonChatDefaults
 }
 
 export function slugifySiteId(raw: string): string {

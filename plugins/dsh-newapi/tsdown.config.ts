@@ -6,7 +6,7 @@ export default defineConfig([
     format: ['esm'], dts: true, clean: true, outDir: 'lib', platform: 'node', target: 'node22', sourcemap: true, hash: false,
     deps: {
       neverBundle: [/^@deepseek-ai\//],
-      alwaysBundle: ['@klarkxy/dsh-plugin-kit/host-rpc'],
+      alwaysBundle: ['@klarkxy/dsh-plugin-kit/host-rpc', '@klarkxy/dsh-plugin-kit/cli-media'],
     },
     outExtensions: () => ({ dts: '.d.ts', js: '.js' }),
   },
