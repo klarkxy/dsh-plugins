@@ -76,7 +76,7 @@ async function mounted(run: (dom: JSDOM, root: Root) => Promise<void>) {
 
 /** Open the catalog popup of the first rendered cell. */
 async function openCatalog(dom: JSDOM): Promise<void> {
-  const trigger = dom.window.document.querySelector<HTMLButtonElement>('[aria-haspopup="tree"]')!
+  const trigger = dom.window.document.querySelector<HTMLButtonElement>('[aria-haspopup="grid"]')!
   await act(async () => trigger.click())
 }
 
@@ -131,11 +131,11 @@ describe('subagent catalog model readout', () => {
     })
   })
 
-  it('keeps the readout out of the treeitem open action', async () => mounted(async (dom, root) => {
+  it('keeps the readout out of the row open action', async () => mounted(async (dom, root) => {
     const openChild = vi.fn<(address: SubagentAddress) => void>()
     await act(async () => root.render(createElement(SubagentCatalogAction, catalogProps({ openChild }))))
     await openCatalog(dom)
-    const row = dom.window.document.querySelector<HTMLElement>('[role="treeitem"]')!
+    const row = dom.window.document.querySelector<HTMLElement>('[role="row"] .mh-clickarea[role="button"]')!
     expect(row.getAttribute('aria-label')).toContain('reasoner · high')
     await act(async () => row.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
     expect(openChild).toHaveBeenCalledTimes(1)
@@ -159,7 +159,7 @@ describe('subagent catalog model readout', () => {
     await act(async () => root.render(createElement(SubagentCatalogAction, catalogProps({ openChild }))))
     await openCatalog(dom)
     const line = dom.window.document.querySelector<HTMLElement>('.mh-route')!
-    expect(line.closest('[role="treeitem"]')).not.toBeNull()
+    expect(line.closest('[role="row"] .mh-clickarea[role="button"]')).not.toBeNull()
     await act(async () => line.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
     expect(openChild).toHaveBeenCalledTimes(1)
   }))
@@ -172,7 +172,7 @@ describe('subagent catalog model readout', () => {
       useSession: <T,>(selector: (session: { subagent?: { address?: { childSessionId?: string; parentSessionId?: string } } }) => T): T =>
         selector({ subagent: { address: { childSessionId: 'child1', parentSessionId: 'root' } } }),
     })))
-    const triggers = Array.from(dom.window.document.querySelectorAll<HTMLButtonElement>('[aria-haspopup="tree"]'))
+    const triggers = Array.from(dom.window.document.querySelectorAll<HTMLButtonElement>('[aria-haspopup="grid"]'))
     // The ancestor switcher and the child's own descendant count.
     expect(triggers).toHaveLength(2)
     expect(triggers[0]!.getAttribute('aria-label')).toBe('switcher.aria {"title":"Reviewer"}')
@@ -207,7 +207,7 @@ describe('subagent catalog model readout', () => {
         const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
         await act(async () => root.render(createElement(SubagentCatalogAction, catalogProps())))
         const before = new Set(setSpy.mock.results.map(result => result.value))
-        const trigger = dom.window.document.querySelector<HTMLButtonElement>('[aria-haspopup="tree"]')!
+        const trigger = dom.window.document.querySelector<HTMLButtonElement>('[aria-haspopup="grid"]')!
         await act(async () => { trigger.dispatchEvent(new dom.window.Event('pointerover', { bubbles: true })) })
         const opened = setSpy.mock.results.map(result => result.value).filter(id => !before.has(id))
         expect(opened.length).toBeGreaterThan(0)
@@ -271,10 +271,11 @@ describe('subagent catalog model readout', () => {
     const panel = dom.window.document.querySelector<HTMLElement>('[data-subagent-panel]')
     expect(panel).not.toBeNull()
     expect(panel!.className.split(/\s+/)).toEqual(expect.arrayContaining(['dsh-model-hub-subagent', 'mh-menu']))
-    expect(dom.window.document.querySelector('[aria-haspopup="tree"][aria-expanded="true"]')).not.toBeNull()
+    expect(dom.window.document.querySelector('[aria-haspopup="grid"][aria-expanded="true"]')).not.toBeNull()
     expect(panel!.getAttribute('role')).not.toBe('dialog')
-    expect(panel!.querySelector('[role="tree"]')).not.toBeNull()
-    expect(panel!.querySelectorAll('[role="treeitem"]').length).toBeGreaterThan(0)
+    expect(panel!.querySelector('[role="treegrid"]')).not.toBeNull()
+    expect(panel!.querySelectorAll('[role="row"]').length).toBeGreaterThan(0)
+    expect(panel!.querySelectorAll('[role="gridcell"]').length).toBeGreaterThan(0)
   }))
 
   it('exposes role="status" on loading notice and role="alert" on error notice', async () => mounted(async (dom, root) => {
@@ -310,19 +311,117 @@ describe('subagent catalog model readout', () => {
     for (const token of used) expect(allowed.has(token), `${token} is not a host token`).toBe(true)
   })
 
-  it('never nests interactive buttons inside role="treeitem" and closes on Escape from rows or action buttons with focus restoration', async () => mounted(async (dom, root) => {
+  it('enforces 24px minimum target sizes and removes negative left margin on .mh-clickarea', () => {
+    expect(subagentCatalogCss).toMatch(/\.dsh-model-hub-subagent \.mh-disclosure,\.dsh-model-hub-subagent \.mh-disclosure-space\{[^}]*min-width:24px;min-height:24px/)
+    expect(subagentCatalogCss).toContain('.dsh-model-hub-subagent .mh-clickarea{margin-left:0}')
+    expect(subagentCatalogCss).not.toContain('margin:-6px -7px;')
+    expect(subagentCatalogCss).toContain('.dsh-model-hub-subagent .mh-route-retry{min-height:24px}')
+  })
+
+  it('dismisses a hover-opened catalog on Escape from outside focus without moving focus', async () => {
+    vi.useFakeTimers()
+    try {
+      await mounted(async (dom, root) => {
+        const { document, Event, KeyboardEvent } = dom.window
+        const outsideButton = document.createElement('button')
+        outsideButton.type = 'button'
+        outsideButton.textContent = 'Outside'
+        document.body.appendChild(outsideButton)
+
+        await act(async () => root.render(createElement(SubagentCatalogAction, catalogProps())))
+        outsideButton.focus()
+        expect(document.activeElement).toBe(outsideButton)
+
+        const trigger = document.querySelector<HTMLButtonElement>('[aria-haspopup="grid"]')!
+        await act(async () => {
+          trigger.dispatchEvent(new Event('pointerover', { bubbles: true }))
+          vi.advanceTimersByTime(150)
+        })
+        expect(document.querySelector('[data-subagent-panel]')).not.toBeNull()
+        expect(document.activeElement).toBe(outsideButton)
+
+        await act(async () => {
+          outsideButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+        })
+        expect(document.querySelector('[data-subagent-panel]')).toBeNull()
+        expect(document.activeElement).toBe(outsideButton)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('exposes valid treegrid/row/gridcell ownership with zero nested interactive controls', async () => mounted(async (dom, root) => {
+    const state = structuredClone(STATE)
+    state.projectionsBySession.child5 = { state: 'error', error: { message: 'offline' }, values: {} }
+    await act(async () => root.render(createElement(SubagentCatalogAction, catalogProps({ useSessions: selector => selector(state) }))))
+    await openCatalog(dom)
+
+    const { document } = dom.window
+    const treegrid = document.querySelector<HTMLElement>('[role="treegrid"]')!
+    expect(treegrid).not.toBeNull()
+    expect(document.querySelector('[role="tree"]')).toBeNull()
+    expect(document.querySelector('[role="treeitem"]')).toBeNull()
+    expect(treegrid.querySelector('[role="group"]')).toBeNull()
+
+    // Expand the first branch to verify nested rows and plain .mh-children container.
+    const firstDisclosure = treegrid.querySelector<HTMLButtonElement>('.mh-disclosure')!
+    await act(async () => firstDisclosure.click())
+    const childrenContainer = treegrid.querySelector<HTMLElement>('.mh-children')!
+    expect(childrenContainer).not.toBeNull()
+    expect(childrenContainer.getAttribute('role')).toBeNull()
+
+    const dataRows = Array.from(treegrid.querySelectorAll<HTMLElement>('.mh-row[role="row"]'))
+    expect(dataRows.length).toBe(6)
+    expect(dataRows[0]!.getAttribute('aria-level')).toBe('1')
+    expect(dataRows[0]!.getAttribute('aria-expanded')).toBe('true')
+    expect(dataRows[0]!.getAttribute('aria-posinset')).toBe('1')
+    expect(dataRows[0]!.getAttribute('aria-setsize')).toBe('5')
+    // Expanded child row is at level 2.
+    expect(dataRows[1]!.getAttribute('aria-level')).toBe('2')
+    expect(dataRows[1]!.getAttribute('aria-posinset')).toBe('1')
+    expect(dataRows[1]!.getAttribute('aria-setsize')).toBe('1')
+    // External row carries aria-disabled="true".
+    const disabledRow = dataRows.find(row => row.getAttribute('aria-disabled') === 'true')
+    expect(disabledRow).not.toBeUndefined()
+
+    // Every interactive control inside treegrid is owned by a gridcell inside a row, with zero nested controls.
+    const interactive = Array.from(treegrid.querySelectorAll<HTMLElement>('button, [role="button"]'))
+    expect(interactive.length).toBeGreaterThan(0)
+    for (const control of interactive) {
+      const cell = control.closest('[role="gridcell"]')
+      expect(cell, `${control.className} must be inside [role="gridcell"]`).not.toBeNull()
+      expect(cell!.closest('[role="row"]'), `${control.className} gridcell must be inside [role="row"]`).not.toBeNull()
+      expect(control.querySelector('button, [role="button"]')).toBeNull()
+    }
+
+    // Loading and error StatusBanner nodes are also wrapped in row > gridcell.
+    const loadingState = structuredClone(STATE)
+    loadingState.projectionsBySession.child1 = { state: 'loading', values: { subagentCatalog: [] } }
+    await act(async () => root.render(createElement(SubagentCatalogAction, catalogProps({ useSessions: selector => selector(loadingState) }))))
+    const loadingNotice = document.querySelector<HTMLElement>('.mh-notice[role="status"]')!
+    expect(loadingNotice.closest('[role="gridcell"]')?.closest('[role="row"]')).not.toBeNull()
+
+    const errorState = structuredClone(STATE)
+    errorState.projectionsBySession.child1 = { state: 'error', error: { message: 'Catalog failed' }, values: { subagentCatalog: [] } }
+    await act(async () => root.render(createElement(SubagentCatalogAction, catalogProps({ useSessions: selector => selector(errorState) }))))
+    const errorNotice = document.querySelector<HTMLElement>('.mh-error[role="alert"]')!
+    expect(errorNotice.closest('[role="gridcell"]')?.closest('[role="row"]')).not.toBeNull()
+  }))
+
+  it('never nests interactive buttons inside row controls and closes on Escape from rows or action buttons with focus restoration', async () => mounted(async (dom, root) => {
     const state = structuredClone(STATE)
     state.projectionsBySession.child5 = { state: 'error', error: { message: 'offline' }, values: {} }
     await act(async () => root.render(createElement(SubagentCatalogAction, catalogProps({ useSessions: selector => selector(state) }))))
 
     const { document, KeyboardEvent } = dom.window
-    const trigger = document.querySelector<HTMLButtonElement>('[aria-haspopup="tree"]')!
+    const trigger = document.querySelector<HTMLButtonElement>('[aria-haspopup="grid"]')!
 
-    // 1. Open and assert zero <button> elements nested inside any [role="treeitem"].
+    // 1. Open and assert zero <button> elements nested inside any primary row control.
     trigger.focus()
     await openCatalog(dom)
-    expect(document.querySelectorAll('[role="treeitem"]').length).toBeGreaterThan(0)
-    expect(document.querySelectorAll('[role="treeitem"] button')).toHaveLength(0)
+    expect(document.querySelectorAll('[role="row"] .mh-clickarea[role="button"]').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('[role="row"] .mh-clickarea[role="button"] button')).toHaveLength(0)
     expect(document.querySelector('.mh-disclosure')).not.toBeNull()
     expect(document.querySelector('.mh-sidebar-button')).not.toBeNull()
     const initialRetry = document.querySelector<HTMLButtonElement>('.mh-route-retry')!
@@ -330,63 +429,63 @@ describe('subagent catalog model readout', () => {
     // Retry button sits below .mh-row inside .mh-node so it never squeezes .mh-clickarea.
     expect(initialRetry.closest('.mh-row')).toBeNull()
     expect(initialRetry.closest('.mh-node')).not.toBeNull()
-    // The failed row's treeitem retains the failure text in its accessible name,
+    // The failed row's primary control retains the failure text in its accessible name,
     // and the retry button includes the subagent label in its accessible name.
-    const failedTreeItem = initialRetry.closest('.mh-node')!.querySelector<HTMLElement>('[role="treeitem"]')!
-    expect(failedTreeItem.getAttribute('aria-label')).toContain(subagentCatalogCopy.en['route.failed'])
+    const failedRowAction = initialRetry.closest('.mh-node')!.querySelector<HTMLElement>('[role="row"] .mh-clickarea[role="button"]')!
+    expect(failedRowAction.getAttribute('aria-label')).toContain(subagentCatalogCopy.en['route.failed'])
     expect(initialRetry.getAttribute('aria-label')).toContain('Cold')
     expect(initialRetry.getAttribute('aria-label')).toContain(subagentCatalogCopy.en['route.failed'])
 
-    // ArrowUp from .mh-route-retry returns focus to its own row's treeitem (not the last treeitem).
-    const enabledTreeItems = [...document.querySelectorAll<HTMLElement>('[role="treeitem"]:not([aria-disabled="true"])')]
-    const failedIndex = enabledTreeItems.indexOf(failedTreeItem)
+    // ArrowUp from .mh-route-retry returns focus to its own row's primary control (not the last row).
+    const enabledRowActions = [...document.querySelectorAll<HTMLElement>('[role="row"]:not([aria-disabled="true"]) .mh-clickarea[role="button"]:not([aria-disabled="true"])')]
+    const failedIndex = enabledRowActions.indexOf(failedRowAction)
     expect(failedIndex).toBeGreaterThan(0)
     initialRetry.focus()
     await act(async () => {
       initialRetry.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
     })
-    expect(document.activeElement).toBe(failedTreeItem)
+    expect(document.activeElement).toBe(failedRowAction)
 
-    // ArrowUp / ArrowDown from a row's .mh-sidebar-button moves relative to that row (not jumping to tree ends).
-    const secondRowNode = enabledTreeItems[1]!.closest('.mh-node')!
+    // ArrowUp / ArrowDown from a row's .mh-sidebar-button moves relative to that row (not jumping to ends).
+    const secondRowNode = enabledRowActions[1]!.closest('.mh-node')!
     const secondSidebarBtn = secondRowNode.querySelector<HTMLButtonElement>('.mh-sidebar-button')!
     secondSidebarBtn.focus()
     await act(async () => {
       secondSidebarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
     })
-    expect(document.activeElement).toBe(enabledTreeItems[0])
+    expect(document.activeElement).toBe(enabledRowActions[0])
     secondSidebarBtn.focus()
     await act(async () => {
       secondSidebarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
     })
-    expect(document.activeElement).toBe(enabledTreeItems[2])
+    expect(document.activeElement).toBe(enabledRowActions[2])
 
-    // Boundary clamping: ArrowUp on the first row's inline action button stays on the first treeitem
-    // and ArrowDown on the last row's action button stays on the last treeitem (no full-tree wrap).
-    const firstRowSidebarBtn = enabledTreeItems[0]!.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-sidebar-button')
-      ?? enabledTreeItems[0]!.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-disclosure')
+    // Boundary clamping: ArrowUp on the first row's inline action button stays on the first row control
+    // and ArrowDown on the last row's action button stays on the last row control (no full-grid wrap).
+    const firstRowSidebarBtn = enabledRowActions[0]!.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-sidebar-button')
+      ?? enabledRowActions[0]!.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-disclosure')
     if (firstRowSidebarBtn) {
       firstRowSidebarBtn.focus()
       await act(async () => {
         firstRowSidebarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
       })
-      expect(document.activeElement).toBe(enabledTreeItems[0])
+      expect(document.activeElement).toBe(enabledRowActions[0])
     }
-    const lastTreeItem = enabledTreeItems[enabledTreeItems.length - 1]!
-    const lastRowActionBtn = lastTreeItem.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-sidebar-button')
-      ?? lastTreeItem.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-route-retry')
+    const lastRowAction = enabledRowActions[enabledRowActions.length - 1]!
+    const lastRowActionBtn = lastRowAction.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-sidebar-button')
+      ?? lastRowAction.closest('.mh-node')!.querySelector<HTMLButtonElement>('.mh-route-retry')
     expect(lastRowActionBtn).not.toBeNull()
     lastRowActionBtn!.focus()
     await act(async () => {
       lastRowActionBtn!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
     })
-    expect(document.activeElement).toBe(lastTreeItem)
+    expect(document.activeElement).toBe(lastRowAction)
 
-    // 2. Escape from a treeitem closes the dropdown and restores focus to trigger.
-    const firstTreeItem = document.querySelector<HTMLElement>('[role="treeitem"]')!
-    firstTreeItem.focus()
+    // 2. Escape from a row primary control closes the dropdown and restores focus to trigger.
+    const firstRowAction = document.querySelector<HTMLElement>('[role="row"] .mh-clickarea[role="button"]')!
+    firstRowAction.focus()
     await act(async () => {
-      firstTreeItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      firstRowAction.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     })
     expect(document.querySelector('[data-subagent-panel]')).toBeNull()
     expect(document.activeElement).toBe(trigger)
