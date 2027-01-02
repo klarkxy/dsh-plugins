@@ -91,17 +91,54 @@ function expandHome(rawPath: string, homeDir: string): string {
   return path.resolve(rawPath)
 }
 
+function stripWindowsExtendedPrefix(inputPath: string): string {
+  if (/^\\\\\?\\unc\\/i.test(inputPath)) {
+    return `\\\\${inputPath.slice(8)}`
+  }
+  if (inputPath.startsWith('\\\\?\\')) {
+    return inputPath.slice(4)
+  }
+  return inputPath
+}
+
+function defaultRealpathSync(targetPath: string): string {
+  const resolver = typeof fs.realpathSync.native === 'function'
+    ? fs.realpathSync.native
+    : fs.realpathSync
+  return stripWindowsExtendedPrefix(resolver(targetPath))
+}
+
 function normalizeComparePath(inputPath: string, platform: NodeJS.Platform = process.platform): string {
-  const resolved = path.resolve(inputPath).replaceAll('\\', '/')
+  const cleaned = platform === 'win32' ? stripWindowsExtendedPrefix(inputPath) : inputPath
+  const resolved = path.resolve(cleaned).replaceAll('\\', '/')
   const trimmed = resolved.length > 1 && resolved.endsWith('/') ? resolved.slice(0, -1) : resolved
   return platform === 'win32' ? trimmed.toLowerCase() : trimmed
 }
 
 function resolveRealOrLexical(inputPath: string, realpathSync: (p: string) => string): string {
+  const lexical = path.resolve(inputPath)
   try {
-    return realpathSync(inputPath)
+    return stripWindowsExtendedPrefix(realpathSync(lexical))
   } catch {
-    return path.resolve(inputPath)
+    // Walk up to the nearest existing ancestor so missing leaves under symlinked
+    // or junctioned directories still resolve to their canonical parent path.
+  }
+
+  const trailingSegments: string[] = []
+  let current = lexical
+  while (true) {
+    const parent = path.dirname(current)
+    if (parent === current) {
+      return lexical
+    }
+    trailingSegments.push(path.basename(current))
+    current = parent
+    try {
+      const resolvedAncestor = stripWindowsExtendedPrefix(realpathSync(current))
+      return path.join(resolvedAncestor, ...trailingSegments.reverse())
+    } catch {
+      // Continue walking up until an ancestor resolves or the filesystem root is reached.
+    }
   }
 }
 
@@ -179,7 +216,7 @@ export function resolveMaskedTargets(
   const dshHome = env.dshHome ?? process.env.DSH_HOME
   const readdirSync = env.readdirSync ?? ((dir, opts) => fs.readdirSync(dir, opts))
   const statSync = env.statSync ?? (p => fs.statSync(p))
-  const realpathSync = env.realpathSync ?? (p => fs.realpathSync(p))
+  const realpathSync = env.realpathSync ?? defaultRealpathSync
   const groups = new Set<SecretMaskGroup>(config.maskGroups)
 
   const rawTargets: MaskedTarget[] = [
@@ -415,7 +452,7 @@ export function findBlockedTargetForTool(
   const homeDir = options.homeDir ?? os.homedir()
   const cwd = options.cwd ?? process.cwd()
   const platform = options.platform ?? process.platform
-  const realpathSync = options.realpathSync ?? (p => fs.realpathSync(p))
+  const realpathSync = options.realpathSync ?? defaultRealpathSync
 
   const resolveInput = (raw: unknown): string | undefined => {
     if (typeof raw !== 'string' || raw.trim().length === 0) return undefined

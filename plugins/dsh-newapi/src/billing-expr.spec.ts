@@ -29,24 +29,41 @@ describe('billing_expr parser', () => {
     expect(parseBillingExpr('weekday("Asia/Shanghai") >= 1 && hour("Asia/Shanghai") >= 9 ? tier("peak", p * 0.3 + c * 1.2) : tier("off_peak", p * 0.15 + c * 0.6)').kind).toBe('dynamic')
     expect(parseBillingExpr('service_tier == "priority" ? tier("fast", p * 2 + c * 10) : tier("short", p * 1 + c * 5)').kind).toBe('dynamic')
     expect(parseBillingExpr('param("quality") == "4k" ? tier("4k", 90000) : tier("1k", 40000)').kind).toBe('dynamic')
-    // Tier names containing probe-like words must not trip the dynamic scan.
-    expect(parseBillingExpr('tier("base", p * 1 + c * 5)').kind).toBe('token')
+    // Tier names containing probe-like words or '?' must not trip the dynamic scan.
+    expect(parseBillingExpr('tier("peak_hour_day_len_param?", p * 1 + c * 5)')).toEqual({
+      kind: 'token', inputUsdPer1M: 1, outputUsdPer1M: 5,
+    })
+    // Escaped quotes inside tier names must not break unwrapping.
+    expect(parseBillingExpr('tier("base\\"vip", p * 2 + c * 10)')).toEqual({
+      kind: 'token', inputUsdPer1M: 2, outputUsdPer1M: 10,
+    })
+    // Scientific notation with '+' exponent and unary '+' must parse cleanly.
+    expect(parseBillingExpr('tier("base", p * 2e+0 + c * 1e+1)')).toEqual({
+      kind: 'token', inputUsdPer1M: 2, outputUsdPer1M: 10,
+    })
   })
 
-  it('reports missing or empty expressions as unavailable and unparseable ones as dynamic', () => {
+  it('reports missing, empty, negative, or cache/extra-only charges safely', () => {
     expect(parseBillingExpr(undefined)).toEqual({ kind: 'unavailable' })
     expect(parseBillingExpr('')).toEqual({ kind: 'unavailable' })
     expect(parseBillingExpr('   ')).toEqual({ kind: 'unavailable' })
     expect(parseBillingExpr('tier("base", p * 2 * image_count)').kind).toBe('dynamic')
+    expect(parseBillingExpr('tier("base", p * 2 + c * 10 + image_count * 5)').kind).toBe('dynamic')
+    expect(parseBillingExpr('tier("base", p * -1 + c * 5)').kind).toBe('dynamic')
+    expect(parseBillingExpr('tier("base", p * 0 + c * 0 + cr * 0.2)').kind).toBe('dynamic')
+    expect(parseBillingExpr('tier("base", p * 0 + c * 0 + cc * 2.5)').kind).toBe('dynamic')
     expect(parseBillingExpr('len * 2').kind).toBe('dynamic')
     expect(isFixedBillingExpr(undefined)).toBe(false)
   })
 
   it('normalizes whitespace and version prefixes for stable change detection', () => {
-    expect(normalizeBillingExpr('v1:tier("base",   p * 2 +  c * 10)')).toBe('tier("base", p * 2 + c * 10)')
-    expect(normalizeBillingExpr('tier("base", p * 2 + c * 10)')).toBe(normalizeBillingExpr('v1:tier("base",  p * 2 + c * 10)'))
+    expect(normalizeBillingExpr('v1:tier("base",   p * 2 +  c * 10)')).toBe('tier("base",p*2+c*10)')
+    expect(normalizeBillingExpr('tier("base", p * 2 + c * 10)')).toBe(normalizeBillingExpr('v1:tier("base",p*2+c*10)'))
     expect(normalizeBillingExpr('tier("base", p * 2)')).not.toBe(normalizeBillingExpr('tier("base", p * 3)'))
-    // Spaces inside string literals are preserved.
+    // Spaces and escaped quotes inside string literals are preserved.
     expect(normalizeBillingExpr('tier("off peak", p * 1)')).toContain('off peak')
+    expect(normalizeBillingExpr('param("quality") == "a\\"b  c" ? 60000 : 30000')).not.toBe(
+      normalizeBillingExpr('param("quality") == "a\\"b c" ? 60000 : 30000'),
+    )
   })
 })

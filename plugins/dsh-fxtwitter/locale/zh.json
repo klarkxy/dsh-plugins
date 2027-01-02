@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "FX Twitter 工具",
+    "description": "为智能体提供六个只读的 X/Twitter 读取工具：单条帖子、推文串、回复会话、账号资料、带媒体帖子与文章；无需登录或 API Key。"
+  }
+}

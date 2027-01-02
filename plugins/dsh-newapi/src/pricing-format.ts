@@ -18,7 +18,7 @@ export function isFreeGroupPricing(pricing: NormalizedGroupPricing): boolean {
   if (pricing.groupRatio === 0) return true
   if (pricing.expressionState === 'dynamic' || pricing.expressionState === 'unavailable') return false
   if (pricing.quotaType === 1) return pricing.perCallUsd === 0
-  return pricing.inputUsdPer1M === 0 && pricing.outputUsdPer1M === 0
+  return pricing.inputUsdPer1M === 0 && pricing.outputUsdPer1M === 0 && !((pricing.cacheReadUsdPer1M ?? 0) > 0)
 }
 
 /** Compact billed-price suffix written into the pi-ai catalog name. */
@@ -36,7 +36,7 @@ export function pickerPriceBadge(pricing: NormalizedGroupPricing): string {
   const output = pricing.outputUsdPer1M
   if (input === undefined && output === undefined) return 'No fixed price'
   if (input !== undefined && output !== undefined) {
-    if (input === 0 && output === 0) return '$0'
+    if (input === 0 && output === 0 && !((pricing.cacheReadUsdPer1M ?? 0) > 0)) return '$0'
     return `${formatCompactUsd(input)}/${formatCompactUsd(output)}`
   }
   if (input !== undefined) return `${formatCompactUsd(input)}/—`
@@ -62,6 +62,19 @@ export function formatModelPriceTooltip(zh: boolean, model: MergedModelCatalogIt
     ? model.bareModel
     : `${catalogModelDisplayName(model)} (${model.bareModel})`
   const lines = [title]
+  if (pricing.groupRatio === 0) {
+    lines.push(pricing.quotaType === 1
+      ? (zh ? '免费 · $0 / 次' : 'Free · $0 / call')
+      : (zh ? '免费 · $0 / 1M' : 'Free · $0 / 1M'))
+    if (pricing.expressionState === 'dynamic') {
+      lines.push(zh ? '原计费方式：表达式动态计价（分组倍率 ×0）' : 'Base billing: expression-priced (group ratio ×0)')
+    } else if (pricing.expressionState === 'unavailable') {
+      lines.push(zh ? '原计费方式：未公开表达式（分组倍率 ×0）' : 'Base billing: undisclosed expression (group ratio ×0)')
+    } else if (pricing.billingMode === 'tiered_expr') {
+      lines.push(zh ? '表达式计价 · 已含分组倍率 ×0' : 'Expression-priced · group ratio ×0 included')
+    }
+    return lines.join('\n')
+  }
   if (pricing.expressionState === 'dynamic') {
     lines.push(zh
       ? '按表达式动态计价：价格随上下文长度、时段或请求参数变化，无固定单价'
@@ -75,7 +88,7 @@ export function formatModelPriceTooltip(zh: boolean, model: MergedModelCatalogIt
     return lines.join('\n')
   }
   if (pricing.quotaType === 1) {
-    if (pricing.groupRatio === 0 || pricing.perCallUsd === 0) {
+    if (pricing.perCallUsd === 0) {
       lines.push(zh ? '免费 · $0 / 次' : 'Free · $0 / call')
     } else if (pricing.perCallUsd === undefined) {
       lines.push(zh ? '暂无稳定按次标价' : 'No stable per-call list price')
@@ -87,7 +100,7 @@ export function formatModelPriceTooltip(zh: boolean, model: MergedModelCatalogIt
 
   const input = pricing.inputUsdPer1M
   const output = pricing.outputUsdPer1M
-  if (pricing.groupRatio === 0 || (input === 0 && output === 0)) {
+  if (input === 0 && output === 0 && !((pricing.cacheReadUsdPer1M ?? 0) > 0)) {
     lines.push(zh ? '免费 · $0 / 1M' : 'Free · $0 / 1M')
   } else if (input === undefined && output === undefined) {
     lines.push(zh ? '暂无稳定标价' : 'No stable list price')

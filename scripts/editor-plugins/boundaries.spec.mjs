@@ -125,3 +125,18 @@ describe('bundled client support stays out of published artifacts', () => {
     })
   }
 })
+
+// Deep View uses DSH's package-local async loader. Inspect production output
+// here, after build, so a tree-shaking or entry change can't silently undo it.
+describe('Deep View client split', () => {
+  it('keeps the map runtime in its own module and unused math typesetting out of the entry', () => {
+    const lib = join(root, 'plugins/dsh-deep-view/lib')
+    const entry = readFileSync(join(lib, 'client.js'), 'utf8')
+    const chunk = readFileSync(join(lib, 'client.map.js'), 'utf8')
+    expect(entry.includes('./client.map.js')).toBe(true)
+    expect(/mapWorkerSource|maplibre-gl\/dist\/maplibre-gl|init_katex|katex\/dist\/katex/.test(entry)).toBe(false)
+    expect(chunk.includes('mapWorkerSource')).toBe(true)
+    expect(chunk).toMatch(/chunk:\s*["']client\.map\.js["']/)
+    expect(chunk.includes('require("url")')).toBe(false)
+  })
+})

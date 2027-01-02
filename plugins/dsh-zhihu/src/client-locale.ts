@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useSyncExternalStore } from 'react'
+import { createContext, useContext } from 'react'
 
 /** Host locale tier the plugin copy is written in; anything not Chinese reads English. */
 export type ZhihuLocale = 'zh' | 'en'
@@ -118,11 +118,4 @@ const TRANSLATORS: Record<ZhihuLocale, Translate> = { zh: translator('zh'), en: 
 
 export function useT(): Translate {
   return TRANSLATORS[useZhihuLocale()]
-}
-
-/** Follow the host locale when the service is present; standalone renders stay Chinese. */
-export function useHostLocale(service: HostLocaleService | undefined): ZhihuLocale {
-  const subscribe = useCallback((listener: () => void) => (service ? service.subscribe(listener) : () => {}), [service])
-  const snapshot = useCallback(() => (service ? service.getSnapshot().active : 'zh'), [service])
-  return zhihuLocale(useSyncExternalStore(subscribe, snapshot, snapshot))
 }

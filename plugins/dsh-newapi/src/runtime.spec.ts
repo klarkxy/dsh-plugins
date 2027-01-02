@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { NewApiRuntime, enabledBareModels } from './index.js'
 import { SiteCatalogWatcher, diffSnapshots } from './host/watcher.js'
 import { buildMergedCatalog, computeGroupPricing } from './host/sync-engine.js'
@@ -419,6 +419,180 @@ describe('runtime persisted state', () => {
       inputUsdPer1M: 4.5,
       outputUsdPer1M: 9,
     })
+  })
+
+  it('handles zero groupRatio, redacted expressions, tiny fees, and watcher unit/disclosure transitions consistently', () => {
+    // 1. Zero groupRatio on dynamic/unavailable tiered_expr is consistently free across badge, picker, and tooltip.
+    const freeDynamic = computeGroupPricing({
+      group: 'free', description: 'Free', groupRatio: 0,
+      item: { model_name: 'dyn-free', quota_type: 0, billing_mode: 'tiered_expr', billing_expr: 'len <= 1000 ? p * 2 : p * 4', enable_groups: ['free'] } as never,
+    })
+    expect(isFreeGroupPricing(freeDynamic)).toBe(true)
+    expect(pickerPriceBadge(freeDynamic)).toBe('$0')
+    expect(freeDynamic.badgeLabel).toContain('免费')
+    expect(freeDynamic.badgeLabel).not.toContain('动态计价')
+    expect(formatModelPriceTooltip(true, { bareModel: 'dyn-free', displayName: 'dyn-free' } as never, freeDynamic)).toContain('免费')
+
+    // 2. Redacted expression with placeholder or non-string value always yields unavailable without throwing.
+    const redactedPlaceholder = computeGroupPricing({
+      group: 'default', description: 'Default', groupRatio: 1,
+      item: { model_name: 'redacted-zero', quota_type: 0, billing_mode: 'tiered_expr', billing_expr_redacted: true, billing_expr: '0', enable_groups: ['default'] } as never,
+    })
+    expect(redactedPlaceholder.expressionState).toBe('unavailable')
+    expect(isFreeGroupPricing(redactedPlaceholder)).toBe(false)
+    const nonStringExpr = computeGroupPricing({
+      group: 'default', description: 'Default', groupRatio: 1,
+      item: { model_name: 'non-string', quota_type: 0, billing_mode: 'tiered_expr', billing_expr_redacted: true, billing_expr: 0, enable_groups: ['default'] } as never,
+    })
+    expect(nonStringExpr.expressionState).toBe('unavailable')
+
+    // 3. Tiny positive discounted per-call fee does not round to 0 / free.
+    const tinyExpr = computeGroupPricing({
+      group: 'micro', description: 'Micro', groupRatio: 0.1,
+      item: { model_name: 'tiny-expr', quota_type: 0, billing_mode: 'tiered_expr', billing_expr: 'tier("per_call", 1)', enable_groups: ['micro'] } as never,
+    })
+    expect(tinyExpr.perCallUsd).toBeGreaterThan(0)
+    expect(isFreeGroupPricing(tinyExpr)).toBe(false)
+    expect(tinyExpr.badgeLabel).not.toContain('免费')
+    expect(pickerPriceBadge(tinyExpr)).not.toBe('$0/call')
+
+    // 4. Watcher: disclosing previously redacted expression is neutral (not a price increase);
+    // legacy rows ignore inert billing_expr; legacy per-call keeps '$' sign; unit switch keeps active alert & neutral label.
+    const ctx = { siteId: 'site', siteName: 'site', enabledModels: ['m'] }
+    const disclosed = diffSnapshots(
+      { noticeContent: '', groups: [], models: [{ model_name: 'm', quota_type: 0, model_ratio: 1, completion_ratio: 1, billing_mode: 'tiered_expr', enable_groups: ['default'], supported_endpoint_types: ['openai'] }] },
+      { noticeContent: '', groups: [], models: [{ model_name: 'm', quota_type: 0, model_ratio: 1, completion_ratio: 1, billing_mode: 'tiered_expr', billing_expr: 'tier("base", p * 2 + c * 10)', enable_groups: ['default'], supported_endpoint_types: ['openai'] }] },
+      ctx,
+    )
+    expect(disclosed).toHaveLength(1)
+    expect(disclosed[0]?.severity).toBe('silent')
+    expect(disclosed[0]?.summary).toContain('价格调整')
+    expect(disclosed[0]?.summary).not.toContain('价格上调')
+
+    const legacyInertExpr = diffSnapshots(
+      { noticeContent: '', groups: [], models: [{ model_name: 'm', quota_type: 0, model_ratio: 1, completion_ratio: 2, enable_groups: ['default'], supported_endpoint_types: ['openai'] }] },
+      { noticeContent: '', groups: [], models: [{ model_name: 'm', quota_type: 0, model_ratio: 1, completion_ratio: 2, billing_expr: 'p * 3 + c * 6', enable_groups: ['default'], supported_endpoint_types: ['openai'] }] },
+      ctx,
+    )
+    expect(legacyInertExpr).toEqual([])
+
+    const unitSwitch = diffSnapshots(
+      { noticeContent: '', groups: [], models: [{ model_name: 'm', quota_type: 0, model_ratio: 1, completion_ratio: 1, enable_groups: ['default'], supported_endpoint_types: ['openai'] }] },
+      { noticeContent: '', groups: [], models: [{ model_name: 'm', quota_type: 1, model_price: 0.02, completion_ratio: 1, enable_groups: ['default'], supported_endpoint_types: ['openai'] }] },
+      ctx,
+    )
+    expect(unitSwitch).toHaveLength(1)
+    expect(unitSwitch[0]?.severity).toBe('active')
+    expect(unitSwitch[0]?.summary).toContain('按次 $0.02')
+    expect(unitSwitch[0]?.summary).toContain('计费方式调整')
+  })
+
+  it('does not schedule microtasks or intervals when disposed while load() is pending', async () => {
+    vi.useFakeTimers()
+    try {
+      const dir = await mkdtemp(join(tmpdir(), 'newapi-runtime-'))
+      const runtime = new NewApiRuntime(fakeCtx(memoryCredentials()) as never, options, dir)
+      runtime.state.sites.push({ ...row } as never)
+
+      let resolveLoad!: () => void
+      vi.spyOn(runtime, 'load').mockImplementation(() => new Promise<void>(resolve => {
+        resolveLoad = resolve
+      }))
+      const purgeSpy = vi.spyOn(runtime, 'purgeLegacyPiAiProfiles').mockResolvedValue({ changed: false, ops: 0 })
+      const reconcileSpy = vi.spyOn(runtime, 'reconcileSiteProfiles').mockResolvedValue({ available: true, changed: false, ops: 0 })
+      const syncSpy = vi.spyOn(runtime, 'syncSite').mockResolvedValue(undefined as never)
+      const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+
+      const startPromise = runtime.start()
+      runtime.dispose()
+      resolveLoad()
+      await startPromise
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(options.syncIntervalMinutes * 60_000 * 2)
+
+      expect(purgeSpy).not.toHaveBeenCalled()
+      expect(reconcileSpy).not.toHaveBeenCalled()
+      expect(setIntervalSpy).not.toHaveBeenCalled()
+      expect(syncSpy).not.toHaveBeenCalled()
+      expect((runtime as unknown as { timer?: unknown }).timer).toBeUndefined()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not schedule microtasks or intervals when disposed during the last reconcileSiteProfiles()', async () => {
+    vi.useFakeTimers()
+    try {
+      const dir = await mkdtemp(join(tmpdir(), 'newapi-runtime-'))
+      const runtime = new NewApiRuntime(fakeCtx(memoryCredentials()) as never, options, dir)
+      runtime.state.sites.push({ ...row } as never)
+
+      vi.spyOn(runtime, 'load').mockResolvedValue(undefined)
+      vi.spyOn(runtime, 'purgeLegacyPiAiProfiles').mockResolvedValue({ changed: false, ops: 0 })
+      let resolveReconcile!: (value: { available: boolean; changed: boolean; ops: number }) => void
+      let reconcileStarted!: () => void
+      const reconcileEntered = new Promise<void>(resolve => {
+        reconcileStarted = resolve
+      })
+      vi.spyOn(runtime, 'reconcileSiteProfiles').mockImplementation(() => {
+        reconcileStarted()
+        return new Promise(resolve => {
+          resolveReconcile = resolve
+        })
+      })
+      const syncSpy = vi.spyOn(runtime, 'syncSite').mockResolvedValue(undefined as never)
+      const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+
+      const startPromise = runtime.start()
+      await reconcileEntered
+      runtime.dispose()
+      resolveReconcile({ available: true, changed: false, ops: 0 })
+      await startPromise
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(options.syncIntervalMinutes * 60_000 * 2)
+
+      expect(setIntervalSpy).not.toHaveBeenCalled()
+      expect(syncSpy).not.toHaveBeenCalled()
+      expect((runtime as unknown as { timer?: unknown }).timer).toBeUndefined()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears prior interval on repeated start() calls and leaves zero active timers after dispose()', async () => {
+    vi.useFakeTimers()
+    try {
+      const dir = await mkdtemp(join(tmpdir(), 'newapi-runtime-'))
+      const runtime = new NewApiRuntime(fakeCtx(memoryCredentials()) as never, options, dir)
+      runtime.state.sites.push({ ...row } as never)
+
+      vi.spyOn(runtime, 'load').mockResolvedValue(undefined)
+      vi.spyOn(runtime, 'purgeLegacyPiAiProfiles').mockResolvedValue({ changed: false, ops: 0 })
+      vi.spyOn(runtime, 'reconcileSiteProfiles').mockResolvedValue({ available: true, changed: false, ops: 0 })
+      const syncSpy = vi.spyOn(runtime, 'syncSite').mockResolvedValue(undefined as never)
+
+      await runtime.start()
+      expect(vi.getTimerCount()).toBe(1)
+
+      await runtime.start()
+      expect(vi.getTimerCount()).toBe(1)
+
+      await Promise.resolve()
+      const callsBeforeDispose = syncSpy.mock.calls.length
+      runtime.dispose()
+      expect((runtime as unknown as { timer?: unknown }).timer).toBeUndefined()
+      expect(vi.getTimerCount()).toBe(0)
+
+      await vi.advanceTimersByTimeAsync(options.syncIntervalMinutes * 60_000 * 3)
+      expect(syncSpy.mock.calls.length).toBe(callsBeforeDispose)
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
   })
 
 })

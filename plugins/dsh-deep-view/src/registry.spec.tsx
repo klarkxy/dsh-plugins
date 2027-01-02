@@ -40,10 +40,10 @@ beforeAll(async () => {
 const t = (key: string) => key
 
 describe('single-source component registry', () => {
-  it('maintains 24 active components, 9 chart kinds, 29 retired components, and 6 retired charts without overlap', () => {
-    expect(COMPONENTS).toHaveLength(24)
+  it('maintains 28 active components, 9 chart kinds, 28 retired components, and 6 retired charts without overlap', () => {
+    expect(COMPONENTS).toHaveLength(28)
     expect(CHART_KINDS).toHaveLength(9)
-    expect(REMOVED_COMPONENT_TYPES).toHaveLength(29)
+    expect(REMOVED_COMPONENT_TYPES).toHaveLength(28)
     expect(REMOVED_CHART_KINDS).toHaveLength(6)
 
     for (const type of COMPONENTS) {
@@ -69,14 +69,21 @@ describe('single-source component registry', () => {
     }
   })
 
-  it('compiles and validates all 24 active components and all 9 SVG chart kinds', () => {
+  it('compiles and validates all 28 active components and all 9 SVG chart kinds', () => {
     const langSource = [
       'title = "All Active Components"',
       'state = State({ preset: 1 })',
-      'root = Stack([top, tabsPanel, stepsNode, refsNode, controls, actBtn, submitBtn])',
+      'root = Stack([top, tabsPanel, disclosureNode, submitRowNode, stepsNode, refsNode, controls, actBtn, submitBtn])',
       'top = Row([intro, calloutNode, badgeNode, kpi, prog, tbl, shot])',
+      'disclosureNode = Disclosure("More", [codeNode, diffNode, extraText])',
+      'submitRowNode = SubmitRow([rowSave, rowCancel])',
+      'rowSave = Submit("Save", { tone: "primary" })',
+      'rowCancel = Submit("Cancel", { tone: "neutral" })',
+      'codeNode = Code("const x = 1", { language: "ts", title: "示例" })',
+      'diffNode = Diff([{ header: "@@ -1 +1 @@", lines: [{ type: "add", text: "const x = 2" }] }])',
+      'extraText = Text("Inside")',
       'intro = Text("Overview")',
-      'calloutNode = Callout("Healthy", "good")',
+      'calloutNode = Callout("Healthy", "good", "polite")',
       'badgeNode = Badge("v1", "accent")',
       'kpi = Metric("Total", s + n, "ms", "accent")',
       'prog = Progress("Load", 65, "good")',

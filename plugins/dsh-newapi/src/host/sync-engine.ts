@@ -38,7 +38,9 @@ const VALID_REASONING_EFFORTS = new Set<ReasoningEffortLevel>([
 ])
 
 function roundUsd(value: number): number {
-  return Math.round(value * 1_000_000) / 1_000_000
+  const rounded = Math.round(value * 1_000_000) / 1_000_000
+  if (rounded === 0 && value > 0) return value
+  return rounded
 }
 
 export { formatCompactUsd } from '../pricing-format.js'
@@ -59,18 +61,25 @@ export function formatGroupBadgeLabel(pricing: {
   expressionState?: ExpressionPricingState
   inputUsdPer1M?: number
   outputUsdPer1M?: number
+  cacheReadUsdPer1M?: number
   perCallUsd?: number
 }): string {
   const ratioStr = `${Number(pricing.groupRatio.toFixed(3))}x`
+  const hasCacheCharge = (pricing.cacheReadUsdPer1M ?? 0) > 0
+  if (pricing.groupRatio === 0) {
+    return pricing.quotaType === 1
+      ? `${pricing.group} · 免费/次`
+      : `${pricing.group} · ${ratioStr} · 免费`
+  }
   if (pricing.billingMode === 'tiered_expr') {
     if (pricing.expressionState === 'dynamic') return `${pricing.group} · ${ratioStr} · 动态计价`
     if (pricing.expressionState === 'unavailable') return `${pricing.group} · ${ratioStr} · 未公开计价`
     if (pricing.quotaType === 1) {
-      if (pricing.groupRatio === 0 || pricing.perCallUsd === 0) return `${pricing.group} · 免费/次`
+      if (pricing.perCallUsd === 0) return `${pricing.group} · 免费/次`
       if (pricing.perCallUsd === undefined) return `${pricing.group} · ${ratioStr}`
       return `${pricing.group} · ${ratioStr} · ${formatCompactUsd(pricing.perCallUsd)}/次`
     }
-    if (pricing.groupRatio === 0 || (pricing.inputUsdPer1M === 0 && pricing.outputUsdPer1M === 0)) {
+    if (pricing.inputUsdPer1M === 0 && pricing.outputUsdPer1M === 0 && !hasCacheCharge) {
       return `${pricing.group} · ${ratioStr} · 免费`
     }
     if (pricing.inputUsdPer1M === undefined && pricing.outputUsdPer1M === undefined) {
@@ -79,13 +88,13 @@ export function formatGroupBadgeLabel(pricing: {
     return `${pricing.group} · ${ratioStr} · ${formatUsdOrDash(pricing.inputUsdPer1M)}/${formatUsdOrDash(pricing.outputUsdPer1M)}`
   }
   if (pricing.quotaType === 1) {
-    if (pricing.groupRatio === 0 || pricing.perCallUsd === 0) {
+    if (pricing.perCallUsd === 0) {
       return `${pricing.group} · 免费/次`
     }
     if (pricing.perCallUsd === undefined) return pricing.group
     return `${pricing.group} · ${formatCompactUsd(pricing.perCallUsd)}/次`
   }
-  if (pricing.groupRatio === 0 || (pricing.inputUsdPer1M === 0 && pricing.outputUsdPer1M === 0)) {
+  if (pricing.inputUsdPer1M === 0 && pricing.outputUsdPer1M === 0 && !hasCacheCharge) {
     return `${pricing.group} · ${ratioStr} · 免费`
   }
   if (pricing.inputUsdPer1M === undefined && pricing.outputUsdPer1M === undefined) {
@@ -203,7 +212,7 @@ function computeExpressionGroupPricing(params: {
 }): NormalizedGroupPricing {
   const { group, description, groupRatio, item } = params
   const rg = groupRatio
-  const parsed = item.billing_expr_redacted && !item.billing_expr?.trim()
+  const parsed = item.billing_expr_redacted === true
     ? { kind: 'unavailable' as const }
     : parseBillingExpr(item.billing_expr)
 
@@ -250,6 +259,7 @@ function computeExpressionGroupPricing(params: {
         expressionState: 'fixed',
         inputUsdPer1M,
         outputUsdPer1M,
+        cacheReadUsdPer1M,
       }),
     }
   }

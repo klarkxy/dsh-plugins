@@ -45,6 +45,28 @@ interface PersistedCatalogInput {
 }
 const emptyState = (): PersistedState => ({ version: 1, sites: [] })
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+const GROUP_SYNC_CONCURRENCY = 4
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const workerCount = Math.max(1, Math.min(limit, items.length))
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex
+        nextIndex += 1
+        results[index] = await worker(items[index], index)
+      }
+    }),
+  )
+  return results
+}
 
 export function enabledBareModels(disabledModels: readonly string[], models: readonly { bareModel: string }[]): string[] {
   return models.map(model => model.bareModel).filter(model => !disabledModels.includes(model))
@@ -167,17 +189,25 @@ export class NewApiRuntime {
   }
 
   async start(): Promise<void> {
+    if (this.disposed) return
     await this.load()
+    if (this.disposed) return
     await this.purgeLegacyPiAiProfiles().catch(error => this.log('failed to clean legacy pi-ai profiles', error))
+    if (this.disposed) return
     for (const site of this.state.sites) {
       if (this.disposed) return
       await this.reconcileSiteProfiles(site).catch(error => this.log('failed to restore site routes', site.id, error))
     }
+    if (this.disposed) return
     const syncAll = () => {
       if (this.disposed) return
       for (const site of this.state.sites.filter(row => row.enabled !== false)) {
         void this.syncSite(site.id).catch(error => this.log('sync failed', site.id, error))
       }
+    }
+    if (this.timer) {
+      clearInterval(this.timer)
+      this.timer = undefined
     }
     queueMicrotask(syncAll)
     this.timer = setInterval(syncAll, Math.max(1, this.config.syncIntervalMinutes) * 60_000)
@@ -426,7 +456,6 @@ export class NewApiRuntime {
   }
 
   async provisionEnabledGroups(site: NewapiSite, client: NewApiClient, usableGroups: ReadonlySet<string>): Promise<Map<string, string>> {
-    const keys = new Map<string, string>()
     const aborted = async (record: StoredGroupProvider): Promise<boolean> => {
       if (!this.isLive(site)) return true
       if (!(record as { enabled: boolean }).enabled) {
@@ -435,39 +464,46 @@ export class NewApiRuntime {
       }
       return false
     }
-    for (const record of Object.values(site.groupProviders)) {
-      if (!this.isLive(site)) break
-      if (!record.enabled) continue
+    const records = Object.values(site.groupProviders)
+    const provisioned = await mapWithConcurrency(records, GROUP_SYNC_CONCURRENCY, async (record): Promise<[string, string] | undefined> => {
+      if (!this.isLive(site)) return undefined
+      if (!record.enabled) return undefined
       if (!usableGroups.has(record.group)) {
         record.tokenStatus = 'unknown'
         record.lastError = 'group no longer available'
         record.updatedAt = Date.now()
-        continue
+        return undefined
       }
       try {
         let key = await this.groupKeys.readGroupToken(site.id, record.group)
-        if (await aborted(record)) continue
+        if (await aborted(record)) return undefined
         if (!key) key = await this.tokens.getOrCreateGroupKey(site.id, record.group, client)
-        if (await aborted(record)) continue
+        if (await aborted(record)) return undefined
         let verification = await verifyInferenceKey(site, key)
-        if (await aborted(record)) continue
+        if (await aborted(record)) return undefined
         if (verification.unauthorized && record.tokenStatus !== 'invalid') {
           await this.tokens.invalidateGroupKey(site.id, record.group)
-          if (await aborted(record)) continue
+          if (await aborted(record)) return undefined
           key = await this.tokens.createFreshGroupKey(site.id, record.group, client)
-          if (await aborted(record)) continue
+          if (await aborted(record)) return undefined
           verification = await verifyInferenceKey(site, key)
-          if (await aborted(record)) continue
+          if (await aborted(record)) return undefined
         }
-        keys.set(record.group, key)
         record.tokenStatus = verification.ok ? 'ready' : verification.unauthorized ? 'invalid' : 'unknown'
         record.lastError = verification.ok ? undefined : verification.error
+        record.updatedAt = Date.now()
+        return [record.group, key]
       } catch (error) {
-        if (!record.enabled) continue
+        if (!record.enabled) return undefined
         record.tokenStatus = 'missing'
         record.lastError = error instanceof Error ? error.message : String(error)
+        record.updatedAt = Date.now()
+        return undefined
       }
-      record.updatedAt = Date.now()
+    })
+    const keys = new Map<string, string>()
+    for (const entry of provisioned) {
+      if (entry) keys.set(entry[0], entry[1])
     }
     if (this.isLive(site)) await this.save()
     return keys
@@ -488,17 +524,23 @@ export class NewApiRuntime {
   private async runReconcileSiteProfiles(site: NewapiSite): Promise<{ available: boolean; changed: boolean; ops: number }> {
     await this.purgeLegacyPiAiProfiles().catch(error => this.log('failed to clean legacy pi-ai profiles', error))
     if (this.disposed) return { available: false, changed: false, ops: 0 }
-    const keys = new Map<string, string | undefined>()
-    const readEpochs = new Map<string, number>()
-    for (const record of Object.values(site.groupProviders)) {
-      if (this.disposed) return { available: false, changed: false, ops: 0 }
-      if (!this.isLive(site) || !record.enabled || record.tokenStatus === 'invalid') continue
+    const eligible = Object.values(site.groupProviders).filter(
+      record => this.isLive(site) && record.enabled && record.tokenStatus !== 'invalid',
+    )
+    const reads = await mapWithConcurrency(eligible, GROUP_SYNC_CONCURRENCY, async (record) => {
+      if (this.disposed || !this.isLive(site) || !record.enabled || record.tokenStatus === 'invalid') return undefined
       const epochAtRead = this.groupEpochs.get(this.groupEpochKey(site.id, record.group)) ?? 0
       const key = await this.groupKeys.readGroupToken(site.id, record.group).catch(() => undefined)
-      keys.set(record.group, key)
-      readEpochs.set(record.group, epochAtRead)
-    }
+      return { group: record.group, key, epochAtRead }
+    })
     if (this.disposed) return { available: false, changed: false, ops: 0 }
+    const keys = new Map<string, string | undefined>()
+    const readEpochs = new Map<string, number>()
+    for (const entry of reads) {
+      if (!entry) continue
+      keys.set(entry.group, entry.key)
+      readEpochs.set(entry.group, entry.epochAtRead)
+    }
     const live = this.isLive(site)
     const catalog = this.catalogs.get(site.id)
     const records = Object.values(site.groupProviders)
@@ -525,9 +567,22 @@ export class NewApiRuntime {
     this.patchSnapshot(siteId, { syncStatus: 'syncing' })
     try {
       const client = await this.clientFor(site)
-      const [status, self, userGroups, pricing] = await Promise.all([client.getStatus(), client.getUserSelf(), client.getUserGroups(), client.getPricing()])
-      const notice = await client.getNotice().catch(() => '')
-      await this.modelsDev.ensureFresh(AbortSignal.timeout(8_000)).catch(() => {})
+      const modelsDevController = new AbortController()
+      let modelsDevTask: Promise<void> | undefined
+      const [status, self, userGroups, pricing, notice] = await Promise.all([
+        client.getStatus(),
+        client.getUserSelf(),
+        client.getUserGroups(),
+        client.getPricing(),
+        client.getNotice().catch(() => ''),
+        (modelsDevTask = this.modelsDev
+          .ensureFresh(AbortSignal.any([modelsDevController.signal, AbortSignal.timeout(8_000)]))
+          .catch(() => {})),
+      ]).catch(async (error) => {
+        modelsDevController.abort()
+        await modelsDevTask
+        throw error
+      })
       if (!this.isLive(site)) return { ok: false, error: 'site removed or disabled' }
 
       const merged = buildMergedCatalog({
@@ -554,7 +609,9 @@ export class NewApiRuntime {
           model_ratio: row.model_ratio, completion_ratio: row.completion_ratio ?? 1, model_price: row.model_price,
           cache_ratio: row.cache_ratio, enable_groups: row.enable_groups ?? [], supported_endpoint_types: row.supported_endpoint_types ?? [],
           ...(row.billing_mode === 'tiered_expr' ? { billing_mode: 'tiered_expr' as const } : {}),
-          ...(typeof row.billing_expr === 'string' && row.billing_expr.trim() ? { billing_expr: row.billing_expr } : {}),
+          ...(row.billing_mode === 'tiered_expr' && row.billing_expr_redacted !== true && typeof row.billing_expr === 'string' && row.billing_expr.trim()
+            ? { billing_expr: row.billing_expr }
+            : {}),
         })),
       }
       const watcher = new SiteCatalogWatcher(this.stateDir, site.id)

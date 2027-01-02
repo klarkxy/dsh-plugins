@@ -22,11 +22,12 @@ Stream native charts, node graphs, interactive math, maps, inline HTML cards, an
 
 | Surface | Best for | Interaction |
 | --- | --- | --- |
-| **`deepui` reply cards** | Architecture graphs, trends, comparisons, adjustable estimates (24 native components + 9 SVG charts) | Streams with shape-matched skeletons; **Fill composer** writes a draft for review before sending |
+| **`deepui` reply cards** | Architecture graphs, trends, comparisons, code and diff blocks, submit button rows, collapsible groups, adjustable estimates (28 native components + 9 SVG charts) | Streams with shape-matched skeletons; **Fill composer** writes a draft for review before sending |
+| **Flows** | Follow a sequence or inspect connections | Expand a step for details or switch to the graph. Branches and cycles open in a zoomable graph. |
 | **`ask_view` / `show_view`** | Blocking multi-question decisions or non-blocking live progress views | Submits directly to resume the turn, or **Continue first** to defer asynchronously |
 | **`deepui-html` inline cards** | Self-contained custom visuals without creating workspace files | Grows in place inside an opaque sandbox with theme sync and one-click **Download HTML** |
 | **`show_canvas` sidebar canvas** | Full-height HTML/SVG prototypes, dashboards, and interactive pages | Auto-reloads on edits; runtime error bar offers one-click **Fill composer** to self-heal |
-| **Element follow-ups & text popover** | Drilling into a node, chart point, table row, or reply excerpt | **Ask this** or text selection (**Explain / Draw / Example**) fills the composer draft |
+| **Element follow-ups** | Explore a node, chart point, table row or location | Select an item and choose **Ask this** to fill a draft. Set `selectionFollowups: true` to also offer actions on text selection (off by default). |
 
 ## Downloads
 
@@ -49,7 +50,8 @@ Replace `web` with your profile name, then restart the profile and reload the pa
 ## Limitations
 
 - Declarative cards run no arbitrary JavaScript and enforce item/depth bounds; never collect passwords, secrets, or tokens in cards.
-- `map` uses OpenFreeMap basemaps and WebGL; offline or without WebGL, the location list stays usable.
+- Long code and structured diff blocks scroll inside the card; collapsible groups start closed unless the card opens them, mount their children on first open, and keep drafts while collapsed.
+- Maps load on demand using OpenFreeMap and WebGL. The location list stays usable offline, without WebGL, or on hosts that lack on-demand loading.
 - In-memory pending views clear on restart, while saved cards and transcripts remain visible in session history.
 - `deepui-html` and `show_canvas` run in opaque `sandbox="allow-scripts"` frames without network access (`deepui-html` source is capped at 131072 characters); `show_canvas` packs direct relative classic scripts, stylesheets, and static images only (no local ES module relative imports).
 

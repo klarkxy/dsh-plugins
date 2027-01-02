@@ -612,3 +612,171 @@ describe('private credential mask file and fail-closed bwrap enforcement', () =>
     }
   })
 })
+
+describe('symlink ancestor canonicalization and Windows short-path resolution', () => {
+  it('blocks non-existent single-level and nested files under a symlinked masked directory across file tools', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-guard-symlink-ancestors-'))
+    const homeDir = path.join(root, 'home')
+    const workspaceDir = path.join(root, 'workspace')
+    const sshDir = path.join(homeDir, '.ssh')
+    const symlinkToSsh = path.join(workspaceDir, 'ssh-link')
+    const safeDir = path.join(workspaceDir, 'safe-real')
+    const symlinkToSafe = path.join(workspaceDir, 'safe-link')
+    fs.mkdirSync(sshDir, { recursive: true })
+    fs.mkdirSync(safeDir, { recursive: true })
+
+    try {
+      if (!trySymlinkSync(sshDir, symlinkToSsh) || !trySymlinkSync(safeDir, symlinkToSafe)) {
+        return
+      }
+
+      const targets = resolveMaskedTargets(
+        resolveSandboxGuardConfig({ maskGroups: ['dsh', 'cloud', 'registry', 'git'] }),
+        { homeDir, wslUsersRoot: '/nonexistent-wsl' },
+      )
+      const opts = { cwd: workspaceDir, homeDir }
+
+      const singleLevel = path.join(symlinkToSsh, 'new_id_ed25519')
+      const nestedMissing = path.join(symlinkToSsh, 'nested', 'deep', 'authorized_keys')
+
+      for (const candidate of [singleLevel, nestedMissing]) {
+        expect(findBlockedTargetForTool('write', { file_path: candidate }, targets, opts)?.group).toBe('git')
+        expect(findBlockedTargetForTool('edit', { file_path: candidate }, targets, opts)?.group).toBe('git')
+        expect(findBlockedTargetForTool('read', { file_path: candidate }, targets, opts)?.group).toBe('git')
+        expect(findBlockedTargetForTool('open_sidebar', { path: candidate }, targets, opts)?.group).toBe('git')
+        expect(findBlockedTargetForTool('grep', { path: candidate }, targets, opts)?.group).toBe('git')
+      }
+
+      // Symlink loop on a leaf inside a symlinked masked directory stays bounded and still blocks.
+      const loopLeaf = path.join(sshDir, 'self-loop')
+      if (trySymlinkSync(loopLeaf, loopLeaf)) {
+        expect(findBlockedTargetForTool('read', { file_path: path.join(symlinkToSsh, 'self-loop') }, targets, opts)?.group).toBe('git')
+      }
+
+      // Negative test: non-existent files outside masked directories remain allowed.
+      const safeSingle = path.join(workspaceDir, 'does-not-exist.txt')
+      const safeNested = path.join(symlinkToSafe, 'missing', 'nested.txt')
+      for (const allowed of [safeSingle, safeNested]) {
+        expect(findBlockedTargetForTool('write', { file_path: allowed }, targets, opts)).toBeUndefined()
+        expect(findBlockedTargetForTool('edit', { file_path: allowed }, targets, opts)).toBeUndefined()
+        expect(findBlockedTargetForTool('read', { file_path: allowed }, targets, opts)).toBeUndefined()
+        expect(findBlockedTargetForTool('open_sidebar', { path: allowed }, targets, opts)).toBeUndefined()
+        expect(findBlockedTargetForTool('grep', { path: allowed }, targets, opts)).toBeUndefined()
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('resolves missing target files under symlinked parent folders in resolveMaskedTargets', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-guard-symlink-target-parent-'))
+    const homeDir = path.join(root, 'home')
+    const realAwsDir = path.join(root, 'real-aws-storage')
+    const linkedAwsDir = path.join(homeDir, '.aws')
+    fs.mkdirSync(homeDir, { recursive: true })
+    fs.mkdirSync(realAwsDir, { recursive: true })
+
+    try {
+      if (!trySymlinkSync(realAwsDir, linkedAwsDir)) {
+        return
+      }
+
+      // `.aws/credentials` does not exist yet, but its parent `.aws` is a symlink to `real-aws-storage`.
+      const targets = resolveMaskedTargets(resolveSandboxGuardConfig({ maskGroups: ['cloud'] }), {
+        homeDir,
+        wslUsersRoot: '/nonexistent-wsl',
+      })
+      const canonicalRealAws = fs.realpathSync(realAwsDir)
+      const canonicalMissingCreds = path.join(canonicalRealAws, 'credentials')
+
+      expect(targets.map(entry => entry.path)).toContain(canonicalMissingCreds)
+      expect(
+        findBlockedTargetForTool('write', { file_path: canonicalMissingCreds }, targets, {
+          cwd: root,
+          homeDir,
+        })?.group,
+      ).toBe('cloud')
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('matches Windows 8.3 short paths and strips extended-length prefixes through realpathSync', () => {
+    const longHome = path.resolve('/Users/LongUserName')
+    const shortHome = path.resolve('/Users/LONGUS~1')
+    const longAwsDir = path.join(longHome, '.aws')
+    const shortAwsDir = path.join(shortHome, '.aws')
+    const longSshDir = path.join(longHome, '.ssh')
+    const shortSshDir = path.join(shortHome, '.ssh')
+
+    // Simulate fs.realpathSync.native expanding Windows 8.3 short names (and returning \\?\ prefix)
+    // while throwing ENOENT for missing leaf files.
+    const nativeLikeRealpath = (p: string): string => {
+      const normalized = path.resolve(p)
+      if (normalized === shortAwsDir || normalized === longAwsDir) {
+        return `\\\\?\\${longAwsDir}`
+      }
+      if (normalized === shortSshDir || normalized === longSshDir) {
+        return `\\\\?\\${longSshDir}`
+      }
+      if (normalized === shortHome || normalized === longHome) {
+        return `\\\\?\\${longHome}`
+      }
+      if (normalized === path.join(shortAwsDir, 'credentials') || normalized === path.join(longAwsDir, 'credentials')) {
+        return `\\\\?\\${path.join(longAwsDir, 'credentials')}`
+      }
+      const err = new Error(`ENOENT: ${p}`) as NodeJS.ErrnoException
+      err.code = 'ENOENT'
+      throw err
+    }
+
+    const targets = resolveMaskedTargets(
+      resolveSandboxGuardConfig({ maskGroups: ['cloud', 'git'] }),
+      {
+        homeDir: shortHome,
+        platform: 'win32',
+        wslUsersRoot: '/nonexistent-wsl',
+        realpathSync: nativeLikeRealpath,
+      },
+    )
+
+    // resolveMaskedTargets registers the expanded long path without the \\?\ prefix.
+    expect(targets.map(entry => entry.path)).toContain(path.join(longAwsDir, 'credentials'))
+    expect(targets.map(entry => entry.path)).toContain(longSshDir)
+
+    const opts = {
+      cwd: path.join(longHome, 'project'),
+      homeDir: longHome,
+      platform: 'win32' as const,
+      realpathSync: nativeLikeRealpath,
+    }
+
+    // Existing file via 8.3 short path is blocked.
+    expect(
+      findBlockedTargetForTool('read', { file_path: path.join(shortAwsDir, 'credentials') }, targets, opts)?.group,
+    ).toBe('cloud')
+
+    // Non-existent nested file under 8.3 short path ancestor is blocked via ancestor walk.
+    expect(
+      findBlockedTargetForTool('write', { file_path: path.join(shortSshDir, 'sub', 'id_rsa') }, targets, opts)?.group,
+    ).toBe('git')
+
+    // Non-existent file outside masked directories via 8.3 short path remains allowed.
+    expect(
+      findBlockedTargetForTool('write', { file_path: path.join(shortHome, 'project', 'missing.ts') }, targets, opts),
+    ).toBeUndefined()
+
+    // Always-throwing realpathSync terminates cleanly at the filesystem root and falls back to lexical.
+    const alwaysThrow = () => {
+      throw new Error('EACCES')
+    }
+    expect(
+      findBlockedTargetForTool(
+        'read',
+        { file_path: path.join(longAwsDir, 'credentials') },
+        targets,
+        { cwd: path.join(longHome, 'project'), homeDir: longHome, platform: 'win32', realpathSync: alwaysThrow },
+      )?.group,
+    ).toBe('cloud')
+  })
+})

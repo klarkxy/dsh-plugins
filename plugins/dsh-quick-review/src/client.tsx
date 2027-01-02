@@ -12,10 +12,12 @@ import {
 } from '@klarkxy/dsh-model-route'
 import { ModelCatalogStatus, ModelMenu, modelMenuCss, useModelCatalog } from '@klarkxy/dsh-model-route/ui'
 import { renderModelPicker, useModelMenuAnchor, type RenderFactorySlot } from '@klarkxy/dsh-plugin-kit/model-picker'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, IconChevronDownOutlineRegular, IconRefreshOutlineRegular, Tooltip, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useAnchoredPosition } from './anchored-position.ts'
+import {
+  callPluginRpc, toPanelError, useAnchoredPosition, useHostLocale, usePortalContainsRef,
+} from '@klarkxy/dsh-plugin-kit/client-utils'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { useOverlayA11y } from '@klarkxy/dsh-plugin-kit/overlay-a11y'
 import { FormField } from '@klarkxy/dsh-plugin-kit/ui-helpers'
@@ -24,7 +26,7 @@ import {
   PLUGIN_NAME, QUICK_REVIEW_CLIENT_SERVICE, RESOURCE_PROTOCOL, REVIEW_TAB_ID, RPC_CHANNEL,
   parseReviewAddress, reviewAddress,
   type QuickReviewSettings, type ReviewModelRoute, type ReviewScope, type ReviewStartValue,
-  type ReviewState, type ReviewStatus, type ReviewStatusValue, type RpcResult,
+  type ReviewState, type ReviewStatus, type ReviewStatusValue,
 } from './contracts.ts'
 
 export const name = 'dsh-quick-review-client'
@@ -134,30 +136,6 @@ interface UseSessionLike {
   <T>(selector: (snapshot: SessionSnapshotLike) => T): T
 }
 
-/** A failed RPC keeps its code so the panel can explain a rejection in its own words. */
-class RpcError extends Error {
-  readonly code: string
-  constructor(code: string, message: string) {
-    super(message)
-    this.name = 'RpcError'
-    this.code = code
-  }
-}
-
-async function rpc<T>(
-  call: (endpoint: string, payload: unknown) => Promise<unknown>,
-  endpoint: string,
-  payload: unknown = {},
-  fallback = '',
-): Promise<T> {
-  const result = await call(endpoint, payload) as RpcResult<T> | undefined
-  if (!result || result.ok !== true) {
-    const failed = result && 'error' in result ? result.error : undefined
-    throw new RpcError(failed?.code ?? 'unknown', failed?.message ? failed.message : fallback)
-  }
-  return result.value
-}
-
 function errorText(t: Translate, error: { code: string; message: string }): string {
   const keys: Record<string, Key> = {
     busy: 'busy', stale: 'stale', disposed: 'disabled', 'no-model': 'noModel',
@@ -173,12 +151,6 @@ function errorText(t: Translate, error: { code: string; message: string }): stri
   }
   const key = keys[error.code]
   return key ? t(key) : error.message || t('failed')
-}
-
-function panelError(reason: unknown): { code: string; message: string } {
-  return reason instanceof RpcError
-    ? { code: reason.code, message: reason.message }
-    : { code: 'unknown', message: reason instanceof Error ? reason.message : String(reason) }
 }
 
 function ReviewIcon() {
@@ -226,17 +198,7 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
   // The settings panel's model menu portals to document.body too, so the
   // dismiss hook would count a pick click as "outside" and close the whole
   // popover before onPick fires — same portal widening as the commit action.
-  const panelPortalRef = useMemo((): { current: HTMLElement | null } => ({
-    get current() {
-      const panel = panelRef.current
-      if (!panel) return null
-      return {
-        contains: (node: Node | null): boolean =>
-          panel.contains(node)
-          || [...document.querySelectorAll('.qrv-menu-portal')].some(menu => menu.contains(node)),
-      } as unknown as HTMLElement
-    },
-  }), [])
+  const panelPortalRef = usePortalContainsRef(panelRef, '.qrv-menu-portal')
 
   const changeOpen = useCallback((next: boolean) => {
     setOpen(next)
@@ -279,13 +241,13 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
     setLoadingScope(true)
     setError(null)
     try {
-      const next = await rpc<ReviewScope>(call, 'scope', { sourceSessionId: sessionId })
+      const next = await callPluginRpc<ReviewScope>(call, 'scope', { sourceSessionId: sessionId })
       if (generationRef.current !== generation) return
       setScope(next)
     } catch (reason) {
       if (generationRef.current !== generation) return
       setScope(undefined)
-      setError(panelError(reason))
+      setError(toPanelError(reason))
     } finally {
       if (generationRef.current === generation) setLoadingScope(false)
     }
@@ -299,7 +261,7 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
     let timer: ReturnType<typeof setTimeout> | undefined
     const load = async () => {
       try {
-        const value = await rpc<ReviewStatusValue>(call, 'status', { sourceSessionId: sessionId })
+        const value = await callPluginRpc<ReviewStatusValue>(call, 'status', { sourceSessionId: sessionId })
         if (!live) return
         setIsReviewSession(value.isReview === true)
         setReview(value.review)
@@ -329,7 +291,7 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
     setRunning(true)
     setError(null)
     try {
-      const value = await rpc<ReviewStartValue>(call, 'start', {
+      const value = await callPluginRpc<ReviewStartValue>(call, 'start', {
         sourceSessionId: sessionId,
         ...(model === undefined ? {} : { model }),
         ...(focus.trim() === '' ? {} : { focus: focus.trim() }),
@@ -347,7 +309,7 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
       })
     } catch (reason) {
       if (generationRef.current !== generation) return
-      setError(panelError(reason))
+      setError(toPanelError(reason))
       setRunning(false)
     }
   }, [call, sessionId, focus, model, changeOpen, reveal])
@@ -461,7 +423,7 @@ export function QuickReviewModelPicker(props: {
   renderFactorySlot?: RenderFactorySlot
   onModelChange?: (model: ReviewModelRoute) => void
 }) {
-  const hostLocale = useHostLocale(props.client)
+  const hostLocale = useHostLocale(props.client.locale)
   const language = String(props.locale ?? hostLocale).toLowerCase().startsWith('zh') ? 'zh' : 'en'
   const text = language === 'zh' ? zh : en
   const [settings, setSettings] = useState<QuickReviewSettings | undefined>(undefined)
@@ -478,7 +440,7 @@ export function QuickReviewModelPicker(props: {
     state.epoch++; state.active = true
     setSettings(undefined); setError(false)
     const epoch = state.epoch
-    void rpc<QuickReviewSettings>(props.call, 'settings', {}, 'failed').then(next => {
+    void callPluginRpc<QuickReviewSettings>(props.call, 'settings', {}, 'failed').then(next => {
       if (state.active && state.epoch === epoch) {
         setSettings(next)
         props.onModelChange?.(next.model)
@@ -497,7 +459,7 @@ export function QuickReviewModelPicker(props: {
     const optimistic: QuickReviewSettings = { revision: settings.revision + 1, model }
     setSettings(optimistic)
     props.onModelChange?.(model)
-    void rpc<QuickReviewSettings>(props.call, 'settings.update', {
+    void callPluginRpc<QuickReviewSettings>(props.call, 'settings.update', {
       settings: { model },
       expectedRevision: settings.revision,
     }).then(next => {
@@ -730,7 +692,7 @@ export function QuickReviewTab({ useResource, useTabInfo, SessionProvider, rende
     let timer: ReturnType<typeof setTimeout> | undefined
     const load = async () => {
       try {
-        const value = await rpc<ReviewStatusValue>(call, 'status', { reviewSessionId })
+        const value = await callPluginRpc<ReviewStatusValue>(call, 'status', { reviewSessionId })
         if (!live) return
         setStatus(value.review)
         if (value.review?.state === 'running') timer = setTimeout(load, 2000)
@@ -750,10 +712,10 @@ export function QuickReviewTab({ useResource, useTabInfo, SessionProvider, rende
     setResending(true)
     setError(null)
     try {
-      const value = await rpc<ReviewStatus>(call, 'resend', { reviewSessionId })
+      const value = await callPluginRpc<ReviewStatus>(call, 'resend', { reviewSessionId })
       setStatus(value)
     } catch (reason) {
-      setError(panelError(reason))
+      setError(toPanelError(reason))
     } finally {
       setResending(false)
     }
@@ -821,16 +783,6 @@ type Client = Context & {
     getSnapshot?(): { active: string }
     subscribe?(listener: () => void): () => void
   }
-}
-
-/** Host UI language, following live switches with the host's English fallback. */
-function useHostLocale(client: Client): string {
-  const subscribe = useCallback(
-    (listener: () => void) => client.locale.subscribe?.(listener) ?? (() => {}),
-    [client],
-  )
-  const snapshot = useCallback(() => client.locale.getSnapshot?.().active ?? 'en', [client])
-  return useSyncExternalStore(subscribe, snapshot, snapshot)
 }
 
 export function apply(ctx: Context): void {
