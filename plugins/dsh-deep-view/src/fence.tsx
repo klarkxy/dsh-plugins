@@ -175,6 +175,7 @@ export function DeepViewFence(props: DeepViewFenceProps) {
       <span className="dvui-settled-text">{`${settledCardSummary(shown.title, shown.view, filledAnswer, viewT)} · ${t('filled')}`}</span>
       <span className="dvui-settled-toggle">{collapsed ? viewT('Expand') : viewT('Collapse')}</span>
     </button> : null}
+    {/* The draft remains editable after expanding, including unfinished custom options. */}
     <WidgetCard title={shown.title} view={shown.view} ButtonComponent={Button}
       onFillDraft={canFill && !props.streaming ? onFillDraft : undefined}
       onAsk={canFill ? onAsk : undefined}

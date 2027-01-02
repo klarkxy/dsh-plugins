@@ -47,6 +47,11 @@ const COPY = {
     showLess: '收起',
     lines: (from: number, to: number) => `第 ${from}–${to} 行`,
     fromLine: (from: number) => `从第 ${from} 行起`,
+    timelineLabel: '工具调用轨迹',
+    branchDepth: (depth: number) => `分支层级 ${depth}`,
+    childOf: (parent: string) => `属于 ${parent}`,
+    parallelMember: (index: number, total: number) => `并行组第 ${index} 项，共 ${total} 项`,
+    listSeparator: '，',
   },
   en: {
     running: 'Running',
@@ -73,6 +78,11 @@ const COPY = {
     showLess: 'Show less',
     lines: (from: number, to: number) => `Lines ${from}–${to}`,
     fromLine: (from: number) => `From line ${from}`,
+    timelineLabel: 'Tool call trajectory',
+    branchDepth: (depth: number) => `Branch depth ${depth}`,
+    childOf: (parent: string) => `Child of ${parent}`,
+    parallelMember: (index: number, total: number) => `Parallel group item ${index} of ${total}`,
+    listSeparator: ', ',
   },
 } as const
 

@@ -1,23 +1,12 @@
-import type { MapLike, MarkerLike } from './map.tsx'
-import { mapWorkerSource } from './map-worker.generated.ts'
+type MapRuntime = typeof import('./map-runtime.ts')
+declare const __DEEP_VIEW_CHUNKS__: boolean
+// The browser factory receives the package-local require from DSH.
+// The standalone widget export runs under an ordinary ESM loader instead.
+declare const dshRequire: { async(path: './client.map.js'): Promise<MapRuntime> }
 
-type MapLibreLike = {
-  Map: new (options: Record<string, unknown>) => MapLike
-  Marker: new (options: { element: HTMLElement }) => MarkerLike
-  NavigationControl: new (options?: Record<string, unknown>) => unknown
-  setWorkerUrl?(url: string): void
-}
-let workerUrl: string | undefined
-
-/** CJS interop belongs to the loader, not the map's rendering logic. */
-export async function loadMapLibre(): Promise<MapLibreLike> {
-  const module = await import('maplibre-gl') as unknown as MapLibreLike
-  const lib = 'Map' in module ? module : (module as unknown as { default: MapLibreLike }).default
-  // MapLibre accepts a trusted same-origin Blob worker. The page releases it on
-  // unload; keeping one URL avoids revoking it before asynchronous construction.
-  if (lib.setWorkerUrl && typeof Blob !== 'undefined' && typeof URL.createObjectURL === 'function') {
-    workerUrl ??= URL.createObjectURL(new Blob([mapWorkerSource], { type: 'text/javascript' }))
-    lib.setWorkerUrl(workerUrl)
+export async function loadMapLibre(): Promise<MapRuntime> {
+  if (typeof __DEEP_VIEW_CHUNKS__ !== 'undefined' && __DEEP_VIEW_CHUNKS__) {
+    return dshRequire.async('./client.map.js')
   }
-  return lib
+  return import('./map-runtime.ts')
 }

@@ -400,6 +400,27 @@
         "publishedAt": "2026-09-21T06:00:37.46Z",
         "integrity": "sha512-PqJbwSRVYq60TVkVjYZ6cnlNIOh0JSQdyhrhEyFT8TwmMI5sUYnWrp28Ii2Xc/t3E3lrnNFHZEBUQi7QbxjxiA=="
       }
+    },
+    {
+      "name": "@klarkxy/dsh-acp-agents",
+      "state": "draft",
+      "reason": {
+        "zh": "ACP 智能体桥接处于开发中，尚未进入发布验收。",
+        "en": "The ACP agent bridge is still in development and has not entered release acceptance."
+      }
+    },
+    {
+      "name": "@klarkxy/dsh-fxtwitter",
+      "state": "published",
+      "reason": {
+        "zh": "已有 npm 发布记录；后续版本按正常更新流程维护。",
+        "en": "Published on npm; subsequent versions follow the normal update workflow."
+      },
+      "publication": {
+        "version": "0.1.0",
+        "publishedAt": "2026-12-31T15:30:43.115Z",
+        "integrity": "sha512-VJQ4VMRkvFkmHomEteczPWdR9IA8cgm7SviY9zZ+YHZthhg5BDoRDAWAO9/zCrwmva7Loya+laezAcg0+5BkfA=="
+      }
     }
   ]
 }

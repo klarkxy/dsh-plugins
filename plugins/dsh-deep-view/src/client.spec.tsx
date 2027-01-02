@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { apply, inject, readToolCall, readWidgetCall, viewT } from './client.tsx'
 import { uiEn, uiZh } from './copy.ts'
 import { DEEP_VIEW_FENCE_LANGUAGES, DEEP_VIEW_HTML_FENCE_LANGUAGES } from './parser.ts'
+import { checkShownView } from './core/index.js'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Button: (props: Record<string, unknown>) => <button {...props} />,
@@ -62,6 +63,19 @@ describe('tool.call.toolview contract', () => {
     expect(readToolCall({ phase: 'start', block: { callId: 'c', name: 'show_view', args: argsView({ view: 'root = Nope(', view_id: 'v1' }) } }).invalid).toBeUndefined()
     expect(readToolCall({ phase: 'start', block: { callId: 'c', name: 'ask_view', args: argsView({ view: source, view_id: 'v1' }) } }).view).toMatchObject({ type: 'stack' })
   })
+  it('keeps a root inline Code title when the tool title is blank', () => {
+    const source = 'root = Code("x", { title: "Snippet" })'
+    for (const title of ['', '   ']) {
+      const read = readToolCall({ phase: 'start', block: { callId: 'c', args: argsView({ title, view: source }) } })
+      expect(read.title, JSON.stringify(title)).toBe('Snippet')
+      expect(read.invalid).toBeUndefined()
+      expect(read.view).toMatchObject({ type: 'code', code: 'x' })
+      expect((read.view as { title?: string }).title).toBeUndefined()
+      const checked = checkShownView(read.title, read.view)
+      expect(checked).not.toHaveProperty('error')
+      if (!('error' in checked)) expect(checked.title).toBe('Snippet')
+    }
+  })
   it('marks a settled show_widget result without a card and without text as failed', () => {
     expect(readWidgetCall({ phase: 'result', block: { callId: 'c', kind: 'tool-result', isError: true, error: { name: 'Error', code: 'boom' } } }))
       .toMatchObject({ shown: false, failed: true })
@@ -112,7 +126,7 @@ describe('tool.call.toolview contract', () => {
     expect(provided).toEqual(['dshDeepView'])
   })
 
-  it('admits selected reply text through the host gesture registry', () => {
+  it('only enables selection gestures after opt-in and preserves context menus', async () => {
     type Definition = { id: string; onInteraction(request: { trigger: string; hasSelection: boolean; readText(): string | null; open(): void }): void }
     const registered: Definition[] = []
     const injected: string[][] = []
@@ -131,6 +145,10 @@ describe('tool.call.toolview contract', () => {
     }
     apply(ctx as never)
     expect(injected).toContainEqual(['uiConversation'])
+    await Promise.resolve()
+    expect(registered).toEqual([])
+    apply({ ...ctx, connection: { rpc: { call: async () => ({ ok: true, value: { selectionFollowups: true } }) } } } as never)
+    await Promise.resolve()
     expect(registered.map(definition => definition.id)).toEqual(['deep-view-followup'])
     const opened: string[] = []
     const gesture = (trigger: string, text: string | null) => ({ trigger, hasSelection: text !== null, readText: () => text, open: () => { opened.push(trigger) } })
@@ -139,7 +157,7 @@ describe('tool.call.toolview contract', () => {
     registered[0]!.onInteraction(gesture('contextmenu', null))
     registered[0]!.onInteraction(gesture('selection', '   '))
     registered[0]!.onInteraction(gesture('pointer', 'text'))
-    expect(opened).toEqual(['selection', 'contextmenu'])
+    expect(opened).toEqual(['selection'])
   })
 
   it('maps every follow-up template onto the plugin locale in both languages', () => {

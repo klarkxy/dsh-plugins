@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { catalogFailures, checkedModelCatalog, knownModelFromChoices, MODEL_CATALOG_INJECT, modelCatalogInject, modelCatalogFailures, modelMenuEffortOptions, parseModelMenuChoices, readModelCatalog } from './catalog.ts'
+import { catalogFailures, checkedModelCatalog, knownModelFromChoices, modelCatalogInject, modelCatalogFailures, modelMenuEffortOptions, parseModelMenuChoices, readModelCatalog } from './catalog.ts'
 
 const CATALOG = {
   groups: [
@@ -24,7 +24,6 @@ describe('checked host catalog', () => {
     expect(catalogFailures(catalog)).toEqual(['Broken: Credentials expired'])
     expect(catalogFailures(null)).toEqual([])
     expect(modelCatalogFailures(undefined)).toEqual([])
-    expect(MODEL_CATALOG_INJECT).toEqual(['remote', 'remote.session'])
     expect(modelCatalogInject('slots')).toEqual(['slots', 'remote'])
   })
 

@@ -34,18 +34,15 @@ async function render(view: Record<string, unknown>) {
 }
 
 describe('sources upgrades', () => {
-  it('numbers the items, shows the domain and previews an item', async () => {
+  it('shows the source and domain once with the URL in the native title', async () => {
     const root = await render({ type: 'sources', id: 'refs', numbered: true, items: ITEMS })
     const links = [...document.querySelectorAll('.dvui-source')]
     expect(links).toHaveLength(2)
     expect(links.map(link => link.id)).toEqual(['dvui-source-refs-1', 'dvui-source-refs-2'])
     expect(links.map(link => link.querySelector('.dvui-source-number')!.textContent)).toEqual(['1', '2'])
     expect(links.map(link => link.querySelector('.dvui-source-domain')!.textContent)).toEqual(['openai.com', 'example.org'])
-    const preview = links[0]!.querySelector('.dvui-source-preview')!
-    expect(preview.getAttribute('role')).toBe('tooltip')
-    expect(preview.textContent).toContain('OpenAI docs')
-    expect(preview.textContent).toContain('openai.com')
-    expect(preview.textContent).toContain('https://www.openai.com/docs')
+    expect(links[0]!.getAttribute('title')).toBe('https://www.openai.com/docs')
+    expect(links[0]!.querySelector('[role=tooltip]')).toBeNull()
     await act(async () => root.unmount())
   })
 

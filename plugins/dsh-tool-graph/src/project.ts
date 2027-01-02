@@ -344,29 +344,76 @@ function lineCount(value: unknown): number {
   return splitLines(value).length
 }
 
-export interface EditDiff {
-  readonly removed: readonly string[]
-  readonly added: readonly string[]
+export interface EditLine {
+  readonly text: string
+  readonly kind: 'remove' | 'add' | 'context'
 }
 
-/** Strip unchanged leading and trailing matching context lines from an edit pair. */
-export function editDiff(oldText: unknown, newText: unknown): EditDiff {
+// Match unchanged lines between disjoint edits. Bound work per projection:
+// for large replacements keep the previous prefix/suffix-only behavior.
+const EDIT_LCS_CELL_LIMIT = 40_000
+
+function lcsMatches(oldMid: readonly string[], newMid: readonly string[]): Array<readonly [number, number]> {
+  const m = oldMid.length
+  const n = newMid.length
+  if (m === 0 || n === 0 || m * n > EDIT_LCS_CELL_LIMIT) return []
+  const width = n + 1
+  const dp = new Int32Array((m + 1) * width)
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i * width + j] = oldMid[i] === newMid[j]
+        ? dp[(i + 1) * width + (j + 1)]! + 1
+        : Math.max(dp[(i + 1) * width + j]!, dp[i * width + (j + 1)]!)
+    }
+  }
+  const matches: Array<readonly [number, number]> = []
+  let i = 0
+  let j = 0
+  while (i < m && j < n) {
+    if (oldMid[i] === newMid[j]) {
+      matches.push([i, j])
+      i++
+      j++
+    } else if (dp[(i + 1) * width + j]! >= dp[i * width + (j + 1)]!) {
+      i++
+    } else {
+      j++
+    }
+  }
+  return matches
+}
+
+export function compareEdit(oldText: unknown, newText: unknown) {
   const oldLines = splitLines(oldText)
   const newLines = splitLines(newText)
-  let prefix = 0
-  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
-    prefix += 1
-  }
+  let start = 0
+  while (start < oldLines.length && oldLines[start] === newLines[start]) start++
   let oldEnd = oldLines.length
   let newEnd = newLines.length
-  while (oldEnd > prefix && newEnd > prefix && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
-    oldEnd -= 1
-    newEnd -= 1
+  while (oldEnd > start && newEnd > start && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd--
+    newEnd--
   }
-  return {
-    removed: oldLines.slice(prefix, oldEnd),
-    added: newLines.slice(prefix, newEnd),
+  const before = oldLines.slice(start, oldEnd)
+  const after = newLines.slice(start, newEnd)
+  const matches = lcsMatches(before, after)
+  return { before, after, matches, added: after.length - matches.length, removed: before.length - matches.length }
+}
+
+export function editDiff({ before, after, matches }: ReturnType<typeof compareEdit>): EditLine[] {
+  const lines: EditLine[] = []
+  let i = 0
+  let j = 0
+  for (const [oldIndex, newIndex] of [...matches, [before.length, after.length] as const]) {
+    while (i < oldIndex) lines.push({ kind: 'remove', text: before[i++]! })
+    while (j < newIndex) lines.push({ kind: 'add', text: after[j++]! })
+    if (oldIndex < before.length) {
+      lines.push({ kind: 'context', text: before[oldIndex]! })
+      i++
+      j++
+    }
   }
+  return lines
 }
 
 export interface ChangeStats {
@@ -491,14 +538,12 @@ function patchTargets(patch: string, cwd: string | undefined): string[] {
 }
 
 /** Small edit statistics shown on the row; zero sides are omitted by the renderer. */
-export function changeStats(block: ToolBlock): ChangeStats | undefined {
+export function changeStats(block: ToolBlock, edit?: ReturnType<typeof compareEdit>): ChangeStats | undefined {
   const name = toolNameOf(block)
   const args = argsRecord(block)
   if (!args) return undefined
   if (name === 'edit') {
-    const diff = editDiff(args.old_string ?? args.oldString, args.new_string ?? args.newString)
-    const added = diff.added.length
-    const removed = diff.removed.length
+    const { added, removed } = edit ?? compareEdit(args.old_string ?? args.oldString, args.new_string ?? args.newString)
     return added || removed ? { added, removed } : undefined
   }
   if (name === 'write') {

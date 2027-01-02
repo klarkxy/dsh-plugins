@@ -4,9 +4,10 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'r
 import type { CSSProperties, KeyboardEvent } from 'react'
 import { asText, resolve } from './core/index.js'
 import { isRecord, type Scalar, type ViewNode } from './contracts.ts'
-import { AskButton } from './ask.tsx'
+import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { AskButton, useRowFollowup } from './ask.tsx'
 import type { AskHandler, FollowupElement } from './followup.ts'
-import { english, type ViewT } from './ui.tsx'
+import { CopyIcon, DotsIcon, TableIcon, english, useDvuiColorScheme, type ViewT } from './ui.tsx'
 
 export const PALETTE_FALLBACKS = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#06b6d4', '#ec4899', '#84cc16', '#d946ef'] as const
 export const PALETTE = PALETTE_FALLBACKS.map((hex, index) => `var(--dvui-chart-${index + 1}, ${hex})`)
@@ -306,7 +307,7 @@ function columns(data: ChartData, width: number, active: number | null, shown: b
     }))
     lineSeries.forEach((item, row) => {
       const line = item.values.map((value, at) => `${at === 0 ? 'M' : 'L'}${xs[at]},${y(value)}`).join('')
-      parts.push(<path key={`cl${row}`} className="dvui-chart-line" d={line} pathLength={1} style={{ stroke: item.color }} />)
+      parts.push(<path key={`cl${row}`} className="dvui-chart-line" d={line} style={{ stroke: item.color }} />)
       item.values.forEach((value, at) => parts.push(<circle key={`cp${row}-${at}`} className="dvui-chart-dot" cx={xs[at]} cy={y(value)} r={active === at ? 4.5 : 3} style={{ fill: item.color }} />))
     })
     if (active !== null) parts.unshift(<line key="guide" className="dvui-chart-guide" x1={xs[active]} x2={xs[active]} y1={plot.y} y2={plot.y + plot.h} />)
@@ -325,7 +326,7 @@ function columns(data: ChartData, width: number, active: number | null, shown: b
           : `L${xs.at(-1)},${base}L${xs[0]},${base}z`
         parts.push(<path key={`a${row}`} className="dvui-chart-area" d={`${line}${floor}`} style={{ fill: `url(#${id})` }} />)
       }
-      parts.push(<path key={`l${row}`} className="dvui-chart-line" d={line} pathLength={1} style={{ stroke: item.color }} />)
+      parts.push(<path key={`l${row}`} className="dvui-chart-line" d={line} style={{ stroke: item.color }} />)
       values.forEach((value, at) => parts.push(<circle key={`p${row}-${at}`} className="dvui-chart-dot" cx={xs[at]} cy={y(value)} r={active === at ? 4.5 : 3} style={{ fill: item.color }} />))
       if (stacksUp) item.values.forEach((value, at) => { running[at] = running[at]! + value })
     })
@@ -334,7 +335,7 @@ function columns(data: ChartData, width: number, active: number | null, shown: b
   if (kind === 'bar' && stacked) {
     lineSeries.forEach((item, row) => {
       const line = item.values.map((value, at) => `${at === 0 ? 'M' : 'L'}${xs[at]},${y(value)}`).join('')
-      parts.push(<path key={`cl${row}`} className="dvui-chart-line" d={line} pathLength={1} style={{ stroke: item.color }} />)
+      parts.push(<path key={`cl${row}`} className="dvui-chart-line" d={line} style={{ stroke: item.color }} />)
       item.values.forEach((value, at) => parts.push(<circle key={`cp${row}-${at}`} className="dvui-chart-dot" cx={xs[at]} cy={y(value)} r={active === at ? 4.5 : 3} style={{ fill: item.color }} />))
     })
   }
@@ -422,7 +423,7 @@ function rows(data: ChartData, width: number, active: number | null, shown: bool
   })
   lineSeries.forEach((item, row) => {
     const line = item.values.map((value, at) => `${at === 0 ? 'M' : 'L'}${x(value)},${mid(at)}`).join('')
-    parts.push(<path key={`hl${row}`} className="dvui-chart-line" d={line} pathLength={1} style={{ stroke: item.color }} />)
+    parts.push(<path key={`hl${row}`} className="dvui-chart-line" d={line} style={{ stroke: item.color }} />)
     item.values.forEach((value, at) => parts.push(<circle key={`hp${row}-${at}`} className="dvui-chart-dot" cx={x(value)} cy={mid(at)} r={active === at ? 4.5 : 3} style={{ fill: item.color }} />))
   })
   if (target !== undefined) {
@@ -461,7 +462,7 @@ export function sparkline({ categories, series }: ChartData, width: number): Dra
   const parts: React.ReactNode[] = []
   series.forEach((item, row) => {
     const line = item.values.map((value, at) => `${at === 0 ? 'M' : 'L'}${xs[at]},${y(value)}`).join('')
-    parts.push(<path key={`sl${row}`} className="dvui-chart-line" d={line} pathLength={1} style={{ stroke: item.color }} />)
+    parts.push(<path key={`sl${row}`} className="dvui-chart-line" d={line} style={{ stroke: item.color }} />)
   })
   const first = series[0]
   if (first !== undefined && count > 0) parts.push(<circle key="sdot" className="dvui-chart-dot" cx={xs[count - 1]} cy={y(first.values[count - 1] ?? 0)} r={3} style={{ fill: first.color }} />)
@@ -577,9 +578,30 @@ function useWidth(box: React.RefObject<HTMLDivElement | null>, initial: number) 
   return width
 }
 
-export type ChartHandle = { label: string | null; asTable: boolean; toggleTable(): void; copy(): void }
-export function ChartTable({ data, t = english, ask }: { data: ChartData; t?: ViewT; ask?: AskHandler }) {
+function ChartMenu({ label, asTable, toggle, copy, t }: { label: string; asTable: boolean; toggle(): void; copy(): void; t: ViewT }) {
+  const [open, setOpen] = useState(false)
+  const scheme = useDvuiColorScheme()
+  return <div className="dvui-tools" data-open={open ? '' : undefined}>
+    <Menu open={open} align="end" portal autoFocus
+      listClassName={scheme === 'dark' ? 'dvui-root dark' : 'dvui-root'}
+      items={[
+        { id: 'toggle', label: asTable ? t('View as chart') : t('View as table'), icon: <TableIcon /> },
+        { id: 'copy', label: t('Copy data'), icon: <CopyIcon /> },
+      ]}
+      onSelect={id => {
+        setOpen(false)
+        if (id === 'toggle') toggle()
+        if (id === 'copy') copy()
+      }}
+      onClose={() => setOpen(false)}
+      anchor={<button type="button" className="dvui-more" aria-label={[t('Chart options'), label].join(' · ')}
+        aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><DotsIcon /></button>}
+    />
+  </div>
+}
+export function ChartTable({ data, rows = data, t = english, ask }: { data: ChartData; rows?: unknown; t?: ViewT; ask?: AskHandler }) {
   const { kind, categories, series, unit, scatter } = data
+  const renderRow = useRowFollowup(ask, t, rows)
   if (kind === 'scatter' && scatter) {
     const shownRows = scatter.points.slice(0, SCATTER_TABLE_ROWS)
     return <div className="dvui-table">
@@ -587,7 +609,6 @@ export function ChartTable({ data, t = english, ask }: { data: ChartData; t?: Vi
         <thead>
           <tr>
             {scatter.columns.map(col => <th key={col} scope="col" className={col === scatter.xKey || col === scatter.yKey ? 'dvui-num' : undefined}>{col}</th>)}
-            {ask ? <th scope="col" className="dvui-ask-cell" /> : null}
           </tr>
         </thead>
         <tbody>
@@ -596,10 +617,12 @@ export function ChartTable({ data, t = english, ask }: { data: ChartData; t?: Vi
               label: pt.category,
               value: scatter.columns.map(col => `${col} ${asText(pt.row[col])}`).join(' · '),
             }
-            return <tr key={at}>
-              {scatter.columns.map(col => <td key={col} className={typeof pt.row[col] === 'number' ? 'dvui-num' : undefined}>{asText(pt.row[col])}</td>)}
-              {ask ? <td className="dvui-ask-cell"><AskButton ask={ask} element={rowElement} t={t} /></td> : null}
-            </tr>
+            return renderRow(at, rowElement, toggle => scatter.columns.map((col, colIndex) =>
+              <td key={col} className={typeof pt.row[col] === 'number' ? 'dvui-num' : undefined}>
+                {colIndex === 0 && toggle
+                  ? <div className="dvui-row-lead">{toggle}<div className="dvui-row-cell">{asText(pt.row[col])}</div></div>
+                  : asText(pt.row[col])}
+              </td>), scatter.columns.length)
           })}
         </tbody>
       </table>
@@ -611,17 +634,22 @@ export function ChartTable({ data, t = english, ask }: { data: ChartData; t?: Vi
     label: categories[at] ?? '',
     value: series.map((item, index) => `${heads[index]} ${withUnit(item.values[at]!, series.length === 1 && !item.name ? '' : unit)}`).join(' · '),
   })
-  return <div className="dvui-table"><table><thead><tr><th scope="col" />{heads.map((head, index) => <th key={index} scope="col" className="dvui-num">{head}</th>)}{ask ? <th scope="col" className="dvui-ask-cell" /> : null}</tr></thead><tbody>{categories.map((label, at) => <tr key={`${at}-${label}`}><th scope="row">{label}</th>{series.map((item, index) => <td key={index} className="dvui-num">{withUnit(item.values[at]!, series.length === 1 && !item.name ? '' : unit)}</td>)}{ask ? <td className="dvui-ask-cell"><AskButton ask={ask} element={rowElement(at)} t={t} /></td> : null}</tr>)}</tbody></table></div>
+  return <div className="dvui-table"><table>
+    <thead><tr><th scope="col" />{heads.map((head, index) => <th key={index} scope="col" className="dvui-num">{head}</th>)}</tr></thead>
+    <tbody>{categories.map((label, at) => renderRow(at, rowElement(at), toggle => <>
+      <th scope="row">{toggle ? <div className="dvui-row-lead">{toggle}<div className="dvui-row-cell">{label}</div></div> : label}</th>
+      {series.map((item, index) => <td key={index} className="dvui-num">{withUnit(item.values[at]!, series.length === 1 && !item.name ? '' : unit)}</td>)}
+    </>, series.length + 1))}</tbody>
+  </table></div>
 }
 
-export function WidgetChart({ node, lookup, selected: selectedProp, setInput, editable = false, registerChart, refreshCharts, t = english, ask }: {
+export function WidgetChart({ node, lookup, selected: selectedProp, setInput, editable = false, t = english, ask, chartNumber }: {
   node: ViewNode
+  chartNumber?: string
   lookup: (name: string) => unknown
   selected?: unknown
   setInput?: (id: string, value: unknown) => void
   editable?: boolean
-  registerChart?: (key: string, handle: ChartHandle) => (() => void) | void
-  refreshCharts?: () => void
   t?: ViewT
   ask?: AskHandler
 }) {
@@ -632,14 +660,15 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
   const [active, setActive] = useState<number | null>(null)
   const [hidden, setHidden] = useState<number[]>([])
   const [asTable, setAsTable] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [copyStatus, setCopyStatus] = useState<string>()
+  const copyRequest = useRef(0)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => { if (copyTimer.current !== undefined) clearTimeout(copyTimer.current) }, [])
+  useEffect(() => () => {
+    copyRequest.current++
+    if (copyTimer.current !== undefined) clearTimeout(copyTimer.current)
+  }, [])
   const labelId = useId()
   const gradientId = useId().replace(/:/g, '')
-  const menuKey = useId()
-  const table = useRef(asTable)
-  table.current = asTable
   const isScatter = kind === 'scatter' && scatter !== undefined
   const selectedList = isScatter ? (Array.isArray(selectedProp) ? selectedProp : []).filter(isScalar) : []
   const toggleCategory = (raw: Scalar) => {
@@ -704,18 +733,16 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
       '--_dvui-tip-y': point.y < 44 ? '12px' : 'calc(-100% - 8px)',
     } as CSSProperties
     : undefined
-  const copy = () => {
-    void navigator.clipboard?.writeText(chartCsv(data, t)).then(() => {
-      if (copyTimer.current !== undefined) clearTimeout(copyTimer.current)
-      setCopied(true)
-      copyTimer.current = setTimeout(() => { copyTimer.current = undefined; setCopied(false) }, 1200)
-    }).catch(() => {})
+  const copy = async () => {
+    const request = ++copyRequest.current
+    let status = t('Copied')
+    try { await navigator.clipboard.writeText(chartCsv(data, t)) }
+    catch { status = t('Copy failed') }
+    if (request !== copyRequest.current) return
+    if (copyTimer.current !== undefined) clearTimeout(copyTimer.current)
+    setCopyStatus(status)
+    copyTimer.current = setTimeout(() => { copyTimer.current = undefined; setCopyStatus(undefined) }, 1600)
   }
-  const toggleTable = () => { table.current = !table.current; setAsTable(table.current) }
-  const action = useRef<ChartHandle>({ label: null, asTable: false, toggleTable, copy })
-  action.current = { label: typeof node.caption === 'string' && node.caption !== '' ? node.caption : null, get asTable() { return table.current }, toggleTable, copy }
-  useLayoutEffect(() => registerChart?.(menuKey, { get label() { return action.current.label }, get asTable() { return action.current.asTable }, toggleTable: () => action.current.toggleTable(), copy: () => action.current.copy() }), [registerChart, menuKey])
-  useLayoutEffect(() => { refreshCharts?.() }, [refreshCharts, asTable, label])
   const legend = isScatter
     ? (scatter.groups.length > 0 ? <div className="dvui-chart-legend">{scatter.groups.map((group, index) => {
       const pressed = selectedList.some(item => item === group.raw)
@@ -748,11 +775,13 @@ export function WidgetChart({ node, lookup, selected: selectedProp, setInput, ed
       ? t('{n} selected: {values}', { n: selectedList.length, values: selectedList.map(asText).join(', ') })
       : editable ? t('Click points to select; double-click to clear') : null)
     : null
-  return <figure ref={box} className="dvui-chart" data-kind={kind}>
-    <span id={labelId} hidden>{label}</span>
-    {asTable ? <ChartTable data={data} t={t} ask={ask} /> : isDonut ? <div className={legendBeside ? 'dvui-chart-donut dvui-chart-donut-beside' : 'dvui-chart-donut'} onPointerLeave={() => setActive(null)}>{plot}{legend}</div> : <Fragment>{legend}{plot}</Fragment>}
+  return <figure ref={box} aria-labelledby={labelId} className="dvui-chart" data-kind={kind}>
+    <div className="dvui-chart-head">
+      <span id={labelId} className="dvui-caption" hidden={!node.caption}>{label}</span>
+      {copyStatus ? <span className="dvui-chart-copied" role="status">{copyStatus}</span> : null}
+      <ChartMenu label={chartNumber ? [label, t('Chart {n}', { n: chartNumber })].join(' · ') : label} asTable={asTable} toggle={() => { setActive(null); setAsTable(!asTable) }} copy={copy} t={t} />
+    </div>
+    {asTable ? <ChartTable data={data} rows={node.data ?? node.categories ?? node} t={t} ask={ask} /> : isDonut ? <div className={legendBeside ? 'dvui-chart-donut dvui-chart-donut-beside' : 'dvui-chart-donut'} onPointerLeave={() => setActive(null)}>{plot}{legend}</div> : <Fragment>{legend}{plot}</Fragment>}
     {scatterStatus ? <p className="dvui-chart-status" role="status">{scatterStatus}</p> : null}
-    {copied ? <span className="dvui-chart-copied" role="status">{t('Copied')}</span> : null}
-    {typeof node.caption === 'string' && node.caption !== '' ? <figcaption className="dvui-caption">{node.caption}</figcaption> : null}
   </figure>
 }

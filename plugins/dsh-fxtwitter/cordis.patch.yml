@@ -1,0 +1,5 @@
+# Enabled when installed. Registers six read-only X/Twitter tools backed by the public FxTwitter API.
+- insert:
+    - id: fxtwitter
+      name: '@klarkxy/dsh-fxtwitter'
+      disabled: false
