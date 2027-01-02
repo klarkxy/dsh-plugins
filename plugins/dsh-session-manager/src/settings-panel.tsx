@@ -399,6 +399,11 @@ export function SessionManagerSettings(props: RowProps): React.ReactElement {
   const group: GroupProps = { model: props.model, locale: props.locale, values, snapshot }
   return (
     <div className={`${FREE_CHAT_ROOT} dsh-ui-panel`}>
+      {snapshot.phase === 'unavailable' ? (
+        <p className="dsh-ui-error" role="alert">
+          {snapshot.failure ? failureText(props.locale, snapshot.failure) : copy(props.locale, 'settingsUnavailable')}
+        </p>
+      ) : null}
       <div className="dsm-group" data-testid="session-manager-composer-settings-item">
         <h4 className="dsh-ui-heading">{copy(props.locale, 'composerGroupTitle')}</h4>
         <p className="dsh-ui-hint">{copy(props.locale, 'composerGroupHint')}</p>

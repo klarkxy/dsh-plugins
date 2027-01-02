@@ -432,10 +432,21 @@ export function createRpc(runtime: SecretRuntime) {
       if (problem) return fail('invalid', problem)
       if (signal.aborted) return fail('cancelled', 'The request was cancelled')
       const slot = payload.slot
+      const createOnly = payload.createOnly === true
       try {
         // A value on disk is not an authorization: saving grants nothing, and a
         // replacement revokes every session that approved the previous value.
-        await lock.run(slot, () => writeInline(slot, value))
+        // createOnly prevents an add form from silently overwriting an existing
+        // slot before the user confirms replacement.
+        const outcome = await lock.run(slot, async () => {
+          if (createOnly) {
+            const existing = await store.slots()
+            if (existing.includes(slot)) return 'exists' as const
+          }
+          await writeInline(slot, value)
+          return 'saved' as const
+        })
+        if (outcome === 'exists') return fail('exists', 'Secret slot already exists')
         runtime.refreshShell()
         log?.info('secret.saved', 'Credential stored from the management page.', { slot })
         return ok<SaveOutcome>({ ref: secretRefOf(slot), slot, envKey: envKeyOf(slot), configured: true })

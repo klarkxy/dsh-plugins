@@ -84,9 +84,14 @@ export function createZhihuService(
     })
     try { notify(event) } catch { /* observer failure does not change a request */ }
   }
+  const readUsageSummary = async (days: unknown) => {
+    await pendingUsage
+    const rows = await usage.read(resolveDays(days))
+    return { days: rows, today: rows.at(-1)?.date ?? todayKey() }
+  }
   const service = {
     toolOptions: { ...clientOptions, onExecuted: record },
-  async usageSummary(days: unknown) { await pendingUsage; return { days: await usage.read(resolveDays(days)), today: todayKey() } },
+    usageSummary: readUsageSummary,
     async call(endpoint: string, payload: unknown, signal: AbortSignal): Promise<ZhihuRpcResult> {
       if (signal.aborted) return fail('cancelled', '请求已取消')
       const startedAt = Date.now()
@@ -103,9 +108,9 @@ export function createZhihuService(
           if (!isZhihuToolScope(body.scope)) return fail('bad-request', '未知的工具档位。')
           return { ok: true, value: { scope: await toolScopeStore.set(body.scope) } }
         }
-        // `today` is the host's day key, so a browser in another time zone still
-        // reads the day its counters were written under.
-        if (endpoint === 'usage.summary') { await pendingUsage; return { ok: true, value: { days: await usage.read(resolveDays(body.days)), today: todayKey() } } }
+        // `today` is the host's day key derived from the read window so crossing
+        // midnight cannot disagree with `days`.
+        if (endpoint === 'usage.summary') return { ok: true, value: await readUsageSummary(body.days) }
         logger?.debug('call.started', 'Executing Zhihu operation.', { endpoint, operation: operation ?? null })
         const query = typeof body.query === 'string' ? body.query : ''
         if (['search', 'global.search', 'ask', 'knowledge.search'].includes(endpoint) && (!query.trim() || query.length > 4000)) {

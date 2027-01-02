@@ -40,7 +40,8 @@ interface Client {
 }
 /** One action in flight, named by its site and action so only its own controls wait. */
 type Run = (key: string, fn: () => Promise<unknown>, okMessage?: string, syncsAfter?: boolean, doneMessage?: string) => Promise<void>
-type BusyKey = string | undefined
+type BusyKeys = ReadonlySet<string>
+const EMPTY_BUSY_KEYS: BusyKeys = new Set()
 const NO_MODELS: readonly MergedModelCatalogItem[] = []
 
 export const newapiScopedCss = `
@@ -304,35 +305,47 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
   const [alias, setAlias] = useState('')
   const [relayBaseUrl, setRelayBaseUrl] = useState('')
   const [showAdd, setShowAdd] = useState(true)
-  const [busyKey, setBusyKey] = useState<BusyKey>()
+  const [busyKeys, setBusyKeys] = useState<BusyKeys>(EMPTY_BUSY_KEYS)
+  const busyKeysRef = useRef(new Set<string>())
+  const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [awaitingSync, setAwaitingSync] = useState(false)
+  const [awaitingSyncSiteId, setAwaitingSyncSiteId] = useState<string | null>(null)
   // Only the newest read may apply: two overlapping reloads can resolve out of order.
   const requestSeq = useRef(0)
-  const syncingRef = useRef(false)
+  const stateRef = useRef<NewapiStateSnapshot>(state)
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<'applied' | 'stale'> => {
     const seq = ++requestSeq.current
     let next: NewapiStateSnapshot
     try {
       next = await callRpc<NewapiStateSnapshot>(client, 'newapi.state.get', {})
     } catch (err) {
       // A newer read decides what the entry shows, so an older failure goes with its snapshot.
-      if (seq !== requestSeq.current) return
+      if (seq !== requestSeq.current) return 'stale'
       throw err
     }
-    if (seq !== requestSeq.current) return
-    syncingRef.current = next.sites.some(site => site.syncStatus === 'syncing')
+    if (seq !== requestSeq.current) return 'stale'
+    stateRef.current = next
     setState(previous => stableSnapshot(previous, next))
     setLoaded(true)
+    setLoadError('')
+    return 'applied'
   }, [client])
-  const reload = useCallback(async () => {
-    try { await refresh(); setError(''); return true }
-    catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+  const reload = useCallback(async (isInitial = false) => {
+    try {
+      const outcome = await refresh()
+      if (outcome === 'applied') {
+        setError('')
+        setLoadError('')
+      }
+      return outcome === 'applied'
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (isInitial) setLoadError(message)
+      else setError(message)
       setNotice('')
-      setAwaitingSync(false)
+      setAwaitingSyncSiteId(null)
       return false
     }
   }, [refresh])
@@ -340,15 +353,17 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
   const poll = useCallback(async () => { try { await refresh() } catch {} }, [refresh])
 
   const syncing = useMemo(() => state.sites.some(site => site.syncStatus === 'syncing'), [state.sites])
+  const awaitingSync = awaitingSyncSiteId !== null
+    && state.sites.some(site => site.siteId === awaitingSyncSiteId && site.syncStatus === 'syncing')
 
-  useEffect(() => { void reload() }, [reload])
+  useEffect(() => { void reload(true) }, [reload])
   useEffect(() => { setShowAdd(state.sites.length === 0) }, [state.sites.length])
   useEffect(() => {
-    if (!awaitingSync || syncing) return
-    // The background sync the notice promised has ended, or failed: the notice is stale.
-    setAwaitingSync(false)
+    if (awaitingSyncSiteId === null || awaitingSync) return
+    // The background sync the notice promised for this site has ended or failed.
+    setAwaitingSyncSiteId(null)
     setNotice('')
-  }, [awaitingSync, syncing])
+  }, [awaitingSyncSiteId, awaitingSync])
   useEffect(() => {
     if (!syncing) return undefined
     let cancelled = false
@@ -374,36 +389,50 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
   }, [poll])
 
   const run = useCallback<Run>(async (key, fn, okMessage, syncsAfter, doneMessage) => {
-    setBusyKey(key); setError(''); setNotice(''); setAwaitingSync(false)
+    if (busyKeysRef.current.has(key)) return
+    busyKeysRef.current.add(key)
+    setBusyKeys(new Set(busyKeysRef.current))
+    setError(''); setNotice(''); setAwaitingSyncSiteId(null)
     try {
-      await fn()
+      const value = await fn()
       // The notice describes what the refresh shows, so it waits for a refresh that worked.
       if (!await reload() || !okMessage) return
+      const createdSiteId = value && typeof value === 'object' && 'id' in value && typeof (value as { id?: unknown }).id === 'string'
+        ? (value as { id: string }).id
+        : null
+      const siteIsSyncing = createdSiteId
+        ? stateRef.current.sites.some(site => site.siteId === createdSiteId && site.syncStatus === 'syncing')
+        : stateRef.current.sites.some(site => site.syncStatus === 'syncing')
       if (!syncsAfter) setNotice(okMessage)
-      else if (syncingRef.current) { setNotice(okMessage); setAwaitingSync(true) }
+      else if (siteIsSyncing) { setNotice(okMessage); setAwaitingSyncSiteId(createdSiteId ?? stateRef.current.sites.find(s => s.syncStatus === 'syncing')?.siteId ?? null) }
       else setNotice(doneMessage ?? okMessage)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       // A failed action can still change host state (e.g. a newly denied scope); show it without clearing the error.
       await refresh().catch(() => {})
     }
-    finally { setBusyKey(undefined) }
+    finally {
+      busyKeysRef.current.delete(key)
+      setBusyKeys(new Set(busyKeysRef.current))
+    }
   }, [refresh, reload])
 
   const addSite = () => run('add', async () => {
-    await callRpc(client, 'newapi.site.add', { baseUrl, pat, userId, alias, relayBaseUrl })
+    const added = await callRpc<{ id?: string }>(client, 'newapi.site.add', { baseUrl, pat, userId, alias, relayBaseUrl })
     setBaseUrl(''); setPat(''); setUserId(''); setAlias(''); setRelayBaseUrl('')
+    return added
   }, text(zh, '站点已保存，正在同步', 'Site saved; syncing'), true, text(zh, '站点已保存', 'Site saved'))
 
+  const shownError = error || loadError
   // The first read decides whether there is anything to show; after a failed one the form stays usable.
-  const ready = loaded || error !== ''
+  const ready = loaded || shownError !== ''
 
   // The host draws the plugin title and description above this entry, so the
   // entry carries no title of its own and stays as wide as the host column.
   return <div className="dsh-newapi-root dsh-ui-panel" data-testid="newapi-settings">
     <style>{css}</style>
     {!state.piAiAvailable ? <div className="dsh-ui-banner dsh-ui-banner--danger" role="alert"><strong className="dsh-ui-banner-title">{text(zh, '宿主模型服务不可用', 'Host LLM runtime unavailable')}</strong><p>{text(zh, '未找到宿主 llm 服务；请升级或启用宿主内置模型运行时。分组令牌可以管理，但不会注册模型提供商。', 'The host llm service is missing; upgrade or enable the host LLM runtime. Group keys can be managed, but no model providers will be registered.')}</p></div> : null}
-    {error ? <div className="dsh-ui-banner dsh-ui-banner--danger" role="alert"><strong className="dsh-ui-banner-title">{text(zh, loaded ? '操作失败' : '读取失败', loaded ? 'Operation failed' : 'Could not load')}</strong><p>{localizeError(zh, error)}</p></div> : null}
+    {shownError ? <div className="dsh-ui-banner dsh-ui-banner--danger" role="alert"><strong className="dsh-ui-banner-title">{text(zh, error ? '操作失败' : '读取失败', error ? 'Operation failed' : 'Could not load')}</strong><p>{localizeError(zh, shownError)}</p></div> : null}
     {notice ? <div className="dsh-ui-banner dsh-ui-banner--success" role="status"><p>{notice}</p></div> : null}
     {!ready ? <div className="dsh-ui-loading" role="status">{text(zh, '正在读取站点…', 'Loading sites…')}</div> : null}
 
@@ -428,11 +457,11 @@ export function NewApiSettingsPage({ client }: { client: Client }) {
           <GrowInput value={relayBaseUrl} onChange={event => setRelayBaseUrl(event.target.value)} placeholder="https://relay.example.com" />
         </Field>
       </div>
-      <div className="dsh-ui-actions"><Button variant="primary" disabled={busyKey === 'add' || !baseUrl.trim() || !pat.trim() || !userId.trim()} aria-busy={busyKey === 'add' || undefined} onClick={() => void addSite()}>{text(zh, '保存并同步', 'Save and sync')}</Button></div>
+      <div className="dsh-ui-actions"><Button variant="primary" disabled={busyKeys.has('add') || !baseUrl.trim() || !pat.trim() || !userId.trim()} aria-busy={busyKeys.has('add') || undefined} onClick={() => void addSite()}>{text(zh, '保存并同步', 'Save and sync')}</Button></div>
     </section> : null}
 
     {ready && state.sites.length === 0 && !showAdd ? <div className="dsh-ui-empty">{text(zh, '尚未配置 New API 站点。', 'No New API site configured yet.')}</div> : null}
-    {ready ? state.sites.map(site => <SiteCard key={site.siteId} zh={zh} locale={locale} site={site} activeAlerts={state.activeAlerts} busyKey={busyKey} run={run} client={client} />) : null}
+    {ready ? state.sites.map(site => <SiteCard key={site.siteId} zh={zh} locale={locale} site={site} activeAlerts={state.activeAlerts} busyKeys={busyKeys} run={run} client={client} />) : null}
   </div>
 }
 function Fold({ title, icon, testId, section, quiet, children }: {
@@ -479,12 +508,12 @@ function Readout({ label, value, wide }: { label: string; value: string; wide?: 
   return <div className={wide ? 'dsh-ui-readonly newapi-span' : 'dsh-ui-readonly'}><dt>{label}</dt><dd>{value}</dd></div>
 }
 
-const SiteCard = memo(function SiteCard({ zh, locale, site, activeAlerts, busyKey, run, client }: {
+const SiteCard = memo(function SiteCard({ zh, locale, site, activeAlerts, busyKeys, run, client }: {
   zh: boolean
   locale: string
   site: SiteStateSnapshot
   activeAlerts: readonly ChangelogEvent[]
-  busyKey: BusyKey
+  busyKeys: BusyKeys
   run: Run
   client: Client
 }) {
@@ -509,7 +538,7 @@ const SiteCard = memo(function SiteCard({ zh, locale, site, activeAlerts, busyKe
   const relayError = relayOriginError(relayEdit, zh)
   const detailsDirty = aliasEdit !== aliasFromSite(site) || relayEdit !== (site.relayBaseUrl ?? '')
   const busyTitle = text(zh, '正在处理…', 'Working…')
-  const acting = (action: string) => busyKey === `${site.siteId}:${action}`
+  const acting = (action: string) => busyKeys.has(`${site.siteId}:${action}`)
   useEffect(() => { setAliasEdit(aliasFromSite(site)) }, [site.siteName, site.baseUrl])
   useEffect(() => { setRelayEdit(site.relayBaseUrl ?? '') }, [site.relayBaseUrl])
   useEffect(() => {
@@ -546,7 +575,7 @@ const SiteCard = memo(function SiteCard({ zh, locale, site, activeAlerts, busyKe
         </div>
       </div>
 
-      {visibleAlerts.length ? <StatusBanner tone="info" title={text(zh, '站点变化提醒', 'Site change alerts')}>{visibleAlerts.map(alert => <p key={alert.id}>{alert.summary}</p>)}<div className="dsh-ui-actions"><Button size="sm" variant="outline" disabled={acting('alerts')} aria-busy={acting('alerts') || undefined} onClick={() => void run(`${site.siteId}:alerts`, () => callRpc(client, 'newapi.changelog.dismissAlerts', { ids: alerts.map(alert => alert.id) }), text(zh, '提醒已忽略', 'Alerts dismissed'))}>{text(zh, '忽略提醒', 'Dismiss')}</Button></div></StatusBanner> : null}
+      {visibleAlerts.length ? <StatusBanner tone="info" title={text(zh, '站点变化提醒', 'Site change alerts')}>{visibleAlerts.map(alert => <p key={alert.id}>{alert.summary}</p>)}<div className="dsh-ui-actions"><Button size="sm" variant="outline" disabled={acting('alerts')} aria-busy={acting('alerts') || undefined} onClick={() => void run(`${site.siteId}:alerts`, () => callRpc(client, 'newapi.changelog.dismissAlerts', { ids: visibleAlerts.map(alert => alert.id) }), text(zh, '提醒已忽略', 'Alerts dismissed'))}>{text(zh, '忽略提醒', 'Dismiss')}</Button></div></StatusBanner> : null}
       {site.lastError && !(site.access?.tokenProblem || missingRequiredScopes(site.access).length) ? <StatusBanner tone="danger"><p>{site.lastError}</p></StatusBanner> : null}
       <AccessBanner zh={zh} access={site.access} />
 
@@ -578,7 +607,7 @@ const SiteCard = memo(function SiteCard({ zh, locale, site, activeAlerts, busyKe
       {site.groups?.length ? site.groups.map(group => <GroupCard
         key={group.name}
         zh={zh}
-        busyKey={busyKey}
+        busyKeys={busyKeys}
         run={run}
         client={client}
         siteId={site.siteId}
@@ -602,7 +631,7 @@ const SiteCard = memo(function SiteCard({ zh, locale, site, activeAlerts, busyKe
           </Button>
         </div> : null}
         {showModels && filtered.length === 0 ? <p className="dsh-ui-muted">{text(zh, '没有匹配的模型。', 'No matching models.')}</p> : null}
-        {showModels ? filtered.map(model => <ModelRow key={model.bareModel} zh={zh} busyKey={busyKey} client={client} run={run} siteId={site.siteId} model={model} disabled={(site.disabledModels ?? []).includes(model.bareModel)} override={(site.modelMeta ?? {})[model.bareModel] as ManualModelMeta | undefined} />) : null}
+        {showModels ? filtered.map(model => <ModelRow key={model.bareModel} zh={zh} busyKeys={busyKeys} client={client} run={run} siteId={site.siteId} model={model} disabled={(site.disabledModels ?? []).includes(model.bareModel)} override={(site.modelMeta ?? {})[model.bareModel] as ManualModelMeta | undefined} />) : null}
       </> : <p className="dsh-ui-muted">{text(zh, '同步后显示可用模型。', 'Available models appear after synchronization.')}</p>}
     </section>
 
@@ -642,9 +671,9 @@ const SiteCard = memo(function SiteCard({ zh, locale, site, activeAlerts, busyKe
     </Fold> : null}
   </section>
 })
-const GroupCard = memo(function GroupCard({ zh, busyKey, run, client, siteId, group, models }: {
+const GroupCard = memo(function GroupCard({ zh, busyKeys, run, client, siteId, group, models }: {
   zh: boolean
-  busyKey: BusyKey
+  busyKeys: BusyKeys
   run: Run
   client: Client
   siteId: string
@@ -661,8 +690,8 @@ const GroupCard = memo(function GroupCard({ zh, busyKey, run, client, siteId, gr
   ].filter(Boolean).join(' · ')
   const unavailable = group.available === false
   const busyTitle = text(zh, '正在处理…', 'Working…')
-  const toggling = busyKey === `${siteId}:group:${group.name}:enabled`
-  const testing = busyKey === `${siteId}:group:${group.name}:test`
+  const toggling = busyKeys.has(`${siteId}:group:${group.name}:enabled`)
+  const testing = busyKeys.has(`${siteId}:group:${group.name}:test`)
   return <article className="newapi-block newapi-group-card" data-group={group.name}>
     <div className="newapi-group-title">
       <div className="newapi-group-name" title={group.name}>
@@ -703,9 +732,9 @@ function modelSummary(zh: boolean, model: MergedModelCatalogItem): string {
   return parts.join(' · ')
 }
 
-const ModelRow = memo(function ModelRow({ zh, busyKey, client, run, siteId, model, disabled, override }: {
+const ModelRow = memo(function ModelRow({ zh, busyKeys, client, run, siteId, model, disabled, override }: {
   zh: boolean
-  busyKey: BusyKey
+  busyKeys: BusyKeys
   client: Client
   run: Run
   siteId: string
@@ -717,7 +746,7 @@ const ModelRow = memo(function ModelRow({ zh, busyKey, client, run, siteId, mode
   const [tagsOpen, setTagsOpen] = useState(false)
   const hiddenCount = model.groups.length - MODEL_TAG_PREVIEW
   const visibleGroups = tagsOpen || hiddenCount <= 0 ? model.groups : model.groups.slice(0, MODEL_TAG_PREVIEW)
-  const toggling = busyKey === `${siteId}:model:${model.bareModel}:enabled`
+  const toggling = busyKeys.has(`${siteId}:model:${model.bareModel}:enabled`)
   const busyTitle = text(zh, '正在处理…', 'Working…')
   return <article className="newapi-block newapi-model-row" data-model={model.bareModel} data-disabled={disabled ? 'true' : undefined}>
     <div className="newapi-model-head">
@@ -734,7 +763,7 @@ const ModelRow = memo(function ModelRow({ zh, busyKey, client, run, siteId, mode
       {visibleGroups.map(group => <Tag key={group.group} tone={group.groupRatio < 1 ? 'info' : 'neutral'}>{group.badgeLabel}</Tag>)}
       {hiddenCount > 0 ? <Button className="newapi-tags-more" size="sm" variant="ghost" aria-expanded={tagsOpen} onClick={() => setTagsOpen(open => !open)}>{tagsOpen ? text(zh, '收起', 'Less') : `+${hiddenCount}`}</Button> : null}
     </div> : null}
-    {capsOpen ? <CapabilityEditor zh={zh} busyKey={busyKey} client={client} run={run} siteId={siteId} model={model} override={override} /> : null}
+    {capsOpen ? <CapabilityEditor zh={zh} busyKeys={busyKeys} client={client} run={run} siteId={siteId} model={model} override={override} /> : null}
   </article>
 })
 function RemoveControls({ shown, zh, busy, siteName, onRemove }: {
@@ -770,9 +799,9 @@ export function draftInt(raw: string): { ok: true; value?: number } | { ok: fals
   return value === 0 ? { ok: true } : { ok: true, value }
 }
 
-function CapabilityEditor({ zh, busyKey, client, run, siteId, model, override }: {
+function CapabilityEditor({ zh, busyKeys, client, run, siteId, model, override }: {
   zh: boolean
-  busyKey: BusyKey
+  busyKeys: BusyKeys
   client: Client
   run: Run
   siteId: string
@@ -788,28 +817,50 @@ function CapabilityEditor({ zh, busyKey, client, run, siteId, model, override }:
   const [out, setOut] = useState(String(outputBase ?? ''))
   const [image, setImage] = useState(imageBase)
   const [reasoning, setReasoning] = useState(reasoningBase)
-  // The editor stays open across polls, so a value the host changed underneath replaces the stale draft.
+  const dirtyRef = useRef({ ctx: false, out: false, image: false, reasoning: false })
+  // Only sync clean fields from background polls so active edits are never clobbered.
   useEffect(() => {
-    setCtx(String(contextBase ?? ''))
-    setOut(String(outputBase ?? ''))
-    setImage(imageBase)
-    setReasoning(reasoningBase)
-  }, [contextBase, outputBase, imageBase, reasoningBase])
+    if (!dirtyRef.current.ctx) setCtx(String(contextBase ?? ''))
+  }, [contextBase])
+  useEffect(() => {
+    if (!dirtyRef.current.out) setOut(String(outputBase ?? ''))
+  }, [outputBase])
+  useEffect(() => {
+    if (!dirtyRef.current.image) setImage(imageBase)
+  }, [imageBase])
+  useEffect(() => {
+    if (!dirtyRef.current.reasoning) setReasoning(reasoningBase)
+  }, [reasoningBase])
   const context = draftInt(ctx)
   const output = draftInt(out)
-  const saving = busyKey === `${siteId}:meta:${model.bareModel}`
+  const saving = busyKeys.has(`${siteId}:meta:${model.bareModel}`)
   const save = () => {
     if (!context.ok || !output.ok) return
-    // Only what differs from the current value is written: a full override would pin the
-    // metadata source and freeze the model against later catalog updates.
-    const meta: ManualModelMeta = {}
-    if (context.value !== contextBase) meta.contextWindow = context.value
-    if (output.value !== outputBase) meta.maxOutputTokens = output.value
-    if (image !== imageBase) meta.inputModalities = image ? ['text', 'image'] : ['text']
-    if (reasoning !== reasoningBase) meta.reasoning = reasoning
+    const d = dirtyRef.current
+    const ctxChanged = d.ctx && context.value !== contextBase
+    const outChanged = d.out && output.value !== outputBase
+    const imageChanged = d.image && image !== imageBase
+    const reasoningChanged = d.reasoning && reasoning !== reasoningBase
+    if (!ctxChanged && !outChanged && !imageChanged && !reasoningChanged) return
+    // Start from the existing override so saving one field never drops other saved overrides
+    // (or fields the editor does not show, like reasoningEfforts or toolCall).
+    const meta: ManualModelMeta = { ...(override ?? {}) }
+    if (ctxChanged) {
+      if (context.value === undefined) delete meta.contextWindow
+      else meta.contextWindow = context.value
+    }
+    if (outChanged) {
+      if (output.value === undefined) delete meta.maxOutputTokens
+      else meta.maxOutputTokens = output.value
+    }
+    if (imageChanged) meta.inputModalities = image ? ['text', 'image'] : ['text']
+    if (reasoningChanged) meta.reasoning = reasoning
     // The host drops an override whose every field is undefined, so that is what clearing sends.
     const cleared = Object.values(meta).every(value => value === undefined)
-    void run(`${siteId}:meta:${model.bareModel}`, () => callRpc(client, 'newapi.models.setMeta', { siteId, model: model.bareModel, meta: cleared ? undefined : meta }), cleared ? text(zh, '能力覆盖已清除', 'Capability override cleared') : text(zh, '能力覆盖已保存', 'Capability override saved'))
+    void run(`${siteId}:meta:${model.bareModel}`, async () => {
+      await callRpc(client, 'newapi.models.setMeta', { siteId, model: model.bareModel, meta: cleared ? undefined : meta })
+      dirtyRef.current = { ctx: false, out: false, image: false, reasoning: false }
+    }, cleared ? text(zh, '能力覆盖已清除', 'Capability override cleared') : text(zh, '能力覆盖已保存', 'Capability override saved'))
   }
   return <div className="newapi-caps" role="group" aria-labelledby={labelId}>
     <span id={labelId} className="dsh-ui-label">{text(zh, '能力覆盖', 'Capability override')}</span>
@@ -819,19 +870,19 @@ function CapabilityEditor({ zh, busyKey, client, run, siteId, model, override }:
         error={!context.ok ? text(zh, '请输入非负整数（留空或填 0 表示清除）', 'Enter a non-negative whole number (leave blank or 0 to clear)') : undefined}
         errorRole={false}
       >
-        {field => <GrowInput type="number" min={0} value={ctx} onChange={event => setCtx(event.target.value)} {...field.controlProps} />}
+        {field => <GrowInput type="number" min={0} value={ctx} onChange={event => { dirtyRef.current.ctx = true; setCtx(event.target.value) }} {...field.controlProps} />}
       </FormField>
       <FormField
         label={text(zh, '最大输出', 'Max output')}
         error={!output.ok ? text(zh, '请输入非负整数（留空或填 0 表示清除）', 'Enter a non-negative whole number (leave blank or 0 to clear)') : undefined}
         errorRole={false}
       >
-        {field => <GrowInput type="number" min={0} value={out} onChange={event => setOut(event.target.value)} {...field.controlProps} />}
+        {field => <GrowInput type="number" min={0} value={out} onChange={event => { dirtyRef.current.out = true; setOut(event.target.value) }} {...field.controlProps} />}
       </FormField>
     </div>
     <div className="newapi-cap-options">
-      <Checkbox checked={image} disabled={saving} label={text(zh, '图像输入', 'Image input')} onChange={setImage} />
-      <Checkbox checked={reasoning} disabled={saving} label={text(zh, '推理', 'Reasoning')} onChange={setReasoning} />
+      <Checkbox checked={image} disabled={saving} label={text(zh, '图像输入', 'Image input')} onChange={next => { dirtyRef.current.image = true; setImage(next) }} />
+      <Checkbox checked={reasoning} disabled={saving} label={text(zh, '推理', 'Reasoning')} onChange={next => { dirtyRef.current.reasoning = true; setReasoning(next) }} />
     </div>
     <div className="dsh-ui-actions"><Button size="sm" variant="outline" disabled={saving || !context.ok || !output.ok} aria-busy={saving || undefined} onClick={save}>{text(zh, '保存能力', 'Save capabilities')}</Button></div>
   </div>

@@ -214,11 +214,20 @@ export function SecretManagerSettings(props: {
 
   useEffect(() => { void load() }, [load])
 
-  // Opening a dialog is a new intent, so the last action failure does not
-  // follow the user into it.
-  const openConfirm = useCallback((next: NonNullable<Confirm>): void => {
-    setFailure(current => (current === 'action' ? null : current))
+  // Opening a dialog is a new intent, so the last action/replace failure and
+  // any previous slot's replace draft do not follow the user into it.
+  const openConfirm = useCallback((next: NonNullable<Confirm>, initialReplaceValue = ''): void => {
+    if (replaceRef.current) replaceRef.current.value = initialReplaceValue
+    setReplaceValue(initialReplaceValue)
+    setFailure(current => (current === 'action' || current === 'replace' ? null : current))
     setConfirm(next)
+  }, [])
+
+  const closeConfirm = useCallback((): void => {
+    if (replaceRef.current) replaceRef.current.value = ''
+    setReplaceValue('')
+    setFailure(current => (current === 'action' || current === 'replace' ? null : current))
+    setConfirm(null)
   }, [])
 
   const add = useCallback(async (): Promise<void> => {
@@ -233,9 +242,8 @@ export function SecretManagerSettings(props: {
     // replace dialog. The add form keeps what was typed until that request
     // leaves, so cancelling the dialog costs nothing.
     if (list.status === 'ready' && list.entries.some(entry => entry.slot === slot)) {
-      setReplaceValue(entered)
       setFailure(null)
-      setConfirm({ kind: 'replace', slot, fromAdd: true })
+      openConfirm({ kind: 'replace', slot, fromAdd: true }, entered)
       return
     }
     setBusy('add')
@@ -244,9 +252,18 @@ export function SecretManagerSettings(props: {
       // Clear the field — DOM node included — before the request leaves.
       if (valueRef.current) valueRef.current.value = ''
       setValue('')
-      const raw = await call(RPC.save, { slot, value: entered })
+      const raw = await call(RPC.save, { slot, value: entered, createOnly: true })
       const result = envelope(raw)
       if (!result.ok) {
+        if (result.error.code === 'exists') {
+          // Another client created the slot or the list was stale/unloaded:
+          // restore the add draft and ask for explicit replace confirmation.
+          if (valueRef.current) valueRef.current.value = entered
+          setValue(entered)
+          openConfirm({ kind: 'replace', slot, fromAdd: true }, entered)
+          void load()
+          return
+        }
         // The Host rejected the value itself, so nothing was stored: the user
         // gets the field back to fix instead of a generic failure. Every other
         // failure keeps the generic message and leaves the field empty.
@@ -269,7 +286,7 @@ export function SecretManagerSettings(props: {
     } finally {
       setBusy(null)
     }
-  }, [name, value, busy, list, call, load, showNotice, t])
+  }, [name, value, busy, list, call, load, openConfirm, showNotice, t])
 
   const runConfirm = useCallback(async (target: NonNullable<Confirm>): Promise<void> => {
     if (busy) return
@@ -422,8 +439,12 @@ export function SecretManagerSettings(props: {
         {!hasSession ? <p className="dsh-ui-empty">{t('noSession')}</p> : (
           <div className="dsh-ui-stack">
             <p className="dsh-ui-meta">{t('grantsFor', { session: sessionLabel(sessionId) })}</p>
-            {!anyGrantedHere ? <p className="dsh-ui-empty">{t('grantsEmpty')}</p> : (
+            {anyGrantedHere ? (
               <p className="dsh-ui-hint">{t('sessionHint')}</p>
+            ) : list.status === 'ready' && list.skipped > 0 ? (
+              <p className="dsh-ui-hint">{t('listPartial')}</p>
+            ) : (
+              <p className="dsh-ui-empty">{t('grantsEmpty')}</p>
             )}
           </div>
         )}
@@ -432,12 +453,12 @@ export function SecretManagerSettings(props: {
       {confirm?.kind === 'replace' ? (
         <Modal
           open
-          onClose={() => setConfirm(null)}
+          onClose={closeConfirm}
           title={t('replaceTitle', { slot: confirm.slot })}
           closeLabel={t('close')}
           className="sm-root"
           footer={<div className="dsh-ui-actions dsh-ui-actions-end">
-            <Button variant="outline" disabled={busy !== null} onClick={() => setConfirm(null)}>{t('cancel')}</Button>
+            <Button variant="outline" disabled={busy !== null} onClick={closeConfirm}>{t('cancel')}</Button>
             <Button variant="primary" disabled={busy !== null || replaceValue.length === 0}
               onClick={() => void runConfirm(confirm)}>
               {busy === 'confirm' ? <TextShimmer active>{t('submitBusy')}</TextShimmer> : t('confirm')}
@@ -472,7 +493,7 @@ export function SecretManagerSettings(props: {
           busy={busy !== null}
           failed={failure === 'action'}
           onConfirm={target => void runConfirm(target)}
-          onClose={() => setConfirm(null)}
+          onClose={closeConfirm}
         />
       ) : null}
       {notice ? <Toast key={notice.seq} text={notice.text} tone="success" onDone={() => setNotice(null)} /> : null}

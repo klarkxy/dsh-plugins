@@ -78,8 +78,10 @@ export interface CastState {
   tendencyError?: string
   routes: CastRoute[]
 }
-/** Native saves acknowledge only the commit; getCast owns later reads. */
-export interface CastCommit { committed: true }
+/** Native saves acknowledge the commit and, when route cleanup bumped the
+ * plugin preference store from a known base revision, the resulting preference
+ * revision so a paired effort write does not collide with our own cleanup. */
+export interface CastCommit { committed: true; tendencyRevision?: number }
 
 /**
  * One route's plugin-side preferences. An absent field keeps its stored value;
@@ -328,21 +330,28 @@ export function createCast(deps: CastDeps) {
    * already acknowledged, so a damaged or unwritable store is left alone
    * instead of turning a committed route write into a failure.
    */
-  const forgetRoute = (route: { provider: string; model: string } | undefined): void => {
-    if (!route || !deps.profileDir) return
+  const forgetRoute = (route: { provider: string; model: string } | undefined, expectedTendencyRevision?: unknown): number | undefined => {
+    if (!route || !deps.profileDir) return undefined
     const key = tendencyKey(route.provider, route.model)
     try {
       const stored = readPreferences()
-      if (!(key in stored.tendencies) && !(key in stored.efforts)) return
-      if (stored.revision === Number.MAX_SAFE_INTEGER) return
+      if (!(key in stored.tendencies) && !(key in stored.efforts)) return undefined
+      if (stored.revision === Number.MAX_SAFE_INTEGER) return undefined
       const next = { tendencies: { ...stored.tendencies }, efforts: { ...stored.efforts } }
       Reflect.deleteProperty(next.tendencies, key)
       Reflect.deleteProperty(next.efforts, key)
-      writePreferences(next, stored.revision + 1)
-      try { deps.notifyTendenciesChanged?.(stored.revision + 1) } catch { /* Already committed. */ }
+      const bumped = stored.revision + 1
+      writePreferences(next, bumped)
+      try { deps.notifyTendenciesChanged?.(bumped) } catch { /* Already committed. */ }
+      // Only report the bumped revision when cleanup advanced from the caller's
+      // expected revision (or when no base was given); a concurrent edit from
+      // another tab still triggers a CAS conflict on the follow-up write.
+      if (expectedTendencyRevision === undefined || stored.revision === expectedTendencyRevision) return bumped
+      return undefined
     } catch {
       // The route is committed; its orphaned preferences stay until the store
       // is readable again.
+      return undefined
     }
   }
 
@@ -374,32 +383,42 @@ export function createCast(deps: CastDeps) {
     return committed
   }
 
-  const setRoute = async (index: unknown, input: unknown, expectedRevision: unknown): Promise<CastCommit> => {
+  const setRoute = async (index: unknown, input: unknown, expectedRevision: unknown, expectedTendencyRevision?: unknown): Promise<CastCommit> => {
     const route = normalizeRouteInput(input)
     const at = validateIndex(index)
     let replaced: IndexedRoute | undefined
+    let replacedStillUsed = false
     const committed = await write(expectedRevision, raw => {
       if (at >= raw.length) throw new Error(CAST_MESSAGES.routeIndex)
       assertUnique(route, raw, at)
       replaced = raw.routes.find(entry => entry.index === at)
+      replacedStillUsed = Boolean(
+        replaced && raw.routes.some(entry => entry.index !== at && entry.provider === replaced!.provider && entry.model === replaced!.model),
+      )
       return [{ op: 'set', path: ['allowedModels', String(at)], value: route }]
     })
-    if (replaced && (replaced.provider !== route.provider || replaced.model !== route.model)) forgetRoute(replaced)
+    const tendencyRevision = replaced && !replacedStillUsed && (replaced.provider !== route.provider || replaced.model !== route.model)
+      ? forgetRoute(replaced, expectedTendencyRevision)
+      : undefined
     deps.pluginLogger?.info('cast.route-updated', 'Updated subagent cast route.', { index: at, provider: route.provider, model: route.model })
-    return committed
+    return tendencyRevision !== undefined ? { ...committed, tendencyRevision } : committed
   }
 
   const removeRoute = async (index: unknown, expectedRevision: unknown): Promise<CastCommit> => {
     const at = validateIndex(index)
     let removed: IndexedRoute | undefined
+    let removedStillUsed = false
     const committed = await write(expectedRevision, raw => {
       if (at >= raw.length) throw new Error(CAST_MESSAGES.routeIndex)
       removed = raw.routes.find(entry => entry.index === at)
+      removedStillUsed = Boolean(
+        removed && raw.routes.some(entry => entry.index !== at && entry.provider === removed!.provider && entry.model === removed!.model),
+      )
       const ops: SettingsOp[] = [{ op: 'unset', path: ['allowedModels', String(at)] }]
       if (raw.enabled && !raw.routes.some(route => route.index !== at)) ops.push({ op: 'set', path: ['enabled'], value: false })
       return ops
     })
-    forgetRoute(removed)
+    if (removed && !removedStillUsed) forgetRoute(removed)
     deps.pluginLogger?.info('cast.route-removed', 'Removed subagent cast route.', { index: at })
     return committed
   }

@@ -153,7 +153,7 @@ describe('SecretManagerSettings', () => {
       await act(async () => button('保存').click())
       const saves = call.mock.calls.filter(([endpoint]) => endpoint === 'save')
       expect(saves).toHaveLength(1)
-      expect(saves[0][1]).toEqual({ slot: 'x', value: 'sk-secret-value-1' })
+      expect(saves[0][1]).toEqual({ slot: 'x', value: 'sk-secret-value-1', createOnly: true })
       expect(valueInput.value).toBe('')
       expect(dom.window.document.body.textContent).toContain('已保存。')
     } finally { await cleanup() }

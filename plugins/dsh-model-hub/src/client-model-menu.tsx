@@ -54,7 +54,8 @@ export function FieldMenu({ t, catalog, current, disabled, allowFollow = true, f
   }, [open])
   const route = normalizeModelRoute(current)
   const follow = !route.provider || !route.model
-  const choices = useMemo(() => parseModelMenuChoices(catalog, follow ? undefined : route), [catalog, follow, route.provider, route.model])
+  const rawChoices = useMemo(() => parseModelMenuChoices(catalog, follow ? undefined : route), [catalog, follow, route.provider, route.model])
+  const choices = useMemo(() => reasoningEffort ? rawChoices : rawChoices.map(choice => ({ ...choice, efforts: [] })), [rawChoices, reasoningEffort])
   const selected = follow ? undefined : choices.find(choice => choice.provider === route.provider && choice.model === route.model)
   const efforts = follow || !reasoningEffort ? [] : modelMenuEffortOptions(selected, route.reasoningEffort || '')
   const menuLabel = follow ? followLabel || t('follow') : selected?.label ?? `${route.provider} / ${route.model}`
@@ -86,7 +87,7 @@ export function FieldMenu({ t, catalog, current, disabled, allowFollow = true, f
    * onSet writes model + effort together (pick() above would already drop an
    * unsupported effort; explicit undefined honors "no effort" as-is). */
   const pickWithEffort = (picked: { provider: string; model: string }, effort: string | undefined): void => {
-    onSet({ provider: picked.provider, model: picked.model, ...(effort ? { reasoningEffort: effort } : {}) })
+    onSet({ provider: picked.provider, model: picked.model, ...(reasoningEffort && effort ? { reasoningEffort: effort } : {}) })
   }
   /* One wrapper owns the visibility observer for both the shared picker and the
    * fallback menu. */

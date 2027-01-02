@@ -112,6 +112,9 @@ export class NewApiRuntime {
   private reconciling = new Map<string, Promise<{ available: boolean; changed: boolean; ops: number }>>()
   private disablingGroups = new Map<string, Promise<void>>()
   private removing = new Set<string>()
+  private pendingSiteIds = new Set<string>()
+  private pendingSiteAccounts = new Set<string>()
+  private siteUpdates = new Map<string, Promise<unknown>>()
   private groupEpochs = new Map<string, number>()
   private saveQueue: Promise<void> = Promise.resolve()
   private catalogInputHook?: (siteId: string) => Promise<void>
@@ -611,7 +614,7 @@ export class NewApiRuntime {
       try { return new URL(site.baseUrl).hostname === new URL(baseUrl).hostname } catch { return false }
     })) base = `${base}-${userId}`
     let id = base
-    for (let index = 2; this.state.sites.some(site => site.id === id); index += 1) id = `${base}-${index}`
+    for (let index = 2; this.state.sites.some(site => site.id === id) || this.pendingSiteIds.has(id); index += 1) id = `${base}-${index}`
     return id
   }
 
@@ -619,24 +622,52 @@ export class NewApiRuntime {
     const baseUrl = normalizeBaseUrl(input.baseUrl)
     const userId = normalizeUserId(input.userId)
     if (!input.pat?.trim()) throw new Error('PAT is required')
-    if (this.state.sites.some(site => site.baseUrl === baseUrl && site.userId === userId)) throw new Error('site already exists')
-    const id = this.generateSiteId(baseUrl, userId, input.alias)
-    const relayBaseUrl = normalizeRelayBaseUrl(input.relayBaseUrl)
-    // Probe before the credential is written: a rejected PAT must not leave a stored site behind.
-    await this.probePat({ baseUrl, relayBaseUrl, userId, pat: input.pat.trim() }, '站点未保存。')
-    const site: NewapiSite = {
-      id, providerId: toProviderRouteId(id), baseUrl, relayBaseUrl, userId,
-      alias: input.alias?.trim() || undefined, enabled: true, disabledModels: [], modelMeta: {}, groupProviders: {}, createdAt: Date.now(), updatedAt: Date.now(),
+    const accountKey = `${baseUrl}\0${userId}`
+    if (this.state.sites.some(site => site.baseUrl === baseUrl && site.userId === userId) || this.pendingSiteAccounts.has(accountKey)) {
+      throw new Error('site already exists')
     }
-    await this.secrets.writePat(id, input.pat.trim())
-    this.state.sites.push(site)
-    this.snapshots.set(id, this.emptySnapshot(site, { patMasked: maskSecret(input.pat.trim()), syncStatus: 'syncing' }))
-    await this.save()
-    void this.syncSite(id)
-    return site
+    const relayBaseUrl = normalizeRelayBaseUrl(input.relayBaseUrl)
+    this.pendingSiteAccounts.add(accountKey)
+    let reservedId: string | undefined
+    try {
+      // Probe before the credential is written: a rejected PAT must not leave a stored site behind.
+      await this.probePat({ baseUrl, relayBaseUrl, userId, pat: input.pat.trim() }, '站点未保存。')
+      // Re-check uniqueness and reserve the generated site id atomically after async probing.
+      if (this.state.sites.some(site => site.baseUrl === baseUrl && site.userId === userId)) {
+        throw new Error('site already exists')
+      }
+      const id = this.generateSiteId(baseUrl, userId, input.alias)
+      reservedId = id
+      this.pendingSiteIds.add(id)
+      const site: NewapiSite = {
+        id, providerId: toProviderRouteId(id), baseUrl, relayBaseUrl, userId,
+        alias: input.alias?.trim() || undefined, enabled: true, disabledModels: [], modelMeta: {}, groupProviders: {}, createdAt: Date.now(), updatedAt: Date.now(),
+      }
+      await this.secrets.writePat(id, input.pat.trim())
+      this.state.sites.push(site)
+      this.snapshots.set(id, this.emptySnapshot(site, { patMasked: maskSecret(input.pat.trim()), syncStatus: 'syncing' }))
+      await this.save()
+      void this.syncSite(id)
+      return site
+    } finally {
+      this.pendingSiteAccounts.delete(accountKey)
+      if (reservedId) this.pendingSiteIds.delete(reservedId)
+    }
   }
 
   async updateSite(input: { siteId: string; baseUrl?: string; relayBaseUrl?: string; pat?: string; userId?: string | number; alias?: string; enabled?: boolean }): Promise<NewapiSite> {
+    // Serialize per-site config mutations so concurrent token replacement and details edits
+    // cannot overwrite each other with stale pre-await field values.
+    const previous = this.siteUpdates.get(input.siteId) ?? Promise.resolve()
+    const task = previous.catch(() => {}).then(() => this.runUpdateSite(input))
+    const tracked = task.finally(() => {
+      if (this.siteUpdates.get(input.siteId) === tracked) this.siteUpdates.delete(input.siteId)
+    })
+    this.siteUpdates.set(input.siteId, tracked)
+    return task
+  }
+
+  private async runUpdateSite(input: { siteId: string; baseUrl?: string; relayBaseUrl?: string; pat?: string; userId?: string | number; alias?: string; enabled?: boolean }): Promise<NewapiSite> {
     const site = this.state.sites.find(row => row.id === input.siteId)
     if (!site) throw new Error('site not found')
     const nextBaseUrl = input.baseUrl !== undefined ? normalizeBaseUrl(input.baseUrl) : site.baseUrl
@@ -683,6 +714,8 @@ export class NewApiRuntime {
       await this.reconcileSiteProfiles(site)
       this.catalogs.delete(site.id)
       this.patchSnapshot(site.id, {
+        siteName: site.alias || site.baseUrl,
+        relayBaseUrl: site.relayBaseUrl,
         enabled: false,
         syncStatus: 'idle',
         access: site.access ? clone(site.access) : undefined,
@@ -937,14 +970,14 @@ export class NewApiRuntime {
     await this.save()
     await this.syncing.get(siteId)?.catch(() => {})
     const catalog = await this.catalogFromSnapshot(site)
-    if (catalog && site.enabled !== false) {
-      this.catalogs.set(site.id, catalog)
+    if (catalog) {
+      if (site.enabled !== false) this.catalogs.set(site.id, catalog)
       this.patchSnapshot(siteId, {
         catalog: { siteId: site.id, providerId: catalog.providerId, usableGroups: catalog.usableGroups, models: catalog.models },
         modelsDevCoverage: { totalChatModels: catalog.models.length, matched: catalog.models.filter(row => row.metadataSource === 'models.dev').length },
         modelMeta: clone(site.modelMeta),
       })
-      await this.reconcileSiteProfiles(site)
+      if (site.enabled !== false) await this.reconcileSiteProfiles(site)
     } else {
       // Without a rebuildable catalog the snapshot still carries the old model, so a saved
       // override would stay invisible until the next sync: patch the affected model in place.

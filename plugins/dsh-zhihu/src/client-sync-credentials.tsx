@@ -104,9 +104,10 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
   const [state, setState] = useState<CredentialLoad>({ status: 'loading' })
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [paired, setPaired] = useState(false)
-  // The field whose draft is authorization text that could not be read. The text
-  // stays where the user pasted it, but it is never written as a credential.
-  const [unparsedRef, setUnparsedRef] = useState<string | null>(null)
+  // Fields whose draft holds unparsable authorization text. Derived per-field
+  // so two bad pastes cannot unlock each other; plaintext fields never retain
+  // pasted text containing credential markers.
+  const isUnparsed = useCallback((ref: string, text: string) => looksLikeZhihuPublisherGrant(text), [])
   const [pending, setPending] = useState<string | null>(null)
   const [confirmRef, setConfirmRef] = useState<string | null>(null)
   const [failure, setFailure] = useState<ClientText>('')
@@ -142,7 +143,7 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
     // 只写这次明确要写的项：单个「保存」只写那一个字段，「保存两项」才写两个。
     const writes = refs
       .map(ref => ({ ref, value: (drafts[ref] ?? '').trim() }))
-      .filter(item => item.value && writable(item.ref) && item.ref !== unparsedRef)
+      .filter(item => item.value && writable(item.ref) && !isUnparsed(item.ref, item.value))
     if (!writes.length) return
     setPending(refs.length > 1 ? PAIR_PENDING : refs[0]!)
     setFailure('')
@@ -202,7 +203,6 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
       if (!alive.current) return
       if (!result.ok) { setFailure(result.error.message); return }
       setDrafts(current => ({ ...current, [ref]: '' }))
-      if (unparsedRef === ref) setUnparsedRef(null)
       // 明确清掉一项，这一对就不再成立。
       setPaired(false)
       setNote(['已清除。', 'Cleared.'])
@@ -235,7 +235,8 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
   const pairReady = paired
     && (drafts[ZHIHU_APP_KEY_REF] ?? '').trim() !== ''
     && (drafts[ZHIHU_APP_SECRET_REF] ?? '').trim() !== ''
-    && unparsedRef === null
+    && !isUnparsed(ZHIHU_APP_KEY_REF, drafts[ZHIHU_APP_KEY_REF] ?? '')
+    && !isUnparsed(ZHIHU_APP_SECRET_REF, drafts[ZHIHU_APP_SECRET_REF] ?? '')
 
   return (
     <section className="dsh-ui-stack" aria-label={t('知乎发布助手凭据', 'Zhihu publisher credentials')}>
@@ -255,7 +256,7 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
         const draft = drafts[field.ref] ?? ''
         const labelId = `${fieldIds}-${field.ref}`
         const hintId = `${labelId}-hint`
-        const unparsed = unparsedRef === field.ref
+        const unparsed = isUnparsed(field.ref, draft)
         return (
           <div key={field.ref} className="dsh-ui-field">
             <div className="dsh-ui-label-row">
@@ -287,9 +288,6 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
                   if (writable(ZHIHU_APP_KEY_REF)) next[ZHIHU_APP_KEY_REF] = grant.appKey
                   if (writable(ZHIHU_APP_SECRET_REF)) next[ZHIHU_APP_SECRET_REF] = grant.appSecret
                   setDrafts(current => ({ ...current, ...next }))
-                  // Only a field the grant just overwrote stops being unparsable text;
-                  // another field still holding such text stays unsavable.
-                  setUnparsedRef(current => (current !== null && current in next ? null : current))
                   setPaired(true)
                   setFailure('')
                   setNote(Object.keys(next).length === 2
@@ -298,10 +296,19 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
                   return
                 }
                 if (looksLikeZhihuPublisherGrant(value)) {
+                  if (field.plain) {
+                    // 明文用户名框绝不保留包含凭据标记的未解析原文，避免密钥以明文暴露在屏幕上。
+                    setPaired(false)
+                    setFailure([
+                      '这段文字包含知乎凭据标记但无法解析，为避免在明文用户名框中暴露密钥，未写入此框。请粘贴到上方的 App Secret 掩码输入框中，或确认两项写成 ZHIHU_OPENAPI_APP_KEY:"…" 与 ZHIHU_OPENAPI_APP_SECRET:"…"。',
+                      'This text contains Zhihu credential markers and could not be parsed. To avoid exposing secrets in the plain-text username field, it was not kept here. Paste it into the masked App Secret field instead.',
+                    ])
+                    setNote('')
+                    return
+                  }
                   // 有凭据标记却读不出两项：整段原文不能当成凭据存下去，但也不能悄悄
-                  // 丢掉——原文留在输入框里，保存被拒绝，直到用户改掉它。
+                  // 丢掉——原文留在掩码输入框里，保存被拒绝，直到用户改掉它。
                   setDrafts(current => ({ ...current, [field.ref]: value }))
-                  setUnparsedRef(field.ref)
                   setPaired(false)
                   setFailure([
                     '这段文字里有知乎凭据标记，但没能读出 App Key 与 App Secret，已原样留在输入框里，不会保存。请确认两项都写成 ZHIHU_OPENAPI_APP_KEY:"…" 与 ZHIHU_OPENAPI_APP_SECRET:"…" 的形式。',
@@ -311,7 +318,6 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
                   return
                 }
                 setDrafts(current => ({ ...current, [field.ref]: value }))
-                if (unparsed) setUnparsedRef(null)
                 // 明确清空一个字段，这一对就不再成立。
                 if (!value.trim()) setPaired(false)
                 setFailure('')

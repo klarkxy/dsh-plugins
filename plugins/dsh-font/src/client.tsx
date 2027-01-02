@@ -420,14 +420,29 @@ export function FontSettingsGroup(props: {
   // The theme service throws on a rejected value (a size outside the role's
   // bounds) and swallows a failed persistence write, so a write that does not
   // stick would otherwise leave the control silently unchanged.
-  function writeTheme(write: () => void) {
+  function writeTheme(write: () => void): boolean {
     try {
       write()
       setWriteError(false)
+      return true
     } catch (error) {
       createClientPluginLogger(PLUGIN_NAME).warn('theme.write-failed', 'A font preference write was rejected.', error)
       setWriteError(true)
+      return false
     }
+  }
+
+  function writeThemeBatch(writes: Array<() => void>) {
+    let failed = false
+    for (const write of writes) {
+      try {
+        write()
+      } catch (error) {
+        createClientPluginLogger(PLUGIN_NAME).warn('theme.write-failed', 'A font preference write was rejected.', error)
+        failed = true
+      }
+    }
+    setWriteError(failed)
   }
 
   function updateFamily(role: FontRole, value: string) {
@@ -524,15 +539,19 @@ export function FontSettingsGroup(props: {
           {fontList.state === 'loading' ? text.loadingFonts : fontList.state === 'ready' ? text.reloadFonts : text.loadFonts}
         </Button>
         <Button variant="outline" size="sm" onClick={() => {
-          updateFamily('text', '')
-          updateFamily('code', '')
-          updateFamily('terminal', '')
+          writeThemeBatch([
+            () => client.theme.setFontFamily('text', ''),
+            () => client.theme.setFontFamily('code', ''),
+            () => client.theme.setFontFamily('terminal', ''),
+          ])
           conversation.set('')
         }}>{text.resetFonts}</Button>
         <Button variant="outline" size="sm" onClick={() => {
-          updateSize('text', FONT_SIZE_SPECS.text.default)
-          updateSize('code', FONT_SIZE_SPECS.code.default)
-          updateSize('terminal', FONT_SIZE_SPECS.terminal.default)
+          writeThemeBatch([
+            () => client.theme.setFontSize('text', FONT_SIZE_SPECS.text.default),
+            () => client.theme.setFontSize('code', FONT_SIZE_SPECS.code.default),
+            () => client.theme.setFontSize('terminal', FONT_SIZE_SPECS.terminal.default),
+          ])
         }}>{text.resetSizes}</Button>
       </div>
     </div>

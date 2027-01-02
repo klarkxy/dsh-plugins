@@ -252,6 +252,10 @@ describe('publisher credentials', () => {
       expect(ui.container.querySelector('.dsh-ui-error')).toBeNull()
       await ui.save('App Secret')
       expect(ui.set).toHaveBeenCalledWith({ ref: ZHIHU_APP_SECRET_REF, value: 'plain-secret' })
+      // 明文 App Key 框绝不保留带凭据标记的未解析原文，避免密钥以明文暴露。
+      await ui.type('App Key', 'ZHIHU_OPENAPI_APP_SECRET:"leaked-secret"')
+      expect(ui.input('App Key').value).toBe('')
+      expect(ui.container.querySelector('.dsh-ui-error')).not.toBeNull()
     } finally {
       await ui.unmount()
     }

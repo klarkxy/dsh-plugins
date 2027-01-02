@@ -56,7 +56,7 @@ export interface CastApi {
   getCast(): Promise<CastState>
   setCastEnabled(payload: { enabled: boolean; expectedRevision: number }): Promise<CastCommit>
   addCastRoute(payload: { route: CastRouteInput; expectedRevision: number }): Promise<CastCommit>
-  setCastRoute(payload: { index: number; route: CastRouteInput; expectedRevision: number }): Promise<CastCommit>
+  setCastRoute(payload: { index: number; route: CastRouteInput; expectedRevision: number; expectedTendencyRevision?: number }): Promise<CastCommit>
   removeCastRoute(payload: { index: number; expectedRevision: number }): Promise<CastCommit>
   setCastTendency(payload: { provider: string; model: string; tendency: string; expectedRevision: number }): Promise<CastState>
   /** Saves the plugin-side preferences of one route and answers with the
@@ -193,7 +193,7 @@ function routeInput(route: ModelRoute): CastRouteInput {
   return { provider: normalized.provider, model: normalized.model }
 }
 
-interface RequestScope { api: CastApi; active: boolean; busy: boolean; queued: boolean; reviewed: boolean }
+interface RequestScope { api: CastApi; active: boolean; busy: boolean; queued: boolean; queuedReview: boolean; reviewed: boolean }
 
 /** One cast entry: model picker, tendency input saved on blur, remove button. */
 function CastRow({ t, catalog, route, tendencyRevision, draftReview, disabled, tendencyDisabled, menuDisabled, reasoningEffort, last, renderFactorySlot, onSetRoute, onSetTendency, onRemove }: {
@@ -216,16 +216,18 @@ function CastRow({ t, catalog, route, tendencyRevision, draftReview, disabled, t
   onRemove: () => void
 }) {
   const label = `${route.provider} / ${route.model}`
+  const routeId = JSON.stringify([route.provider, route.model])
   const saved = route.tendency ?? ''
-  const [draft, setDraft] = useState({ text: saved, saved, revision: tendencyRevision, review: draftReview })
+  const [draft, setDraft] = useState({ routeId, text: saved, saved, revision: tendencyRevision, review: draftReview })
   useEffect(() => {
     setDraft(current => {
-      if (current.text.trim() === current.saved || current.text.trim() === saved) return { text: saved, saved, revision: tendencyRevision, review: draftReview }
+      if (current.routeId !== routeId) return { routeId, text: saved, saved, revision: tendencyRevision, review: draftReview }
+      if (current.text.trim() === current.saved || current.text.trim() === saved) return { routeId, text: saved, saved, revision: tendencyRevision, review: draftReview }
       // Only an explicit user refresh rebases an unsaved draft. Automatic
       // notifications keep the version it was based on, so blur cannot clobber.
-      return current.review !== draftReview ? { ...current, saved, revision: tendencyRevision, review: draftReview } : current
+      return current.review !== draftReview ? { ...current, routeId, saved, revision: tendencyRevision, review: draftReview } : current
     })
-  }, [saved, tendencyRevision, draftReview])
+  }, [routeId, saved, tendencyRevision, draftReview])
   return <div className={last ? 'cast-row cast-row-last' : 'cast-row'}>
     <div className="cast-row-model">
       {/* The native AllowedModelRoute schema is {provider, model} only, so the
@@ -305,8 +307,13 @@ export function CastPage({ api, locale, renderFactorySlot }: {
   const applyCast = (next: CastState): void => { setCast(next); setRowKeysOf(reconcileRowKeys(next.routes)) }
   const refresh = useCallback(async (scope: RequestScope, reviewDrafts = false) => {
     if (!scope.active) return
-    if (scope.busy) { scope.queued = true; return }
+    if (scope.busy) {
+      scope.queued = true
+      if (reviewDrafts) scope.queuedReview = true
+      return
+    }
     scope.queued = false
+    scope.queuedReview = false
     scope.busy = true
     if (reviewDrafts) scope.reviewed = true
     setRefreshing(true)
@@ -333,10 +340,14 @@ export function CastPage({ api, locale, renderFactorySlot }: {
     else setCatalogError(messageOf(models.reason))
     scope.busy = false
     setRefreshing(false)
-    if (scope.queued) void refresh(scope, reviewDrafts)
+    if (scope.queued) {
+      const nextReview = scope.queuedReview
+      scope.queuedReview = false
+      void refresh(scope, nextReview)
+    }
   }, [])
   useEffect(() => {
-    const scope: RequestScope = { api, active: true, busy: false, queued: false, reviewed: false }
+    const scope: RequestScope = { api, active: true, busy: false, queued: false, queuedReview: false, reviewed: false }
     scopeRef.current = scope
     setSaving('')
     setWriteError('')
@@ -352,16 +363,12 @@ export function CastPage({ api, locale, renderFactorySlot }: {
     setCatalog(null)
     setPending(undefined)
     void refresh(scope)
-    /* The change stream answers a new subscriber with a ready frame, which
-     * would read the same scope a second time. The mount read already
-     * covers it. */
-    let mounted = false
     /* Only this page's own scope may re-read it; other model-settings traffic
-     * (a running subagent's route refresh) must not restart the read. */
+     * (a running subagent's route refresh) must not restart the read. The first
+     * ready frame also queues a refresh if anything changed while subscribing. */
     const unsubscribe = api.subscribeChanges?.(() => {
       if (!scope.active) return
       setSyncError('')
-      if (!mounted) { mounted = true; return }
       void refresh(scope)
     }, message => { if (scope.active) setSyncError(message) })
     return () => { scope.active = false; unsubscribe?.(); scopeRef.current = null }
@@ -402,10 +409,13 @@ export function CastPage({ api, locale, renderFactorySlot }: {
     const scope = scopeRef.current
     if (scope?.api === api && !scope.busy) await refresh(scope)
   }
-  // The add picker may retain a newly added route for an effort pick. Once
-  // that route is removed (including in another tab), the next pick adds it
-  // again instead of treating the selection as a preference-only change.
-  const activePending = pending && cast?.routes.some(route => route.provider === pending.provider && route.model === pending.model) ? pending : undefined
+  // The add picker may retain a newly added route for an effort pick. Derive
+  // its current reasoningEffort from the committed cast state so a failed
+  // effort save never leaves an uncommitted effort stuck in the add control.
+  const pendingMatch = pending ? cast?.routes.find(route => route.provider === pending.provider && route.model === pending.model) : undefined
+  const activePending: ModelRoute | undefined = pendingMatch
+    ? { provider: pendingMatch.provider, model: pendingMatch.model, ...(pendingMatch.reasoningEffort ? { reasoningEffort: pendingMatch.reasoningEffort } : {}) }
+    : undefined
   /* A failed second step leaves the route committed and the queued refresh
    * already re-read the revisions, so that message never locks the page. */
   const disabled = saving !== '' || refreshing || writeError !== '' || (saved && loadError !== '') || cast === null
@@ -431,7 +441,7 @@ export function CastPage({ api, locale, renderFactorySlot }: {
    * refresh so the page shows the committed routes, and report the effort on
    * its own instead of locking the page as a conflict.
    */
-  const mutateRoute = (key: string, commit: (scope: RequestScope) => Promise<CastCommit>, effort?: (scope: RequestScope) => Promise<CastState>) => {
+  const mutateRoute = (key: string, commit: (scope: RequestScope) => Promise<CastCommit>, effort?: (scope: RequestScope, committed: CastCommit) => Promise<CastState>) => {
     const scope = scopeRef.current
     if (!scope?.active || scope.api !== api || scope.busy || writeError || (saved && loadError)) return
     scope.busy = true
@@ -441,9 +451,9 @@ export function CastPage({ api, locale, renderFactorySlot }: {
     void (async () => {
       let committed = false
       try {
-        await commit(scope)
+        const commitResult = await commit(scope)
         committed = true
-        const state = await effort?.(scope)
+        const state = await effort?.(scope, commitResult)
         if (!scope.active) return
         if (state) applyCast(state)
         setSaved(true); setWriteError(''); setConflict(false); setEffortError('')
@@ -452,9 +462,9 @@ export function CastPage({ api, locale, renderFactorySlot }: {
         if (!scope.active) return
         const message = messageOf(error)
         if (!committed) { setWriteError(message); setConflict(isConflict(message)); return }
-        // The route is saved; only the effort is missing.
+        // The route is saved; only the effort is missing. Store raw error so locale switch re-translates.
         setSaved(true); setWriteError(''); setConflict(false)
-        setEffortError(localizeCastError(message, t))
+        setEffortError(message)
         scope.queued = true
       } finally {
         if (scope.active) {
@@ -477,13 +487,18 @@ export function CastPage({ api, locale, renderFactorySlot }: {
     // The native CAS owns provider and model; a carried-over effort is a
     // separate plugin-side write for the new route.
     mutateRoute(`route:${handle}`,
-      scope => scope.api.setCastRoute({ index: handle, route: routeInput(next), expectedRevision: cast?.revision ?? 0 }),
+      scope => scope.api.setCastRoute({
+        index: handle,
+        route: routeInput(next),
+        expectedRevision: cast?.revision ?? 0,
+        ...(next.reasoningEffort && cast?.tendencyRevision !== undefined ? { expectedTendencyRevision: cast.tendencyRevision } : {}),
+      }),
       // An effort the new model does not support is dropped, so nothing follows the route write.
       next.reasoningEffort
-        ? scope => scope.api.setCastRoutePreferences({
+        ? (scope, commitResult) => scope.api.setCastRoutePreferences({
           provider: next.provider, model: next.model,
           preferences: { reasoningEffort: next.reasoningEffort },
-          expectedRevision: preferencesRevision,
+          expectedRevision: commitResult.tendencyRevision ?? preferencesRevision,
         })
         : undefined)
   }
@@ -507,7 +522,7 @@ export function CastPage({ api, locale, renderFactorySlot }: {
       <Button variant="outline" size="sm" disabled={saving !== '' || refreshing} onClick={refreshNow}>{refreshing ? t('refreshing') : t('refresh')}</Button>
     </div> : null}
     {saving ? <p role="status" className="dsh-ui-help">{t('saving')}</p> : null}
-    {effortError ? <p role="alert" className="dsh-ui-error dsh-ui-wrap">{t('effortNotSaved', effortError)}</p> : null}
+    {effortError ? <p role="alert" className="dsh-ui-error dsh-ui-wrap">{t('effortNotSaved', localizeCastError(effortError, t))}</p> : null}
     {saved && !loadError ? <p role="status" className="dsh-ui-help">{t('saved')}</p> : null}
     {cast === null && !loadError ? <p className="dsh-ui-loading">{t('loading')}</p> : null}
     {cast !== null && cast.routes.length === 0 ? <p className="dsh-ui-help">{t('empty')}</p> : null}
@@ -549,7 +564,7 @@ export function CastPage({ api, locale, renderFactorySlot }: {
             return
           }
           mutateRoute('add',
-            scope => scope.api.addCastRoute({ route: routeInput(picked), expectedRevision: cast?.revision ?? 0 }).then(commit => { setPending(picked); return commit }),
+            scope => scope.api.addCastRoute({ route: routeInput(picked), expectedRevision: cast?.revision ?? 0 }).then(commit => { setPending({ provider: picked.provider, model: picked.model }); return commit }),
             picked.reasoningEffort
               ? scope => scope.api.setCastRoutePreferences({
                 provider: picked.provider, model: picked.model,
