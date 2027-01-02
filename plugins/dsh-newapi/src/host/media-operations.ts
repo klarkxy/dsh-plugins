@@ -281,7 +281,18 @@ export class MediaOperations {
         }
       } catch (error) {
         if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
-          await mkdir(part)
+          try {
+            await mkdir(part)
+          } catch (mkdirErr) {
+            if ((mkdirErr as NodeJS.ErrnoException)?.code !== 'EEXIST') throw mkdirErr
+            const existing = await lstat(part)
+            if (existing.isSymbolicLink()) {
+              throw new CliMediaError('outside-workspace', 'Symbolic links are not accepted for outputDir.')
+            }
+            if (!existing.isDirectory()) {
+              throw new CliMediaError('invalid-destination', `outputDir path segment is not a directory: ${segment}`)
+            }
+          }
         } else {
           throw error
         }

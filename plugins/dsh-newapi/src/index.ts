@@ -1018,17 +1018,21 @@ export class NewApiRuntime {
   async setModelMeta(siteId: string, model: string, meta?: ModelMetaOverride): Promise<void> {
     const site = this.state.sites.find(row => row.id === siteId)
     if (!site) throw new Error('site not found')
+    const safeModel = model.trim()
+    if (!safeModel || safeModel === '__proto__' || safeModel === 'constructor' || safeModel === 'prototype') {
+      throw new Error('invalid model id')
+    }
     const cleanMeta: ModelMetaOverride | undefined = meta ? { ...meta } : undefined
     if (cleanMeta) {
       if (cleanMeta.nonChatCapabilities !== undefined) {
         const list = Array.isArray(cleanMeta.nonChatCapabilities) ? [...new Set(cleanMeta.nonChatCapabilities.filter(isMediaServiceKind))] : []
         cleanMeta.nonChatCapabilities = list as MediaServiceKind[]
-      } else if (site.modelMeta[model]?.nonChatCapabilities !== undefined) {
-        cleanMeta.nonChatCapabilities = [...site.modelMeta[model]!.nonChatCapabilities!]
+      } else if (Object.hasOwn(site.modelMeta, safeModel) && site.modelMeta[safeModel]?.nonChatCapabilities !== undefined) {
+        cleanMeta.nonChatCapabilities = [...site.modelMeta[safeModel]!.nonChatCapabilities!]
       }
     }
-    if (cleanMeta && Object.values(cleanMeta).some(value => value !== undefined)) site.modelMeta[model] = cleanMeta
-    else delete site.modelMeta[model]
+    if (cleanMeta && Object.values(cleanMeta).some(value => value !== undefined)) site.modelMeta[safeModel] = cleanMeta
+    else delete site.modelMeta[safeModel]
     await this.save()
     await this.syncing.get(siteId)?.catch(() => {})
     const catalog = await this.catalogFromSnapshot(site)

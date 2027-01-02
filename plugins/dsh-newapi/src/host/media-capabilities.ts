@@ -310,7 +310,10 @@ export function registerMediaCommands(commands: CommandsLike, ops: MediaOperatio
       const parsed = parseCommandArgs(invocation.rawInput, ['model', 'group', 'site', 'size', 'quality', 'n', 'path'])
       if (parsed.error) return { kind: 'error', text: parsed.error }
       if (!parsed.text.trim()) return { kind: 'error', text: '请输入改图要求，例如：/newapi-edit 把背景换成日落海边（先附加一张图片）' }
-      const attachmentIds = invocation.attachments.map(block => cleanId(block.attachment?.attachmentId)).filter(Boolean)
+      const attachmentIds = invocation.attachments
+        .filter(block => block.type === 'image' || (block.type === 'file' && /\.(?:png|jpe?g|gif|webp)$/i.test(String((block.attachment as { name?: unknown } | undefined)?.name ?? ''))))
+        .map(block => cleanId(block.attachment?.attachmentId))
+        .filter(Boolean)
       const paths = parsed.flags.path ? [unquote(parsed.flags.path)] : []
       const value = await ops.imageEdit({
         ...commonRouteArgs(parsed.flags), prompt: unquote(parsed.text), attachmentIds, paths,
