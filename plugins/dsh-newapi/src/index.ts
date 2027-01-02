@@ -608,6 +608,10 @@ export class NewApiRuntime {
           model_name: row.model_name, quota_type: row.quota_type === 1 ? 1 as const : 0 as const,
           model_ratio: row.model_ratio, completion_ratio: row.completion_ratio ?? 1, model_price: row.model_price,
           cache_ratio: row.cache_ratio, enable_groups: row.enable_groups ?? [], supported_endpoint_types: row.supported_endpoint_types ?? [],
+          ...(row.billing_mode === 'tiered_expr' ? { billing_mode: 'tiered_expr' as const } : {}),
+          ...(row.billing_mode === 'tiered_expr' && row.billing_expr_redacted !== true && typeof row.billing_expr === 'string' && row.billing_expr.trim()
+            ? { billing_expr: row.billing_expr }
+            : {}),
         })),
       }
       const watcher = new SiteCatalogWatcher(this.stateDir, site.id)
