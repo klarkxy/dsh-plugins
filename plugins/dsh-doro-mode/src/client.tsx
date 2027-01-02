@@ -4,16 +4,17 @@
  * Responsibilities:
  * 1. Localize the published `Doro 模式` preset name and description to match the
  *    active DSH interface language across pickers, headers, tooltips, and cards.
- * 2. Register the `settings.section` page (`Doro 模式` / `Doro mode`) with live
- *    binary probing, SHA-256-verified GitHub Releases installation, and runtime
- *    configuration controls styled with official DSH primitives and `--dsw-*` tokens.
+ * 2. Register the plugin-page settings panel via `registerPluginPageSettings`
+ *    with live binary probing, SHA-256-verified GitHub Releases installation,
+ *    and runtime configuration controls styled with official DSH primitives
+ *    and `--dsw-*` tokens.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { Button, Input, SegmentedControl, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { registerSettingsSectionIcon, type SettingsSectionIconProps } from '@klarkxy/dsh-plugin-kit/client-utils'
+import { registerPluginPageSettings } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
-import { createElement, useCallback, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import {
   CHANNEL,
   DEFAULT_DORO_CONFIG,
@@ -122,6 +123,8 @@ const COPY = {
     savedNotice: '设置已保存，将在下一次新启动的窗口生效。',
     loading: '正在加载 Doro 模式状态…',
     loadFailed: '无法读取 Doro 模式状态',
+    retryLoad: '重新加载',
+    invalidInteger: (label: string, min: number, max: number) => `${label}必须是 ${min} 到 ${max} 之间的整数。`,
   },
   en: {
     sectionTitle: 'Doro mode',
@@ -177,6 +180,8 @@ const COPY = {
     savedNotice: 'Settings saved. Updated launch flags apply on the next worker start.',
     loading: 'Loading Doro mode status…',
     loadFailed: 'Failed to load Doro mode status',
+    retryLoad: 'Retry',
+    invalidInteger: (label: string, min: number, max: number) => `${label} must be an integer between ${min} and ${max}.`,
   },
 } as const
 
@@ -199,27 +204,6 @@ const pageCss = `${officialUiCss('doro-root')}
 }
 `
 
-/** Minimal line icon representing a persistent JS code window. */
-export function IconDoroSettings(props: SettingsSectionIconProps): ReactNode {
-  return createElement(
-    'svg',
-    {
-      'aria-hidden': 'true',
-      width: props.size ?? 16,
-      height: props.size ?? 16,
-      viewBox: '0 0 16 16',
-      fill: 'none',
-      stroke: 'currentColor',
-      strokeWidth: 1,
-      strokeLinecap: 'round',
-      strokeLinejoin: 'round',
-    },
-    createElement('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 2 }),
-    createElement('path', { d: 'M5 6.5 7.2 8.2 5 9.9' }),
-    createElement('path', { d: 'M8.6 9.9h2.6' }),
-  )
-}
-
 function activeLocaleKey(locale: LocaleService): LocaleKey {
   return String(locale?.getSnapshot?.()?.active ?? 'en').toLowerCase().startsWith('zh') ? 'zh' : 'en'
 }
@@ -239,21 +223,48 @@ const PRESET_COPIES = [PRESET_COPY.zh, PRESET_COPY.en] as const
 const PRESET_NAMES: readonly string[] = PRESET_COPIES.map(entry => entry.name)
 const PRESET_DESCRIPTIONS: readonly string[] = PRESET_COPIES.map(entry => entry.description)
 
-const PRESET_BUTTON = '[data-slot="conversation.hero.agentPreset"] button[aria-haspopup="menu"]'
+const PRESET_SLOT = '[data-slot="conversation.hero.agentPreset"]'
+const PRESET_BUTTON = `${PRESET_SLOT} button[aria-haspopup="menu"]`
 const OWN_ROWS = `button[role="menuitem"],${PRESET_BUTTON},[data-agent-preset-id="${PRESET_ID}"]`
 const TOOLTIPS = '[role="tooltip"]'
 const TITLED = 'span[title]'
 
-function holdsPresetCopy(text: string): boolean {
+function hasPresetDescription(text: string): boolean {
+  return PRESET_DESCRIPTIONS.some(entry => text.includes(entry))
+}
+
+function hasPresetName(text: string): boolean {
   return PRESET_NAMES.some(entry => text.includes(entry))
-    || PRESET_DESCRIPTIONS.some(entry => text.includes(entry))
+}
+
+function isPresetMenuItem(element: Element): boolean {
+  if (element.getAttribute('data-agent-preset-id') === PRESET_ID) return true
+  const text = element.textContent ?? ''
+  if (hasPresetDescription(text)) return true
+  const title = element.getAttribute('title') ?? ''
+  if (PRESET_DESCRIPTIONS.includes(title)) return true
+  if (element.closest(PRESET_SLOT) !== null && hasPresetName(text)) return true
+  // Only match a menuitem carrying the preset name if a sibling or child carries the preset description
+  // or the menu itself is associated with a preset picker.
+  const menu = element.closest('[role="menu"]')
+  if (menu && hasPresetName(text) && (menu.closest(PRESET_SLOT) !== null || menu.querySelector('[data-agent-preset-id]') !== null)) {
+    return true
+  }
+  return false
 }
 
 function findPresetTargets(): Element[] {
   const found: Element[] = []
   for (const element of document.querySelectorAll(OWN_ROWS)) {
-    if (element.getAttribute('data-agent-preset-id') === PRESET_ID
-      || PRESET_NAMES.some(entry => (element.textContent ?? '').includes(entry))) {
+    if (element.getAttribute('data-agent-preset-id') === PRESET_ID) {
+      found.push(element)
+      continue
+    }
+    if (element.matches(PRESET_BUTTON)) {
+      if (hasPresetName(element.textContent ?? '')) found.push(element)
+      continue
+    }
+    if (element.matches('button[role="menuitem"]') && isPresetMenuItem(element)) {
       found.push(element)
     }
   }
@@ -261,7 +272,9 @@ function findPresetTargets(): Element[] {
     if (PRESET_DESCRIPTIONS.includes(element.getAttribute('title') ?? '')) found.push(element)
   }
   for (const element of document.querySelectorAll(TOOLTIPS)) {
-    if (holdsPresetCopy(element.textContent ?? '')) found.push(element)
+    // Require the distinctive preset description so unrelated tooltips (e.g. Deep View source previews
+    // titled "Doro mode") are never rewritten.
+    if (hasPresetDescription(element.textContent ?? '')) found.push(element)
   }
   return found
 }
@@ -316,8 +329,23 @@ export function watchPresetLocalization(copyOf: () => { name: string; descriptio
         continue
       }
       for (const node of record.addedNodes) {
-        if ((node.nodeType === Node.ELEMENT_NODE || node.nodeType === Node.TEXT_NODE)
-          && holdsPresetCopy(node.textContent ?? '')) {
+        if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.TEXT_NODE) continue
+        const text = node.textContent ?? ''
+        if (hasPresetDescription(text)) {
+          rescan()
+          return
+        }
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          const el = node as Element
+          if (
+            el.matches?.(`[data-agent-preset-id="${PRESET_ID}"]`)
+            || el.querySelector?.(`[data-agent-preset-id="${PRESET_ID}"]`) !== null
+            || (hasPresetName(text) && (el.closest(PRESET_SLOT) !== null || el.matches?.('[role="menu"]') || el.closest('[role="menu"]') !== null))
+          ) {
+            rescan()
+            return
+          }
+        } else if (hasPresetName(text) && nearCopy(node)) {
           rescan()
           return
         }
@@ -334,12 +362,38 @@ export function watchPresetLocalization(copyOf: () => { name: string; descriptio
   }
 }
 
-/* ── Settings Section Page ── */
+/* ── Plugin Page Settings ── */
 
-function parseIntField(value: string, fallback: number): number {
-  const parsed = Number(value.trim())
-  if (!Number.isFinite(parsed)) return fallback
-  return Math.trunc(parsed)
+type NumericConfigKey = 'timeoutMs' | 'idleTtlMs' | 'maxResultBytes' | 'maxLogBytes'
+type NumericInputs = Record<NumericConfigKey, string>
+
+const NUMERIC_SPECS: ReadonlyArray<{
+  key: NumericConfigKey
+  min: number
+  max: number
+  label: (t: (typeof COPY)[LocaleKey]) => string
+}> = [
+  { key: 'timeoutMs', min: 0, max: 3_600_000, label: t => t.timeoutLabel },
+  { key: 'idleTtlMs', min: 0, max: 86_400_000, label: t => t.idleTtlLabel },
+  { key: 'maxResultBytes', min: 1024, max: 16_777_216, label: t => t.maxResultBytesLabel },
+  { key: 'maxLogBytes', min: 1024, max: 4_194_304, label: t => t.maxLogBytesLabel },
+]
+
+function configToNumericInputs(config: DoroModeConfig): NumericInputs {
+  return {
+    timeoutMs: String(config.timeoutMs),
+    idleTtlMs: String(config.idleTtlMs),
+    maxResultBytes: String(config.maxResultBytes),
+    maxLogBytes: String(config.maxLogBytes),
+  }
+}
+
+function parseStrictBoundedInt(raw: string, min: number, max: number): number | null {
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const num = Number(trimmed)
+  if (!Number.isSafeInteger(num) || num < min || num > max) return null
+  return num
 }
 
 export function DoroModeSettingsPage({ api, locale }: {
@@ -348,104 +402,212 @@ export function DoroModeSettingsPage({ api, locale }: {
 }) {
   const lang = useLocaleKey(locale)
   const t = COPY[lang]
+  const langRef = useRef<LocaleKey>(lang)
+  langRef.current = lang
   const idPrefix = useId()
 
   const [snapshot, setSnapshot] = useState<DoroModeSnapshot | null>(null)
   const [draft, setDraft] = useState<DoroModeConfig>({ ...DEFAULT_DORO_CONFIG })
+  const [numInputs, setNumInputs] = useState<NumericInputs>(() => configToNumericInputs(DEFAULT_DORO_CONFIG))
   const [loading, setLoading] = useState(true)
   const [probing, setProbing] = useState(false)
   const [installing, setInstalling] = useState(false)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
 
-  const applySnapshot = useCallback((next: DoroModeSnapshot) => {
-    setSnapshot(next)
-    setDraft({ ...next.config })
+  const mountedRef = useRef(true)
+  const requestSeqRef = useRef(0)
+  const dirtyFieldsRef = useRef<Set<keyof DoroModeConfig>>(new Set())
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
   }, [])
 
+  const applySnapshot = useCallback((next: DoroModeSnapshot, options?: { preserveDirty?: boolean }) => {
+    setSnapshot(next)
+    if (!options?.preserveDirty || dirtyFieldsRef.current.size === 0) {
+      dirtyFieldsRef.current.clear()
+      setDraft({ ...next.config })
+      setNumInputs(configToNumericInputs(next.config))
+      return
+    }
+    const dirty = dirtyFieldsRef.current
+    setDraft((prev) => {
+      const merged: DoroModeConfig = { ...next.config }
+      for (const key of dirty) {
+        ;(merged as unknown as Record<string, unknown>)[key] = prev[key]
+      }
+      return merged
+    })
+    setNumInputs((prev) => {
+      const nextNums = configToNumericInputs(next.config)
+      return {
+        timeoutMs: dirty.has('timeoutMs') ? prev.timeoutMs : nextNums.timeoutMs,
+        idleTtlMs: dirty.has('idleTtlMs') ? prev.idleTtlMs : nextNums.idleTtlMs,
+        maxResultBytes: dirty.has('maxResultBytes') ? prev.maxResultBytes : nextNums.maxResultBytes,
+        maxLogBytes: dirty.has('maxLogBytes') ? prev.maxLogBytes : nextNums.maxLogBytes,
+      }
+    })
+  }, [])
+
+  const updateDraftField = <K extends keyof DoroModeConfig>(key: K, value: DoroModeConfig[K]) => {
+    dirtyFieldsRef.current.add(key)
+    setDraft(prev => ({ ...prev, [key]: value }))
+  }
+
+  const updateNumericInput = (key: NumericConfigKey, raw: string) => {
+    dirtyFieldsRef.current.add(key)
+    setNumInputs(prev => ({ ...prev, [key]: raw }))
+  }
+
   const load = useCallback(async () => {
+    const seq = ++requestSeqRef.current
     setLoading(true)
     try {
       const data = await api.getSnapshot()
-      applySnapshot(data)
+      if (!mountedRef.current || seq !== requestSeqRef.current) return
+      applySnapshot(data, { preserveDirty: true })
       setNotice(null)
     } catch (error) {
-      setNotice({ kind: 'error', text: `${t.loadFailed}: ${error instanceof Error ? error.message : String(error)}` })
+      if (!mountedRef.current || seq !== requestSeqRef.current) return
+      const currentT = COPY[langRef.current]
+      setNotice({ kind: 'error', text: `${currentT.loadFailed}: ${error instanceof Error ? error.message : String(error)}` })
     } finally {
-      setLoading(false)
+      if (mountedRef.current && seq === requestSeqRef.current) {
+        setLoading(false)
+      }
     }
-  }, [api, applySnapshot, t.loadFailed])
+  }, [api, applySnapshot])
 
   useEffect(() => {
     void load()
   }, [load])
 
   const onProbe = async () => {
+    const seq = ++requestSeqRef.current
     setProbing(true)
     setNotice(null)
     try {
       const status = await api.probeBinary()
+      if (!mountedRef.current || seq !== requestSeqRef.current) return
       setSnapshot(prev => prev ? { ...prev, status } : prev)
     } catch (error) {
+      if (!mountedRef.current || seq !== requestSeqRef.current) return
       setNotice({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
     } finally {
-      setProbing(false)
+      if (mountedRef.current && seq === requestSeqRef.current) {
+        setProbing(false)
+      }
     }
   }
 
   const onInstall = async () => {
+    const seq = ++requestSeqRef.current
     setInstalling(true)
     setNotice(null)
     try {
       const installed = await api.installFromReleases()
       const fresh = await api.getSnapshot()
-      applySnapshot(fresh)
-      setNotice({ kind: 'success', text: t.installSuccess(installed.tag, installed.sha256) })
+      if (!mountedRef.current || seq !== requestSeqRef.current) return
+      applySnapshot(fresh, { preserveDirty: true })
+      setNotice({ kind: 'success', text: COPY[langRef.current].installSuccess(installed.tag, installed.sha256) })
     } catch (error) {
+      if (!mountedRef.current || seq !== requestSeqRef.current) return
       setNotice({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
     } finally {
-      setInstalling(false)
+      if (mountedRef.current && seq === requestSeqRef.current) {
+        setInstalling(false)
+      }
     }
   }
 
   const onSave = async () => {
+    if (!snapshot) return
+    const currentT = COPY[langRef.current]
+    const parsedNumbers: Partial<Record<NumericConfigKey, number>> = {}
+    for (const spec of NUMERIC_SPECS) {
+      const parsed = parseStrictBoundedInt(numInputs[spec.key], spec.min, spec.max)
+      if (parsed === null) {
+        setNotice({ kind: 'error', text: currentT.invalidInteger(spec.label(currentT), spec.min, spec.max) })
+        return
+      }
+      parsedNumbers[spec.key] = parsed
+    }
+
+    const candidate: DoroModeConfig = {
+      ...draft,
+      timeoutMs: parsedNumbers.timeoutMs!,
+      idleTtlMs: parsedNumbers.idleTtlMs!,
+      maxResultBytes: parsedNumbers.maxResultBytes!,
+      maxLogBytes: parsedNumbers.maxLogBytes!,
+    }
+    const patch: Partial<DoroModeConfig> = {}
+    for (const key of Object.keys(DEFAULT_DORO_CONFIG) as Array<keyof DoroModeConfig>) {
+      if (dirtyFieldsRef.current.has(key) || candidate[key] !== snapshot.config[key]) {
+        ;(patch as Record<string, unknown>)[key] = candidate[key]
+      }
+    }
+
+    const seq = ++requestSeqRef.current
     setSaving(true)
     setNotice(null)
     try {
-      const next = await api.updateConfig(draft)
-      applySnapshot(next)
-      setNotice({ kind: 'success', text: t.savedNotice })
+      const next = await api.updateConfig(patch)
+      if (!mountedRef.current || seq !== requestSeqRef.current) return
+      applySnapshot(next, { preserveDirty: false })
+      setNotice({ kind: 'success', text: COPY[langRef.current].savedNotice })
     } catch (error) {
+      if (!mountedRef.current || seq !== requestSeqRef.current) return
       setNotice({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
     } finally {
-      setSaving(false)
+      if (mountedRef.current && seq === requestSeqRef.current) {
+        setSaving(false)
+      }
     }
   }
 
   const onResetDefaults = () => {
+    if (!snapshot) return
+    for (const key of Object.keys(DEFAULT_DORO_CONFIG) as Array<keyof DoroModeConfig>) {
+      dirtyFieldsRef.current.add(key)
+    }
     setDraft({ ...DEFAULT_DORO_CONFIG })
+    setNumInputs(configToNumericInputs(DEFAULT_DORO_CONFIG))
     setNotice(null)
   }
 
-  const busy = probing || installing || saving
+  const busy = loading || probing || installing || saving
   const status = snapshot?.status ?? null
 
   return (
-    <section className="doro-root dsh-ui-page" aria-label={t.sectionTitle}>
+    <div className="doro-root dsh-ui-panel" data-testid="doro-mode-settings">
       <style>{pageCss}</style>
 
       <div className="dsh-ui-stack">
-        <h2 className="dsh-ui-title">{t.sectionTitle}</h2>
         <p className="dsh-ui-help">{t.sectionDesc}</p>
       </div>
 
       {loading && !snapshot ? (
         <div className="dsh-ui-loading">{t.loading}</div>
+      ) : !snapshot ? (
+        <div className="dsh-ui-card">
+          {notice && (
+            <div className="dsh-ui-banner dsh-ui-banner--danger" role="alert">
+              <p>{notice.text}</p>
+            </div>
+          )}
+          <div className="dsh-ui-actions">
+            <Button variant="primary" size="sm" disabled={loading} onClick={() => { void load() }}>
+              {t.retryLoad}
+            </Button>
+          </div>
+        </div>
       ) : (
         <>
           <div className="dsh-ui-card">
             <div className="dsh-ui-row-wrap">
-              <h3 className="dsh-ui-heading">{t.binaryCardTitle}</h3>
+              <h4 className="dsh-ui-heading">{t.binaryCardTitle}</h4>
               <div className="dsh-ui-spacer" />
               {status && (
                 <Tag tone={status.found ? 'success' : 'warning'}>
@@ -465,7 +627,7 @@ export function DoroModeSettingsPage({ api, locale }: {
                 </div>
                 <div className="dsh-ui-readonly">
                   <dt>{t.activeSessionsLabel}</dt>
-                  <dd>{String(snapshot?.activeSessions ?? 0)}</dd>
+                  <dd>{String(snapshot.activeSessions ?? 0)}</dd>
                 </div>
                 <div className="dsh-ui-readonly">
                   <dt>{t.pathLabel}</dt>
@@ -495,7 +657,7 @@ export function DoroModeSettingsPage({ api, locale }: {
           </div>
 
           <div className="dsh-ui-card">
-            <h3 className="dsh-ui-heading">{t.configCardTitle}</h3>
+            <h4 className="dsh-ui-heading">{t.configCardTitle}</h4>
 
             <div className="dsh-ui-form">
               <div className="dsh-ui-field">
@@ -506,7 +668,7 @@ export function DoroModeSettingsPage({ api, locale }: {
                   value={draft.binaryPath}
                   placeholder={t.binaryPathPlaceholder}
                   disabled={busy}
-                  onChange={event => setDraft(prev => ({ ...prev, binaryPath: event.target.value }))}
+                  onChange={event => updateDraftField('binaryPath', event.target.value)}
                 />
                 <span className="dsh-ui-help">{t.binaryPathHelp}</span>
               </div>
@@ -523,7 +685,7 @@ export function DoroModeSettingsPage({ api, locale }: {
                     { value: 'readonly', label: t.presetReadonly },
                     { value: 'coding', label: t.presetCoding },
                   ]}
-                  onChange={next => setDraft(prev => ({ ...prev, preset: next }))}
+                  onChange={next => updateDraftField('preset', next)}
                 />
                 <span className="dsh-ui-help">{t.presetHelp}</span>
               </div>
@@ -540,7 +702,7 @@ export function DoroModeSettingsPage({ api, locale }: {
                     { value: 'always', label: t.confineAlways },
                     { value: 'never', label: t.confineNever },
                   ]}
-                  onChange={next => setDraft(prev => ({ ...prev, confineWorkdir: next }))}
+                  onChange={next => updateDraftField('confineWorkdir', next)}
                 />
                 <span className="dsh-ui-help">{t.confineHelp}</span>
               </div>
@@ -554,7 +716,7 @@ export function DoroModeSettingsPage({ api, locale }: {
                   checked={draft.archiveEnabled}
                   label={t.archiveLabel}
                   disabled={busy}
-                  onChange={next => setDraft(prev => ({ ...prev, archiveEnabled: next }))}
+                  onChange={next => updateDraftField('archiveEnabled', next)}
                 />
               </div>
 
@@ -567,7 +729,7 @@ export function DoroModeSettingsPage({ api, locale }: {
                     value={draft.archiveDir}
                     placeholder={t.archiveDirPlaceholder}
                     disabled={busy}
-                    onChange={event => setDraft(prev => ({ ...prev, archiveDir: event.target.value }))}
+                    onChange={event => updateDraftField('archiveDir', event.target.value)}
                   />
                 </div>
               )}
@@ -580,7 +742,7 @@ export function DoroModeSettingsPage({ api, locale }: {
                   value={draft.modulesDir}
                   placeholder={t.modulesDirPlaceholder}
                   disabled={busy}
-                  onChange={event => setDraft(prev => ({ ...prev, modulesDir: event.target.value }))}
+                  onChange={event => updateDraftField('modulesDir', event.target.value)}
                 />
               </div>
 
@@ -592,11 +754,12 @@ export function DoroModeSettingsPage({ api, locale }: {
                       id={`${idPrefix}-timeout`}
                       className="dsh-ui-control"
                       type="number"
+                      step={1}
                       min={0}
                       max={3600000}
-                      value={String(draft.timeoutMs)}
+                      value={numInputs.timeoutMs}
                       disabled={busy}
-                      onChange={event => setDraft(prev => ({ ...prev, timeoutMs: parseIntField(event.target.value, prev.timeoutMs) }))}
+                      onChange={event => updateNumericInput('timeoutMs', event.target.value)}
                     />
                     <span className="dsh-ui-help">{t.timeoutHelp}</span>
                   </div>
@@ -607,11 +770,12 @@ export function DoroModeSettingsPage({ api, locale }: {
                       id={`${idPrefix}-idle`}
                       className="dsh-ui-control"
                       type="number"
+                      step={1}
                       min={0}
                       max={86400000}
-                      value={String(draft.idleTtlMs)}
+                      value={numInputs.idleTtlMs}
                       disabled={busy}
-                      onChange={event => setDraft(prev => ({ ...prev, idleTtlMs: parseIntField(event.target.value, prev.idleTtlMs) }))}
+                      onChange={event => updateNumericInput('idleTtlMs', event.target.value)}
                     />
                     <span className="dsh-ui-help">{t.idleTtlHelp}</span>
                   </div>
@@ -622,11 +786,12 @@ export function DoroModeSettingsPage({ api, locale }: {
                       id={`${idPrefix}-max-result`}
                       className="dsh-ui-control"
                       type="number"
+                      step={1}
                       min={1024}
                       max={16777216}
-                      value={String(draft.maxResultBytes)}
+                      value={numInputs.maxResultBytes}
                       disabled={busy}
-                      onChange={event => setDraft(prev => ({ ...prev, maxResultBytes: parseIntField(event.target.value, prev.maxResultBytes) }))}
+                      onChange={event => updateNumericInput('maxResultBytes', event.target.value)}
                     />
                   </div>
 
@@ -636,11 +801,12 @@ export function DoroModeSettingsPage({ api, locale }: {
                       id={`${idPrefix}-max-log`}
                       className="dsh-ui-control"
                       type="number"
+                      step={1}
                       min={1024}
                       max={4194304}
-                      value={String(draft.maxLogBytes)}
+                      value={numInputs.maxLogBytes}
                       disabled={busy}
-                      onChange={event => setDraft(prev => ({ ...prev, maxLogBytes: parseIntField(event.target.value, prev.maxLogBytes) }))}
+                      onChange={event => updateNumericInput('maxLogBytes', event.target.value)}
                     />
                   </div>
                 </div>
@@ -663,7 +829,7 @@ export function DoroModeSettingsPage({ api, locale }: {
           </div>
         </>
       )}
-    </section>
+    </div>
   )
 }
 
@@ -688,7 +854,7 @@ export function apply(ctx: Context): void {
 
   // 1. Localize preset copy across pickers, tooltips, headers, and preset settings cards.
   ctx.effect(() => {
-    if (typeof document === 'undefined' || !document.body) return () => {}
+    if (typeof document === 'undefined' || !document.body || typeof MutationObserver === 'undefined') return () => {}
     const watch = watchPresetLocalization(() => PRESET_COPY[activeLocaleKey(client.locale)])
     watch.rescan()
     const stopLocale = client.locale.subscribe(watch.rescan)
@@ -698,18 +864,12 @@ export function apply(ctx: Context): void {
     }
   }, 'doro-mode.preset-copy')
 
-  // 2. Register standalone Settings → Doro mode section + icon.
-  client.slots.inject('settings.section', () => [
-    client.slots.register(
-      {
-        name: 'settings.section',
-        id: SETTINGS_SECTION_ID,
-        order: 185,
-        label: () => COPY[activeLocaleKey(client.locale)].sectionTitle,
-        inject: () => ({ api, locale: client.locale }),
-      },
-      DoroModeSettingsPage,
-    ),
-    registerSettingsSectionIcon(ctx, SETTINGS_SECTION_ID, 185, IconDoroSettings),
-  ])
+  // 2. Register settings on this plugin's own Plugins page via the kit helper.
+  const register = () => registerPluginPageSettings(
+    ctx,
+    { bundle: PLUGIN_NAME, id: SETTINGS_SECTION_ID, order: 185 },
+    () => <DoroModeSettingsPage api={api} locale={client.locale} />,
+  )
+  if (typeof client.effect === 'function') client.effect(register, 'doro-mode.settings')
+  else register()
 }

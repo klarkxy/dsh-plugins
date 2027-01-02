@@ -1,6 +1,7 @@
 /** Shared host/client contracts for the New API account manager. */
 
 import type { SiteAccessState } from './access.js'
+import type { MediaServiceKind, NonChatDefaults, NonChatModelItem } from './media-protocol.js'
 
 export const PLUGIN_ID = 'dsh-newapi'
 export const PLUGIN_ROOT_CLASS = 'dsh-newapi-root'
@@ -16,6 +17,8 @@ export interface ManualModelMeta {
   reasoning?: boolean
   reasoningEfforts?: ReasoningEffortLevel[]
   toolCall?: boolean
+  /** Manual non-chat capability tags; undefined means automatic classification, [] explicitly hides non-chat use. */
+  nonChatCapabilities?: MediaServiceKind[]
 }
 
 export type GroupTokenStatus = 'unknown' | 'ready' | 'missing' | 'invalid'
@@ -59,11 +62,26 @@ export interface PluginConfig {
   defaultMaxOutputTokens: number
 }
 
+/** How New API bills this model: legacy ratio/per-call or a `billing_expr` expression. */
+export type BillingMode = 'ratio' | 'tiered_expr'
+
+/**
+ * What the catalog knows about an expression-billed model's price:
+ * - `fixed`: expression reduces to one list price (token rates or per-call).
+ * - `dynamic`: price depends on request shape (context length, time window, params).
+ * - `unavailable`: expression was not disclosed, so no list price can be derived.
+ */
+export type ExpressionPricingState = 'fixed' | 'dynamic' | 'unavailable'
+
 export interface NormalizedGroupPricing {
   group: string
   description: string
   groupRatio: number
   quotaType: 0 | 1
+  /** Defaults to `ratio` when omitted (legacy rows and cached snapshots). */
+  billingMode?: BillingMode
+  /** Present only for `billingMode: 'tiered_expr'` rows. */
+  expressionState?: ExpressionPricingState
   inputUsdPer1M?: number
   outputUsdPer1M?: number
   cacheReadUsdPer1M?: number
@@ -119,6 +137,8 @@ export interface GroupRuntimeView {
   name: string
   description: string
   ratio: number
+  /** False when the group is no longer in the site's usable groups; its ratio is then unknown. */
+  available?: boolean
   enabled: boolean
   providerId?: string
   credentialRef?: string
@@ -141,6 +161,7 @@ export interface SiteStateSnapshot {
     providerId: string
     usableGroups: Array<{ name: string; ratio: number; description: string }>
     models: MergedModelCatalogItem[]
+    nonChatModels?: NonChatModelItem[]
   }
   modelsDevCoverage: { totalChatModels: number; matched: number }
   syncStatus: 'idle' | 'syncing' | 'error'
@@ -160,6 +181,8 @@ export interface NewapiStateSnapshot {
   activeAlerts: ChangelogEvent[]
   /** Whether the host llm runtime is mounted and accepting adapter registrations. */
   piAiAvailable: boolean
+  /** Global default non-chat services (image, TTS, STT, video). */
+  nonChatDefaults?: NonChatDefaults
 }
 
 export function slugifySiteId(raw: string): string {

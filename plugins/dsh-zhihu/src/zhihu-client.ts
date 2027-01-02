@@ -81,7 +81,7 @@ export async function resolveZhihuToken(
     if (fromCredential && looksLikeToken(fromCredential)) {
       return { token: fromCredential, source: 'credential' }
     }
-    throw new ZhihuSearchError('TOKEN_MISSING', '未配置有效的知乎 Access Secret。请在「设置 → 知乎」中填写。')
+    throw new ZhihuSearchError('TOKEN_MISSING', '未配置有效的知乎 Access Secret。请在「插件 → 知乎 → 设置」中填写。')
   }
   const primary = env[ZHIHU_CREDENTIALS_PRIMARY]?.trim()
   if (primary && looksLikeToken(primary)) return { token: primary, source: 'env-primary' }
@@ -90,7 +90,7 @@ export async function resolveZhihuToken(
   const fromFile = await readCredentialsFile(ZHIHU_CREDENTIALS_FILE)
   if (fromFile) return { token: fromFile, source: 'file' }
   throw new ZhihuSearchError('TOKEN_MISSING', [
-    '未找到知乎 Access Secret。请在「设置 → 知乎」中填写；',
+    '未找到知乎 Access Secret。请在「插件 → 知乎 → 设置」中填写；',
     `也可设置环境变量 ${ZHIHU_CREDENTIALS_PRIMARY} 或写入 ~/.config/zhihu-search/credentials.json。`,
   ].join(''))
 }

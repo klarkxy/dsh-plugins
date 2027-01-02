@@ -17,8 +17,8 @@ const ourPatch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), '
 const hostManifest = import.meta.resolve('@deepseek-ai/dsh-web-app/package.json')
 const hostPatch = readFileSync(new URL('./presets/standard.patch.yml', hostManifest), 'utf8')
 
-/** Host rows this preset deliberately keeps enabled. */
-const RETAINED = new Set(['tool-subagent-codex', 'tool-subagent-claude-code', 'tool-ralph'])
+/** Disabled external delegation rows retained so existing profile overrides remain addressable. */
+const RETAINED = new Set(['tool-subagent-codex', 'tool-subagent-claude-code'])
 /** Host rows this preset must not carry because the host removed their subpath. */
 const DROPPED = new Set(['tool-subagent-list-agents'])
 

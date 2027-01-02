@@ -6,11 +6,11 @@
 
 Customize interface, conversation, code, and terminal fonts and font sizes in the DeepSeek Harness Web GUI with live preview.
 
-![Settings → Font: switching font presets, stepping sizes, and resetting live](docs/demo.gif)
+![Plugins → Font → Settings: switching font presets, stepping sizes, and resetting live](docs/demo.gif)
 
 ## Showcase
 
-| Settings panel (Settings → Font) | Custom conversation font in chat |
+| Settings panel (Plugins → Font → Settings) | Custom conversation font in chat |
 | --- | --- |
 | ![Settings → Font panel with four font pickers, three size steppers, and system font loader](docs/settings.png) | ![A conversation shown in a custom conversation font](docs/preview.png) |
 
@@ -37,7 +37,7 @@ Replace `web` with your profile name, then restart the profile or reload the pag
 
 ## Usage
 
-1. Open **Settings → Font** (the native **Font size** row in **Settings → General** hides while active and returns when disabled).
+1. Open **Plugins → Font → Settings** (the native **Font size** row in **Settings → General** hides while active and returns when disabled).
 2. Choose presets, click **Load system fonts**, or pick **Custom…** to enter a font stack, and step sizes on the right.
 3. Select **Default** for any single font, or use **Reset fonts** / **Reset font sizes** independently.
 

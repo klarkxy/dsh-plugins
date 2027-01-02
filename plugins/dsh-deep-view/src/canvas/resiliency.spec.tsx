@@ -96,7 +96,8 @@ describe('canvas PR review regressions', () => {
     const bReadEntered = new Promise<void>(resolve => { onBReadEntered = resolve })
     let releaseBRead: (() => void) | undefined
     const listeners = new Map<string, Set<() => void>>()
-    const readBytes = vi.fn(async (_sessionId: string, reqPath: string, _opts?: { baseFile?: string }, signal?: AbortSignal) => {
+    const readBytes = vi.fn(async (_sessionId: string, loc: { path: string }, _opts?: { baseFile?: string }, signal?: AbortSignal) => {
+      const reqPath = loc.path
       if (reqPath === 'app.html') return { ok: true as const, value: { data: htmlBytes, absolutePath: '/ws/app.html' } }
       if (reqPath === './a.js' || reqPath === 'a.js') return { ok: true as const, value: { data: bytes(aContent), absolutePath: '/ws/a.js' } }
       if (reqPath === './b.js' || reqPath === 'b.js') {
@@ -135,12 +136,14 @@ describe('canvas PR review regressions', () => {
 
       aContent = 'window.__a = 2;'
       pauseBRead = true
+      expect(listeners.has('dsh-resource://file/session/s1/a.js')).toBe(false)
+      expect(listeners.has('dsh-resource://file/session/s1//ws/a.js')).toBe(true)
       await act(async () => {
-        for (const cb of listeners.get('dsh-resource://file/session/s1/a.js') ?? []) cb()
+        for (const cb of listeners.get('dsh-resource://file/session/s1//ws/a.js') ?? []) cb()
       })
       await bReadEntered
       await act(async () => {
-        for (const cb of listeners.get('dsh-resource://file/session/s1/a.js') ?? []) cb()
+        for (const cb of listeners.get('dsh-resource://file/session/s1//ws/a.js') ?? []) cb()
         releaseBRead?.()
         await new Promise<void>(r => setTimeout(r, 40))
       })
@@ -154,7 +157,8 @@ describe('canvas PR review regressions', () => {
     const htmlBytes = bytes('<!doctype html><html><head><script src="./later.js"></script></head><body>ok</body></html>')
     let laterExists = false
     const listeners = new Map<string, Set<() => void>>()
-    const readBytes = vi.fn(async (_sessionId: string, reqPath: string) => {
+    const readBytes = vi.fn(async (_sessionId: string, loc: { path: string }) => {
+      const reqPath = loc.path
       if (reqPath === 'app.html') return { ok: true as const, value: { data: htmlBytes, absolutePath: '/ws/app.html' } }
       if (reqPath === './later.js' || reqPath === 'later.js') {
         if (!laterExists) return { ok: false as const, error: { message: 'ENOENT' } }
@@ -180,11 +184,12 @@ describe('canvas PR review regressions', () => {
       />))
       await act(async () => { await new Promise<void>(r => setTimeout(r, 40)) })
       const firstSrc = document.querySelector('iframe')?.getAttribute('src')
-      expect(listeners.has('dsh-resource://file/session/s1/later.js')).toBe(true)
+      expect(listeners.has('dsh-resource://file/session/s1/later.js')).toBe(false)
+      expect(listeners.has('dsh-resource://file/session/s1//ws/later.js')).toBe(true)
 
       laterExists = true
       await act(async () => {
-        for (const cb of listeners.get('dsh-resource://file/session/s1/later.js') ?? []) cb()
+        for (const cb of listeners.get('dsh-resource://file/session/s1//ws/later.js') ?? []) cb()
         await new Promise<void>(r => setTimeout(r, 40))
       })
       expect(document.querySelector('iframe')?.getAttribute('src')).not.toBe(firstSrc)
@@ -271,7 +276,8 @@ describe('canvas PR review regressions', () => {
     let revalInFlight = 0
     let revalMaxInFlight = 0
     const listeners = new Map<string, Set<() => void>>()
-    const readBytes = vi.fn(async (_sessionId: string, reqPath: string) => {
+    const readBytes = vi.fn(async (_sessionId: string, loc: { path: string }) => {
+      const reqPath = loc.path
       if (reqPath === 'app.html') return { ok: true as const, value: { data: htmlBytes, absolutePath: '/ws/app.html' } }
       const match = /d(\d+)\.js$/u.exec(reqPath)
       if (match) {
@@ -314,7 +320,7 @@ describe('canvas PR review regressions', () => {
       version = 2
       trackRevalidation = true
       await act(async () => {
-        for (const cb of listeners.get('dsh-resource://file/session/s1/d0.js') ?? []) cb()
+        for (const cb of listeners.get('dsh-resource://file/session/s1//ws/d0.js') ?? []) cb()
       })
       const deadline = Date.now() + 1000
       while (document.querySelector('iframe')?.getAttribute('src') === initialSrc) {
@@ -324,6 +330,48 @@ describe('canvas PR review regressions', () => {
 
       expect(revalMaxInFlight).toBe(8)
       expect(document.querySelector('iframe')?.getAttribute('src')).not.toBe(initialSrc)
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
+  it('subscribes persisted 0.3 relative inline canvas root HTML via returned absolutePath without subscribing relative addresses', async () => {
+    let htmlText = '<!doctype html><html><body>v1</body></html>'
+    const listeners = new Map<string, Set<() => void>>()
+    const readBytes = vi.fn(async (_sessionId: string, loc: { path: string }) => {
+      if (loc.path === 'sub/demo.html') {
+        return { ok: true as const, value: { data: bytes(htmlText), absolutePath: '/ws/sub/demo.html' } }
+      }
+      return { ok: false as const, error: { message: 'missing' } }
+    })
+    const subscribeResource = (addr: string, cb: () => void) => {
+      let set = listeners.get(addr)
+      if (!set) { set = new Set(); listeners.set(addr, set) }
+      set.add(cb)
+      return () => { set?.delete(cb) }
+    }
+    const root = createRoot(document.getElementById('root')!)
+    try {
+      await act(async () => root.render(<InlineCanvasPreview
+        sessionId="s1"
+        address="dsh-resource://file/session/s1/sub/demo.html"
+        path="sub/demo.html"
+        readBytes={readBytes}
+        subscribeResource={subscribeResource}
+        t={t}
+      />))
+      await act(async () => { await new Promise<void>(r => setTimeout(r, 40)) })
+      const firstSrc = document.querySelector('iframe')?.getAttribute('src')
+      expect(firstSrc).toBeTruthy()
+      expect(listeners.has('dsh-resource://file/session/s1/sub/demo.html')).toBe(false)
+      expect(listeners.has('dsh-resource://file/session/s1//ws/sub/demo.html')).toBe(true)
+
+      htmlText = '<!doctype html><html><body>v2</body></html>'
+      await act(async () => {
+        for (const cb of listeners.get('dsh-resource://file/session/s1//ws/sub/demo.html') ?? []) cb()
+        await new Promise<void>(r => setTimeout(r, 40))
+      })
+      expect(document.querySelector('iframe')?.getAttribute('src')).not.toBe(firstSrc)
     } finally {
       await act(async () => root.unmount())
     }

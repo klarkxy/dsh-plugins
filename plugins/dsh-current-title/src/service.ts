@@ -1,3 +1,4 @@
+import type { AuxiliarySlot } from '@deepseek-ai/dsh-auxiliary-model'
 import type { RpcResult } from '@klarkxy/dsh-plugin-kit/contracts'
 import { isSubagentSession } from '@klarkxy/dsh-plugin-kit/contracts'
 import type { LlmTextCaller } from '@klarkxy/dsh-plugin-kit'
@@ -25,6 +26,7 @@ export interface CurrentTitleHost {
 export class CurrentTitleService {
   private settings: TitleSettings
   private config: GenerateConfig
+  private slot?: AuxiliarySlot
   private claim?: OwnershipClaim
   private nativeSlot?: ReturnType<typeof createNativeTitleSlot>
   private generation = 0
@@ -38,6 +40,7 @@ export class CurrentTitleService {
     plugin: string
     logger?: PluginLogger
     llm?: LlmTextCaller
+    slot?: AuxiliarySlot
     host?: unknown
     sessionTitle?: SessionTitleServiceLike
     loader?: LoaderFace
@@ -51,7 +54,12 @@ export class CurrentTitleService {
     const stored = storedSettings(options.store?.load(), options.initialLocale ?? 'auto')
     this.settings = stored
     this.config = defaultGenerateConfig(this.settings.locale)
+    this.slot = options.slot
     this.support = { nativeOwner: null, weOwn: false }
+  }
+
+  setSlot(slot: AuxiliarySlot): void {
+    this.slot = slot
   }
 
   async start(): Promise<void> {
@@ -187,11 +195,6 @@ export class CurrentTitleService {
     }
   }
 
-  /** @deprecated Locale is always auto. Kept so older clients still save a revision. */
-  async updateLocale(_locale: TitleLocaleMode, expectedRevision: number): Promise<TitleSettings> {
-    return this.updateSettings({ expectedRevision })
-  }
-
   async regenerate(sessionId: string, signal: AbortSignal): Promise<TitleSnapshot | undefined> {
     if (!this.support.weOwn) throw Object.assign(new Error('title provider is inactive'), { code: 'unavailable' })
     const session = this.options.sessions?.get(sessionId)
@@ -263,6 +266,7 @@ export class CurrentTitleService {
       )
       const generated = await generateCurrentTitle({
         llm,
+        ...(this.slot ? { slot: this.slot } : {}),
         host: this.options.host ?? {},
         config: this.config,
         sessionId: request.session.id,

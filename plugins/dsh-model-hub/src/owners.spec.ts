@@ -95,4 +95,20 @@ describe('owner discovery with the real Cordis event bus', () => {
     registerModelSettings(ctx as unknown as ModelSettingsEvents, provider)
     await expect(hub.list(signal)).rejects.toThrow()
   })
+
+  it('skips native DSH 0.4 auxiliary-model namespaces and refuses direct writes to them', async () => {
+    const { native, hub, signal } = harness()
+    const base = native.describe()
+    const exact = { type: 'object', properties: { provider: { type: 'string' }, model: { type: 'string' } } }
+    native.describe = () => [
+      ...base,
+      { ns: 'auxiliary-model', revision: 1, schema: { type: 'object', properties: { model: { oneOf: [{ const: 'automatic' }, exact] }, reasoningEffort: { type: 'string' } } }, value: { model: 'automatic' } },
+      { ns: 'auxiliary-model-session-title', revision: 2, schema: { type: 'object', properties: { model: { oneOf: [{ const: 'auxiliary' }, { const: 'primary' }, exact] }, reasoningEffort: { type: 'string' } } }, value: { model: 'primary' } },
+    ] as ReturnType<typeof base.slice>
+    const entries = await hub.list(signal)
+    expect(entries.map(entry => entry.ns)).toEqual(['third-party'])
+    await expect(hub.set({ ns: 'auxiliary-model', path: ['model'], route: { provider: 'p', model: 'm' }, expectedRevision: 1 }, signal)).rejects.toThrow('Auxiliary Models')
+    await expect(hub.set({ ns: 'auxiliary-model-session-title', path: ['model'], route: {}, expectedRevision: 2 }, signal)).rejects.toThrow('Auxiliary Models')
+    expect(native.mutate).not.toHaveBeenCalled()
+  })
 })

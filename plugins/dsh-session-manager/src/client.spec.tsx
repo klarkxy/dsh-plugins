@@ -3,19 +3,19 @@ import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it, vi } from 'vitest'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { CONFIG_READ_ENDPOINT, DELETE_DIALOG_ID, SESSION_SETTINGS_ITEMS, type ConfigView } from './contracts.ts'
-import { wireSharedSettingsRoot } from './client-test-ctx.ts'
+import { PLUGIN_PAGE_SETTINGS_SLOT } from '@klarkxy/dsh-plugin-kit/client-utils'
+import { CONFIG_READ_ENDPOINT, DELETE_DIALOG_ID, PLUGIN_NAME, type ConfigView } from './contracts.ts'
 import { apply } from './client.tsx'
-import { ComposerSettings, SessionSettingsDetails } from './settings-panel.tsx'
+import { SessionManagerSettings } from './settings-panel.tsx'
 import { createPresenceConfigModel } from './presence-model.ts'
 
-/** Minimal cordis-shaped context: real SlotCore for slots, a map-backed get/provide root. */
+/** Minimal cordis-shaped context: a real SlotCore for slots, with every seat this client waits on. */
 function createClientCtx(disposed: string[]) {
   const core = new SlotCore() as any
   core.register({
     name: 'root',
     children: {
-      'settings.section': { kind: 'list', scope: 'root' },
+      [PLUGIN_PAGE_SETTINGS_SLOT]: { kind: 'list', scope: 'root' },
       'sidebar.workspaces.session.menu.item': { kind: 'list', scope: 'root' },
       'conversation.hero.workspace': { kind: 'single', scope: 'root' },
       'conversation.hero.options': { kind: 'list', scope: 'root' },
@@ -41,8 +41,8 @@ function createClientCtx(disposed: string[]) {
       let last = 0
       let inner = () => {}
       // Track the declaration epoch: a collapse cleans the inner registration
-      // and a re-declaration (the shared page's owner changing) replays the
-      // callback against the new declaration.
+      // and a re-declaration (the Plugins page leaving and coming back) replays
+      // the callback against the new declaration.
       const sync = () => {
         const epoch = core.declarationEpoch(key)
         if (epoch === last) return
@@ -60,7 +60,7 @@ function createClientCtx(disposed: string[]) {
       return () => { stop(); disposed.push(String(spec['id'] ?? spec['key'] ?? 'section')) }
     },
   }
-  const ctx = wireSharedSettingsRoot({
+  const ctx = {
     slots,
     locale: { getSnapshot: () => ({ active: 'zh-CN' }), subscribe: () => () => {} },
     effect(callback: () => () => void) { const stop = callback?.() ?? (() => {}); unloads.push(stop); return stop },
@@ -70,12 +70,12 @@ function createClientCtx(disposed: string[]) {
       return { dispose() {} }
     },
     on() { return () => {} },
-  })
+  }
   return { ctx, core, specs, order, unload: () => { for (const stop of unloads) stop() } }
 }
 
 describe('session menu registration', () => {
-  it('joins the shared settings section, keeps its own rows without auxiliary model, and cleans up on unload', () => {
+  it('keeps its settings on its own Plugins page, nothing in the host Settings list, and cleans up on unload', () => {
     const disposed: string[] = []
     const { ctx, core, specs, unload } = createClientCtx(disposed)
     apply(ctx as never)
@@ -87,38 +87,48 @@ describe('session menu registration', () => {
     })
     expect(specs).toContainEqual({ name: 'conversation.chat.node', key: 'user', locale: 'chat', priority: -10 })
     expect(specs.some(spec => String(spec['id'] ?? '').includes('copy'))).toBe(false)
-    // Session preferences join the shared page through the kit helper: the
-    // helper's root service registers exactly one settings.section entry —
-    // with this plugin alone enabled the page still exists — declares one
-    // child list, and this plugin's rows land in it. No General-page row and no auxiliary-model row.
-    const sections = core.entriesOfSlot('settings.section')
-    expect(sections).toHaveLength(1)
-    const section = sections[0]
-    expect(section.options).toMatchObject({ id: 'session-manager', order: 30 })
-    expect(section.children).toEqual({
-      'dsh.session-settings.item': { kind: 'list', scope: 'root' },
-    })
-    const items = core.entriesOfSlot('dsh.session-settings.item')
-    expect(items.map(item => item.options.id)).toEqual(SESSION_SETTINGS_ITEMS.map(item => item.id))
-    expect(items.map(item => item.options.order)).toEqual(SESSION_SETTINGS_ITEMS.map(item => item.order))
-    expect(SESSION_SETTINGS_ITEMS.map(item => item.id)).not.toContain('session-manager.handoff')
-    expect(SESSION_SETTINGS_ITEMS.map(item => item.id)).not.toContain('session-manager.models')
-    expect(specs.some(spec => spec['name'] === 'settings.general.item')).toBe(false)
-    expect(core.entriesOfSlot('settings.general.item')).toEqual([])
+    // Session preferences live on this plugin's own Plugins page: one entry,
+    // keyed by the bundle name, registered through the kit helper.
+    const entries = core.entriesOfSlot(PLUGIN_PAGE_SETTINGS_SLOT)
+    expect(entries.map(entry => entry.options.id)).toEqual([PLUGIN_NAME])
+    // Nothing at all in the host's Settings list: no page, no row, no nav icon.
+    for (const seat of ['settings.section', 'settings.general.item', 'settings.models.footer', 'settings.section.icon']) {
+      expect(core.entriesOfSlot(seat)).toEqual([])
+      expect(specs.some(spec => spec['name'] === seat)).toBe(false)
+    }
     unload()
     expect(disposed).toContain(DELETE_DIALOG_ID)
-    expect(core.entriesOfSlot('dsh.session-settings.item')).toEqual([])
+    expect(core.entriesOfSlot(PLUGIN_PAGE_SETTINGS_SLOT)).toEqual([])
+  })
+
+  it('renders the registered entry only on the page of its own bundle', () => {
+    const disposed: string[] = []
+    const { ctx, core, unload } = createClientCtx(disposed)
+    apply(ctx as never)
+    const entry = core.entriesOfSlot(PLUGIN_PAGE_SETTINGS_SLOT)[0]!
+    const render = entry.component as (props: { subject?: unknown }) => { type: unknown; props: { subject?: unknown } } | null
+    const own = { kind: 'bundle', pkg: { name: PLUGIN_NAME, enabled: true } }
+    const element = render({ subject: own })!
+    // The kit's wrapper hands the host's composed props through untouched.
+    expect(typeof element.type).toBe('function')
+    expect(element.props.subject).toBe(own)
+    // Another plugin's page, a row page, a switched-off bundle and props it cannot read show nothing.
+    expect(render({ subject: { kind: 'bundle', pkg: { name: '@klarkxy/dsh-zhihu', enabled: true } } })).toBeNull()
+    expect(render({ subject: { kind: 'row', pkg: { name: PLUGIN_NAME } } })).toBeNull()
+    expect(render({ subject: { kind: 'bundle', pkg: { name: PLUGIN_NAME, enabled: false } } })).toBeNull()
+    expect(render({})).toBeNull()
+    unload()
   })
 })
 
-describe('session-manager settings item', () => {
+describe('session-manager settings entry', () => {
   const values: ConfigView = {
     recapMinutes: 15, compactMinutes: 60, continueText: '', continueMode: 'fixed',
     autoContinueMode: 'off', autoContinueMax: 3,
     allowSelfFork: false,
   }
 
-  it('mounts the settings body on first expand and keeps it mounted after collapsing', async () => {
+  it('shows every group at once with one config read and nothing behind a click', async () => {
     const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>')
     const previous = new Map<string, unknown>()
     const assign = (key: string, value: unknown) => {
@@ -141,26 +151,26 @@ describe('session-manager settings item', () => {
     const root = createRoot(dom.window.document.getElementById('root')!)
     try {
       await act(async () => {
-        root.render(
-          <SessionSettingsDetails testId="session-manager-composer-settings-item" titleKey="composerGroupTitle" descKey="composerGroupHint" locale="zh">
-            <ComposerSettings model={model} locale="zh" />
-          </SessionSettingsDetails>,
-        )
+        root.render(<SessionManagerSettings model={model} locale="zh" />)
       })
-      const details = dom.window.document.querySelector('details')!
-      // Collapsed by default: no config read.
-      expect(details.open).toBe(false)
-      expect(dom.window.document.querySelector('.dsm-item-body')).toBeNull()
-      expect(read).not.toHaveBeenCalled()
-      const summary = details.querySelector('summary')!
-      expect(summary.textContent).toContain('输入框建议')
-      expect(summary.textContent).toContain('输入框为空时显示的下一句建议')
-      await act(async () => { details.open = true; details.dispatchEvent(new dom.window.Event('toggle')) })
+      // The settings' only home is this page: nothing hides behind a fold.
+      expect(dom.window.document.querySelector('details')).toBeNull()
+      for (const group of ['composer', 'auto-continue', 'return', 'agent-actions']) {
+        expect(dom.window.document.querySelector(`[data-testid="session-manager-${group}-settings-item"]`)).not.toBeNull()
+      }
+      expect([...dom.window.document.querySelectorAll('h4')].map(node => node.textContent)).toEqual([
+        '输入框建议', '自动继续', '回到会话时', '允许自我 fork',
+      ])
+      // Every group reads the same snapshot: opening the page reads the config once.
+      expect(read).toHaveBeenCalledTimes(1)
       expect(read.mock.calls[0]?.[1]).toBe(CONFIG_READ_ENDPOINT)
-      expect(dom.window.document.querySelector('.dsm-item-body')).not.toBeNull()
-      await act(async () => { details.open = false; details.dispatchEvent(new dom.window.Event('toggle')) })
-      // Collapsing keeps the mounted subtree, so an in-progress draft survives.
-      expect(dom.window.document.querySelector('.dsm-item-body')).not.toBeNull()
+      // The host hero already names the plugin: a plain panel root, no heading
+      // and no page-level label repeating it.
+      const entry = dom.window.document.querySelector('.dsh-ui-panel')!
+      expect(entry.tagName).toBe('DIV')
+      expect(entry.className).toContain('dsh-free-chat')
+      expect(entry.getAttribute('aria-label')).toBeNull()
+      expect(entry.textContent).not.toContain('会话管理')
     } finally {
       await act(async () => root.unmount())
       dom.window.close()

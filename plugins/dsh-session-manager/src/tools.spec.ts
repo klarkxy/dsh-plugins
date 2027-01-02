@@ -1,7 +1,8 @@
 import { resolve } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import Query from '@deepseek-ai/dsh-session-query'
+import type { SessionSearchStreamFrame } from '@deepseek-ai/dsh-session-search'
 import Tools from '@deepseek-ai/dsh-tools'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -98,6 +99,40 @@ describe('registered session tools and nullable optional arguments', () => {
     // The standard host may disable content search. Null must preserve that typed outcome too.
     expect(await call('search_sessions', { ...nullable('search_sessions'), query: 'alpha' })).toEqual(await call('search_sessions', { query: 'alpha' }))
     expect(ids(await call('search_sessions', { ...nullable('search_sessions'), scope: 'title', query: 'alpha' }))).toEqual(['child', 'root'])
+    expect(ctx.tools.get('search_sessions')!.description).toContain('indexState')
+  })
+
+  it('uses optional ctx.sessionSearch dynamically when mounted and exposes partial indexState', async () => {
+    const sessionSearch = {
+      capabilities: () => ({ enabled: true, indexedFields: ['title', 'prompt', 'response'] as const, maxLimit: 20 }),
+      async *stream(): AsyncIterable<SessionSearchStreamFrame> {
+        yield {
+          type: 'matches',
+          items: [{
+            sessionId: SessionId('root'),
+            title: 'alpha',
+            cwd: resolve('a'),
+            createdAt: 1,
+            match: { field: 'prompt', seq: SessionSeq(1), time: 1, snippet: 'alpha match', highlights: [] },
+          }],
+        }
+        yield { type: 'done', hasMore: false, complete: false, progress: { state: 'indexing' } }
+      },
+    }
+    const { call } = await fixture({}, { sessionSearch })
+    const result = await call('search_sessions', { query: 'alpha' })
+    expect(result).toMatchObject({
+      status: 'ok',
+      complete: false,
+      indexState: 'indexing',
+      items: [expect.objectContaining({
+        sessionId: 'root',
+        live: true,
+        persisted: false,
+        field: 'prompt',
+        matchedBy: 'content',
+      })],
+    })
   })
 
   it('keeps real list/search filters, false and epoch zero rather than treating them as placeholders', async () => {

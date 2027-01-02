@@ -24,7 +24,7 @@
 dsh plugin --profile web add @klarkxy/dsh-model-hub
 ```
 
-把 `web` 换成你的 profile 名，安装后重启 profile 即可打开「设置 → 子代理」。
+把 `web` 换成你的 profile 名，安装后重启 profile 即可在「插件 → 子代理 → 设置」中配置。
 
 ## 核心能力
 

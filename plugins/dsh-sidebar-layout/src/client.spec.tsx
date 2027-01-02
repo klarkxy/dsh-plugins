@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createRoot } from 'react-dom/client'
-import { act } from 'react'
+import { act, createElement } from 'react'
 import { JSDOM } from 'jsdom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PLUGIN_PAGE_SETTINGS_SLOT } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { OFFICIAL_THEME_TOKEN_NAMES } from '@klarkxy/dsh-plugin-kit/official-ui'
 import {
   CENTER_ATTRIBUTE, FRAME_ATTRIBUTE, PLUGIN_NAME, STORAGE_KEY,
@@ -98,6 +99,12 @@ describe('sidebar layout client contract', () => {
     const whitelist = new Set(OFFICIAL_THEME_TOKEN_NAMES)
     const offenders = [...tokens].filter(name => !whitelist.has(name) && !HOST_PUBLISHED_VARS.has(name))
     expect(offenders).toEqual([])
+  })
+
+  it('omits border-bottom on .sl-root.sl-row: the row ends the entry and the host draws the rule below it', () => {
+    const match = sidebarLayoutStyles.match(/\.sl-root\.sl-row\s*\{([^}]*)\}/)
+    expect(match).not.toBeNull()
+    expect(match![1]).not.toMatch(/border-bottom\s*:/)
   })
 
   it('mounts one owned stylesheet and removes it with the effects', () => {
@@ -281,7 +288,7 @@ describe('sidebar layout cycle command', () => {
 describe('sidebar layout slot registrations', () => {
   it('waits on the two seats and registers both entries', () => {
     const mounted = mountClient()
-    expect(mounted.injected).toEqual(['sidebar.right.tab.menu.item', 'settings.general.item'])
+    expect(mounted.injected).toEqual(['sidebar.right.tab.menu.item', PLUGIN_PAGE_SETTINGS_SLOT])
     expect(mounted.registrations).toHaveLength(2)
     const tabMenu = mounted.registrations[0]
     expect(tabMenu.spec).toMatchObject({
@@ -291,18 +298,36 @@ describe('sidebar layout slot registrations', () => {
       locale: 'dsh-sidebar-layout',
     })
     const settings = mounted.registrations[1]
+    // The kit helper names the seat and keys the entry by the bundle package;
+    // the page places it on its own, so the plugin sends no order.
     expect(settings.spec).toMatchObject({
-      name: 'settings.general.item',
-      id: 'sidebar-layout',
-      order: 40,
+      name: PLUGIN_PAGE_SETTINGS_SLOT,
+      id: PLUGIN_NAME,
       locale: 'dsh-sidebar-layout',
     })
+    expect(settings.spec.order).toBeUndefined()
     // Both entries inject the shared store and one selectMode action.
     for (const registration of mounted.registrations) {
       const face = (registration.spec.inject as () => Record<string, unknown>)()
       expect(typeof face.selectMode).toBe('function')
       expect((face.hooks as Record<string, unknown>).mode).toBeDefined()
     }
+  })
+
+  it('renders the settings entry only on its own bundle page', () => {
+    const mounted = mountClient()
+    const settings = mounted.registrations[1]
+    const entry = settings.render as (props: Record<string, unknown>) => unknown
+    const face = (settings.spec.inject as () => Record<string, unknown>)()
+    const render = (subject: unknown) => renderToStaticMarkup(createElement(entry, {
+      subject,
+      t: (key: string) => key,
+      useMode: (selector: (mode: SidebarLayoutMode) => unknown) => selector('drawer'),
+      ...face,
+    }))
+    expect(render({ kind: 'bundle', pkg: { name: PLUGIN_NAME, enabled: true } })).toContain('sl-root sl-row')
+    expect(render({ kind: 'bundle', pkg: { name: '@klarkxy/dsh-font', enabled: true } })).toBe('')
+    expect(render({ kind: 'bundle', pkg: { name: PLUGIN_NAME, enabled: false } })).toBe('')
   })
 })
 

@@ -27,9 +27,9 @@ Replace `web` with your profile name, restart if prompted, and ensure **Secret M
 | `request_secret` | Opens a masked modal to store or reuse a secret and request session access | Value goes straight to Host, never chat; separate shell/HTTPS checkboxes; closing declines and clears |
 | `secret_status` | Lists configured `secret://<slot>` references and env var names | Returns names and status only—never reads or echoes plaintext |
 | `secret_http` | Sends authenticated requests to an approved exact `https://` origin | Blocks cross-origin calls, plain HTTP, and redirects; redacts secrets in response bodies |
-| **Settings → Secrets** | Add, replace, or delete slots, and revoke current or all session grants | Values stay masked and never echo back; revoking grants keeps the stored slot |
+| **Plugins → Secret Manager → Settings** | Add, replace, or delete slots, and revoke current or all session grants | Values stay masked and never echo back; revoking grants keeps the stored slot |
 
-![Secret Manager settings page](docs/settings.png)
+![Plugins → Secret Manager → Settings page](docs/settings.png)
 
 > Three Host-side guards are also active by default (configurable in plugin options): local credential file masking (`dsh` / `cloud` / `registry`, with `git` and `npm` opt-in), blocking chat secret solicitation and hardcoded token arguments, and `[REDACTED:...]` redaction before tool outputs enter history.
 

@@ -58,8 +58,8 @@ export function buildDoroMcpArgs(options: DoroMcpLaunchOptions): string[] {
   if (options.confineWorkdir) {
     args.push('--confine-workdir')
   }
-  if (options.workdir && options.workdir.trim().length > 0) {
-    args.push('--workdir', options.workdir.trim())
+  if (typeof options.workdir === 'string' && options.workdir.length > 0) {
+    args.push('--workdir', options.workdir)
   }
   if (options.namespace && options.namespace.trim().length > 0) {
     args.push('--namespace', options.namespace.trim())
@@ -135,6 +135,8 @@ export class DoroMcpClient {
   private stdoutBuffer = ''
   private stderrTail = ''
   private closed = false
+  private retired = false
+  private exited = false
   private started = false
   private closePromise: Promise<void> | null = null
   private _serverInstructions = ''
@@ -143,7 +145,16 @@ export class DoroMcpClient {
   constructor(private readonly options: DoroMcpLaunchOptions) {}
 
   get alive(): boolean {
-    return this.started && !this.closed && this.child !== null && this.child.exitCode === null && !this.child.killed
+    return (
+      this.started
+      && !this.closed
+      && !this.retired
+      && !this.exited
+      && this.child !== null
+      && this.child.exitCode === null
+      && this.child.signalCode === null
+      && !this.child.killed
+    )
   }
 
   get serverInstructions(): string {
@@ -166,10 +177,32 @@ export class DoroMcpClient {
     })
     this.child = child
 
+    const onStreamError = (streamName: string) => (error: Error) => {
+      if (this.closed) return
+      this.retireWithError(new Error(`doro mcp ${streamName} error: ${error.message}`))
+    }
+    child.stdin.on('error', onStreamError('stdin'))
+    child.stdout.on('error', onStreamError('stdout'))
+    child.stderr.on('error', onStreamError('stderr'))
+
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
       this.handleStdoutChunk(chunk)
     })
+    const onStdoutClosed = () => {
+      const trailing = this.stdoutBuffer.trim()
+      this.stdoutBuffer = ''
+      if (trailing.length > 0) {
+        this.handleJsonLine(trailing)
+      }
+      if (!this.closed && (!this.exited || this.pending.size > 0)) {
+        const detail = this.stderrTail.trim()
+        const suffix = detail ? `: ${detail}` : ''
+        this.retireWithError(new Error(`doro mcp stdout closed unexpectedly${suffix}`))
+      }
+    }
+    child.stdout.on('end', onStdoutClosed)
+    child.stdout.on('close', onStdoutClosed)
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', (chunk: string) => {
       this.stderrTail += chunk
@@ -178,9 +211,11 @@ export class DoroMcpClient {
       }
     })
     child.on('error', (error) => {
-      this.failAllPending(new Error(`doro mcp process error: ${error.message}`))
+      this.exited = true
+      this.retireWithError(new Error(`doro mcp process error: ${error.message}`))
     })
     child.on('exit', (code, exitSignal) => {
+      this.exited = true
       const detail = this.stderrTail.trim()
       const suffix = detail ? `: ${detail}` : ''
       this.failAllPending(
@@ -233,6 +268,7 @@ export class DoroMcpClient {
 
     const id = this.nextId++
     const cancelGraceMs = this.options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS
+    const effectiveTimeoutMs = args.timeout_ms !== undefined ? args.timeout_ms : this.options.timeoutMs
 
     const payloadArgs: Record<string, unknown> = { code: args.code }
     if (args.session !== undefined && args.session.length > 0) payloadArgs.session = args.session
@@ -241,8 +277,10 @@ export class DoroMcpClient {
 
     const result = await new Promise<unknown>((resolve, reject) => {
       let graceTimer: ReturnType<typeof setTimeout> | undefined
+      let deadlineTimer: ReturnType<typeof setTimeout> | undefined
       const cleanup = () => {
         if (graceTimer !== undefined) clearTimeout(graceTimer)
+        if (deadlineTimer !== undefined) clearTimeout(deadlineTimer)
         signal?.removeEventListener('abort', onAbort)
       }
       const onAbort = () => {
@@ -257,10 +295,25 @@ export class DoroMcpClient {
         }
         graceTimer = setTimeout(() => {
           if (!this.pending.delete(id)) return
+          cleanup()
+          this.retired = true
           const abortErr = new Error('doro run_code aborted after soft-interrupt grace expired')
           abortErr.name = 'AbortError'
+          void this.close()
           reject(abortErr)
         }, cancelGraceMs)
+      }
+
+      if (effectiveTimeoutMs > 0) {
+        const hostDeadlineMs = effectiveTimeoutMs + cancelGraceMs
+        deadlineTimer = setTimeout(() => {
+          if (!this.pending.delete(id)) return
+          cleanup()
+          this.retired = true
+          const timeoutErr = new Error(`doro run_code response timed out after ${hostDeadlineMs}ms`)
+          void this.close()
+          reject(timeoutErr)
+        }, hostDeadlineMs)
       }
 
       this.pending.set(id, {
@@ -310,7 +363,7 @@ export class DoroMcpClient {
     this.child = null
     this.failAllPending(new Error('doro mcp client closed'))
     if (!child) return
-    if (child.exitCode !== null) return
+    if (this.exited || child.exitCode !== null || child.signalCode !== null) return
 
     await new Promise<void>((resolve) => {
       let finished = false
@@ -333,13 +386,13 @@ export class DoroMcpClient {
       }
 
       const termTimer = setTimeout(() => {
-        if (child.exitCode === null) {
+        if (child.exitCode === null && child.signalCode === null) {
           try { child.kill('SIGTERM') } catch { /* ignore */ }
         }
       }, SHUTDOWN_GRACE_MS)
 
       const killTimer = setTimeout(() => {
-        if (child.exitCode === null) {
+        if (child.exitCode === null && child.signalCode === null) {
           try { child.kill('SIGKILL') } catch { /* ignore */ }
         }
         done()
@@ -406,13 +459,39 @@ export class DoroMcpClient {
     let msg: Record<string, unknown>
     try {
       const parsed = JSON.parse(line) as unknown
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        this.retireWithError(new Error(`doro mcp emitted non-object JSON-RPC frame: ${line.slice(0, 120)}`))
+        return
+      }
       msg = parsed as Record<string, unknown>
     } catch {
+      this.retireWithError(new Error(`doro mcp emitted malformed JSON-RPC frame: ${line.slice(0, 120)}`))
       return
     }
+
+    // Distinguish server-initiated JSON-RPC requests/notifications from responses
+    // so an inbound server request with a colliding numeric id never settles a client call.
+    if (typeof msg.method === 'string') {
+      if ('id' in msg && msg.id !== undefined && msg.id !== null) {
+        try {
+          if (msg.method === 'ping') {
+            this.writeJsonLine({ jsonrpc: '2.0', id: msg.id, result: {} })
+          } else {
+            this.writeJsonLine({
+              jsonrpc: '2.0',
+              id: msg.id,
+              error: { code: -32601, message: `Method not found: ${msg.method}` },
+            })
+          }
+        } catch {
+          // Ignore write failures while shutting down.
+        }
+      }
+      return
+    }
+
     const id = msg.id
-    if (typeof id !== 'number') return
+    if (typeof id !== 'number' || (!('result' in msg) && !('error' in msg))) return
     const waiter = this.pending.get(id)
     if (!waiter) return
     this.pending.delete(id)
@@ -424,6 +503,14 @@ export class DoroMcpClient {
       return
     }
     waiter.resolve(msg.result)
+  }
+
+  private retireWithError(error: Error): void {
+    this.retired = true
+    this.failAllPending(error)
+    if (!this.closed) {
+      void this.close()
+    }
   }
 
   private failAllPending(error: Error): void {

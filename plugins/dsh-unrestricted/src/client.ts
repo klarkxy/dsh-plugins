@@ -26,7 +26,7 @@ export const name = 'dsh-unrestricted-client'
 export const inject = ['locale'] as const
 
 /** The one rule this half adds; every other card style stays the host's. */
-export const WARNING_CSS = `[${WARNING_ATTRIBUTE}]{color:var(--dsw-alias-label-error)}`
+export const WARNING_CSS = `[${WARNING_ATTRIBUTE}]{color:var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary))}`
 
 /** Display copy this half knows, first entry being what the bundle publishes. */
 const COPY = [PRESET_COPY.zh, PRESET_COPY.en] as const

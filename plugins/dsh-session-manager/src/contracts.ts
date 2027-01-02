@@ -31,14 +31,6 @@ export const CONFIG_READ_ENDPOINT = 'config.read'
 export const CONFIG_WRITE_ENDPOINT = 'config.write'
 export const AUTO_CONTINUE_STATUS_ENDPOINT = 'autocontinue.status'
 export const AUTO_CONTINUE_UPDATE_ENDPOINT = 'autocontinue.update'
-/** This plugin's rows inside the shared Session Management settings list. */
-export const SESSION_SETTINGS_ITEMS = [
-  { id: 'session-manager.composer', order: 60 },
-  { id: 'session-manager.auto-continue', order: 62 },
-  { id: 'session-manager.return', order: 64 },
-  { id: 'session-manager.agent-actions', order: 68 },
-] as const
-
 /** Stable feature id stamped on `read_session` handoff summarization calls. */
 export const FEATURE_HANDOFF = 'session-manager.handoff'
 
@@ -235,9 +227,7 @@ export interface Config {
   autoContinueMax?: number | undefined
   /** Register the fork_session tool: one-call forks of the calling session, approved once by the toggle. */
   allowSelfFork?: boolean | undefined
-  /** Inherit the conversation's effective reasoningEffort during same-model compaction summarization (default: true). */
-  compactionInheritEffort?: boolean | undefined
-  /** Optional explicit reasoningEffort override for compaction summarization calls. */
+  /** Optional explicit reasoningEffort override for compaction summarization calls (overrides host default/inherited effort). */
   compactionReasoningEffort?: string | undefined
   /** Minutes without visible assistant prose in an active top-level turn before queuing a progress-note reminder; 0 disables it. */
   progressNoteMinutes?: number | undefined
@@ -260,7 +250,6 @@ export interface ResolvedConfig {
   readonly autoContinueMode: AutoContinueMode
   readonly autoContinueMax: number
   readonly allowSelfFork: boolean
-  readonly compactionInheritEffort: boolean
   readonly compactionReasoningEffort: string
   readonly progressNoteMinutes: number
   readonly progressNoteMinSteps: number
@@ -280,7 +269,6 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     autoContinueMode: boundAutoContinueMode(config.autoContinueMode, 'autoContinueMode'),
     autoContinueMax: boundInteger(config.autoContinueMax, DEFAULT_AUTO_CONTINUE_MAX, MIN_AUTO_CONTINUE_MAX, MAX_AUTO_CONTINUE_MAX, 'autoContinueMax'),
     allowSelfFork: boundFlag(config.allowSelfFork, 'allowSelfFork'),
-    compactionInheritEffort: boundFlagDefault(config.compactionInheritEffort, true, 'compactionInheritEffort'),
     compactionReasoningEffort: boundText(config.compactionReasoningEffort, 64, 'compactionReasoningEffort'),
     progressNoteMinutes: boundInteger(config.progressNoteMinutes, DEFAULT_PROGRESS_NOTE_MINUTES, 0, MAX_PROGRESS_NOTE_MINUTES, 'progressNoteMinutes'),
     progressNoteMinSteps: boundInteger(config.progressNoteMinSteps, DEFAULT_PROGRESS_NOTE_MIN_STEPS, 1, MAX_PROGRESS_NOTE_MIN_STEPS, 'progressNoteMinSteps'),
@@ -290,11 +278,7 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
 }
 
 function boundFlag(value: boolean | undefined, name: string): boolean {
-  return boundFlagDefault(value, false, name)
-}
-
-function boundFlagDefault(value: boolean | undefined, fallback: boolean, name: string): boolean {
-  const resolved = value ?? fallback
+  const resolved = value ?? false
   if (typeof resolved !== 'boolean') {
     throw new TypeError(`${PLUGIN_NAME}: ${name} must be a boolean`)
   }

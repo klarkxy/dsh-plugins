@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Checkbox, JsonTree, type JsonTreeLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import { LiveRegion, StatusBanner } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 import { ZHIHU_QUOTA_IDS, normalizeZhihuQuotaId, ZHIHU_RPC_CHANNEL } from './contracts.ts'
@@ -183,7 +183,9 @@ export function ZhihuOpenPlatformSection({ rpc, quotaOnly = false, selectedOpera
   const [loading, setLoading] = useState(false)
   // A result stays visible after an edit but is marked stale, like the search section.
   const [stale, setStale] = useState(false)
-  const state = useRef(createZhihuClientState()).current
+  // One gate per mount, and ids that two mounted copies cannot collide on.
+  const [state] = useState(createZhihuClientState)
+  const fieldIds = useId()
   const activeOperation = quotaOnly ? 'quota' : selectedOperation ?? operation
   /** Switching operation or transport: the old result no longer belongs here. */
   const reset = () => { state.noteInput(); setLoading(false); setResult(null); setStale(false); setError('') }
@@ -193,7 +195,7 @@ export function ZhihuOpenPlatformSection({ rpc, quotaOnly = false, selectedOpera
   const change = (key: keyof OpenPlatformForm, value: string | string[]) => { edited(); setForm(previous => ({ ...previous, [key]: value })) }
   /** Hints carry human guidance only; raw API parameter names never surface here. */
   const field = (key: Exclude<keyof OpenPlatformForm, 'apiIds'>, label: string, hint?: string, placeholder?: string) => {
-    const hintId = `zhihu-op-${key}-hint`
+    const hintId = `${fieldIds}-${key}-hint`
     return <label key={key} className="dsh-ui-field">
       <span className="dsh-ui-label">{label}</span>
       {renderInput({ value: form[key], onChange: value => change(key, value), 'aria-label': label, ...(hint ? { 'aria-describedby': hintId } : {}), placeholder, className: 'zhihu-input' })}
@@ -227,7 +229,7 @@ export function ZhihuOpenPlatformSection({ rpc, quotaOnly = false, selectedOpera
   const options = openPlatformOptions(t)
   const title = quotaOnly ? t('官方每日免费额度', 'Official daily quota') : t('问题与创作', 'Questions and creator')
   return <section className="zhihu-open-platform dsh-ui-stack" aria-label={title}>
-    {selectedOperation === undefined && <h3 className="dsh-ui-heading">{title}</h3>}
+    {selectedOperation === undefined && <h4 className="dsh-ui-heading">{title}</h4>}
     {!quotaOnly && selectedOperation === undefined && renderSelect({ value: activeOperation, options, 'aria-label': t('开放平台操作', 'Open Platform operation'), onChange: value => {
       if (options.some(option => option.value === value)) { reset(); setOperation(value as ZhihuOpenPlatformOperation) }
     } }, 'dsh-ui-select')}
@@ -272,7 +274,7 @@ export function ZhihuOpenPlatformSection({ rpc, quotaOnly = false, selectedOpera
     {error && <p className="dsh-ui-error" role="alert">{clientText(error, t)}</p>}
     {result && <div className="dsh-ui-stack">
       {stale && <StatusBanner as="p" tone="warning">{t('参数已变化，结果对应旧参数，请重新请求。', 'Parameters changed; results are from the previous request. Run it again.')}</StatusBanner>}
-      <h4 className="dsh-ui-heading">{activeOperation === 'quota' ? t('官方原始额度字段', 'Raw quota fields') : t('返回数据', 'Response data')}</h4>
+      <h5 className="dsh-ui-heading">{activeOperation === 'quota' ? t('官方原始额度字段', 'Raw quota fields') : t('返回数据', 'Response data')}</h5>
       {result.paging?.warning && <StatusBanner as="p" tone="warning">{clientText(result.paging.warning, t)}</StatusBanner>}
       {!stale && paged && result.paging?.canContinue && nextOffset === null && <StatusBanner as="p" tone="warning">{t('下一页位置缺失或未前进，已停止翻页。', 'The next page position is missing or did not advance; paging stopped.')}</StatusBanner>}
       {activeOperation === 'content.detail' && (typeof result.data.Body !== 'string' || !result.data.Body.trim()) && <StatusBanner as="p" tone="danger">{t('响应缺少正文（Body），未取得全文。', 'The response has no body (Body); full text was not retrieved.')}</StatusBanner>}
@@ -282,4 +284,3 @@ export function ZhihuOpenPlatformSection({ rpc, quotaOnly = false, selectedOpera
     </div>}
   </section>
 }
-

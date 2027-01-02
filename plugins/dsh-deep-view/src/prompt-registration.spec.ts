@@ -79,13 +79,16 @@ function registered(contexts: Map<string, Contribution>): Contribution {
   return contribution
 }
 
+const volatile = <T,>(value: T) => ({ get: () => value })
+
 function officialHost(includeRuntimeContext = true) {
   const ctx = new Context()
   const systemPrompt = new SystemPrompt(ctx, {
-    includeHarnessIdentity: false,
-    includeRuntimeContext,
-    personaPrefix: { get: () => '' },
-    personaSuffix: { get: () => '' },
+    includeHarnessIdentity: volatile(false),
+    includeRuntimeContext: volatile(includeRuntimeContext),
+    personaPrefix: volatile(''),
+    personaSuffix: volatile(''),
+    toolOrder: volatile(undefined),
   })
   const fixture = registrationHost()
   fixture.host.systemPrompt.section = contribution => systemPrompt.section(contribution as never)

@@ -89,7 +89,7 @@ describe('unrestricted preset card copy', () => {
     expect(style?.textContent).toBe(WARNING_CSS)
     const allowed = new Set<string>(OFFICIAL_THEME_TOKEN_NAMES)
     const used = [...WARNING_CSS.matchAll(/var\((--[A-Za-z0-9-]+)/g)].map(match => match[1])
-    expect(used.length).toBeGreaterThan(0)
+    expect(used).toEqual(['--dsw-alias-label-error', '--dsw-alias-state-error-primary'])
     for (const token of used) expect(allowed.has(token), `${token} is not a host token`).toBe(true)
   })
 

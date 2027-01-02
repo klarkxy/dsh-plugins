@@ -1,12 +1,12 @@
 {
   "name": "@klarkxy/dsh-model-hub",
-  "version": "0.2.22",
+  "version": "0.2.26",
   "description": "Subagents: configure models and reasoning effort, and review each subagent's last-used model.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.0-rc.2"
+    "dsh": ">=0.4.0-rc.1"
   },
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -76,18 +76,18 @@
   "devDependencies": {
     "jsdom": "29.1.1",
     "@types/jsdom": "28.0.3",
-    "@deepseek-ai/cordis": "4.2.1",
-    "@deepseek-ai/schemastery": "3.20.1",
-    "@deepseek-ai/dsh-settings": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-tool-subagent": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.5",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/schemastery": "3.21.0",
+    "@deepseek-ai/dsh-settings": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tool-subagent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-rc.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@types/react": "~19.3",
     "@types/react-dom": "~19.3",
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-typert-protocol": "0.4.0-rc.1",
     "esbuild": "^0.25.0"
   },
   "keywords": [
@@ -114,6 +114,6 @@
   },
   "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/model-hub/",
   "dshRelease": {
-    "contentHash": "4b80a2a54dee839df837beb9f06a744e50fd81c217c98a9875d19d324699ff32"
+    "contentHash": "4849e4ff6430229fc88061cc2022bb658fa6058530a1959d79687f7eb1e2fbc6"
   }
 }

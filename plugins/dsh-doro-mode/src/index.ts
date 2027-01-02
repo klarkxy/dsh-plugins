@@ -27,13 +27,13 @@ export function apply(ctx: Context): void {
       async (endpoint, payload, signal) => {
         try {
           if (endpoint === 'status.get') {
-            return { ok: true, value: await service.getSnapshot() }
+            return { ok: true, value: await service.getSnapshot(signal) }
           }
           if (endpoint === 'binary.probe') {
-            return { ok: true, value: await service.probeBinary() }
+            return { ok: true, value: await service.probeBinary(signal) }
           }
           if (endpoint === 'config.update') {
-            return { ok: true, value: await service.updateConfig(payload) }
+            return { ok: true, value: await service.updateConfig(payload, signal) }
           }
           if (endpoint === 'binary.install') {
             return { ok: true, value: await service.installFromReleases(signal) }

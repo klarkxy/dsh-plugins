@@ -34,14 +34,15 @@
       "name": "@klarkxy/dsh-workspace-folders",
       "state": "published",
       "reason": {
-        "zh": "已有 npm 发布记录；后续版本按正常更新流程维护。",
-        "en": "Published on npm; subsequent versions follow the normal update workflow."
+        "zh": "源码已移除；保留历史发布凭据，已移出构建与发布。",
+        "en": "Source removed; retains historical publication proof and stays outside builds and releases."
       },
       "publication": {
         "version": "0.1.0",
         "publishedAt": "2026-11-18T05:39:02.977Z",
         "integrity": "sha512-Ffi6gBsbMuXO82SQZvA0XlJhlJpeiBcIb4y7HGVldr12zyFrTWYsgMFmSdAmEb27zKj2bjzx9WFQkNVuEx6lmA=="
-      }
+      },
+      "retired": true
     },
     {
       "name": "@klarkxy/dsh-dot",
@@ -406,6 +407,27 @@
         "version": "0.1.0",
         "publishedAt": "2026-09-21T06:00:37.46Z",
         "integrity": "sha512-PqJbwSRVYq60TVkVjYZ6cnlNIOh0JSQdyhrhEyFT8TwmMI5sUYnWrp28Ii2Xc/t3E3lrnNFHZEBUQi7QbxjxiA=="
+      }
+    },
+    {
+      "name": "@klarkxy/dsh-acp-agents",
+      "state": "draft",
+      "reason": {
+        "zh": "ACP 智能体桥接处于开发中，尚未进入发布验收。",
+        "en": "The ACP agent bridge is still in development and has not entered release acceptance."
+      }
+    },
+    {
+      "name": "@klarkxy/dsh-fxtwitter",
+      "state": "published",
+      "reason": {
+        "zh": "已有 npm 发布记录；后续版本按正常更新流程维护。",
+        "en": "Published on npm; subsequent versions follow the normal update workflow."
+      },
+      "publication": {
+        "version": "0.1.0",
+        "publishedAt": "2026-12-31T15:30:43.115Z",
+        "integrity": "sha512-VJQ4VMRkvFkmHomEteczPWdR9IA8cgm7SviY9zZ+YHZthhg5BDoRDAWAO9/zCrwmva7Loya+laezAcg0+5BkfA=="
       }
     }
   ]

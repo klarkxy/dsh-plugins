@@ -25,6 +25,9 @@ function mount(apply) {
     effect(run, label) { const dispose = run(); effects.push({ run, label, dispose }) },
     slots: { inject() {}, register() {} },
     connection: { rpc: { call() {} } },
+    // The host always provides the remote credential service the plugin injects;
+    // its client half now wraps it once when it loads.
+    remote: { credentials: { describe() {}, set() {}, unset() {} } },
   })
   return effects
 }

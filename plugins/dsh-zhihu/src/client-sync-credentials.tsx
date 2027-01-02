@@ -1,10 +1,10 @@
 /**
  * 知乎发布助手的应用凭据设置。
  *
- * 只有设置页的知乎分区（settings.section）里才有这段表单：右侧栏工作台不发凭据，
+ * 只有插件自己的页面（插件 → 知乎 → 设置）里才有这段表单：右侧栏工作台不发凭据，
  * 也不重复提供入口。凭据本身由宿主管理（remote.credentials），插件只读写引用。
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Modal, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ZhihuRpcResult } from './contracts.ts'
 import { clientText, useT, type ClientText } from './client-locale.ts'
@@ -64,8 +64,6 @@ type CredentialLoad =
 const FIELD_COPY: readonly {
   ref: string
   label: string
-  zh: string
-  en: string
   hintZh: string
   hintEn: string
   plain?: boolean
@@ -73,16 +71,12 @@ const FIELD_COPY: readonly {
   {
     ref: ZHIHU_APP_SECRET_REF,
     label: 'App Secret',
-    zh: '知乎发布助手的应用密钥',
-    en: 'Publisher app secret',
     hintZh: '知乎发布助手签发的应用密钥。整段授权说明粘贴在这里时，下面会自动填入用户名。',
     hintEn: 'The app secret issued by the Zhihu publisher. Pasting the authorization text here fills in the username below.',
   },
   {
     ref: ZHIHU_APP_KEY_REF,
     label: 'App Key',
-    zh: '知乎主页用户名',
-    en: 'Profile username',
     hintZh: '知乎个人主页地址里的用户名，例如 www.zhihu.com/people/<你的用户名>。这不是密钥，以明文显示。',
     hintEn: 'The username in your Zhihu profile URL, e.g. www.zhihu.com/people/<your username>. This is not a secret and is shown in plain text.',
     plain: true,
@@ -103,10 +97,17 @@ function PublisherLink(props: { url: string; children: ReactNode }): ReactNode {
 export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi }) {
   const t = useT()
   const { credentials } = props
+  // Per-mount ids: the surface can be mounted twice, and a fixed id would then
+  // point a field's description at the other copy.
+  const fieldIds = useId()
   const alive = useRef(false)
   const [state, setState] = useState<CredentialLoad>({ status: 'loading' })
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [paired, setPaired] = useState(false)
+  // Fields whose draft holds unparsable authorization text. Derived per-field
+  // so two bad pastes cannot unlock each other; plaintext fields never retain
+  // pasted text containing credential markers.
+  const isUnparsed = useCallback((ref: string, text: string) => looksLikeZhihuPublisherGrant(text), [])
   const [pending, setPending] = useState<string | null>(null)
   const [confirmRef, setConfirmRef] = useState<string | null>(null)
   const [failure, setFailure] = useState<ClientText>('')
@@ -142,22 +143,39 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
     // 只写这次明确要写的项：单个「保存」只写那一个字段，「保存两项」才写两个。
     const writes = refs
       .map(ref => ({ ref, value: (drafts[ref] ?? '').trim() }))
-      .filter(item => item.value && writable(item.ref))
+      .filter(item => item.value && writable(item.ref) && !isUnparsed(item.ref, item.value))
     if (!writes.length) return
     setPending(refs.length > 1 ? PAIR_PENDING : refs[0]!)
     setFailure('')
     setNote('')
+    // 第二项可能在前一项落库之后才失败：成功的项立刻离开输入框，失败的项留在原处，
+    // 界面说明只保存了其中一项。
+    const saved: string[] = []
+    const dropSaved = () => {
+      if (!saved.length) return
+      setDrafts(current => {
+        const next = { ...current }
+        for (const ref of saved) delete next[ref]
+        return next
+      })
+      setPaired(false)
+    }
+    const partialNote = (): ClientText => ['只保存了其中一项，另一项未保存。', 'Only one of the two was saved; the other was not.']
     try {
       for (const write of writes) {
         const result = await credentials.set(write)
         if (!alive.current) return
-        if (!result.ok) { setFailure(result.error.message); return }
+        if (!result.ok) {
+          dropSaved()
+          if (saved.length) setNote(partialNote())
+          setFailure(result.error.message)
+          // The stored state changed for the part that went in.
+          if (saved.length) await load()
+          return
+        }
+        saved.push(write.ref)
+        dropSaved()
       }
-      setDrafts(current => {
-        const next = { ...current }
-        for (const write of writes) delete next[write.ref]
-        return next
-      })
       setPaired(false)
       setNote(writes.length > 1
         ? ['已保存用户名与密钥。', 'Saved the username and the secret.']
@@ -165,7 +183,10 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
       await load()
     } catch (cause) {
       if (!alive.current) return
+      dropSaved()
+      if (saved.length) setNote(partialNote())
       setFailure(cause instanceof Error ? cause.message : String(cause))
+      if (saved.length) await load()
     } finally {
       if (alive.current) setPending(null)
     }
@@ -214,6 +235,8 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
   const pairReady = paired
     && (drafts[ZHIHU_APP_KEY_REF] ?? '').trim() !== ''
     && (drafts[ZHIHU_APP_SECRET_REF] ?? '').trim() !== ''
+    && !isUnparsed(ZHIHU_APP_KEY_REF, drafts[ZHIHU_APP_KEY_REF] ?? '')
+    && !isUnparsed(ZHIHU_APP_SECRET_REF, drafts[ZHIHU_APP_SECRET_REF] ?? '')
 
   return (
     <section className="dsh-ui-stack" aria-label={t('知乎发布助手凭据', 'Zhihu publisher credentials')}>
@@ -231,11 +254,13 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
         const locked = view?.writable === false
         const configured = view?.configured === true
         const draft = drafts[field.ref] ?? ''
-        const hintId = `zhihu-sync-cred-${field.ref}-hint`
+        const labelId = `${fieldIds}-${field.ref}`
+        const hintId = `${labelId}-hint`
+        const unparsed = isUnparsed(field.ref, draft)
         return (
           <div key={field.ref} className="dsh-ui-field">
             <div className="dsh-ui-label-row">
-              <span className="dsh-ui-label" id={`zhihu-sync-cred-${field.ref}`}>{field.label}</span>
+              <span className="dsh-ui-label" id={labelId}>{field.label}</span>
               <span className="dsh-ui-row">
                 <StateDot state={locked ? 'warning' : configured ? 'done' : 'idle'} />
                 <span className="dsh-ui-meta">
@@ -252,7 +277,7 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
               type: field.plain ? 'text' : 'password',
               value: draft,
               disabled: locked || pending !== null,
-              'aria-label': field.label,
+              'aria-labelledby': labelId,
               'aria-describedby': hintId,
               placeholder: locked ? t('由环境变量提供', 'Set by an environment variable') : t('粘贴凭据', 'Paste the credential'),
               onChange: value => {
@@ -271,10 +296,23 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
                   return
                 }
                 if (looksLikeZhihuPublisherGrant(value)) {
-                  // 有凭据标记却读不出两项：整段原文不能当成凭据存下去。
+                  if (field.plain) {
+                    // 明文用户名框绝不保留包含凭据标记的未解析原文，避免密钥以明文暴露在屏幕上。
+                    setPaired(false)
+                    setFailure([
+                      '这段文字包含知乎凭据标记但无法解析，为避免在明文用户名框中暴露密钥，未写入此框。请粘贴到上方的 App Secret 掩码输入框中，或确认两项写成 ZHIHU_OPENAPI_APP_KEY:"…" 与 ZHIHU_OPENAPI_APP_SECRET:"…"。',
+                      'This text contains Zhihu credential markers and could not be parsed. To avoid exposing secrets in the plain-text username field, it was not kept here. Paste it into the masked App Secret field instead.',
+                    ])
+                    setNote('')
+                    return
+                  }
+                  // 有凭据标记却读不出两项：整段原文不能当成凭据存下去，但也不能悄悄
+                  // 丢掉——原文留在掩码输入框里，保存被拒绝，直到用户改掉它。
+                  setDrafts(current => ({ ...current, [field.ref]: value }))
+                  setPaired(false)
                   setFailure([
-                    '这段文字里有知乎凭据标记，但没能读出 App Key 与 App Secret。请确认两项都写成 ZHIHU_OPENAPI_APP_KEY:"…" 与 ZHIHU_OPENAPI_APP_SECRET:"…" 的形式。',
-                    'This text contains Zhihu credential markers, but no App Key and App Secret could be read from it. Both must be written as ZHIHU_OPENAPI_APP_KEY:"…" and ZHIHU_OPENAPI_APP_SECRET:"…".',
+                    '这段文字里有知乎凭据标记，但没能读出 App Key 与 App Secret，已原样留在输入框里，不会保存。请确认两项都写成 ZHIHU_OPENAPI_APP_KEY:"…" 与 ZHIHU_OPENAPI_APP_SECRET:"…" 的形式。',
+                    'This text contains Zhihu credential markers, but no App Key and App Secret could be read from it. It is left in the field as pasted and will not be saved. Both must be written as ZHIHU_OPENAPI_APP_KEY:"…" and ZHIHU_OPENAPI_APP_SECRET:"…".',
                   ])
                   setNote('')
                   return
@@ -289,7 +327,7 @@ export function ZhihuSyncCredentials(props: { credentials: SyncCredentialsApi })
             <div className="dsh-ui-actions">
               <ZhihuButton
                 variant="primary"
-                disabled={locked || pending !== null || draft.trim() === ''}
+                disabled={locked || pending !== null || draft.trim() === '' || unparsed}
                 onClick={() => void save([field.ref])}>
                 {pending === field.ref ? t('保存中…', 'Saving…') : t('保存', 'Save')}
               </ZhihuButton>

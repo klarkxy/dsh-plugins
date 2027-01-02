@@ -42,14 +42,13 @@
   <rect x="490" y="106" width="434" height="128" rx="14" fill="#ffffff" stroke="#99f6e4" stroke-width="1.6"/>
   <rect x="490" y="106" width="6" height="128" rx="3" fill="#0d9488"/>
   <text x="510" y="132" class="f t-cat">会话与工作区管理</text>
-  <text x="510" y="150" class="f t-cat-sub">跨目录检索、多文件夹协作、自动标题与只读评审</text>
+  <text x="510" y="150" class="f t-cat-sub">跨目录检索、自动标题、上下文清理与只读评审</text>
   <g class="f t-pill" text-anchor="middle">
     <rect x="510" y="162" width="96" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="558" y="179">会话管理</text>
-    <rect x="614" y="162" width="110" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="669" y="179">工作区文件夹</text>
-    <rect x="732" y="162" width="92" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="778" y="179">自动标题</text>
+    <rect x="614" y="162" width="92" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="660" y="179">自动标题</text>
+    <rect x="714" y="162" width="124" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="776" y="179">上下文面板清理</text>
 
-    <rect x="510" y="196" width="124" height="26" rx="6" fill="#f0fdfa" stroke="#99f6e4"/><text x="572" y="213">上下文面板清理</text>
-    <rect x="642" y="196" width="118" height="26" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/><text x="701" y="213">快速评审 (测试)</text>
+    <rect x="510" y="196" width="118" height="26" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/><text x="569" y="213">快速评审 (测试)</text>
   </g>
 
   <!-- Card 3: 模型与联网 -->
@@ -82,5 +81,5 @@
   <text x="298" y="386" text-anchor="middle" class="f t-foot" font-size="11.5">@klarkxy/dsh-plugin-kit</text>
   <rect x="406" y="369" width="210" height="26" rx="6" fill="#1e293b" stroke="#334155"/>
   <text x="511" y="386" text-anchor="middle" class="f t-foot" font-size="11.5">@klarkxy/dsh-model-route</text>
-  <text x="634" y="386" class="f t-foot-dim">统一辅助模型 · 选模菜单 · 样式与日志</text>
+  <text x="634" y="386" class="f t-foot-dim">共享设置 · 选模菜单 · 样式与日志</text>
 </svg>

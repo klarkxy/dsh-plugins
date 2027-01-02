@@ -40,14 +40,12 @@ describe('Zhihu host locale subscription', () => {
         effect(callback: () => unknown) { const dispose = callback(); if (typeof dispose === 'function') cleanup.push(dispose as () => void) },
         slots: {
           inject(_key: string, register: () => unknown) { register(); return () => {} },
-          // Only the settings.section view is captured; the nav-icon
-          // registration that follows it must not overwrite `render`.
-          register(spec: unknown, view: typeof render) {
-            if ((spec as { name?: string }).name === 'settings.section') render = view
-          },
+          // The kit helper registers the one Plugins-page entry; the harness
+          // captures its view and hands it the open page's subject.
+          register(_spec: unknown, view: typeof render) { render = view },
         },
       } as never)
-      await act(async () => root.render(render({})))
+      await act(async () => root.render(render({ subject: { kind: 'bundle', pkg: { name: '@klarkxy/dsh-zhihu', enabled: true } } })))
       const key = dom.window.document.querySelector<HTMLInputElement>('input[type="password"]')!
       await act(async () => changeValue(key, { target: { value: 'example-key' } } as never))
       await act(async () => button('保存').click())

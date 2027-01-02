@@ -248,6 +248,42 @@ describe('syncRequest · timeout & cancellation', () => {
     controller.abort()
     await expect(p).rejects.toMatchObject({ code: 'CANCELLED' })
   })
+  it('rejects promptly instead of hanging when signal aborts before body-read listener registration', async () => {
+    const controller = new AbortController()
+    const textSpy = vi.fn(() => new Promise<string>(() => {}))
+    const fetcher = vi.fn(async () => {
+      // Simulate signal aborting just as headers resolve (before response.text() race registers its listener).
+      controller.abort()
+      const res = new Response('', { status: 200 })
+      Object.defineProperty(res, 'text', { value: textSpy })
+      return res
+    }) as unknown as typeof fetch
+    await expect(syncRequest('/x', { method: 'GET' }, transport(fetcher), controller.signal))
+      .rejects.toMatchObject({ code: 'CANCELLED', definite: false })
+    expect(textSpy).not.toHaveBeenCalled()
+  })
+  it('rejects promptly instead of hanging when timeout fires before body-read listener registration', async () => {
+    const textSpy = vi.fn(() => new Promise<string>(() => {}))
+    const fetcher = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      const res = new Response('', { status: 200 })
+      Object.defineProperty(res, 'text', { value: textSpy })
+      return res
+    }) as unknown as typeof fetch
+    await expect(syncRequest('/x', { method: 'GET' }, { ...transport(fetcher), timeoutMs: 15 }))
+      .rejects.toMatchObject({ code: 'TIMEOUT', definite: false })
+    expect(textSpy).not.toHaveBeenCalled()
+  })
+  it('skips credential resolution when signal is already aborted at entry', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const resolveCredentials = vi.fn(async () => creds)
+    const fetcher = vi.fn() as unknown as typeof fetch
+    await expect(syncRequest('/openapi/media/apply', { method: 'POST' }, { resolveCredentials, fetcher }, controller.signal))
+      .rejects.toMatchObject({ code: 'CANCELLED', definite: true })
+    expect(resolveCredentials).not.toHaveBeenCalled()
+    expect(fetcher).not.toHaveBeenCalled()
+  })
   it('network failure → NETWORK_ERROR non-definite', async () => {
     const fetcher = vi.fn(async () => { throw new Error('dns fail') }) as unknown as typeof fetch
     await expect(syncRequest('/x', { method: 'GET' }, transport(fetcher)))

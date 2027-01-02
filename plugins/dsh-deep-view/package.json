@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-deep-view",
-  "version": "0.4.10",
+  "version": "0.5.2",
   "description": "Intelligent reply interfaces with streaming DSL, inline HTML cards, native visuals, interactive math, node graphs, maps and validated answers.",
   "icon": "./icon.svg",
   "license": "Apache-2.0",
@@ -45,6 +45,11 @@
       "import": "./lib/widget.js",
       "default": "./lib/widget.js"
     },
+    "./styles": {
+      "types": "./lib/styles.d.ts",
+      "import": "./lib/styles.js",
+      "default": "./lib/styles.js"
+    },
     "./copy": {
       "types": "./lib/copy.d.ts",
       "import": "./lib/copy.js",
@@ -87,6 +92,19 @@
       ]
     }
   },
+  "dshEditor": {
+    "role": "feature",
+    "visibility": "public",
+    "wrapClient": true,
+    "entries": [
+      {
+        "id": "deep-view",
+        "title": "Deep View 智能界面",
+        "description": "在助手回复中渲染原生图表、表格、代码与交互卡片，并将选择直接作为回答",
+        "feature": "deep-view"
+      }
+    ]
+  },
   "scripts": {
     "build": "node scripts/map-worker.mjs && node scripts/vendor-css.mjs && tsdown && node ../../scripts/editor-plugins/wrap-client.mjs @klarkxy/dsh-deep-view",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -95,7 +113,6 @@
   "dependencies": {
     "@dagrejs/dagre": "^3.1.4",
     "@klarkxy/dsh-plugin-kit": "workspace:*",
-    "@xyflow/react": "12.12.1",
     "jsonrepair": "3.15.0",
     "mafs": "0.21.0",
     "maplibre-gl": "6.18.0",
@@ -154,19 +171,19 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.1",
-    "@deepseek-ai/dsh-agent": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-session": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-skill": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-api-remotes": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-api-workspace-files": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-ui-settings": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-ui-sidebar-right": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-ui-sidebar-documentpreview": "0.3.0-rc.5",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-skill": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-api-remotes": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-api-workspace-files": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-settings": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-sidebar-right": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-sidebar-documentpreview": "0.4.0-rc.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@types/react": "~19.3",
@@ -174,9 +191,9 @@
     "jsdom": "29.1.1",
     "@types/jsdom": "28.0.3",
     "postcss": "8.5.27",
-    "@deepseek-ai/dsh-agent-loop-testkit": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-session-data": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-session-store": "0.3.0-rc.5"
+    "@deepseek-ai/dsh-agent-loop-testkit": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-data": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-store": "0.4.0-rc.1"
   },
   "keywords": [
     "dsh",
@@ -200,6 +217,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "b0cc17d2b02a83901334e604578bcceea156575d11c523b9895e63fbbe97eb80"
+    "contentHash": "9090c6dfc8bbf5604e99c80fdabeb9179cb77b1c27a0920092b39fa7f7216aa5"
   }
 }

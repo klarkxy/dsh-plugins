@@ -3,7 +3,6 @@ import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { apply } from './client.tsx'
-import { wireSharedSettingsRoot } from './client-test-ctx.ts'
 import { CONFIG_READ_ENDPOINT, CONTINUE_GHOST_SLOT, CONTINUE_SUGGEST_ENDPOINT, WELCOME_BACK_PREPARE_ENDPOINT, type ConfigView } from './contracts.ts'
 
 /** Session list stub whose current mainView row can be swapped between notifications. */
@@ -76,7 +75,7 @@ describe('presence triggers', () => {
     const suggestCount = () => call.mock.calls.filter(([, endpoint]) => endpoint === CONTINUE_SUGGEST_ENDPOINT).length
     try {
       await act(async () => {
-        apply(wireSharedSettingsRoot(ctx) as never)
+        apply(ctx as never)
         const Ghost = renderGhost
         root.render(<div data-composer-card="">
           <div data-composer-input="" data-placeholder="Native" />
@@ -158,7 +157,7 @@ describe('presence triggers', () => {
       remote: { session: { prompt: vi.fn() } },
     }
     try {
-      apply(wireSharedSettingsRoot(ctx) as never)
+      apply(ctx as never)
       await vi.advanceTimersByTimeAsync(1_500)
       expect(prepared).toEqual([60])
       await vi.advanceTimersByTimeAsync(28_500)
@@ -219,7 +218,7 @@ describe('presence triggers', () => {
       }
       const addSpy = vi.spyOn(dom.window, 'addEventListener')
       const removeSpy = vi.spyOn(dom.window, 'removeEventListener')
-      apply(wireSharedSettingsRoot(ctx) as never)
+      apply(ctx as never)
       expect(addSpy).toHaveBeenCalledWith('focus', expect.any(Function))
       dom.window.dispatchEvent(new dom.window.Event('focus'))
       await vi.waitFor(() => { expect(calls).toEqual(['alpha']) })

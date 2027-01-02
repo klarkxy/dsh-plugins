@@ -140,10 +140,9 @@ function readTrimmedString(value: unknown, fallback: string): string {
 }
 
 function readBoundedInt(value: unknown, fallback: number, min: number, max: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
-  const rounded = Math.trunc(value)
-  if (rounded < min || rounded > max) return fallback
-  return rounded
+  if (typeof value !== 'number' || !Number.isInteger(value)) return fallback
+  if (value < min || value > max) return fallback
+  return value
 }
 
 export function normalizeDoroConfig(raw: unknown): DoroModeConfig {
@@ -195,10 +194,10 @@ export function validateDoroConfigPatch(raw: unknown): { ok: true; value: Partia
     patch.confineWorkdir = record.confineWorkdir as DoroConfineWorkdir
   }
   if ('timeoutMs' in record) {
-    if (typeof record.timeoutMs !== 'number' || !Number.isFinite(record.timeoutMs) || record.timeoutMs < 0 || record.timeoutMs > 3_600_000) {
+    if (typeof record.timeoutMs !== 'number' || !Number.isInteger(record.timeoutMs) || record.timeoutMs < 0 || record.timeoutMs > 3_600_000) {
       return { ok: false, error: 'timeoutMs must be an integer between 0 and 3600000.' }
     }
-    patch.timeoutMs = Math.trunc(record.timeoutMs)
+    patch.timeoutMs = record.timeoutMs
   }
   if ('archiveEnabled' in record) {
     if (typeof record.archiveEnabled !== 'boolean') return { ok: false, error: 'archiveEnabled must be a boolean.' }
@@ -213,22 +212,22 @@ export function validateDoroConfigPatch(raw: unknown): { ok: true; value: Partia
     patch.modulesDir = record.modulesDir.trim()
   }
   if ('maxResultBytes' in record) {
-    if (typeof record.maxResultBytes !== 'number' || !Number.isFinite(record.maxResultBytes) || record.maxResultBytes < 1024 || record.maxResultBytes > 16_777_216) {
-      return { ok: false, error: 'maxResultBytes must be between 1024 and 16777216.' }
+    if (typeof record.maxResultBytes !== 'number' || !Number.isInteger(record.maxResultBytes) || record.maxResultBytes < 1024 || record.maxResultBytes > 16_777_216) {
+      return { ok: false, error: 'maxResultBytes must be an integer between 1024 and 16777216.' }
     }
-    patch.maxResultBytes = Math.trunc(record.maxResultBytes)
+    patch.maxResultBytes = record.maxResultBytes
   }
   if ('maxLogBytes' in record) {
-    if (typeof record.maxLogBytes !== 'number' || !Number.isFinite(record.maxLogBytes) || record.maxLogBytes < 1024 || record.maxLogBytes > 4_194_304) {
-      return { ok: false, error: 'maxLogBytes must be between 1024 and 4194304.' }
+    if (typeof record.maxLogBytes !== 'number' || !Number.isInteger(record.maxLogBytes) || record.maxLogBytes < 1024 || record.maxLogBytes > 4_194_304) {
+      return { ok: false, error: 'maxLogBytes must be an integer between 1024 and 4194304.' }
     }
-    patch.maxLogBytes = Math.trunc(record.maxLogBytes)
+    patch.maxLogBytes = record.maxLogBytes
   }
   if ('idleTtlMs' in record) {
-    if (typeof record.idleTtlMs !== 'number' || !Number.isFinite(record.idleTtlMs) || record.idleTtlMs < 0 || record.idleTtlMs > 86_400_000) {
-      return { ok: false, error: 'idleTtlMs must be between 0 and 86400000.' }
+    if (typeof record.idleTtlMs !== 'number' || !Number.isInteger(record.idleTtlMs) || record.idleTtlMs < 0 || record.idleTtlMs > 86_400_000) {
+      return { ok: false, error: 'idleTtlMs must be an integer between 0 and 86400000.' }
     }
-    patch.idleTtlMs = Math.trunc(record.idleTtlMs)
+    patch.idleTtlMs = record.idleTtlMs
   }
 
   return { ok: true, value: patch }

@@ -4,7 +4,7 @@ import { MODEL_SETTINGS_EVENT } from '@klarkxy/dsh-plugin-kit/model-settings'
 vi.mock('@klarkxy/dsh-plugin-kit/host-rpc', () => ({ registerHostRpc: () => () => {} }))
 import { apply } from './index.ts'
 
-it('does not register per-feature model settings or retain the auxiliary model store', async () => {
+it('does not register per-feature model settings and opens only its own storage domain', async () => {
   const opened: string[] = []
   const row = { revision: 3, locale: 'en', prompt: 'Preserve this instruction', cadence: 'first-prompt', model: { provider: 'p', model: 'old' } }
   const ctx = new Context()

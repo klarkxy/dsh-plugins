@@ -10,11 +10,11 @@ vi.mock('@klarkxy/dsh-plugin-kit/model-settings-client', async (importOriginal) 
   }
 })
 
-import { SESSION_SETTINGS_ITEM_SLOT } from '@klarkxy/dsh-plugin-kit/contracts'
+import { PLUGIN_PAGE_SETTINGS_SLOT } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { apply } from './client.tsx'
 import { TITLE_CLIENT_SERVICE } from './contracts.ts'
 
-it('mounts the changes service before subscribing, registers the settings seat and provides the marker', () => {
+it('mounts the changes service before subscribing, waits on the plugin-page seat and provides the marker', () => {
   wiring.calls.length = 0
   const provided: string[] = []
   const slotKeys: string[] = []
@@ -24,8 +24,8 @@ it('mounts the changes service before subscribing, registers the settings seat a
     effect: (fn: () => unknown) => { fn() },
     inject: (_deps: string[], callback: (scope: unknown) => void) => callback({ remote: { $mount: async () => async () => {} }, effect() {} }),
     slots: { inject: (key: string) => { slotKeys.push(key); return () => {} } },
-    // The shared page and card services rendezvous through root provide/get,
-    // and Cordis's root returns itself from `.root` — the fake mirrors both.
+    // The shared page service rendezvouses through root provide/get, and
+    // Cordis's root returns itself from `.root` — the fake mirrors both.
     root: {
       slots: { inject: (key: string) => { slotKeys.push(`root:${key}`); return () => {} } },
       get: (name: string) => services.get(name),
@@ -33,7 +33,6 @@ it('mounts the changes service before subscribing, registers the settings seat a
         services.set(name, value)
         return () => { if (services.get(name) === value) services.delete(name) }
       },
-      // mountModelSettingsChanges on the shared card resolves 'remote' lazily.
       inject: () => ({ dispose() {} }),
       root: undefined as unknown,
     },
@@ -43,17 +42,11 @@ it('mounts the changes service before subscribing, registers the settings seat a
   // so root-owned services can be handed the root context directly.
   rootCtx.root.root = rootCtx.root
   apply(rootCtx as never)
-  // The subscriber must come after the mount it resolves through, and no
-  // shared auxiliary-model subscriber is mounted by this plugin.
+  // The subscriber must come after the mount it resolves through.
   expect(wiring.calls).toEqual(['mount', 'subscribe'])
-  // The row waits on the shared child slot; the shared page service waits on
-  // the section seat through the root-bound slots face. No auxiliary-model
-  // card row is registered.
-  expect(slotKeys).toContain(SESSION_SETTINGS_ITEM_SLOT)
-  expect(slotKeys).toContain('root:settings.section')
-  expect(slotKeys).not.toContain(`root:${SESSION_SETTINGS_ITEM_SLOT}`)
-  expect(slotKeys).not.toContain('settings.general.item')
-  expect(slotKeys).not.toContain('settings.models.footer')
-  expect(slotKeys).not.toContain('root:settings.models.footer')
+  // The entry waits on the Plugins page seat only; nothing goes into the
+  // host's Settings list, and no root-owned seat is touched.
+  expect(slotKeys).toEqual([PLUGIN_PAGE_SETTINGS_SLOT])
+  expect(slotKeys.filter(key => key.startsWith('root:'))).toEqual([])
   expect(provided).toContain(TITLE_CLIENT_SERVICE)
 })

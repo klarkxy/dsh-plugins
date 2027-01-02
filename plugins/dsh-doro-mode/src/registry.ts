@@ -216,8 +216,10 @@ function toLoopbackMcpTool(definition: ToolDefinition): LoopbackMcpTool {
 interface PendingSubDispatch {
   start(): Promise<void>
   classify(): 'parallel' | 'exclusive'
-  abandon(): void
+  abandon(reason?: string): void
   commit(): Promise<void>
+  isCancelled(): boolean
+  detachCancelListener(): void
   flight: Promise<void>
   settled: boolean
   mode?: 'parallel' | 'exclusive'
@@ -262,9 +264,17 @@ export class DoroToolRegistry implements ToolRegistry {
   }
 
   bindings(scope?: ScopeKey, toolStep?: ToolStep): readonly ToolDefinition[] {
-    return toolStep === undefined
-      ? this.bindingEntries.resolveAll(scope)
-      : [...this.declaredBindings(toolStep).values()]
+    if (toolStep === undefined) {
+      return this.bindingEntries.resolveAll(scope)
+    }
+    const effectiveScope = scope ?? toolStep.agent
+    const active: ToolDefinition[] = []
+    for (const [toolName, declared] of this.declaredBindings(toolStep)) {
+      if (this.bindingEntries.get(toolName, effectiveScope) === declared) {
+        active.push(declared)
+      }
+    }
+    return active
   }
 
   declaredBy(toolStep: ToolStep | undefined): boolean {
@@ -454,13 +464,16 @@ export class DoroToolRegistry implements ToolRegistry {
                 const commitHead = commitQueue[0]
                 if (commitHead !== undefined && commitHead.settled) {
                   commitQueue.shift()
-                  await commitHead.commit()
-                  if (commitHead.mode === 'exclusive') exclusiveActive = false
+                  try {
+                    await commitHead.commit()
+                  } finally {
+                    if (commitHead.mode === 'exclusive') exclusiveActive = false
+                  }
                   continue
                 }
                 const head = pendingQueue[0]
                 if (head !== undefined) {
-                  if (runController.signal.aborted) {
+                  if (runController.signal.aborted || head.isCancelled()) {
                     pendingQueue.shift()
                     head.abandon()
                     continue
@@ -474,7 +487,7 @@ export class DoroToolRegistry implements ToolRegistry {
                     pendingQueue.shift()
                     commitQueue.push(head)
                     await head.start()
-                    const flight: Promise<void> = head.flight.finally(() => {
+                    const flight: Promise<void> = head.flight.catch(() => {}).finally(() => {
                       inFlight.delete(flight)
                       wakeup()
                     })
@@ -494,7 +507,7 @@ export class DoroToolRegistry implements ToolRegistry {
         }
 
         const drainDispatches = async (): Promise<void> => {
-          await drive()
+          await drive().catch(() => {})
           while (logWork.size > 0) await Promise.allSettled([...logWork])
         }
 
@@ -510,6 +523,12 @@ export class DoroToolRegistry implements ToolRegistry {
             return {
               isError: true,
               content: [{ type: 'text', text: `${RUN_CODE_NAME} run is over; tool "${toolName}" not dispatched.` }],
+            }
+          }
+          if (httpSignal.aborted) {
+            return {
+              isError: true,
+              content: [{ type: 'text', text: `"${toolName}" call cancelled before dispatch.` }],
             }
           }
           const n = ++subCallCounter
@@ -540,85 +559,158 @@ export class DoroToolRegistry implements ToolRegistry {
             let parked:
               | { kind: 'post-result' | 'final-result'; exec: ToolRunContext; result: ToolExecutionResult }
               | undefined
+            let failureError: unknown
+            let resolved = false
+            let cancelListenerDetached = false
+
+            const detachCancelListener = (): void => {
+              if (cancelListenerDetached) return
+              cancelListenerDetached = true
+              subSignal.removeEventListener('abort', onQueuedCancel)
+            }
+
+            const resolveOnce = (value: LoopbackMcpCallResult): void => {
+              if (resolved) return
+              resolved = true
+              detachCancelListener()
+              resolve(value)
+            }
 
             const settle = (result: ToolExecutionResult, hasForwardedImages: boolean): void => {
-              resolve(toMcpToolResult(result, hasForwardedImages))
+              resolveOnce(toMcpToolResult(result, hasForwardedImages))
               const agent = exec.agent
               if (!agent) return
               const appendEvent = agent.session.append.bind(agent.session) as (type: string, data: unknown) => void
               const task: Promise<void> = (async () => {
-                const logged = await registry.shapeDispatchLog(exec, subCallId, toolName, result.isError, result.content)
-                appendEvent('tool/ptc-dispatch', {
-                  rootCallId: exec.rootCallId,
-                  parentCallId: exec.callId,
-                  subCallId,
-                  name: toolName,
-                  arguments: toolArgs,
-                  isError: result.isError,
-                  ...(result.error?.info !== undefined ? { error: result.error.info } : {}),
-                  content: logged,
-                  ...(result.meta !== undefined ? { meta: result.meta } : {}),
-                })
-              })().finally(() => { logWork.delete(task) })
-              logWork.add(task)
-            }
-
-            pendingQueue.push({
-              flight: Promise.resolve(),
-              settled: false,
-              classify: () => registry.pipeline.executionMode(input).kind,
-              abandon: () => {
-                resolve({
-                  isError: true,
-                  content: [{ type: 'text', text: `${RUN_CODE_NAME} run ended; "${toolName}" call abandoned.` }],
-                })
-              },
-              async start(): Promise<void> {
-                if (exec.agent) {
-                  const appendEvent = exec.agent.session.append.bind(exec.agent.session) as (type: string, data: unknown) => void
-                  appendEvent('tool/ptc-dispatch-start', {
+                try {
+                  const logged = await registry.shapeDispatchLog(exec, subCallId, toolName, result.isError, result.content)
+                  appendEvent('tool/ptc-dispatch', {
                     rootCallId: exec.rootCallId,
                     parentCallId: exec.callId,
                     subCallId,
                     name: toolName,
                     arguments: toolArgs,
+                    isError: result.isError,
+                    ...(result.error?.info !== undefined ? { error: result.error.info } : {}),
+                    content: logged,
+                    ...(result.meta !== undefined ? { meta: result.meta } : {}),
                   })
+                } catch {
+                  // Best-effort dispatch event logging: never leak unhandled rejections or wedge commit backpressure.
                 }
-                const prepared = await registry.pipeline.prepare(input)
-                if (prepared.kind === 'dispatch') {
-                  this.flight = registry.pipeline.dispatch(prepared.exec).then((dispatchOutcome) => {
-                    parked = { kind: dispatchOutcome.kind, exec: prepared.exec, result: dispatchOutcome.result }
-                    this.settled = true
+              })().finally(() => { logWork.delete(task) })
+              logWork.add(task)
+            }
+
+            const item: PendingSubDispatch = {
+              flight: Promise.resolve(),
+              settled: false,
+              classify: () => registry.pipeline.executionMode(input).kind,
+              isCancelled: () => subSignal.aborted,
+              detachCancelListener,
+              abandon: (reason?: string) => {
+                resolveOnce({
+                  isError: true,
+                  content: [{ type: 'text', text: reason ?? `${RUN_CODE_NAME} run ended; "${toolName}" call abandoned.` }],
+                })
+              },
+              async start(): Promise<void> {
+                detachCancelListener()
+                if (subSignal.aborted) {
+                  failureError = new Error(`"${toolName}" call cancelled before execution.`)
+                  this.settled = true
+                  this.flight = Promise.resolve()
+                  return
+                }
+                try {
+                  if (exec.agent) {
+                    const appendEvent = exec.agent.session.append.bind(exec.agent.session) as (type: string, data: unknown) => void
+                    appendEvent('tool/ptc-dispatch-start', {
+                      rootCallId: exec.rootCallId,
+                      parentCallId: exec.callId,
+                      subCallId,
+                      name: toolName,
+                      arguments: toolArgs,
+                    })
+                  }
+                  const prepared = await registry.pipeline.prepare(input)
+                  if (prepared.kind === 'dispatch') {
+                    this.flight = registry.pipeline.dispatch(prepared.exec).then(
+                      (dispatchOutcome) => {
+                        parked = { kind: dispatchOutcome.kind, exec: prepared.exec, result: dispatchOutcome.result }
+                        this.settled = true
+                      },
+                      (error) => {
+                        failureError = error
+                        this.settled = true
+                      },
+                    )
+                    return
+                  }
+                  parked = { kind: prepared.kind, exec: prepared.exec, result: prepared.result }
+                  this.settled = true
+                } catch (error) {
+                  failureError = error
+                  this.settled = true
+                  this.flight = Promise.resolve()
+                }
+              },
+              async commit(): Promise<void> {
+                if (failureError !== undefined) {
+                  resolveOnce({
+                    isError: true,
+                    content: [{ type: 'text', text: errorMessage(failureError) }],
                   })
                   return
                 }
-                parked = { kind: prepared.kind, exec: prepared.exec, result: prepared.result }
-                this.settled = true
+                if (parked === undefined) {
+                  resolveOnce({
+                    isError: true,
+                    content: [{ type: 'text', text: `"${toolName}" call terminated without a result.` }],
+                  })
+                  return
+                }
+                try {
+                  const result = await registry.pipeline.complete(parked.exec, parked)
+                  const images = result.content.filter(block => block.type === 'image')
+                  const hasForwardedImages = !result.isError && images.length > 0
+                  if (hasForwardedImages) {
+                    exec.deferContext(createUserMessage({
+                      content: result.content,
+                      source: { kind: 'tool-registry' },
+                    }))
+                  }
+                  for (const extraContext of result.additionalContexts ?? []) {
+                    exec.deferContext(extraContext)
+                  }
+                  if (result.concludesTurn) {
+                    exec.concludeTurn()
+                  }
+                  settle(result, hasForwardedImages)
+                  while (logWork.size > registry.maxParallel) await Promise.race(logWork)
+                } catch (error) {
+                  resolveOnce({
+                    isError: true,
+                    content: [{ type: 'text', text: errorMessage(error) }],
+                  })
+                }
               },
-              async commit(): Promise<void> {
-                if (parked === undefined) return
-                const result = await registry.pipeline.complete(parked.exec, parked)
-                const images = result.content.filter(block => block.type === 'image')
-                const hasForwardedImages = !result.isError && images.length > 0
-                if (hasForwardedImages) {
-                  exec.deferContext(createUserMessage({
-                    content: result.content,
-                    source: { kind: 'tool-registry' },
-                  }))
-                }
-                for (const extraContext of result.additionalContexts ?? []) {
-                  exec.deferContext(extraContext)
-                }
-                if (result.concludesTurn) {
-                  exec.concludeTurn()
-                }
-                settle(result, hasForwardedImages)
-                while (logWork.size > registry.maxParallel) await Promise.race(logWork)
-              },
-            })
+            }
+
+            const onQueuedCancel = () => {
+              const idx = pendingQueue.indexOf(item)
+              if (idx >= 0) {
+                pendingQueue.splice(idx, 1)
+                item.abandon(`"${toolName}" call cancelled while queued.`)
+                wakeup()
+              }
+            }
+
+            subSignal.addEventListener('abort', onQueuedCancel, { once: true })
+            pendingQueue.push(item)
 
             wakeup()
-            void drive()
+            void drive().catch(() => {})
           })
         }
 

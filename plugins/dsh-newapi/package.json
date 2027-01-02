@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-newapi",
-  "version": "0.1.14",
+  "version": "0.1.20",
   "description": "Manage New API site accounts with model catalog, group ratios and balance sync, generating native model providers for each enabled group.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
@@ -35,7 +35,8 @@
     "@deepseek-ai/cordis": ">=4.1.0",
     "@deepseek-ai/dsh-credentials": ">=0.2.2-rc.5",
     "@deepseek-ai/schemastery": ">=3.19.0",
-    "@deepseek-ai/dsh-settings": ">=0.2.2-rc.5"
+    "@deepseek-ai/dsh-settings": ">=0.2.2-rc.5",
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -49,19 +50,23 @@
     },
     "@deepseek-ai/dsh-settings": {
       "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.1",
-    "@deepseek-ai/dsh-credentials": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",
-    "@deepseek-ai/schemastery": "3.20.1",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-credentials": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm-pi-ai": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-settings": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "3.21.0",
     "@types/react": "~19.3",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
     "@types/react-dom": "~19.3",
-    "@deepseek-ai/dsh-settings": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-llm-pi-ai": "0.3.0-rc.5"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "dsh": {
     "bundle": {
@@ -78,7 +83,7 @@
   },
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.2-rc.5"
+    "dsh": ">=0.4.0-rc.1"
   },
   "keywords": [
     "dsh-plugin",
@@ -100,6 +105,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "c7341a0f19c1155f34fc635d81b30f6755c2474a617ba04cf05d61ac006e093b"
+    "contentHash": "0e8101593dd1c905555106e0bbab028b84de5f37656cee28ff0de84b55ad23e8"
   }
 }

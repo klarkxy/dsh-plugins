@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { Config } from './index.ts'
 import {
   PROGRESS_NOTE_KIND,
   StreamStallError,
@@ -11,15 +12,16 @@ import {
   progressNoteText,
   resolvePolicySummaryTarget,
   resolveSummaryEffort,
+  shouldAttachCompactionEffort,
   wrapStreamStallFetch,
   type CompactionEngineLike,
   type LlmServiceLike,
 } from './runtime-tuning.ts'
 import { resolveConfig } from './contracts.ts'
 
-describe('compaction reasoningEffort inheritance', () => {
-  it('inherits requestHeader reasoningEffort on the same provider/model when supported', async () => {
-    const resolution = await resolveSummaryEffort({
+describe('compaction reasoningEffort override', () => {
+  it('resolves explicit compactionReasoningEffort when supported and stays passthrough when unset', async () => {
+    const passthrough = await resolveSummaryEffort({
       agent: {
         session: {
           requestHeader: () => ({
@@ -33,17 +35,14 @@ describe('compaction reasoningEffort inheritance', () => {
         }),
       },
       policy: { summarizationProvider: '', summarizationModel: '' },
-      inheritReasoningEffort: true,
     })
-    expect(resolution).toMatchObject({
-      reasoningEffort: 'max',
-      source: 'request-header',
+    expect(passthrough).toMatchObject({
+      reasoningEffort: undefined,
+      source: 'no-explicit-effort',
       summaryTarget: { provider: 'deepseek', model: 'deepseek-reasoner' },
     })
-  })
 
-  it('leaves independent summarization models and unsupported efforts untouched', async () => {
-    const independent = await resolveSummaryEffort({
+    const explicit = await resolveSummaryEffort({
       agent: {
         session: {
           requestHeader: () => ({
@@ -51,24 +50,57 @@ describe('compaction reasoningEffort inheritance', () => {
           }),
         },
       },
-      policy: resolvePolicySummaryTarget(
-        { summarizationProvider: 'openai', summarizationModel: 'gpt-4o-mini' },
-        { provider: 'deepseek', model: 'deepseek-reasoner' },
-      ),
-      inheritReasoningEffort: true,
+      llm: {
+        resolveModelInfo: async () => ({
+          reasoning: { efforts: [{ id: 'low' }, { id: 'high' }, { id: 'max' }] },
+        }),
+      },
+      policy: { summarizationProvider: '', summarizationModel: '' },
+      explicitReasoningEffort: 'low',
     })
-    expect(independent).toMatchObject({ reasoningEffort: undefined, source: 'independent-model' })
+    expect(explicit).toMatchObject({
+      reasoningEffort: 'low',
+      source: 'explicit',
+      summaryTarget: { provider: 'deepseek', model: 'deepseek-reasoner' },
+    })
 
-    const unsupported = await resolveSummaryEffort({
+    const policyIndependent = await resolveSummaryEffort({
       agent: {
-        options: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'max' },
+        session: {
+          requestHeader: () => ({
+            config: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'max' },
+          }),
+        },
       },
       llm: {
         resolveModelInfo: async () => ({
           reasoning: { efforts: ['low', 'medium', 'high'] },
         }),
       },
-      inheritReasoningEffort: true,
+      policy: resolvePolicySummaryTarget(
+        { summarizationProvider: 'openai', summarizationModel: 'gpt-4o-mini' },
+        { provider: 'deepseek', model: 'deepseek-reasoner' },
+      ),
+      explicitReasoningEffort: 'medium',
+    })
+    expect(policyIndependent).toMatchObject({
+      reasoningEffort: 'medium',
+      source: 'explicit',
+      summaryTarget: { provider: 'openai', model: 'gpt-4o-mini' },
+    })
+  })
+
+  it('drops unsupported explicit efforts so native behavior stays intact', async () => {
+    const unsupported = await resolveSummaryEffort({
+      agent: {
+        options: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' },
+      },
+      llm: {
+        resolveModelInfo: async () => ({
+          reasoning: { efforts: ['low', 'medium', 'high'] },
+        }),
+      },
+      explicitReasoningEffort: 'max',
     })
     expect(unsupported).toMatchObject({
       reasoningEffort: undefined,
@@ -77,52 +109,125 @@ describe('compaction reasoningEffort inheritance', () => {
     })
   })
 
-  it('scopes reasoningEffort to each concurrent compaction call without mutating shared llm state', async () => {
+  it('overrides natively populated options.reasoningEffort on compaction calls without mutating shared llm state', async () => {
+    expect(shouldAttachCompactionEffort({ purpose: 'compaction', reasoningEffort: 'max' })).toBe(true)
+    expect(shouldAttachCompactionEffort({ reasoningEffort: 'high' })).toBe(true)
+    expect(shouldAttachCompactionEffort({ purpose: 'title', reasoningEffort: 'max' })).toBe(false)
+    expect(shouldAttachCompactionEffort(null)).toBe(false)
+
     const seen: Array<{ tag: unknown; effort: unknown; purpose: unknown }> = []
     const llm: LlmServiceLike = {
       stream(options) {
         seen.push({ tag: options.tag, effort: options.reasoningEffort, purpose: options.purpose })
         return { ok: true }
       },
-      resolveModelInfo: async () => ({ reasoning: { efforts: ['low', 'high', 'max'] } }),
+      resolveModelInfo: async (_provider, model) => ({
+        reasoning: { efforts: model === 'no-max' ? ['low', 'high'] : ['low', 'high', 'max'] },
+      }),
     }
     const engine: CompactionEngineLike = {
       ctx: { llm },
-      config: {},
+      config: {
+        modelPolicies: [
+          { provider: 'deepseek', model: 'm-policy', summarizationReasoningEffort: 'max' },
+        ],
+      },
       async summarize(this: CompactionEngineLike, input) {
         await new Promise(resolve => setTimeout(resolve, 5))
-        this.ctx!.llm!.stream({ tag: input, purpose: 'compaction' })
-        this.ctx!.llm!.stream({ tag: `${String(input)}-other`, purpose: 'title' })
+        // Simulate dsh-compaction-basic@0.4.0-rc.1 natively populating reasoningEffort.
+        this.ctx!.llm!.stream({ tag: input, purpose: 'compaction', reasoningEffort: 'high' })
+        this.ctx!.llm!.stream({ tag: `${String(input)}-default-purpose`, reasoningEffort: 'high' })
+        this.ctx!.llm!.stream({ tag: `${String(input)}-other`, purpose: 'title', reasoningEffort: 'high' })
         return input
       },
     }
     const dispose = installCompactionEffortBridge(
       engine,
       llm,
-      () => ({ compactionInheritEffort: true, compactionReasoningEffort: '' }),
+      () => ({ compactionReasoningEffort: 'low' }),
     )
 
     await Promise.all([
-      engine.summarize('s-max', {
-        session: { requestHeader: () => ({ config: { provider: 'deepseek', model: 'm1', reasoningEffort: 'max' } }) },
+      engine.summarize('s-override', {
+        session: { requestHeader: () => ({ config: { provider: 'deepseek', model: 'm1', reasoningEffort: 'high' } }) },
       }),
-      engine.summarize('s-low', {
-        session: { requestHeader: () => ({ config: { provider: 'deepseek', model: 'm1', reasoningEffort: 'low' } }) },
+      engine.summarize('s-policy', {
+        session: { requestHeader: () => ({ config: { provider: 'deepseek', model: 'm-policy', reasoningEffort: 'high' } }) },
       }),
-      Promise.resolve().then(() => llm.stream({ tag: 'direct', purpose: 'compaction' })),
+      Promise.resolve().then(() => llm.stream({ tag: 'direct', purpose: 'compaction', reasoningEffort: 'high' })),
     ])
 
-    expect(seen).toContainEqual({ tag: 's-max', effort: 'max', purpose: 'compaction' })
-    expect(seen).toContainEqual({ tag: 's-max-other', effort: undefined, purpose: 'title' })
-    expect(seen).toContainEqual({ tag: 's-low', effort: 'low', purpose: 'compaction' })
-    expect(seen).toContainEqual({ tag: 'direct', effort: undefined, purpose: 'compaction' })
+    expect(seen).toContainEqual({ tag: 's-override', effort: 'low', purpose: 'compaction' })
+    expect(seen).toContainEqual({ tag: 's-override-default-purpose', effort: 'low', purpose: undefined })
+    expect(seen).toContainEqual({ tag: 's-override-other', effort: 'high', purpose: 'title' })
+    expect(seen).toContainEqual({ tag: 's-policy', effort: 'max', purpose: 'compaction' })
+    expect(seen).toContainEqual({ tag: 'direct', effort: 'high', purpose: 'compaction' })
 
     dispose()
-    await engine.summarize('after-dispose', {
-      session: { requestHeader: () => ({ config: { provider: 'deepseek', model: 'm1', reasoningEffort: 'max' } }) },
+
+    // Unsupported explicit override leaves native reasoningEffort untouched.
+    const disposeUnsupported = installCompactionEffortBridge(
+      engine,
+      llm,
+      () => ({ compactionReasoningEffort: 'max' }),
+    )
+    await engine.summarize('s-unsupported', {
+      session: { requestHeader: () => ({ config: { provider: 'deepseek', model: 'no-max', reasoningEffort: 'high' } }) },
     })
-    expect(seen.find(row => row.tag === 'after-dispose')?.effort).toBeUndefined()
+    expect(seen).toContainEqual({ tag: 's-unsupported', effort: 'high', purpose: 'compaction' })
+    disposeUnsupported()
+
+    // Fallback path when engine.ctx is absent uses AsyncLocalStorage on llm.stream and still overrides native effort.
+    const ctxlessEngine: CompactionEngineLike = {
+      config: {},
+      async summarize(input) {
+        llm.stream({ tag: input, purpose: 'compaction', reasoningEffort: 'high' })
+        return input
+      },
+    }
+    const disposeCtxless = installCompactionEffortBridge(
+      ctxlessEngine,
+      llm,
+      () => ({ compactionReasoningEffort: 'low' }),
+    )
+    await ctxlessEngine.summarize('s-ctxless', {
+      session: { requestHeader: () => ({ config: { provider: 'deepseek', model: 'm1', reasoningEffort: 'high' } }) },
+    })
+    expect(seen).toContainEqual({ tag: 's-ctxless', effort: 'low', purpose: 'compaction' })
+    disposeCtxless()
+
+    await engine.summarize('after-dispose', {
+      session: { requestHeader: () => ({ config: { provider: 'deepseek', model: 'm1', reasoningEffort: 'high' } }) },
+    })
+    expect(seen.find(row => row.tag === 'after-dispose')?.effort).toBe('high')
     expect(createScopedSummarizeReceiver(engine, undefined)).toBe(engine)
+  })
+
+  it('installs no compaction patch under default config and accepts legacy compactionInheritEffort config', () => {
+    const legacyRaw = { compactionInheritEffort: false }
+    const parsedSchema = Config(legacyRaw as never)
+    expect(parsedSchema.compactionReasoningEffort).toBe('')
+    const resolvedLegacy = resolveConfig(parsedSchema)
+    expect(resolvedLegacy.compactionReasoningEffort).toBe('')
+
+    const legacyWithOverride = resolveConfig(Config({ compactionInheritEffort: false, compactionReasoningEffort: 'low' } as never))
+    expect(legacyWithOverride.compactionReasoningEffort).toBe('low')
+
+    const injectedDeps: string[][] = []
+    const ctx = {
+      inject: (deps: string[], fn: (inner: unknown) => void) => {
+        injectedDeps.push(deps)
+        return fn
+      },
+      effect: () => () => {},
+      on: () => () => {},
+    }
+
+    installRuntimeTuning(ctx as never, resolveConfig({ streamStallSeconds: 0, progressNoteMinutes: 0 }))
+    expect(injectedDeps).toEqual([])
+
+    installRuntimeTuning(ctx as never, resolveConfig({ streamStallSeconds: 0, progressNoteMinutes: 0, compactionReasoningEffort: 'low' }))
+    expect(injectedDeps).toEqual([['compaction', 'llm']])
   })
 })
 
@@ -180,7 +285,7 @@ describe('silent-turn progress note', () => {
           return () => listeners.delete(name)
         },
       }
-      installRuntimeTuning(ctx as never, resolveConfig({ streamStallSeconds: 0, compactionInheritEffort: false }))
+      installRuntimeTuning(ctx as never, resolveConfig({ streamStallSeconds: 0 }))
 
       const topNotes: any[] = []
       const subNotes: any[] = []

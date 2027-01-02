@@ -1,4 +1,4 @@
-// Embed MapLibre's official browser worker as data in the single client module.
+// Embed MapLibre's official browser worker as data in the on-demand map module.
 // DSH creates no extra module-table entries and the model never supplies code.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'

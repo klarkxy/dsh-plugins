@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { posix } from 'node:path'
+import { posix, win32 } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -34,7 +34,7 @@ import {
   type ViewAnswerMetadata,
   type ViewSnapshot,
 } from './contracts.ts'
-import { fileAddressFor, isAbsoluteWorkspacePath, sessionFileAddress, sessionFileOf } from './file-address.ts'
+import { fileAddressFor, isAbsoluteWorkspacePath, resolveWorkspacePath, sessionFileAddress, sessionFileOf, workspaceLocationOf, type WorkspaceLocation } from './file-address.ts'
 import { precheckCanvasHtml, type CanvasPrecheckFinding } from './canvas/precheck.ts'
 
 export const name = 'deep-view'
@@ -108,7 +108,7 @@ export function handoffPendingSession(
         probe.sessionId = target
         const parsed = sessionFileOf(probe.address)
         if (parsed && parsed.sessionId === source) {
-          probe.address = sessionFileAddress(target, parsed.path)
+          probe.address = sessionFileAddress(target, parsed.path, parsed.hostId)
         }
       }
     }
@@ -234,7 +234,10 @@ function resolveView(title: unknown, view: unknown, base: ViewSnapshot | undefin
   // the title statement alone keeps the heading the current card already shows
   // instead of the empty or older title the merged source compiles to.
   const inherited = base !== undefined && patch !== undefined && !patchRewritesTitle(view) ? base.title : undefined
-  const shown = checkedShown(title === undefined || title === null ? (inherited ?? compiled.shown.title) : title, compiled.shown.view)
+  // A blank tool title defers to the compiled card title. Re-validating the
+  // normalized view cannot recover a root node title, so never pass it empty.
+  const missingTitle = title === undefined || title === null || (typeof title === 'string' && title.trim() === '')
+  const shown = checkedShown(missingTitle ? (inherited ?? compiled.shown.title) : title, compiled.shown.view)
   if (!isShown(shown)) return { error: shown.error }
   // The stored source is what the next patch merges into, so it keeps the
   // heading this card actually showed.
@@ -518,18 +521,204 @@ export function createAskViewTool(
   }
 }
 
+/** Verified execution host in DSH 0.4 `WorkspaceFileScope`. */
+export type WorkspaceFileHost =
+  | { readonly kind: 'local' }
+  | { readonly kind: 'exec-host'; readonly id: string }
+
+/** Authorized `(host, rootDir)` binding in DSH 0.4 `WorkspaceFileScope`. */
+export type WorkspaceRootBinding = {
+  readonly host: WorkspaceFileHost
+  readonly rootDir: string
+}
+
+/** Authorized filesystem scope for DSH 0.4 `@deepseek-ai/dsh-api-workspace-files`. */
+export type WorkspaceFileScope = {
+  readonly sessionId: string
+  readonly roots: readonly WorkspaceRootBinding[]
+}
+
+/** Legacy DSH 0.3 scope shape returned by `0.3.x` `workspaceFiles.scopeOf`. */
+export type LegacyWorkspaceFileScope = {
+  readonly sessionId: string
+  readonly workspaceRoot: string
+}
+
+export type WorkspaceFileStatLike = {
+  readonly absolutePath?: string
+  readonly bytes?: number
+  /** Legacy size field accepted from older mocks/hosts. */
+  readonly size?: number
+}
+
+export type WorkspaceByteReadOptionsLike = {
+  readonly baseFile?: string
+  readonly range?: { readonly offset?: number; readonly length?: number }
+}
+
 /** Host workspace-file service reached through optional injection; absent keeps the tool working. */
 export type CanvasServices = {
   workspaceFiles?: {
-    stat(scope: { sessionId: string; workspaceRoot: string }, path: string, signal: AbortSignal): Promise<{ absolutePath?: string; size?: number }>
-    readBytes?(scope: { sessionId: string; workspaceRoot: string }, path: string, signal: AbortSignal): Promise<{ data?: Uint8Array } | Uint8Array>
+    scopeOf?(sessionId: string, signal?: AbortSignal): Promise<WorkspaceFileScope | LegacyWorkspaceFileScope | undefined>
+    stat(scope: WorkspaceFileScope, location: WorkspaceLocation, signal: AbortSignal): Promise<WorkspaceFileStatLike>
+    readBytes?(
+      scope: WorkspaceFileScope,
+      location: WorkspaceLocation,
+      options: WorkspaceByteReadOptionsLike,
+      signal: AbortSignal,
+    ): Promise<{ readonly data?: Uint8Array; readonly absolutePath?: string } | Uint8Array>
   }
-  sandboxPolicy?: { workspaceRoot?: string }
+  sandboxPolicy?: {
+    readonly workspaceRoot?: string
+    readonly additionalWritableRoots?: readonly string[]
+    resolve?(request?: { readonly session?: unknown }): {
+      readonly workspaceRoot?: string
+      readonly additionalWritableRoots?: readonly string[]
+    }
+  }
+  workingDirectory?: {
+    get?(session: unknown): string | undefined
+    host?(session: unknown): { readonly id: string; readonly cwd: string } | undefined
+  }
+  workspaceRegistry?: {
+    resolveBySession?(sessionId: string): { readonly defaultEnvironmentId?: string } | undefined
+    readonly environments?: {
+      get?(id: string): { readonly resources?: readonly { readonly kind?: string; readonly path?: string }[] } | undefined
+    }
+  }
 }
 
 export type ShowCanvasToolOptions = {
   makeId?: () => string
   probeTimeoutMs?: number
+}
+
+type LegacyWorkspaceFilesStat = (scope: LegacyWorkspaceFileScope, path: string, signal: AbortSignal) => Promise<WorkspaceFileStatLike>
+type LegacyWorkspaceFilesReadBytes = (
+  scope: LegacyWorkspaceFileScope,
+  path: string,
+  signal: AbortSignal,
+) => Promise<{ readonly data?: Uint8Array; readonly absolutePath?: string } | Uint8Array>
+
+type ResolvedCanvasWorkspace =
+  | {
+      readonly mode: 'v0.4'
+      readonly scope: WorkspaceFileScope | undefined
+      readonly activeRoot: string | undefined
+      readonly hostId: string | undefined
+    }
+  | {
+      readonly mode: 'v0.3'
+      readonly legacyScope: LegacyWorkspaceFileScope
+      readonly activeRoot: string
+      readonly hostId: undefined
+    }
+
+function isV04WorkspaceFileScope(value: unknown): value is WorkspaceFileScope {
+  return isRecord(value) && typeof value.sessionId === 'string' && Array.isArray(value.roots)
+}
+
+function isLegacyWorkspaceFileScope(value: unknown): value is LegacyWorkspaceFileScope {
+  return isRecord(value) && typeof value.sessionId === 'string' && typeof value.workspaceRoot === 'string' && !('roots' in value)
+}
+
+function statByteLengthOf(stat: WorkspaceFileStatLike | undefined): number | undefined {
+  const raw = typeof stat?.bytes === 'number' ? stat.bytes : stat?.size
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? Math.trunc(raw) : undefined
+}
+
+async function resolveCanvasWorkspace(
+  agent: AgentLike,
+  services: CanvasServices,
+  signal: AbortSignal,
+): Promise<ResolvedCanvasWorkspace> {
+  const header = isRecord(agent.session) && isRecord(agent.session.header) ? agent.session.header : undefined
+  const headerCwd = typeof header?.cwd === 'string' && header.cwd !== '' ? header.cwd : undefined
+  const { workspaceFiles, sandboxPolicy, workingDirectory, workspaceRegistry } = services
+  const rawHost = typeof workingDirectory?.host === 'function' ? workingDirectory.host(agent.session) : undefined
+  const execHost = isRecord(rawHost) && typeof rawHost.id === 'string' && rawHost.id !== '' && typeof rawHost.cwd === 'string' && rawHost.cwd !== ''
+    ? { id: rawHost.id, cwd: rawHost.cwd }
+    : undefined
+  let resolvedPolicy: { readonly workspaceRoot?: string; readonly additionalWritableRoots?: readonly string[] } | undefined
+  if (typeof sandboxPolicy?.resolve === 'function') {
+    try {
+      resolvedPolicy = sandboxPolicy.resolve({ session: agent.session })
+    } catch {
+      resolvedPolicy = undefined
+    }
+  }
+  const workingDir = typeof workingDirectory?.get === 'function' ? workingDirectory.get(agent.session) : undefined
+  const localCwd = (typeof workingDir === 'string' && workingDir !== '' ? workingDir : undefined)
+    ?? (typeof resolvedPolicy?.workspaceRoot === 'string' && resolvedPolicy.workspaceRoot !== '' ? resolvedPolicy.workspaceRoot : undefined)
+    ?? headerCwd
+    ?? (typeof sandboxPolicy?.workspaceRoot === 'string' && sandboxPolicy.workspaceRoot !== '' ? sandboxPolicy.workspaceRoot : undefined)
+
+  const extraLocalRoots: string[] = []
+  const addLocalRoot = (candidate: unknown) => {
+    if (typeof candidate === 'string' && candidate !== '' && isAbsoluteWorkspacePath(candidate) && !extraLocalRoots.includes(candidate)) {
+      extraLocalRoots.push(candidate)
+    }
+  }
+  for (const root of resolvedPolicy?.additionalWritableRoots ?? []) addLocalRoot(root)
+  for (const root of sandboxPolicy?.additionalWritableRoots ?? []) addLocalRoot(root)
+  try {
+    const defaultEnvId = workspaceRegistry?.resolveBySession?.(agent.id)?.defaultEnvironmentId
+    if (typeof defaultEnvId === 'string' && defaultEnvId !== '') {
+      const resources = workspaceRegistry?.environments?.get?.(defaultEnvId)?.resources
+      if (Array.isArray(resources)) {
+        for (const res of resources) {
+          if (isRecord(res) && res.kind === 'dir') addLocalRoot(res.path)
+        }
+      }
+    }
+  } catch {
+    // Environment lookup is best-effort enrichment for fallback scope construction.
+  }
+
+  if (workspaceFiles && typeof workspaceFiles.scopeOf === 'function') {
+    let scoped: WorkspaceFileScope | LegacyWorkspaceFileScope | undefined
+    try {
+      scoped = await workspaceFiles.scopeOf(agent.id, signal)
+    } catch (error) {
+      if (signal.aborted) throw error
+      scoped = undefined
+    }
+    if (isV04WorkspaceFileScope(scoped)) {
+      const primary = scoped.roots[0]
+      const hostId = primary?.host.kind === 'exec-host' ? primary.host.id : undefined
+      const activeRoot = primary?.rootDir ?? execHost?.cwd ?? localCwd
+      return { mode: 'v0.4', scope: scoped, activeRoot, hostId }
+    }
+    if (isLegacyWorkspaceFileScope(scoped)) {
+      return { mode: 'v0.3', legacyScope: scoped, activeRoot: scoped.workspaceRoot, hostId: undefined }
+    }
+  }
+
+  const hostId = execHost?.id
+  const activeRoot = execHost?.cwd ?? localCwd
+  if (activeRoot === undefined) {
+    return { mode: 'v0.4', scope: undefined, activeRoot: undefined, hostId }
+  }
+  const hasV04Signals = hostId !== undefined || workspaceRegistry?.environments !== undefined
+  if (!hasV04Signals) {
+    return {
+      mode: 'v0.3',
+      legacyScope: { sessionId: agent.id, workspaceRoot: activeRoot },
+      activeRoot,
+      hostId: undefined,
+    }
+  }
+  const roots: WorkspaceRootBinding[] = [
+    hostId !== undefined
+      ? { host: { kind: 'exec-host', id: hostId }, rootDir: activeRoot }
+      : { host: { kind: 'local' }, rootDir: activeRoot },
+  ]
+  if (hostId === undefined) {
+    for (const dir of extraLocalRoots) {
+      if (dir !== activeRoot) roots.push({ host: { kind: 'local' }, rootDir: dir })
+    }
+  }
+  return { mode: 'v0.4', scope: { sessionId: agent.id, roots }, activeRoot, hostId }
 }
 
 function toWorkspaceRelativePath(workspaceRoot: string | undefined, targetPath: string): string | undefined {
@@ -569,16 +758,46 @@ function resolveRelativeWorkspacePath(
   return joined
 }
 
+function resolveRelativeAbsolutePath(baseFileAbs: string, relativeDepPath: string): string | undefined {
+  if (relativeDepPath === '' || relativeDepPath.includes('\\') || relativeDepPath.includes('\0')
+    || relativeDepPath.startsWith('/') || /^[a-z][a-z\d+.-]*:/iu.test(relativeDepPath)) {
+    return undefined
+  }
+  if (!isAbsoluteWorkspacePath(baseFileAbs)) return undefined
+  const paths = baseFileAbs.startsWith('/') && !baseFileAbs.startsWith('//') ? posix : win32
+  return paths.resolve(paths.dirname(baseFileAbs), relativeDepPath)
+}
+
+async function statWorkspaceFile(
+  workspaceFiles: NonNullable<CanvasServices['workspaceFiles']>,
+  workspace: ResolvedCanvasWorkspace,
+  targetPath: string,
+  signal: AbortSignal,
+): Promise<WorkspaceFileStatLike> {
+  if (workspace.mode === 'v0.3') {
+    return await (workspaceFiles.stat as unknown as LegacyWorkspaceFilesStat)(workspace.legacyScope, targetPath, signal)
+  }
+  const resolved = resolveWorkspacePath(workspace.activeRoot, targetPath)
+  return await workspaceFiles.stat(workspace.scope!, workspaceLocationOf(resolved, workspace.hostId), signal)
+}
+
 async function readWorkspaceUtf8(
   workspaceFiles: CanvasServices['workspaceFiles'],
-  scope: { sessionId: string; workspaceRoot: string },
-  relativePath: string,
+  workspace: ResolvedCanvasWorkspace,
+  targetPath: string,
   absolutePath: string | undefined,
   signal: AbortSignal,
 ): Promise<string | undefined> {
   if (typeof workspaceFiles?.readBytes === 'function') {
     try {
-      const result = await workspaceFiles.readBytes(scope, relativePath, signal)
+      const result = workspace.mode === 'v0.3'
+        ? await (workspaceFiles.readBytes as unknown as LegacyWorkspaceFilesReadBytes)(workspace.legacyScope, targetPath, signal)
+        : await workspaceFiles.readBytes(
+            workspace.scope!,
+            workspaceLocationOf(absolutePath ?? resolveWorkspacePath(workspace.activeRoot, targetPath), workspace.hostId),
+            {},
+            signal,
+          )
       const bytes = result instanceof Uint8Array
         ? result
         : isRecord(result) && result.data instanceof Uint8Array
@@ -591,7 +810,7 @@ async function readWorkspaceUtf8(
       return undefined
     }
   }
-  if (typeof absolutePath === 'string' && absolutePath !== '') {
+  if (workspace.hostId === undefined && typeof absolutePath === 'string' && absolutePath !== '') {
     try {
       const buf = await readFile(absolutePath, { signal })
       if (buf.byteLength <= MAX_PRECHECK_BYTES) return buf.toString('utf8')
@@ -663,27 +882,32 @@ export function createShowCanvasTool(
       if (exec.signal?.aborted) {
         return { owner: CANVAS_OWNER, status: 'cancelled', path, summary: 'Canvas preview was cancelled before it could be opened.' }
       }
-      const header = isRecord(agent.session) && isRecord(agent.session.header) ? agent.session.header : undefined
-      const cwd = typeof header?.cwd === 'string' && header.cwd !== '' ? header.cwd : undefined
-      const { workspaceFiles, sandboxPolicy } = services.current
-      const workspaceRoot = cwd ?? (typeof sandboxPolicy?.workspaceRoot === 'string' && sandboxPolicy.workspaceRoot !== '' ? sandboxPolicy.workspaceRoot : undefined)
+      const { workspaceFiles } = services.current
       let absolutePath: string | undefined
       let statByteLength: number | undefined
       const signal = exec.signal ? AbortSignal.any([exec.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000)
-      if (workspaceFiles && workspaceRoot !== undefined) {
-        const scope = { sessionId: agent.id, workspaceRoot }
+      let workspace: ResolvedCanvasWorkspace
+      try {
+        workspace = await resolveCanvasWorkspace(agent, services.current, signal)
+      } catch {
+        if (exec.signal?.aborted) {
+          return { owner: CANVAS_OWNER, status: 'cancelled', path, summary: 'Canvas preview was cancelled because the turn was aborted.' }
+        }
+        workspace = { mode: 'v0.4', scope: undefined, activeRoot: undefined, hostId: undefined }
+      }
+      const canStatWorkspace = workspaceFiles !== undefined
+        && (workspace.mode === 'v0.3' || workspace.scope !== undefined)
+      if (canStatWorkspace) {
         try {
-          const stat = await workspaceFiles.stat(scope, path, signal)
+          const stat = await statWorkspaceFile(workspaceFiles, workspace, path, signal)
           absolutePath = typeof stat?.absolutePath === 'string' ? stat.absolutePath : undefined
-          if (typeof stat?.size === 'number' && Number.isFinite(stat.size) && stat.size >= 0) {
-            statByteLength = Math.trunc(stat.size)
-          }
+          statByteLength = statByteLengthOf(stat)
         } catch (error) {
           logger?.debug('canvas.missing', 'show_canvas stat failed.', { sessionId: agent.id, path, reason: error instanceof Error ? error.message : String(error) })
           return { owner: CANVAS_OWNER, status: 'missing', path, summary: `File "${path}" is missing or unreadable; create it with the write tool first, then call show_canvas.` }
         }
       }
-      const address = fileAddressFor(agent.id, workspaceRoot, absolutePath ?? path)
+      const address = fileAddressFor(agent.id, workspace.activeRoot, absolutePath ?? path, workspace.hostId)
       const title = typeof input.title === 'string' ? input.title : undefined
       const surface: CanvasSurface = input.surface === 'inline' ? 'inline' : 'sidebar'
       const preferredWidth = clampCanvasPreferredWidth(input.preferred_width)
@@ -735,19 +959,23 @@ export function createShowCanvasTool(
       }
 
       let staticFindings: CanvasPrecheckFinding[] = []
-      if (workspaceFiles && workspaceRoot !== undefined) {
-        const scope = { sessionId: agent.id, workspaceRoot }
-        const readKey = toWorkspaceRelativePath(workspaceRoot, absolutePath ?? path) ?? path
-        const htmlText = await readWorkspaceUtf8(workspaceFiles, scope, readKey, absolutePath, signal)
+      if (canStatWorkspace) {
+        const rootFileAbs = absolutePath ?? resolveWorkspacePath(workspace.activeRoot, path)
+        const readKey = workspace.mode === 'v0.3'
+          ? (toWorkspaceRelativePath(workspace.activeRoot, absolutePath ?? path) ?? path)
+          : rootFileAbs
+        const htmlText = await readWorkspaceUtf8(workspaceFiles, workspace, readKey, absolutePath, signal)
         if (htmlText !== undefined) {
           staticFindings = await precheckCanvasHtml(htmlText, path, async (relativeDep, meta) => {
-            const depWorkspacePath = resolveRelativeWorkspacePath(absolutePath ?? path, relativeDep, workspaceRoot)
-            if (depWorkspacePath === undefined) return { exists: false }
+            const depTarget = workspace.mode === 'v0.3'
+              ? resolveRelativeWorkspacePath(absolutePath ?? path, relativeDep, workspace.activeRoot)
+              : resolveRelativeAbsolutePath(rootFileAbs, relativeDep)
+            if (depTarget === undefined) return { exists: false }
             try {
-              const depStat = await workspaceFiles.stat(scope, depWorkspacePath, signal)
+              const depStat = await statWorkspaceFile(workspaceFiles, workspace, depTarget, signal)
               if (meta?.kind === 'image') return { exists: true }
               const depAbs = typeof depStat?.absolutePath === 'string' ? depStat.absolutePath : undefined
-              const depText = await readWorkspaceUtf8(workspaceFiles, scope, depWorkspacePath, depAbs, signal)
+              const depText = await readWorkspaceUtf8(workspaceFiles, workspace, depTarget, depAbs, signal)
               return { exists: true, ...(depText !== undefined ? { text: depText } : {}) }
             } catch {
               return { exists: false }
@@ -827,9 +1055,11 @@ export function createRpc(
   waiters: Map<string, PendingWaiter> = new Map(),
   latest: Map<string, ViewSnapshot> = new Map(),
   canvasProbes: Map<string, CanvasProbeWaiter> = new Map(),
+  selectionFollowups = false,
 ) {
   const claims = new Set<string>()
   return async (endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult> => {
+    if (endpoint === 'preferences') return ok({ selectionFollowups })
     if (!isRecord(payload) || !short(payload.sessionId, 200)) return fail('bad-request', 'A bounded sessionId is required')
     const sessionId = resolveSessionId(redirects, payload.sessionId)
     if (endpoint === 'canvas.probe') {
@@ -842,7 +1072,10 @@ export function createRpc(
         if (callId !== undefined && probe.callId === callId) { matched = probe; break }
         if (callId === undefined && address !== undefined) {
           if (probe.address === address) { matched = probe; break }
-          if (targetFile !== undefined && sessionFileOf(probe.address)?.path === targetFile.path) { matched = probe; break }
+          if (targetFile !== undefined) {
+            const probeFile = sessionFileOf(probe.address)
+            if (probeFile !== undefined && probeFile.path === targetFile.path && probeFile.hostId === targetFile.hostId) { matched = probe; break }
+          }
         }
       }
       const descriptor: CanvasProbeDescriptor | null = matched
@@ -1056,6 +1289,16 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
     canvasServices.current.sandboxPolicy = scope.sandboxPolicy
     scope.effect(() => () => { canvasServices.current.sandboxPolicy = undefined })
   })
+  ctx.inject?.(['workingDirectory'], injected => {
+    const scope = injected as Context & CanvasServices
+    canvasServices.current.workingDirectory = scope.workingDirectory
+    scope.effect(() => () => { canvasServices.current.workingDirectory = undefined })
+  })
+  ctx.inject?.(['workspaceRegistry'], injected => {
+    const scope = injected as Context & CanvasServices
+    canvasServices.current.workspaceRegistry = scope.workspaceRegistry
+    scope.effect(() => () => { canvasServices.current.workspaceRegistry = undefined })
+  })
   ctx.effect(() => host.skills.register({
     name: 'deep-view',
     description: DEEP_VIEW_SKILL_DESCRIPTION,
@@ -1167,5 +1410,5 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
     pending.delete(resolvedId)
     supersedeSessionWaiters(waiters, resolvedId, 'The question card was superseded by a new user message.')
   }), 'deep-view.close-pending')
-  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes), { logger }), 'deep-view.rpc')
+  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes, config?.selectionFollowups === true), { logger }), 'deep-view.rpc')
 }

@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-unrestricted",
-  "version": "0.4.16",
+  "version": "0.4.20",
   "description": "Unrestricted: a session preset that removes the limits on what the model answers and delivers complete results, only in sessions that pick it. May get your account banned.",
   "icon": "./icon.svg",
   "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/unrestricted/",
@@ -75,7 +75,7 @@
   },
   "engines": {
     "node": ">=24.0.0",
-    "dsh": ">=0.3.0-rc.1"
+    "dsh": ">=0.4.0-rc.1"
   },
   "scripts": {
     "build": "tsdown && node ../../scripts/editor-plugins/wrap-client.mjs @klarkxy/dsh-unrestricted",
@@ -116,18 +116,18 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.1",
-    "@deepseek-ai/dsh": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-agent": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-agent-preset-registry": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-session": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-web-app": "0.3.0-rc.5",
-    "@deepseek-ai/schemastery": "3.20.1",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-agent-preset-registry": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-web-app": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "3.21.0",
     "@klarkxy/dsh-plugin-kit": "workspace:*"
   },
   "dshRelease": {
-    "contentHash": "fdf77443517ea2192f96bf627f2e3ef21ee9ce7d74ab08533795cc56a146464e"
+    "contentHash": "ee64452a7917d09825ea20b22debf7378635bac3968b6e33ddeb59568b9fd4b9"
   }
 }

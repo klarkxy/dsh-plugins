@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useSyncExternalStore } from 'react'
+import { createContext, useContext } from 'react'
 
 /** Host locale tier the plugin copy is written in; anything not Chinese reads English. */
 export type ZhihuLocale = 'zh' | 'en'
@@ -90,7 +90,7 @@ export function clientText(text: ClientText, t: Translate): string {
   const separator = text.indexOf('：')
   if (separator > 0 && /^[a-z-]+$/.test(text.slice(0, separator))) {
     const code = text.slice(0, separator)
-    if (code === 'token-missing') return t('未配置有效的知乎 Access Secret，请到设置页配置。', 'A valid Zhihu Access Secret is missing. Configure it on the Settings tab.')
+    if (code === 'token-missing') return t('未配置有效的知乎 Access Secret，请到「插件 → 知乎 → 设置」配置。', 'A valid Zhihu Access Secret is missing. Configure it in Plugins → Zhihu → Settings.')
     const detail = text.slice(separator + 1)
     return `${code}: ${diagnosticText(detail, t)}`
   }
@@ -118,11 +118,4 @@ const TRANSLATORS: Record<ZhihuLocale, Translate> = { zh: translator('zh'), en: 
 
 export function useT(): Translate {
   return TRANSLATORS[useZhihuLocale()]
-}
-
-/** Follow the host locale when the service is present; standalone renders stay Chinese. */
-export function useHostLocale(service: HostLocaleService | undefined): ZhihuLocale {
-  const subscribe = useCallback((listener: () => void) => (service ? service.subscribe(listener) : () => {}), [service])
-  const snapshot = useCallback(() => (service ? service.getSnapshot().active : 'zh'), [service])
-  return zhihuLocale(useSyncExternalStore(subscribe, snapshot, snapshot))
 }

@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
-import { AUXILIARY_MODEL_SERVICE } from './contracts.ts'
 import { callLlmText, resolveFeatureModel, type LlmTextCaller, type LlmTextRequest } from './llm-call.ts'
 
 const request = (signal = new AbortController().signal): LlmTextRequest => ({
@@ -127,29 +126,49 @@ describe('native text call ownership', () => {
   })
 })
 
-describe('resolveFeatureModel auxiliary tier', () => {
-  const auxHost = (model: unknown) => ({ root: { get: (name: string) => name === AUXILIARY_MODEL_SERVICE
-    ? { snapshot: () => ({ revision: 1, model }) }
-    : undefined } })
-
-  it('prefers the shared default over session and host fallbacks', () => {
-    const host = { ...auxHost({ provider: 'aux-p', model: 'aux-m' }),
-      agentDefaultModel: { currentSelection: () => ({ provider: 'host-p', model: 'host-m' }) } }
-    expect(resolveFeatureModel(host, undefined, 's')).toEqual({ provider: 'aux-p', model: 'aux-m' })
+describe('resolveFeatureModel', () => {
+  const sessionHost = (options: {
+    pending?: { provider: string; model: string; reasoningEffort?: string } | null
+    recorded?: { provider: string; model: string; reasoningEffort?: string }
+    adapterDefaultEffort?: boolean
+    hostDefault?: { provider: string; model: string; reasoningEffort?: string }
+  }) => ({
+    agents: {
+      get: (id: string) => id === 's'
+        ? {
+            session: {
+              requestHeader: () => options.recorded
+                ? {
+                    config: options.recorded,
+                    ...(options.adapterDefaultEffort ? { adapterDefaults: { reasoningEffort: true } } : {}),
+                  }
+                : undefined,
+            },
+          }
+        : undefined,
+    },
+    sessionProjections: {
+      stateOf: () => ({ pending: options.pending }),
+    },
+    agentDefaultModel: {
+      currentSelection: () => options.hostDefault,
+    },
   })
 
-  it('keeps the explicit feature override first and falls back when aux is unset', () => {
-    const host = { ...auxHost({ provider: 'aux-p', model: 'aux-m' }),
-      agentDefaultModel: { currentSelection: () => ({ provider: 'host-p', model: 'host-m' }) } }
-    expect(resolveFeatureModel(host, { provider: 'f-p', model: 'f-m' }, 's')).toEqual({ provider: 'f-p', model: 'f-m' })
-    const unset = { ...auxHost(null), agentDefaultModel: { currentSelection: () => ({ provider: 'host-p', model: 'host-m' }) } }
-    expect(resolveFeatureModel(unset, undefined, 's')).toEqual({ provider: 'host-p', model: 'host-m' })
+  it('prefers explicit saved route, then pending session, then recorded session, then host default', () => {
+    const saved = { provider: 'f-p', model: 'f-m', reasoningEffort: 'low' }
+    const pending = { provider: 'pend-p', model: 'pend-m', reasoningEffort: 'high' }
+    const recorded = { provider: 'rec-p', model: 'rec-m', reasoningEffort: 'medium' }
+    const hostDefault = { provider: 'host-p', model: 'host-m' }
+
+    const full = sessionHost({ pending, recorded, hostDefault })
+    expect(resolveFeatureModel(full, saved, 's')).toEqual(saved)
+    expect(resolveFeatureModel(full, undefined, 's')).toEqual(pending)
+    expect(resolveFeatureModel(sessionHost({ pending: null, recorded, hostDefault }), undefined, 's')).toEqual(recorded)
+    expect(resolveFeatureModel(sessionHost({ pending: null, recorded, adapterDefaultEffort: true, hostDefault }), undefined, 's'))
+      .toEqual({ provider: 'rec-p', model: 'rec-m' })
+    expect(resolveFeatureModel(sessionHost({ hostDefault }), undefined, 's')).toEqual(hostDefault)
+    expect(resolveFeatureModel(full, undefined, 'other')).toEqual(hostDefault)
     expect(resolveFeatureModel({}, undefined, 's')).toBeUndefined()
-  })
-
-  it('propagates a sticky store failure instead of falling back', () => {
-    const host = { root: { get: () => ({ snapshot: () => { throw new Error('bad store') } }) },
-      agentDefaultModel: { currentSelection: () => ({ provider: 'host-p', model: 'host-m' }) } }
-    expect(() => resolveFeatureModel(host, undefined, 's')).toThrow('bad store')
   })
 })

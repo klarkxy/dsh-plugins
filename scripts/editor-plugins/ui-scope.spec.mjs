@@ -8,6 +8,7 @@ const plugins = fileURLToPath(new URL('../../plugins/', import.meta.url))
 // Independent of the CSS being checked: deriving roots from its selectors
 // would allow a newly introduced global rule to approve itself.
 const roots = {
+  'dsh-acp-agents': ['.dsh-acp-agents-root'],
   'dsh-context-cleaner': ['.lc-root'],
   'dsh-current-title': ['.ct-root'],
   'dsh-deep-view': ['.dvui-root'],
@@ -25,7 +26,6 @@ const roots = {
   'dsh-tool-graph': ['.tgr-root'],
   'dsh-sidebar-layout': ['.sl-root', '[data-dsh-sidebar-layout'],
   'dsh-unrestricted': ['[data-dsh-unrestricted-warning]'],
-  'dsh-workspace-folders': ['.workspace-folders'],
   'dsh-zhihu': ['.zhihu-panel', '.zs-page'],
 }
 const skip = new Set(['node_modules', 'lib', 'dist', 'coverage', 'test', 'tests'])

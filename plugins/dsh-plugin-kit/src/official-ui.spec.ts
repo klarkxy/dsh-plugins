@@ -15,6 +15,8 @@ const pluginsRoot = join(repoRoot, 'plugins')
  */
 const STRUCTURAL_TOKENS = new Set([
   '--ds-transition-duration-slow',
+  // The conversation shell's shared width axis for transcript, dock cards, composer and takeover cards.
+  '--dsh-chat-content-width',
   '--dsh-dockkit-strip-inline-start',
   '--dsh-frame-leading-clearance',
   '--dsh-menu-anchor',

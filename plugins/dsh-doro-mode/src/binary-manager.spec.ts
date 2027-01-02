@@ -38,6 +38,13 @@ describe('contracts and config persistence', () => {
 
     const invalid = validateDoroConfigPatch({ preset: 'bogus' })
     expect(invalid.ok).toBe(false)
+
+    // #8: Fractional numbers must be rejected rather than truncated to 0 (which disables timeout/idle archive).
+    expect(validateDoroConfigPatch({ timeoutMs: 0.5 }).ok).toBe(false)
+    expect(validateDoroConfigPatch({ idleTtlMs: 0.5 }).ok).toBe(false)
+    expect(validateDoroConfigPatch({ maxResultBytes: 1024.5 }).ok).toBe(false)
+    expect(validateDoroConfigPatch({ maxLogBytes: 2048.9 }).ok).toBe(false)
+    expect(normalizeDoroConfig({ timeoutMs: 0.5, idleTtlMs: 0.5 })).toEqual(DEFAULT_DORO_CONFIG)
   })
 
   it('saves and reloads config atomically', () => {
@@ -100,6 +107,37 @@ describe('probeDoroBinary', () => {
     )
     expect(missing.found).toBe(false)
     expect(missing.source).toBe('configured')
+
+    // #1: Non-doro executable (e.g. node returning v24.x.x) must be rejected.
+    const nonDoro = await probeDoroBinary(
+      { ...DEFAULT_DORO_CONFIG, binaryPath: fakeBin },
+      { paths, platform: 'win32', arch: 'x64', env: {}, homeDir: root, versionProbe: async () => 'v24.13.3' },
+    )
+    expect(nonDoro.found).toBe(false)
+    expect(nonDoro.error).toMatch(/not a supported doro binary/i)
+  })
+
+  it('skips non-doro candidates on PATH and continues auto-detection to managed binary', async () => {
+    const root = makeTempDir('doro-probe-skip-')
+    const fakePathDir = join(root, 'path-bin')
+    mkdirSync(fakePathDir, { recursive: true })
+    const impostor = join(fakePathDir, 'doro.exe')
+    writeFileSync(impostor, 'not-doro')
+    const paths = resolveDoroPaths({ profileDir: root, platform: 'win32' })
+    mkdirSync(paths.binDir, { recursive: true })
+    writeFileSync(paths.managedBinaryPath, 'real-doro')
+
+    const hit = await probeDoroBinary(DEFAULT_DORO_CONFIG, {
+      paths,
+      platform: 'win32',
+      arch: 'x64',
+      env: { PATH: fakePathDir },
+      homeDir: root,
+      versionProbe: async (bin) => bin === impostor ? 'v24.13.3' : 'doro v0.1.0',
+    })
+    expect(hit.found).toBe(true)
+    expect(hit.source).toBe('managed')
+    expect(hit.binaryPath).toBe(paths.managedBinaryPath)
   })
 
   it('falls back from PATH to ~/.local/bin to managed directory', async () => {
@@ -241,5 +279,94 @@ describe('installDoroFromGithubReleases', () => {
       arch: 'x64',
       fetchImpl: mockFetch,
     })).rejects.toThrow(/untrusted host/)
+  })
+
+  it('cancels unconsumed response bodies on redirects and early rejections', async () => {
+    const root = makeTempDir('doro-cancel-body-')
+    const paths = resolveDoroPaths({ profileDir: root, platform: 'linux' })
+    const cancelled: string[] = []
+    const makeTrackedResponse = (tag: string, status: number, headers: Record<string, string>) => {
+      const stream = new ReadableStream({
+        start(controller) { controller.enqueue(new Uint8Array([1, 2, 3])) },
+        cancel() { cancelled.push(tag) },
+      })
+      return new Response(stream, { status, headers })
+    }
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url.endsWith('/releases/latest')) {
+        return makeTrackedResponse('latest-404', 404, {})
+      }
+      if (url.includes('/releases?per_page=20')) {
+        return new Response(JSON.stringify([{
+          tag_name: 'v0.1.0',
+          draft: false,
+          assets: [
+            { name: 'doro-linux-amd64', browser_download_url: 'https://github.com/klarkxy/doro/releases/download/v0.1.0/doro-linux-amd64' },
+            { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/klarkxy/doro/releases/download/v0.1.0/SHA256SUMS.txt' },
+          ],
+        }]), { status: 200 })
+      }
+      if (url.endsWith('/SHA256SUMS.txt')) {
+        return makeTrackedResponse('sums-302', 302, { location: 'https://objects.githubusercontent.com/sums' })
+      }
+      if (url === 'https://objects.githubusercontent.com/sums') {
+        return makeTrackedResponse('sums-oversize', 200, { 'content-length': String(999 * 1024 * 1024) })
+      }
+      return new Response('unexpected', { status: 500 })
+    }
+
+    await expect(installDoroFromGithubReleases({
+      paths,
+      platform: 'linux',
+      arch: 'x64',
+      fetchImpl: mockFetch,
+    })).rejects.toThrow(/exceeds limit/)
+
+    expect(cancelled).toEqual(['latest-404', 'sums-302', 'sums-oversize'])
+  })
+
+  it('does not replace managed binary when install signal aborts during versionProbe', async () => {
+    const root = makeTempDir('doro-abort-probe-')
+    const paths = resolveDoroPaths({ profileDir: root, platform: 'linux' })
+    mkdirSync(paths.binDir, { recursive: true })
+    writeFileSync(paths.managedBinaryPath, 'original-binary')
+    const binaryBytes = Buffer.from('new-binary-bytes')
+    const expectedSha = createHash('sha256').update(binaryBytes).digest('hex')
+    const ac = new AbortController()
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url.endsWith('/releases/latest')) {
+        return new Response(JSON.stringify({
+          tag_name: 'v0.2.0',
+          draft: false,
+          assets: [
+            { name: 'doro-linux-amd64', browser_download_url: 'https://github.com/klarkxy/doro/releases/download/v0.2.0/doro-linux-amd64' },
+            { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/klarkxy/doro/releases/download/v0.2.0/SHA256SUMS.txt' },
+          ],
+        }), { status: 200 })
+      }
+      if (url.endsWith('/SHA256SUMS.txt')) {
+        return new Response(`${expectedSha}  doro-linux-amd64\n`, { status: 200 })
+      }
+      return new Response(binaryBytes, { status: 200 })
+    }
+
+    await expect(installDoroFromGithubReleases({
+      paths,
+      platform: 'linux',
+      arch: 'x64',
+      fetchImpl: mockFetch,
+      signal: ac.signal,
+      versionProbe: async () => {
+        ac.abort(new Error('client disconnected'))
+        return 'doro v0.2.0'
+      },
+    })).rejects.toThrow(/client disconnected|aborted/i)
+
+    const { readFileSync } = await import('node:fs')
+    expect(readFileSync(paths.managedBinaryPath, 'utf8')).toBe('original-binary')
   })
 })

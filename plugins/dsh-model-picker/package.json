@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-model-picker",
-  "version": "0.1.18",
+  "version": "0.1.22",
   "description": "Pick a model and reasoning effort in the composer from periodic-table style cards or a searchable list; other plugins can reuse it.",
   "icon": "./icon.svg",
   "license": "SEE LICENSE IN LICENSE",
@@ -75,11 +75,11 @@
   },
   "devDependencies": {
     "@klarkxy/dsh-plugin-kit": "workspace:*",
-    "@deepseek-ai/cordis": "4.2.1",
-    "@deepseek-ai/dsh-client-ui-model-selection": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.5",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-client-ui-model-selection": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "0.4.0-rc.1",
     "jsdom": "29.1.1",
     "@types/jsdom": "28.0.3",
     "react": "^19.3.1",
@@ -113,6 +113,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "45fc6571a919f1f38e46ef221c08093ca365b278c7adf28d20bf2d0df91339d7"
+    "contentHash": "4a7b85d89d378ba7fdfa1b2cf518d80fa5ffa8d689a564a659df7c18261a34f6"
   }
 }

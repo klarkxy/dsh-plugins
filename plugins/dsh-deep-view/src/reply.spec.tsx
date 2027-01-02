@@ -91,6 +91,19 @@ describe('cards in the final reply', () => {
     expect(document.querySelector('[data-deep-view-reply]')?.textContent).toContain('Second')
     await act(async () => root.unmount())
   })
+  it('does not mount the inactive form while the dock handoff is pending', async () => {
+    const one = card('checking')
+    let finish!: (value: unknown) => void
+    const call = vi.fn(() => new Promise<unknown>(resolve => { finish = resolve }))
+    const p = props([one], call)
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<ToolCallStatus sessionId="session" callId="checking" phase="result"
+      block={one} t={p.t} store={p.store} call={call} useSession={p.useSession} />))
+    expect(document.querySelector('.dvui-body')).toBeNull()
+    await act(async () => finish({ ok: true, value: null }))
+    expect(document.querySelector('.dvui-body')).not.toBeNull()
+    await act(async () => root.unmount())
+  })
   it('moves the only editable answer card into the dock and submits once', async () => {
     const one = card('one')
     const call = vi.fn(async (endpoint: string) => endpoint === 'pending'
@@ -105,7 +118,8 @@ describe('cards in the final reply', () => {
     const dock = document.querySelector('.dvui-dock')!
     const button = dock.querySelector('button.dvui-option') as HTMLButtonElement
     expect(button.disabled).toBe(false)
-    expect(document.querySelectorAll('.dvui-view:not(.dvui-settled)')).toHaveLength(1)
+    expect(document.querySelectorAll('.dvui-body')).toHaveLength(1)
+    expect(dock.querySelector('.dvui-body')).not.toBeNull()
     await act(async () => button.click())
     await act(async () => (dock.querySelector('button.dvui-submit') as HTMLButtonElement).click())
     expect(call.mock.calls.filter(([endpoint]) => endpoint === 'reply')).toHaveLength(1)
@@ -291,6 +305,8 @@ describe('cards in the final reply', () => {
     for (let reload = 0; reload < 2; reload += 1) {
       const root = createRoot(document.getElementById('root')!)
       await act(async () => root.render(<ReplyView {...p} />))
+      expect(document.querySelector('.dvui-body')).toBeNull()
+      await act(async () => document.querySelector<HTMLButtonElement>('.dvui-settled-bar')!.click())
       expect((document.querySelector('input[type=number]') as HTMLInputElement).value).toBe('6')
       expect(document.querySelector('.dvui-metric-value')?.textContent).toBe('12')
       expect(document.querySelector('[aria-label=selected]')?.closest('.dvui-option')?.textContent).toBe('Two')
@@ -317,6 +333,72 @@ describe('cards in the final reply', () => {
     expect(call).toHaveBeenCalledWith('defer', { sessionId: 'session', viewId: 'ask-1' })
     expect(document.querySelector('.dvui-dock-bar')).toBeNull()
     expect(document.querySelector('.dvui-dock')).toBeTruthy()
+    await act(async () => root.unmount())
+  })
+  it('leaves only a pointer in the transcript while the dock owns the blocking question', async () => {
+    const one = card('ask-1')
+    const call = vi.fn(async (endpoint: string) => endpoint === 'pending'
+      ? { ok: true, value: { id: 'ask-1', sessionId: 'session', callId: 'ask-1', title: 'Choose', view, interactive: true, revision: 1, blocking: true } }
+      : { ok: true, value: null })
+    const p = props([one], call)
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<main>
+      <ToolCallStatus sessionId="session" callId="ask-1" phase="result" block={one} t={p.t} store={p.store} call={call} useSession={p.useSession} />
+      <ActivityDock sessionId="session" callId="ask-1" phase="result" block={one} t={p.t} store={p.store} call={call} useSession={p.useSession} useInput={p.useInput} inputActions={p.inputActions} />
+    </main>))
+    const dock = document.querySelector('.dvui-dock')!
+    const inline = [...document.querySelectorAll('.dvui-root')].find(element => !element.closest('.dvui-dock') && element.querySelector(':scope > .dvui-view'))!
+    expect(inline.classList.contains('dvui-dock-owned')).toBe(true)
+    expect(inline.querySelector('.dvui-local-note')?.textContent).toBe('waitingDock')
+    expect(inline.querySelector('.dvui-body')).toBeNull()
+    expect(inline.querySelector('.dvui-option')).toBeNull()
+    expect(dock.querySelector('.dvui-dock-owned')).toBeNull()
+    expect(dock.querySelector('button.dvui-option')).not.toBeNull()
+    // The transcript copy grows back once the dock no longer shows the card.
+    await act(async () => p.store.setStatus('ask-1', { state: 'filled', text: 'filled', copyKey: 'filled' }))
+    expect(inline.classList.contains('dvui-dock-owned')).toBe(false)
+    expect(document.querySelector('.dvui-dock')).toBeNull()
+    await act(async () => root.unmount())
+  })
+  it('makes .dvui-body keyboard-focusable in dock cards but not inline cards', async () => {
+    const one = card('dock-focus')
+    const call = vi.fn(async (endpoint: string) => endpoint === 'pending'
+      ? { ok: true, value: { id: 'dock-focus', sessionId: 'session', callId: 'dock-focus', title: 'Choose', view } }
+      : { ok: true, value: null })
+    const p = props([one], call)
+    const root = createRoot(document.getElementById('root')!)
+
+    // Inline ToolCallView does not add a Tab stop on .dvui-body
+    await act(async () => root.render(
+      <ToolCallView sessionId="session" callId="inline-card" phase="result" block={card('inline-card')} t={p.t} store={p.store} call={call} surface="inline" />,
+    ))
+    const inlineBody = document.querySelector('.dvui-body')!
+    expect(inlineBody.getAttribute('tabindex')).toBeNull()
+    expect(inlineBody.getAttribute('role')).toBeNull()
+
+    // Pending interactive dock card makes .dvui-body a focusable named region
+    await act(async () => root.render(<main>
+      <ToolCallStatus sessionId="session" callId="dock-focus" phase="result" block={one} t={p.t} store={p.store} call={call} useSession={p.useSession} />
+      <ActivityDock sessionId="session" callId="dock-focus" phase="result" block={one} t={p.t} store={p.store} call={call} useSession={p.useSession} useInput={p.useInput} inputActions={p.inputActions} />
+    </main>))
+    const dockBody = document.querySelector('.dvui-dock .dvui-body')!
+    expect(dockBody.getAttribute('tabindex')).toBe('0')
+    expect(dockBody.getAttribute('role')).toBe('region')
+    expect(dockBody.getAttribute('aria-labelledby')).toBe(document.querySelector('.dvui-dock .dvui-title')?.id)
+
+    // Live progress dock card also makes .dvui-body a focusable named region
+    const steps = { type: 'steps' as const, items: [{ label: 'Working', status: 'active' as const }] }
+    const progressBlock = { callId: 'progress-focus', kind: 'tool-result' as const, meta: { owner: 'dsh-deep-view', title: 'Progress', view: steps, interactive: false, awaitReply: false } }
+    const p2 = props([], vi.fn(async () => ({ ok: true, value: null })))
+    await act(async () => root.render(<main>
+      <ToolCallStatus sessionId="session" callId="progress-focus" phase="result" block={progressBlock} t={p2.t} store={p2.store} call={p2.call} useSession={p2.useSession} />
+      <ActivityDock sessionId="session" callId="progress-focus" phase="result" block={progressBlock} t={p2.t} store={p2.store} call={p2.call} useSession={p2.useSession} useInput={p2.useInput} inputActions={p2.inputActions} />
+    </main>))
+    const progressBody = document.querySelector('.dvui-dock.dvui-activity .dvui-body')!
+    expect(progressBody.getAttribute('tabindex')).toBe('0')
+    expect(progressBody.getAttribute('role')).toBe('region')
+    expect(progressBody.getAttribute('aria-labelledby')).toBe(document.querySelector('.dvui-dock.dvui-activity .dvui-title')?.id)
+
     await act(async () => root.unmount())
   })
 })

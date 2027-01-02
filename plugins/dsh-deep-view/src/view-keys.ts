@@ -88,6 +88,11 @@ export const VIEW_KEYS: Record<string, UiKey> = {
   'Legacy component card': 'legacyCard',
   'This card uses a retired component and is shown as a read-only summary.': 'legacyNotice',
   'View original source': 'legacySource',
+  Code: 'code',
+  Diff: 'diff',
+  'Diff, {added} added, {removed} removed': 'diffSummary',
+  Added: 'diffAdded',
+  Removed: 'diffRemoved',
 }
 
 /** Build a widget-layer translator over the host's scoped `t(localeKey, params)`. */

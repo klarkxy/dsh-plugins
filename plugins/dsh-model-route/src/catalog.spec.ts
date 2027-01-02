@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { catalogFailures, checkedModelCatalog, knownModelFromChoices, MODEL_CATALOG_INJECT, modelCatalogInject, modelCatalogFailures, modelMenuEffortOptions, parseModelMenuChoices, readModelCatalog } from './catalog.ts'
+import { catalogFailures, checkedModelCatalog, knownModelFromChoices, modelCatalogInject, modelCatalogFailures, modelMenuEffortOptions, parseModelMenuChoices, readModelCatalog } from './catalog.ts'
 
 const CATALOG = {
   groups: [
@@ -19,11 +19,11 @@ describe('checked host catalog', () => {
     const catalog = { ...CATALOG, default: { provider: 'deepseek', model: 'deepseek-chat' }, routableProviders: ['deepseek'], failures: [{ id: 'broken', name: 'Broken', message: 'Credentials expired' }] }
     expect(checkedModelCatalog(catalog)).toBe(catalog)
     expect(await readModelCatalog({ remote: { session: { modelCatalog: async () => ({ ok: true, value: catalog }) } } })).toBe(catalog)
+    expect(await readModelCatalog({ get: () => undefined, remote: { session: { modelCatalog: async () => ({ ok: true, value: catalog }) } } })).toBe(catalog)
     expect(modelCatalogFailures(catalog)).toBe(catalog.failures)
     expect(catalogFailures(catalog)).toEqual(['Broken: Credentials expired'])
     expect(catalogFailures(null)).toEqual([])
     expect(modelCatalogFailures(undefined)).toEqual([])
-    expect(MODEL_CATALOG_INJECT).toEqual(['remote', 'remote.session'])
     expect(modelCatalogInject('slots')).toEqual(['slots', 'remote'])
   })
 

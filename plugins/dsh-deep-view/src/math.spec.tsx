@@ -172,11 +172,11 @@ describe('MathView', () => {
     const onSubmit = vi.fn()
     const root = createRoot(document.getElementById('root')!)
     const view = { type: 'stack' as const, children: [mathNode(), { type: 'submit' as const, id: 'send', label: 'Send coordinates' }] }
-    await act(async () => root.render(<WidgetView view={view} onSubmit={onSubmit} registerChart={vi.fn()} refreshCharts={vi.fn()} />))
+    await act(async () => root.render(<WidgetView view={view} onSubmit={onSubmit} />))
     expect(document.querySelectorAll('[data-testid=movable]')).toHaveLength(1)
     await act(async () => root.render(<WidgetView view={{ ...view, children: [mathNode({ mathPoints: [
       { id: 'a', x: 1, y: 2 }, { id: 'b', x: 3, y: 4 },
-    ] }), { type: 'submit', id: 'send', label: 'Send coordinates' }] }} onSubmit={onSubmit} registerChart={vi.fn()} refreshCharts={vi.fn()} />))
+    ] }), { type: 'submit', id: 'send', label: 'Send coordinates' }] }} onSubmit={onSubmit} />))
     expect(document.querySelectorAll('[data-testid=movable]')).toHaveLength(2)
     await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Send coordinates')!.click())
     const [, answer] = onSubmit.mock.calls.at(-1)!

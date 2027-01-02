@@ -34,10 +34,11 @@ afterEach(async () => {
 function createHostContext(): Context {
   const ctx = new Context()
   new SystemPrompt(ctx, {
-    includeHarnessIdentity: false,
-    includeRuntimeContext: false,
+    includeHarnessIdentity: { get: () => false },
+    includeRuntimeContext: { get: () => false },
     personaPrefix: { get: () => '' },
     personaSuffix: { get: () => '' },
+    toolOrder: { get: () => undefined },
   })
   new ToolsService(ctx)
   activeCleanups.push(() => { ctx.fiber.dispose() })
@@ -314,6 +315,199 @@ describe('DoroToolRegistry with DSH ToolExecutionPipeline', () => {
     expect(errBatch.results[0]!.result.isError).toBe(true)
     expect(errBatch.results[0]!.result.error?.message).toContain('doro run_code error (line 2:5): ReferenceError: x is not defined')
     expect(DoroRunFailedError.name).toBe('DoroRunFailedError')
+  })
+
+  it('handles dynamic tool removal, queued cancellation, append errors, and worker lifecycle races', async () => {
+    const rootDir = makeTempDir('doro-races-')
+    const ctx = createHostContext()
+
+    const disposeDynamic = ctx.tools.register(defineTool({
+      name: 'dynamic_tool',
+      description: 'Removed mid-step.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
+      isConcurrencySafe: () => true,
+      async execute() { return 'ok' },
+    }))
+
+    let releaseExclusive: (() => void) | undefined
+    ctx.tools.register(defineTool({
+      name: 'exclusive_blocker',
+      description: 'Blocks exclusively.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
+      isConcurrencySafe: () => false,
+      async execute() {
+        await new Promise<void>((resolve) => { releaseExclusive = resolve })
+        return 'released'
+      },
+    }))
+
+    let closeDelayMs = 0
+    let spawnCount = 0
+    let closeFinishedAt = 0
+    let afterReleaseSpawnAt = 0
+    let trackNextSpawn = false
+
+    const service = new DoroModeService(ctx, {
+      paths: resolveDoroPaths({ profileDir: rootDir }),
+      probeOptions: { versionProbe: async () => 'doro v0.1.0-test', env: { PATH: '' }, homeDir: rootDir },
+      createClient: (launchOpts) => {
+        spawnCount += 1
+        const mySpawn = spawnCount
+        if (trackNextSpawn) {
+          afterReleaseSpawnAt = Date.now()
+          trackNextSpawn = false
+        }
+        let isAlive = false
+        return {
+          get alive() { return isAlive },
+          async start() { isAlive = true },
+          async callRunCode(args) {
+            const initRes = await fetch(launchOpts.bridgeUrl, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+            })
+            const mcpSession = initRes.headers.get('mcp-session-id')!
+            if (args.code === 'CHECK_DYNAMIC_REMOVAL') {
+              disposeDynamic()
+              const listRes = await fetch(launchOpts.bridgeUrl, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'mcp-session-id': mcpSession },
+                body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+              })
+              const names = ((await listRes.json()) as { result: { tools: Array<{ name: string }> } }).result.tools.map(t => t.name)
+              return { status: 'completed', has_result: true, result: names }
+            }
+            if (args.code === 'CHECK_QUEUED_CANCEL') {
+              const p1 = fetch(launchOpts.bridgeUrl, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'mcp-session-id': mcpSession },
+                body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'exclusive_blocker', arguments: {} } }),
+              })
+              await new Promise(resolve => setTimeout(resolve, 30))
+              const p2 = fetch(launchOpts.bridgeUrl, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'mcp-session-id': mcpSession },
+                body: JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'exclusive_blocker', arguments: {} } }),
+              })
+              await new Promise(resolve => setTimeout(resolve, 30))
+              await fetch(launchOpts.bridgeUrl, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'mcp-session-id': mcpSession },
+                body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 11 } }),
+              })
+              // p2 must settle BEFORE exclusive_blocker is released (#20)!
+              const r2 = await p2.then(r => r.json()) as { result: { isError?: boolean } }
+              releaseExclusive?.()
+              await p1
+              return { status: 'completed', has_result: true, result: { queuedCancelledIsError: r2.result.isError === true } }
+            }
+            return { status: 'completed', has_result: true, result: { ok: true, spawn: mySpawn } }
+          },
+          async close() {
+            if (closeDelayMs > 0) await new Promise(resolve => setTimeout(resolve, closeDelayMs))
+            isAlive = false
+            closeFinishedAt = Date.now()
+          },
+        } as unknown as DoroMcpClient
+      },
+    })
+    await service.updateConfig({ binaryPath: process.execPath })
+    activeCleanups.push(() => service.dispose())
+
+    const registry = new DoroToolRegistry(ctx, service)
+    registry.mountRoot()
+
+    const { agent } = makeMockAgent(ctx, 'sess-races')
+    const toolStep = ToolStep.capture(ctx.tools, agent)
+
+    // #17: Unregistering dynamic_tool removes it from tools/list within the same step.
+    const dynBatch = await ctx.tools.execute({
+      agent,
+      toolStep,
+      calls: [{ callId: 'dyn-1' as ToolCallId, name: RUN_CODE_NAME, arguments: { code: 'CHECK_DYNAMIC_REMOVAL', description: 'Check dynamic removal' } }],
+      signal: new AbortController().signal,
+    })
+    const dynReceipt = JSON.parse((dynBatch.results[0]!.result.value as { receiptText: string }).receiptText) as DoroRunCodeReceipt
+    expect(dynReceipt.result).toEqual(['exclusive_blocker'])
+
+    // #20: Cancelling queued tool call settles immediately while exclusive call is still running.
+    const cancelBatch = await ctx.tools.execute({
+      agent,
+      toolStep,
+      calls: [{ callId: 'can-1' as ToolCallId, name: RUN_CODE_NAME, arguments: { code: 'CHECK_QUEUED_CANCEL', description: 'Check queued cancel' } }],
+      signal: new AbortController().signal,
+    })
+    const cancelReceipt = JSON.parse((cancelBatch.results[0]!.result.value as { receiptText: string }).receiptText) as DoroRunCodeReceipt
+    expect(cancelReceipt.result).toEqual({ queuedCancelledIsError: true })
+
+    // #18 & #19: Throwing in session.append('tool/ptc-dispatch-start') or ('tool/ptc-dispatch') does not hang or leak rejection.
+    const failingAgent = {
+      ...agent,
+      session: {
+        id: 'sess-append-fail',
+        header: { isSeeded: false },
+        append(type: string) {
+          if (type === 'tool/ptc-dispatch-start') throw new Error('disk full')
+        },
+      },
+    } as unknown as Agent
+    const appendFailBatch = await ctx.tools.execute({
+      agent: failingAgent,
+      toolStep,
+      calls: [{ callId: 'af-1' as ToolCallId, name: RUN_CODE_NAME, arguments: { code: 'CHECK_QUEUED_CANCEL', description: 'Check append failure' } }],
+      signal: new AbortController().signal,
+    })
+    expect(appendFailBatch.results[0]!.result.isError).toBe(false)
+
+    // #27: Next acquireWorker waits for in-flight closeWorker archive flush before spawning replacement.
+    closeDelayMs = 80
+    trackNextSpawn = true
+    const releasePromise = service.releaseSession('sess-races')
+    const nextRunPromise = service.executeRunCode({
+      sessionKey: 'sess-races',
+      code: 'AFTER_CLOSE',
+      listTools: () => [],
+      callTool: async () => ({ content: [] }),
+    })
+    await Promise.all([releasePromise, nextRunPromise])
+    expect(afterReleaseSpawnAt).toBeGreaterThanOrEqual(closeFinishedAt)
+
+    // #26: Disposing service during an in-flight worker start must not leak the worker into activeSessionCount().
+    const disposeDir = makeTempDir('doro-dispose-race-')
+    let resolveStart: (() => void) | undefined
+    const ctx2 = createHostContext()
+    const svc2 = new DoroModeService(ctx2, {
+      paths: resolveDoroPaths({ profileDir: disposeDir }),
+      probeOptions: { versionProbe: async () => 'doro v0.1.0-test', env: { PATH: '' }, homeDir: disposeDir },
+      createClient: () => {
+        let alive = false
+        return {
+          get alive() { return alive },
+          async start() {
+            await new Promise<void>((resolve) => { resolveStart = resolve })
+            alive = true
+          },
+          async callRunCode() { return { status: 'completed' } },
+          async close() { alive = false },
+        } as unknown as DoroMcpClient
+      },
+    })
+    await svc2.updateConfig({ binaryPath: process.execPath })
+    const startRun = svc2.executeRunCode({
+      sessionKey: 'race-dispose',
+      code: '1',
+      listTools: () => [],
+      callTool: async () => ({ content: [] }),
+    })
+    await new Promise(resolve => setTimeout(resolve, 30))
+    const disposePromise = svc2.dispose()
+    resolveStart?.()
+    await expect(startRun).rejects.toThrow(/disposed|invalidated/i)
+    await disposePromise
+    expect(svc2.activeSessionCount()).toBe(0)
   })
 
   it('end-to-end with real local doro binary (auto-skipped if doro is absent)', async () => {

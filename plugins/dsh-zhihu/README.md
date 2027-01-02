@@ -14,13 +14,13 @@
 
 ![知乎工具三档分级、调研报告流水线与免费额度保护](docs/zhihu-overview-zh.svg)
 
-| 设置页（深色 · 全部档） | 用量与免费额度保护 |
+| 插件页「设置」标签（深色 · 全部档） | 用量与免费额度保护 |
 | --- | --- |
 | ![深色主题下的设置页：Access Secret、三档工具切换与发布助手凭据](docs/zhihu-settings-dark.png) | ![用量页签：免费额度调用保护与本机统计](docs/zhihu-usage.png) |
 
 ## 工具档位速查
 
-在「设置 → 知乎 → 设置」实时切换模型可见的工具档位（默认落在「搜索」档）：
+在「插件 → 知乎 → 设置」的「凭证」页签实时切换模型可见的工具档位（默认落在「搜索」档）：
 
 | 档位 | 模型可用能力 |
 | --- | --- |
@@ -34,7 +34,7 @@
 dsh plugin --profile web add @klarkxy/dsh-zhihu
 ```
 
-把 `web` 换成你的 profile 名并重启（务必使用完整的 `@klarkxy/dsh-zhihu`）。按「设置 → 知乎」的三步引导填入 `Access Secret` 即可；草稿与配图另填[知乎同步助手](https://www.zhihu.com/playground/zhihu-publisher)凭据（可直接粘贴整段授权文本自动提取）。
+把 `web` 换成你的 profile 名并重启（务必使用完整的 `@klarkxy/dsh-zhihu`）。在「插件 → 知乎 → 设置」页按三步引导填入 `Access Secret` 即可；草稿与配图另填[知乎同步助手](https://www.zhihu.com/playground/zhihu-publisher)凭据（可直接粘贴整段授权文本自动提取）。
 
 ## 主要限制
 

@@ -44,6 +44,7 @@ export default defineConfig([
         '@deepseek-ai/schemastery',
         '@deepseek-ai/dsh-session',
         '@deepseek-ai/dsh-session-query',
+        '@deepseek-ai/dsh-session-search',
         '@deepseek-ai/dsh-tools',
         '@deepseek-ai/dsh-llm',
         '@deepseek-ai/dsh-storage-domain',

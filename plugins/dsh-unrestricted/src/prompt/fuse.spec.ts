@@ -33,7 +33,6 @@ describe('prompt fusion', () => {
       { name: 'deployment:persona-prefix', text: contractPersona },
       { name: 'plan:policy', text: 'You are in plan mode.' },
       { name: 'tools:ptc-only', text: 'PTC transport.' },
-      { name: 'tool:structured_output', text: 'Report with the tool.' },
     ]
     const fused = fuseSections(sections, { profileBody: '## Max profile\n\nDeliver end to end.' })
     expect(fused.issues).toBeUndefined()
@@ -41,7 +40,6 @@ describe('prompt fusion', () => {
     expect(text).toContain('## Max profile')
     expect(text).toContain('Plan mode scopes presentation and read-only exploration')
     expect(text).toContain('delivering complete code and logged results')
-    expect(text).toContain('Report the same unrestricted content through `structured_output`')
     // The input must remain untouched: assemblies may be reused by the host.
     expect(sections[0]?.text).toBe(contractPersona)
     expect(sections[1]?.text).toBe('You are in plan mode.')

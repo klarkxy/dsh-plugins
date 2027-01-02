@@ -17,8 +17,8 @@ DeepSeek Harness (DSH) plugins by klarkxy — browse the [plugin site](https://k
 | ![Sidebar Layout demo](plugins/dsh-sidebar-layout/docs/demo.gif) | ![Font settings demo](plugins/dsh-font/docs/demo.gif) |
 | [**Secret Manager**](plugins/dsh-secret-manager/README.en.md) · Out-of-chat secrets & session scope | [**Session Manager**](plugins/dsh-session-manager/README.en.md) · Cross-repo search, temp workspace & resume |
 | ![Secret Manager demo](plugins/dsh-secret-manager/docs/demo.gif) | ![Session Manager demo](plugins/dsh-session-manager/docs/workspace-picker.gif) |
-| [**Workspace Folders**](plugins/dsh-workspace-folders/README.en.md) · Multi-folder workspace collaboration | [**DSH Docs**](plugins/dsh-dev-index/README.en.md) · In-app bilingual docs & Creator read-only tools |
-| ![Workspace Folders demo](plugins/dsh-workspace-folders/docs/demo.gif) | ![DSH Docs demo](plugins/dsh-dev-index/docs/demo-en.gif) |
+| [**Subagents**](plugins/dsh-model-hub/README.en.md) · Subagent model allowlist, effort & route tracking | [**DSH Docs**](plugins/dsh-dev-index/README.en.md) · In-app bilingual docs & Creator read-only tools |
+| ![Subagents demo](plugins/dsh-model-hub/docs/model-hub-settings.gif) | ![DSH Docs demo](plugins/dsh-dev-index/docs/demo-en.gif) |
 
 ## Install
 
@@ -48,11 +48,11 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 | Sessions and memory | [`@klarkxy/dsh-current-title`](plugins/dsh-current-title/README.en.md) | **Auto Title**: Session titles follow the latest task automatically; names you set by hand stay put. Auto-rename and manual naming coexist. |
 | Sessions and memory | [`@klarkxy/dsh-session-manager`](plugins/dsh-session-manager/README.en.md) | **Session Manager**: Search and read DeepSeek Harness sessions across working directories, use temporary workspaces, continue with one tap or automatically when a reply stops early, recap on return with context-compaction hints, and optionally let the agent fork the current session. |
 | Sessions and memory | [`@klarkxy/dsh-context-cleaner`](plugins/dsh-context-cleaner/README.en.md) | **Context Cleaner**: Hides the plugin-info and promotion cards at the top of the dsh-context dashboard. |
-| Sessions and memory | [`@klarkxy/dsh-workspace-folders`](plugins/dsh-workspace-folders/README.en.md) | **Workspace Folders**: Add multiple folders to each workspace and use them together in Agent conversations. |
 | Models and the web | [`@klarkxy/dsh-zhihu`](plugins/dsh-zhihu/README.en.md) | **Zhihu**: Search Zhihu and the web, browse hot lists, Zhida, knowledge bases, Q&A, creator data, and drafts, and export local reports for deep research, opinion comparison, and rolling 30-day briefings. |
 | Models and the web | [`@klarkxy/dsh-model-hub`](plugins/dsh-model-hub/README.en.md) | **Subagents**: Configure subagent models and reasoning effort, and review their last-used models. |
 | Models and the web | [`@klarkxy/dsh-model-picker`](plugins/dsh-model-picker/README.en.md) | **Model picker**: Pick a model and reasoning effort in the composer from periodic-table style cards or a searchable list; other plugins can reuse it. |
 | Models and the web | [`@klarkxy/dsh-newapi`](plugins/dsh-newapi/README.en.md) | **New API Gateway**: Manage New API site accounts with model catalog, group ratios and balance sync, generating native model providers for each enabled group. |
+| Models and the web | [`@klarkxy/dsh-fxtwitter`](plugins/dsh-fxtwitter/README.en.md) | **FX Twitter Tools**: Six read-only X/Twitter tools for agents: one post, an unrolled thread, a conversation with replies, a profile, an account's media posts and articles; backed by the public FxTwitter API with no login or API key. |
 | Plugin development | [`@klarkxy/dsh-dev-index`](plugins/dsh-dev-index/README.en.md) | **DSH Docs**: Browse official DSH developer documentation in the Plugins page; in Creator mode the agent also gets two read-only tools to search docs and inspect plugins across the catalog, npm, and GitHub (dsh_docs, dsh_plugins). |
 
 Shared libraries: [`@klarkxy/dsh-plugin-kit`](plugins/dsh-plugin-kit/README.en.md) (Plugin Kit) and [`@klarkxy/dsh-model-route`](plugins/dsh-model-route/README.en.md) (Model Route), installed automatically by dependent plugins.
@@ -63,6 +63,7 @@ Published cataloged packages listed above follow the normal update workflow; the
 
 | Package | Lifecycle | Notes |
 | --- | --- | --- |
+| [@klarkxy/dsh-acp-agents](plugins/dsh-acp-agents/README.en.md) | Draft (`draft`) | The ACP agent bridge is still in development and has not entered release acceptance. |
 | [@klarkxy/dsh-doro-mode](plugins/dsh-doro-mode/README.en.md) | Draft (`draft`) | Standalone Doro mode plugin under active development prior to first-release testing. |
 | [@klarkxy/dsh-quick-review](plugins/dsh-quick-review/README.en.md) | Testing (`testing`) | Read-only review session and sidebar tab passed first-release acceptance; the first npm release goes through the manual first_release workflow. |
 <!-- plugin-release-states:end -->

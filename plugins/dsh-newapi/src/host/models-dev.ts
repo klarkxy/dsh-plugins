@@ -171,14 +171,20 @@ function mapReasoningEfforts(raw?: ModelsDevRawModel): ReasoningEffortLevel[] | 
 
 export class ModelsDevCatalog {
   private readonly cachePath: string
-  private readonly fetchImpl: typeof fetch
+  private readonly fetchImpl?: typeof fetch
   private readonly ttlMs: number
   private index = new Map<string, ModelsDevResolvedEntry>()
   private loadedAt = 0
+  private inFlightRefresh?: {
+    controller: AbortController
+    waiters: Set<symbol>
+    disk?: { data: Record<string, unknown>; fetchedAt: number }
+    promise: Promise<void>
+  }
 
   constructor(options: { dataDir: string; fetchImpl?: typeof fetch; ttlMs?: number }) {
     this.cachePath = join(options.dataDir, 'models-dev-cache.json')
-    this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+    this.fetchImpl = options.fetchImpl
     this.ttlMs = options.ttlMs ?? MODELS_DEV_TTL_MS
   }
 
@@ -269,7 +275,82 @@ export class ModelsDevCatalog {
     this.loadedAt = disk.fetchedAt
   }
 
+  private applyDiskFallback(disk?: { data: Record<string, unknown>; fetchedAt: number }): void {
+    if (disk && (this.index.size === 0 || this.loadedAt < disk.fetchedAt)) {
+      this.loadFromPayload(disk.data)
+      this.loadedAt = disk.fetchedAt
+    }
+  }
+
   async ensureFresh(signal?: AbortSignal): Promise<void> {
+    const now = Date.now()
+    if (this.index.size > 0 && now - this.loadedAt < this.ttlMs) {
+      return
+    }
+    if (signal?.aborted) {
+      return
+    }
+
+    let entry = this.inFlightRefresh
+    if (!entry) {
+      const controller = new AbortController()
+      const waiters = new Set<symbol>()
+      const created: NonNullable<ModelsDevCatalog['inFlightRefresh']> = {
+        controller,
+        waiters,
+        promise: Promise.resolve(),
+      }
+      created.promise = this.runRefresh(created).finally(() => {
+        if (this.inFlightRefresh === created) {
+          this.inFlightRefresh = undefined
+        }
+      })
+      this.inFlightRefresh = created
+      entry = created
+    }
+
+    const waiter = Symbol('models-dev-waiter')
+    entry.waiters.add(waiter)
+
+    if (!signal) {
+      try {
+        await entry.promise
+      } finally {
+        entry.waiters.delete(waiter)
+      }
+      return
+    }
+
+    await new Promise<void>((resolve) => {
+      let settled = false
+      const cleanup = () => {
+        entry.waiters.delete(waiter)
+        signal.removeEventListener('abort', onAbort)
+      }
+      const onAbort = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        if (entry.waiters.size === 0) {
+          if (this.inFlightRefresh === entry) {
+            this.inFlightRefresh = undefined
+          }
+          entry.controller.abort(signal.reason)
+        }
+        this.applyDiskFallback(entry.disk)
+        resolve()
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      void entry.promise.finally(() => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve()
+      })
+    })
+  }
+
+  private async runRefresh(entry: NonNullable<ModelsDevCatalog['inFlightRefresh']>): Promise<void> {
     const now = Date.now()
     if (this.index.size > 0 && now - this.loadedAt < this.ttlMs) {
       return
@@ -277,27 +358,26 @@ export class ModelsDevCatalog {
 
     // 1. Try disk cache first
     const disk = await this.readDiskCache()
+    entry.disk = disk
     if (disk && now - disk.fetchedAt < this.ttlMs) {
-      this.loadFromPayload(disk.data)
-      this.loadedAt = disk.fetchedAt
+      this.applyDiskFallback(disk)
       return
     }
 
     // 2. Refresh from https://models.dev/api.json; fall back to stale disk cache if offline
     try {
-      const res = await this.fetchImpl(MODELS_DEV_API_URL, {
+      const fetchFn = this.fetchImpl ?? globalThis.fetch
+      const res = await fetchFn(MODELS_DEV_API_URL, {
         headers: { Accept: 'application/json' },
-        signal,
+        signal: entry.controller.signal,
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const freshData = (await res.json()) as Record<string, unknown>
+      if (entry.controller.signal.aborted) return
       this.loadFromPayload(freshData)
       await this.writeDiskCache(freshData)
     } catch {
-      if (disk) {
-        this.loadFromPayload(disk.data)
-        this.loadedAt = disk.fetchedAt
-      }
+      this.applyDiskFallback(disk)
     }
   }
 

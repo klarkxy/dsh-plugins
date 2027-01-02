@@ -6,7 +6,7 @@ import type { PresenceModelHost } from './welcome-back.ts'
 const rpc = vi.hoisted(() => ({ capture: vi.fn() }))
 vi.mock('./tools.ts', () => ({ registerSessionTools: () => () => {} }))
 vi.mock('./rpc.ts', () => ({ registerSessionManagerRpc: (...args: unknown[]) => { rpc.capture(...args); return () => {} } }))
-import { apply } from './index.ts'
+import { apply, Config } from './index.ts'
 
 const roots: Array<{ ctx: Context; disposers: Array<() => unknown> }> = []
 afterEach(async () => {
@@ -29,7 +29,7 @@ function domain() {
   return { table: () => ({ get, put, entries: () => [['current', get()]][Symbol.iterator]() }), close, put, get }
 }
 
-function fixture() {
+function fixture(config?: Parameters<typeof apply>[1]) {
   let mount!: (scope: unknown) => void
   const disposers: Array<() => unknown> = []
   const listeners = new Map<string, Array<(...args: any[]) => unknown>>()
@@ -47,11 +47,13 @@ function fixture() {
     },
   })
   roots.push({ ctx, disposers })
-  apply(ctx as never)
+  apply(ctx as never, config)
   const args = rpc.capture.mock.calls.at(-1)!
   const models = args[3] as () => PresenceModelHost | undefined
+  const logger = args[5] as { recentEntries?: () => Array<{ level?: string; event?: string; message?: string }> } | undefined
   return {
     models,
+    logger,
     async created(id: string) {
       await Promise.all((listeners.get('agent/created') ?? []).map(callback =>
         callback({ agent: { id, session: { id, header: {} } }, source: 'startup' })))
@@ -156,5 +158,25 @@ describe('presence domain mount lifecycle', () => {
     expect(captured.signal.aborted).toBe(true)
     expect(f.models()?.suggestion?.('s')).toEqual({ seq: 5, text: 'saved' })
     await disposeNew()
+  })
+
+  it('logs a one-time startup warning when legacy compactionInheritEffort:false is present without compactionReasoningEffort', () => {
+    const legacyWarnCount = (logger: ReturnType<typeof fixture>['logger']) =>
+      (logger?.recentEntries?.() ?? []).filter(entry => entry.level === 'warn' && entry.event === 'config.legacy-compaction-inherit-effort').length
+
+    const validated = (raw: Record<string, unknown>) => {
+      const result = Config['~standard'].validate(raw)
+      if ('then' in result || result.issues) throw new Error('unexpected validation failure')
+      return result.value
+    }
+
+    const baseline = fixture(validated({ compactionInheritEffort: true }))
+    expect(legacyWarnCount(baseline.logger)).toBe(0)
+
+    const warned = fixture(validated({ compactionInheritEffort: false }))
+    expect(legacyWarnCount(warned.logger)).toBe(1)
+
+    const overridden = fixture(validated({ compactionInheritEffort: false, compactionReasoningEffort: 'low' }))
+    expect(legacyWarnCount(overridden.logger)).toBe(0)
   })
 })

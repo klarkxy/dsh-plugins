@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ACP Agents",
+    "description": "Use external ACP-compatible command-line agents as DeepSeek Harness model routes."
+  }
+}

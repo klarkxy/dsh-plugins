@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { AlertSeverity, ChangelogEvent, ChangeEventKind } from '../protocol.js'
+import { normalizeBillingExpr, parseBillingExpr } from '../billing-expr.js'
 
 export interface CanonicalModelSnapshot {
   model_name: string
@@ -10,6 +11,9 @@ export interface CanonicalModelSnapshot {
   completion_ratio: number
   model_price?: number
   cache_ratio?: number
+  /** Expression billing mode (`tiered_expr`) and its normalized expression. */
+  billing_mode?: 'tiered_expr'
+  billing_expr?: string
   enable_groups: string[]
   supported_endpoint_types: string[]
 }
@@ -58,6 +62,10 @@ export function canonicalizeForHash(input: NormalizedSitePayload): string {
         completion_ratio: Number((m.completion_ratio ?? 1).toFixed(6)),
         ...(typeof m.model_price === 'number' ? { model_price: Number(m.model_price.toFixed(6)) } : {}),
         ...(m.cache_ratio !== undefined ? { cache_ratio: Number(m.cache_ratio.toFixed(6)) } : {}),
+        ...(m.billing_mode === 'tiered_expr' ? { billing_mode: 'tiered_expr' as const } : {}),
+        ...(m.billing_mode === 'tiered_expr' && typeof m.billing_expr === 'string' && m.billing_expr.trim()
+          ? { billing_expr: normalizeBillingExpr(m.billing_expr) }
+          : {}),
         enable_groups: [...m.enable_groups].sort(),
         supported_endpoint_types: [...(m.supported_endpoint_types ?? [])].sort(),
       }))
@@ -70,10 +78,30 @@ export function computeSnapshotSha256(input: NormalizedSitePayload): string {
   return createHash('sha256').update(canonicalizeForHash(input), 'utf8').digest('hex')
 }
 
-function effectiveModelBaseCost(m: CanonicalModelSnapshot): number {
-  if (m.quota_type === 1) return m.model_price ?? 0
-  // Weighted benchmark: 1x input + 1x completion unit
-  return (m.model_ratio ?? 0) * (1 + (m.completion_ratio ?? 1))
+type ModelCostBenchmark =
+  | { unit: 'token'; usd: number }
+  | { unit: 'per_call'; usd: number }
+  | { unit: 'unknown' }
+
+const LEGACY_BASE_USD_PER_1M = 2.0
+
+function effectiveModelBaseCost(m: CanonicalModelSnapshot): ModelCostBenchmark {
+  if (m.billing_mode === 'tiered_expr') {
+    const parsed = parseBillingExpr(m.billing_expr)
+    if (parsed.kind === 'per_call') return { unit: 'per_call', usd: parsed.perCallUsd }
+    if (parsed.kind === 'token') return { unit: 'token', usd: (parsed.inputUsdPer1M ?? 0) + (parsed.outputUsdPer1M ?? 0) }
+    return { unit: 'unknown' }
+  }
+  if (m.quota_type === 1) {
+    return typeof m.model_price === 'number' && Number.isFinite(m.model_price)
+      ? { unit: 'per_call', usd: m.model_price }
+      : { unit: 'unknown' }
+  }
+  if (typeof m.model_ratio !== 'number' || !Number.isFinite(m.model_ratio)) {
+    return { unit: 'unknown' }
+  }
+  // Weighted benchmark in USD/1M: 1x input + 1x completion unit
+  return { unit: 'token', usd: m.model_ratio * LEGACY_BASE_USD_PER_1M * (1 + (m.completion_ratio ?? 1)) }
 }
 
 function pctDelta(oldVal: number, newVal: number): number | null {
@@ -241,38 +269,59 @@ export function diffSnapshots(
       )
     }
 
-    // Check pricing field changes (`quota_type`, `model_ratio`, `completion_ratio`, `model_price`)
+    // Check pricing field changes (`quota_type`, `model_ratio`, `completion_ratio`, `model_price`,
+    // and `billing_mode`/`billing_expr` for expression-billed models)
     const quotaChanged = prevM.quota_type !== nextM.quota_type
     const ratioChanged = Math.abs((prevM.model_ratio ?? 0) - (nextM.model_ratio ?? 0)) > 1e-6
     const compChanged = Math.abs(prevM.completion_ratio - nextM.completion_ratio) > 1e-6
     const priceChanged = Math.abs((prevM.model_price ?? 0) - (nextM.model_price ?? 0)) > 1e-6
+    const billingModeChanged = (prevM.billing_mode ?? 'ratio') !== (nextM.billing_mode ?? 'ratio')
+    const prevExpr = prevM.billing_mode === 'tiered_expr'
+    const nextExpr = nextM.billing_mode === 'tiered_expr'
+    // Only compare billing_expr when both snapshots are in tiered_expr mode;
+    // inert expressions on legacy ratio rows must not trigger pricing_changed.
+    const exprChanged = prevExpr && nextExpr
+      ? normalizeBillingExpr(prevM.billing_expr ?? '') !== normalizeBillingExpr(nextM.billing_expr ?? '')
+      : false
+    // Legacy ratio fields are inert under tiered_expr billing, so ignore their
+    // noise there and compare the expression itself instead.
+    const legacyChanged = prevExpr || nextExpr ? false : quotaChanged || ratioChanged || compChanged || priceChanged
 
-    if (quotaChanged || ratioChanged || compChanged || priceChanged) {
-      const oldScore = effectiveModelBaseCost(prevM)
-      const newScore = effectiveModelBaseCost(nextM)
-      const deltaPercent = quotaChanged ? null : pctDelta(oldScore, newScore)
-      const isPriceIncrease = quotaChanged ? newScore > 0 : newScore > oldScore + 1e-9
+    if (billingModeChanged || exprChanged || legacyChanged) {
+      const oldCost = effectiveModelBaseCost(prevM)
+      const newCost = effectiveModelBaseCost(nextM)
+      const sameKnownUnit = oldCost.unit !== 'unknown' && oldCost.unit === newCost.unit
+      const unitSwitched = oldCost.unit !== 'unknown' && newCost.unit !== 'unknown' && oldCost.unit !== newCost.unit
+      const deltaPercent = sameKnownUnit && !exprChanged && !billingModeChanged && !quotaChanged
+        ? pctDelta(oldCost.usd, newCost.usd)
+        : null
+      const isPriceIncrease = sameKnownUnit && newCost.usd > oldCost.usd + 1e-9
+      const unitSwitchActive = unitSwitched && newCost.usd > 0
 
       const severity: AlertSeverity =
-        isPriceIncrease && isModelWatchedForActiveAlert(mName, ctx) ? 'active' : 'silent'
+        (isPriceIncrease || unitSwitchActive) && isModelWatchedForActiveAlert(mName, ctx) ? 'active' : 'silent'
 
-      const oldDesc =
-        prevM.quota_type === 1
-          ? `按次 $${prevM.model_price ?? 0}`
-          : `倍率 ${prevM.model_ratio ?? 0}x / 补全 ${prevM.completion_ratio}x`
-      const newDesc =
-        nextM.quota_type === 1
-          ? `按次 $${nextM.model_price ?? 0}`
-          : `倍率 ${nextM.model_ratio ?? 0}x / 补全 ${nextM.completion_ratio}x`
+      const describe = (m: CanonicalModelSnapshot): string => {
+        if (m.billing_mode === 'tiered_expr') {
+          const expr = (m.billing_expr ?? '').trim()
+          return expr ? `表达式计费 ${expr.length > 80 ? `${expr.slice(0, 80)}…` : expr}` : '表达式计费（未公开表达式）'
+        }
+        return m.quota_type === 1
+          ? `按次 $${m.model_price ?? 0}`
+          : `倍率 ${m.model_ratio ?? 0}x / 补全 ${m.completion_ratio}x`
+      }
+      const oldDesc = describe(prevM)
+      const newDesc = describe(nextM)
       const pctLabel =
         deltaPercent !== null
           ? ` (${deltaPercent > 0 ? `+${deltaPercent}%` : `${deltaPercent}%`})`
           : ''
+      const actionLabel = isPriceIncrease ? '价格上调' : unitSwitched ? '计费方式调整' : '价格调整'
 
       pushEvent(
         'pricing_changed',
         severity,
-        `[${ctx.siteName}] 模型 ${mName} 价格${isPriceIncrease ? '上调' : '调整'}：${oldDesc} → ${newDesc}${pctLabel}`,
+        `[${ctx.siteName}] 模型 ${mName} ${actionLabel}：${oldDesc} → ${newDesc}${pctLabel}`,
         {
           model: mName,
           isPriceIncrease,
@@ -282,12 +331,16 @@ export function diffSnapshots(
             model_ratio: prevM.model_ratio,
             completion_ratio: prevM.completion_ratio,
             model_price: prevM.model_price,
+            billing_mode: prevM.billing_mode,
+            billing_expr: prevM.billing_expr,
           },
           new: {
             quota_type: nextM.quota_type,
             model_ratio: nextM.model_ratio,
             completion_ratio: nextM.completion_ratio,
             model_price: nextM.model_price,
+            billing_mode: nextM.billing_mode,
+            billing_expr: nextM.billing_expr,
           },
         },
       )

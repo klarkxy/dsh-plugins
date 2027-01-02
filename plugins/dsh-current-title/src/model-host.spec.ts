@@ -1,13 +1,12 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
-import { AUXILIARY_MODEL_SERVICE } from '@klarkxy/dsh-plugin-kit/contracts'
 import { resolveFeatureModel } from '@klarkxy/dsh-plugin-kit'
 import { resolveConversationModel } from './generate.ts'
 import { inject as titleInject } from './index.ts'
 import { inject as commitInject } from '../../dsh-git-commit/src/index.ts'
 
 describe('feature model service injection', () => {
-  it('title resolves request.route, pending, recorded and default selections on its declared Cordis services without auxiliary model', async () => {
+  it('title resolves request.route, pending, recorded and default selections on its declared Cordis services', async () => {
     const root = new Context()
     const requestRoute = { provider: 'request', model: 'request-model' }
     const pendingRoute = { provider: 'pending', model: 'pending-model', reasoningEffort: 'high' }
@@ -18,7 +17,6 @@ describe('feature model service injection', () => {
     try {
       await root.plugin({ name: 'model-services', apply(ctx: Context) {
         const provide = ctx.provide.bind(ctx) as (name: string, value: unknown) => void
-        provide(AUXILIARY_MODEL_SERVICE, { current: () => ({ provider: 'aux', model: 'aux-model' }) })
         provide('agents', { get: () => live ? { session: {
           requestHeader: () => ({ config: recordedRoute }),
         } } : undefined })

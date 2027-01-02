@@ -43,6 +43,14 @@ describe('zhihu layout uses the contract, not a private palette', () => {
     expect(OWN_CSS).not.toMatch(/\.zhihu-(result-item|usage-card|quota-metric)\b/)
   })
 
+  it('separates the plugin-page rows with the host hairline and ends the entry without one', () => {
+    // Each block of the open tab panel is a row; the host draws its own rule
+    // below the entry, so the last row must not add a second one.
+    expect(OWN_CSS).toMatch(/\.zhihu-settings-embed \[role="tabpanel"\] > :not\(:last-child\) \{[^}]*border-bottom: 0\.5px solid var\(--dsw-alias-border-l2\)/)
+    expect(OWN_CSS).not.toMatch(/\.zhihu-open-platform \{[^}]*border-bottom/)
+    expect(OWN_CSS).toMatch(/\.zhihu-usage-table tr:last-child > \* \{[^}]*border-bottom: none/)
+  })
+
   it('leaves the tab strip layout to the primitive', () => {
     expect(OWN_CSS).toMatch(/\.zhihu-tabs \{[^}]*margin: 0/)
     expect(OWN_CSS).not.toMatch(/\.zhihu-tabs \{[^}]*(flex-wrap|width|display)/)

@@ -6,101 +6,112 @@ import test from 'node:test'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 
-// Plugin business settings are grouped by ownership (see plugins/AGENTS.md):
-// preference items merge into native groups (settings.general.item,
-// settings.models.footer), action-owned configuration stays in its own GUI
-// (dsh-git-commit inside the commit popover), and complex management pages keep
-// settings.section. Business settings never go on the plugins page seats —
-// plugins.bundle.config / plugins.row.config stay legal for non-settings
-// contributions only — nor on the legacy dsh-editor.settings.* seats. This is
-// a placement rule, not a repo-wide seat ban: other official seats keep their
-// own ownership and remain legal.
+// Every plugin's settings live on its own Plugins page, in the bundle detail
+// page's Settings tab, through the host list slot `plugins.bundle.settings`.
+// The host's Settings list keeps none of them: a `settings.section` page, a
+// `settings.general.item` row, a `settings.models.footer` row and a
+// `settings.section.icon` contribution from a plugin would all put plugin
+// settings back into the global list.
+const settingsListSeats = ['settings.section', 'settings.general.item', 'settings.models.footer', 'settings.section.icon']
+const pluginPageSeat = 'plugins.bundle.settings'
+const helper = 'registerPluginPageSettings'
+const helperModule = '@klarkxy/dsh-plugin-kit/client-utils'
+
+// The Plugins page also has form seats for a bundle's own Config schema and for
+// a row's Config. Plugin settings do not belong there: those forms edit
+// cordis.patch.yml values through the host, while a plugin's settings are its
+// own stored preferences. The legacy dsh-editor seats stay retired as well.
 const forbidden = /['"`](?:plugins\.(?:bundle|row)\.config|dsh-editor\.settings\.[\w-]+)['"`]/
 
-// Per-file exemptions: registrations on a plugins page seat that are NOT
+// Per-file exemptions: registrations on a Plugins page form seat that are NOT
 // settings. dsh-dev-index mounts DocumentationBrowser — a pure documentation
 // iframe — under plugins.bundle.config only; it is not a settings entry, stays
-// on the plugins page, and must not be migrated or flagged. Only that one
+// on the Plugins page, and must not be migrated or flagged. Only that one
 // literal is exempted: plugins.row.config and dsh-editor seats still flag.
 const exempted = new Map([
   ['plugins/dsh-dev-index/client.js', /['"`]plugins\.bundle\.config['"`]/g],
 ])
 
-// Plugins whose settings moved onto grouped native seats must not keep or
-// re-add a settings.section registration. The guard matches an actual
-// slots.inject('settings.section', …) wait or a register spec naming that
-// seat; plain prose mentioning the seat is not flagged. dsh-font is not here:
-// it owns a standalone settings page (id 'font'), so it keeps its section.
-const mergedSeats = new Map([
-  ['plugins/dsh-current-title/src/client.tsx', 'the shared Session Management column'],
-  ['plugins/dsh-git-commit/src/client.tsx', 'conversation.session.header.actions'],
-  ['plugins/dsh-session-manager/src/client.tsx', 'the shared Session Management column'],
-])
-
-// A plugin that owns a settings page may take over a native cell of another
-// group while that page exists: it registers the same cell id at a lower
-// priority, so the host's row stays on the ledger and renders again as soon as
-// the page or the plugin goes away. This is an intentional native-cell
-// override, not a seat ban: the General group stays open to every plugin, and
-// the override may only shadow one native cell — never add a second visible
-// row for the same setting.
+// A plugin whose own page carries a setting the host also shows in Settings →
+// General may hide that one native row while the plugin is enabled: it
+// registers the native cell id at a lower priority rendering nothing, so the
+// host's entry stays on the ledger and renders again when the plugin unloads.
+// The override may only shadow one native cell — never add a visible row.
 const nativeCellOverrides = new Map([
   ['plugins/dsh-font/src/client.tsx', { seat: 'settings.general.item', id: 'font-size' }],
 ])
 
-// The shared Session Management column is a UI group, not a business owner.
-// Its participants are equal citizens: the shared kit service owns the page,
-// every participant contributes one row to it, and no participant keeps a page
-// of its own — which is why a plugin must never depend on another business
-// plugin to provide its settings page.
-const columnParticipants = [
-  { dir: 'plugins/dsh-current-title', pkg: '@klarkxy/dsh-current-title' },
-  { dir: 'plugins/dsh-session-manager', pkg: '@klarkxy/dsh-session-manager' },
+// The plugins that own settings. Each registers through the kit helper, which
+// renders an entry only on its own bundle's page.
+const settingsPlugins = [
+  'dsh-acp-agents',
+  'dsh-current-title',
+  'dsh-doro-mode',
+  'dsh-font',
+  'dsh-model-hub',
+  'dsh-newapi',
+  'dsh-secret-manager',
+  'dsh-session-manager',
+  'dsh-sidebar-layout',
+  'dsh-zhihu',
 ]
-// The shared item list is declared once, by the kit's page service; the slot
-// name lives in the shared contracts, so no participant spells it out.
-const columnItemSlot = 'dsh.session-settings.item'
 
 function* sources(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name)
     if (entry.isDirectory()) {
-      if (!['node_modules', 'lib', 'dist', 'test', 'tests', 'docs', '.npm-cache'].includes(entry.name)) yield* sources(path)
+      if (!['node_modules', 'lib', 'dist', 'test', 'tests', 'docs', '.npm-cache'].includes(entry.name)) yield* sources(join(directory, entry.name))
     } else if (/\.[cm]?[jt]sx?$/.test(entry.name) && !/\.(?:spec|test)\./.test(entry.name)) {
       // Frozen public contracts may still export old names for external consumers.
       // Runtime/client implementations must not use those old settings seats.
-      if (entry.name !== 'contracts.ts') yield path
+      if (entry.name !== 'contracts.ts') yield join(directory, entry.name)
     }
   }
 }
 
+const read = path => readFileSync(path, 'utf8')
+
 /** A seat registration: an injected wait for the seat or a register spec naming it. */
 function registersSeat(source, seat) {
-  return new RegExp(`slots\\.inject\\(\\s*['"\`]${seat}['"\`]`).test(source)
-    || new RegExp(`slots\\.register\\(\\s*\\{[^}]*?['"\`]?name['"\`]?\\s*:\\s*['"\`]${seat}['"\`]`).test(source)
+  const literal = seat.replaceAll('.', '\\.')
+  return new RegExp(`slots\\.inject\\(\\s*['"\`]${literal}['"\`]`).test(source)
+    || new RegExp(`slots\\.register\\(\\s*\\{[^}]*?['"\`]?name['"\`]?\\s*:\\s*['"\`]${literal}['"\`]`).test(source)
 }
 
 /** The list cells a source registers into one seat: id plus shadowing rank. */
 function registeredCells(source, seat) {
   const cells = []
-  const pattern = new RegExp(`slots\\.register\\(\\s*(\\{[^{}]*?['"\`]${seat}['"\`][^{}]*?\\})`, 'g')
+  const pattern = new RegExp(`slots\\.register\\(\\s*(\\{[^{}]*?['"\`]${seat.replaceAll('.', '\\.')}['"\`][^{}]*?\\})`, 'g')
   for (const match of source.matchAll(pattern)) {
     const literal = match[1]
-    const id = /['"\`]?id['"\`]?\s*:\s*['"\`]([^'"\`]+)['"\`]/.exec(literal)
-    const priority = /['"\`]?priority['"\`]?\s*:\s*(-?\d+)/.exec(literal)
+    const id = /['"`]?id['"`]?\s*:\s*['"`]([^'"`]+)['"`]/.exec(literal)
+    const priority = /['"`]?priority['"`]?\s*:\s*(-?\d+)/.exec(literal)
     cells.push({ id: id?.[1], priority: priority ? Number(priority[1]) : undefined })
   }
   return cells
 }
 
-test('a native cell override shadows one native cell and keeps its own page', () => {
+test('plugin settings stay out of the host Settings list', () => {
+  const violations = []
+  for (const path of sources(join(root, 'plugins'))) {
+    const rel = relative(root, path).replaceAll('\\', '/')
+    const source = read(path)
+    for (const seat of settingsListSeats) {
+      if (!registersSeat(source, seat)) continue
+      if (nativeCellOverrides.get(rel)?.seat === seat) continue
+      violations.push(`${rel}: ${seat}`)
+    }
+  }
+  assert.deepEqual(violations, [], 'A plugin never registers a settings.section page, a settings.general.item or settings.models.footer row, or a settings.section.icon: its settings live on its own Plugins page')
+})
+
+test('a native cell override shadows one native cell and keeps a plugin page for it', () => {
   const violations = []
   for (const [rel, override] of nativeCellOverrides) {
-    const source = readFileSync(join(root, rel), 'utf8')
-    // The override belongs to a page: without one there would be no place to
-    // move the setting to, and the native row would have to stay visible.
-    if (!registersSeat(source, 'settings.section')) {
-      violations.push(`${rel}: no settings.section page (a native cell override moves a setting into a page)`)
+    const source = read(join(root, rel))
+    // The override belongs to a plugin page: without one there would be no
+    // place to configure the setting, and the native row would have to stay.
+    if (!source.includes(helper)) {
+      violations.push(`${rel}: no ${helper} entry (a native cell override moves a setting onto the plugin page)`)
     }
     const cells = registeredCells(source, override.seat)
     if (cells.length !== 1) {
@@ -117,71 +128,48 @@ test('a native cell override shadows one native cell and keeps its own page', ()
       violations.push(`${rel}: ${override.seat} cell priority ${cell.priority} (a shadow must rank below the native cell)`)
     }
   }
-  assert.deepEqual(violations, [], 'A plugin that overrides a native cell shadows that one cell at a lower priority and keeps its own settings page; it never adds a second visible row for the same setting')
+  assert.deepEqual(violations, [], 'A plugin that overrides a native cell shadows that one cell at a lower priority and keeps its own plugin page for the setting; it never adds a second visible row')
 })
 
-test('business settings leave the plugins page; grouped seats stay out of settings.section', () => {
+test('business settings never use a Config form seat', () => {
   const violations = []
   for (const path of sources(join(root, 'plugins'))) {
     const rel = relative(root, path).replaceAll('\\', '/')
     const exempt = exempted.get(rel)
-    const lines = readFileSync(path, 'utf8').split('\n')
+    const lines = read(path).split('\n')
     lines.forEach((line, index) => {
       const stripped = exempt ? line.replace(exempt, '') : line
       if (forbidden.test(stripped)) violations.push(`${rel}:${index + 1}`)
     })
-    if (mergedSeats.has(rel)) {
-      const target = mergedSeats.get(rel)
-      const source = lines.join('\n')
-      if (registersSeat(source, 'settings.section')) {
-        violations.push(`${rel}: settings.section (merged into ${target})`)
-      }
-    }
   }
-  assert.deepEqual(violations, [], 'Grouped settings register their native seat (settings.general.item / settings.models.footer) or their action GUI; never plugins.bundle.config / plugins.row.config, a legacy dsh-editor.settings seat, or a settings.section they merged out of')
+  assert.deepEqual(violations, [], 'Plugin settings register the Plugins page settings seat; never plugins.bundle.config / plugins.row.config or a legacy dsh-editor.settings seat')
 })
 
-test('the shared settings column has one page owner and no General fallback', () => {
+test('every plugin with settings registers through the kit helper, and the seat name stays in the kit', () => {
   const violations = []
-  for (const { dir } of columnParticipants) {
-    for (const path of sources(join(root, dir))) {
-      const rel = relative(root, path).replaceAll('\\', '/')
-      const source = readFileSync(path, 'utf8')
-      // A participant contributes a row; it never keeps a General page entry.
-      if (registersSeat(source, 'settings.general.item')) {
-        violations.push(`${rel}: settings.general.item (the shared column owns the entry, no fallback row)`)
-      }
-      // The shared item list is declared once by the page service, so its name
-      // comes from the shared contracts instead of a local literal.
-      if (source.includes(columnItemSlot)) {
-        violations.push(`${rel}: ${columnItemSlot} (the shared slot name belongs to the shared contracts)`)
-      }
+  for (const name of settingsPlugins) {
+    const files = [...sources(join(root, 'plugins', name))].map(read)
+    if (!files.some(source => source.includes(helper) && source.includes(`'${helperModule}'`))) {
+      violations.push(`plugins/${name}: no ${helper} import from ${helperModule}`)
     }
   }
-  assert.deepEqual(violations, [], 'Participants of the shared column contribute one row each: no per-plugin page, no settings.general.item fallback, no locally spelled-out shared slot')
+  for (const path of sources(join(root, 'plugins'))) {
+    const rel = relative(root, path).replaceAll('\\', '/')
+    if (rel.startsWith('plugins/dsh-plugin-kit/')) continue
+    if (new RegExp(`['"\`]${pluginPageSeat.replaceAll('.', '\\.')}['"\`]`).test(read(path))) {
+      violations.push(`${rel}: spells out ${pluginPageSeat} (the kit helper owns the seat and the bundle check)`)
+    }
+  }
+  assert.deepEqual(violations, [], 'Each plugin with settings calls registerPluginPageSettings from the kit; only the kit names the Plugins page settings seat')
 })
 
-test('shared column participants do not depend on each other', () => {
+test('the kit helper owns the plugin-page settings seat and touches no Settings list seat', () => {
+  const helperSource = read(join(root, 'plugins/dsh-plugin-kit/src/client-utils.ts'))
   const violations = []
-  for (const { dir, pkg } of columnParticipants) {
-    const manifest = JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8'))
-    const runtime = { ...manifest.dependencies, ...manifest.peerDependencies }
-    for (const other of columnParticipants) {
-      if (other.pkg === pkg) continue
-      if (runtime[other.pkg]) violations.push(`${dir}/package.json: runtime dependency on ${other.pkg}`)
-    }
-    for (const path of sources(join(root, dir))) {
-      const rel = relative(root, path).replaceAll('\\', '/')
-      for (const line of readFileSync(path, 'utf8').split('\n')) {
-        if (/^\s*import\s+type\b/.test(line)) continue
-        for (const other of columnParticipants) {
-          if (other.pkg === pkg) continue
-          if (line.includes(`'${other.pkg}'`) || line.includes(`"${other.pkg}"`)) {
-            violations.push(`${rel}: imports ${other.pkg}`)
-          }
-        }
-      }
-    }
+  if (!helperSource.includes(`export function ${helper}`)) violations.push('plugins/dsh-plugin-kit/src/client-utils.ts: the helper is missing')
+  if (!helperSource.includes(`'${pluginPageSeat}'`)) violations.push('plugins/dsh-plugin-kit/src/client-utils.ts: the helper does not register the Plugins page settings seat')
+  for (const seat of settingsListSeats) {
+    if (registersSeat(helperSource, seat)) violations.push(`plugins/dsh-plugin-kit/src/client-utils.ts: ${seat}`)
   }
-  assert.deepEqual(violations, [], 'A shared column participant must work on its own: no business plugin depends on another business plugin for its settings page')
+  assert.deepEqual(violations, [], 'plugin-kit owns the plugin-page settings registration, and it never registers into the host Settings list')
 })

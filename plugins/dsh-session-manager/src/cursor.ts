@@ -2,8 +2,10 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 
 const MAX_INDEX = 100_000_000
-const MAX_TEXT = 8_192
+const MAX_TEXT = 65_536
 const MAX_DIGEST = 128
+const MAX_SESSION_ID = 512
+export const MAX_SEARCH_SEEN_IDS = 500
 
 /** Secret held by one plugin instance. Continuation tokens are not valid for another instance. */
 export interface CursorKey {
@@ -43,6 +45,8 @@ export interface ListCursor {
   readonly offset: number
 }
 
+export type SearchBackend = 'session-query' | 'session-search'
+
 /**
  * Continuation bound to one search request.
  * `hostCursor` is required. An empty string starts the named phase; omitting it is invalid.
@@ -57,6 +61,8 @@ export interface SearchCursor {
   readonly hostPageStamp?: string
   readonly titleOffset?: number
   readonly titleStamp?: string
+  readonly backend?: SearchBackend
+  readonly seenIds?: readonly string[]
 }
 
 export type PageCursor = ReadCursor | SnapshotCursor | ListCursor | SearchCursor
@@ -116,7 +122,7 @@ function isCursor(value: unknown, kind: PageCursor['kind']): value is PageCursor
   const row = value as Record<string, unknown>
   if (row.kind !== kind) return false
   if (kind === 'read' || kind === 'snapshot') {
-    const valid = text(row.sessionId, 1, 512)
+    const valid = text(row.sessionId, 1, MAX_SESSION_ID)
       && bounded(row.cut, -1, Number.MAX_SAFE_INTEGER)
       && text(row.prefix, 1, MAX_DIGEST)
       && bounded(row.branchRevision, 0, Number.MAX_SAFE_INTEGER)
@@ -131,6 +137,12 @@ function isCursor(value: unknown, kind: PageCursor['kind']): value is PageCursor
       && text(row.stamp, 1, MAX_DIGEST)
       && bounded(row.offset, 0, MAX_INDEX)
   }
+  const backendValid = row.backend === undefined || row.backend === 'session-query' || row.backend === 'session-search'
+  const seenValid = row.seenIds === undefined || (
+    Array.isArray(row.seenIds)
+    && row.seenIds.length <= MAX_SEARCH_SEEN_IDS
+    && row.seenIds.every(id => text(id, 1, MAX_SESSION_ID) && id.trim() !== '')
+  )
   return text(row.filter, 1, MAX_TEXT)
     && (row.phase === 'title' || row.phase === 'same' || row.phase === 'rest')
     && text(row.hostCursor, 0, MAX_TEXT)
@@ -139,7 +151,11 @@ function isCursor(value: unknown, kind: PageCursor['kind']): value is PageCursor
     && (!(typeof row.hostOffset === 'number' && row.hostOffset > 0) || row.hostPageStamp !== undefined)
     && (row.titleStamp === undefined || text(row.titleStamp, 1, MAX_DIGEST))
     && (row.titleOffset === undefined || bounded(row.titleOffset, 0, MAX_INDEX))
-    && (row.phase !== 'title' || (row.hostCursor === '' && row.titleOffset !== undefined && row.titleStamp !== undefined))
+    && backendValid
+    && seenValid
+    && (row.phase !== 'title' || (row.hostCursor === '' && row.titleOffset !== undefined && row.titleStamp !== undefined && row.backend === undefined && row.seenIds === undefined))
+    && (row.backend !== 'session-search' || (row.phase !== 'title' && row.hostCursor === '' && row.hostOffset === undefined && row.hostPageStamp === undefined))
+    && (row.seenIds === undefined || row.backend === 'session-search')
 }
 
 function text(value: unknown, min: number, max: number): value is string {

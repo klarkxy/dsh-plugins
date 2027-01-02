@@ -3,9 +3,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+const normalizeEol = text => text.replace(/\r\n/g, '\n')
 const patchUrl = new URL('../cordis.patch.yml', import.meta.url)
 const pkgRoot = fileURLToPath(new URL('..', import.meta.url))
-const patch = readFileSync(patchUrl, 'utf8')
+const patch = normalizeEol(readFileSync(patchUrl, 'utf8'))
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const contracts = readFileSync(new URL('../src/contracts.ts', import.meta.url), 'utf8')
 const workspaceBaseline = JSON.parse(
@@ -50,7 +51,7 @@ test('preset-doro uses only host-registered persona variables', () => {
 
 test('preset-doro mirrors the official ptc preset tool roster with tool-registry-doro', () => {
   const hostManifest = import.meta.resolve('@deepseek-ai/dsh-web-app/package.json')
-  const ptcPatch = readFileSync(new URL('./presets/ptc.patch.yml', hostManifest), 'utf8')
+  const ptcPatch = normalizeEol(readFileSync(new URL('./presets/ptc.patch.yml', hostManifest), 'utf8'))
   const ours = roster(patch)
   const expected = roster(ptcPatch).map(([id, name]) =>
     id === 'tool-registry-ptc' ? ['tool-registry-doro', '@klarkxy/dsh-doro-mode/registry'] : [id, name],
@@ -61,7 +62,7 @@ test('preset-doro mirrors the official ptc preset tool roster with tool-registry
 
 test('package manifest follows workspace conventions and includes required files', () => {
   assert.equal(manifest.name, '@klarkxy/dsh-doro-mode')
-  assert.equal(manifest.engines.dsh, '>=0.3.0-rc.1')
+  assert.equal(manifest.engines.dsh, '>=0.4.0-rc.1')
   assert.equal(manifest.exports['./registry'].default, './lib/registry.js')
   assert.equal(manifest.exports['./client'].default, './lib/client.js')
   assert.equal(manifest.devDependencies['@deepseek-ai/cordis'], workspaceBaseline['@deepseek-ai/cordis'])

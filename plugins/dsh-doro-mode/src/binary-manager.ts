@@ -116,7 +116,7 @@ export function parseSha256Sums(content: string): Map<string, string> {
   return map
 }
 
-async function isRunnableFile(candidate: string, platform: NodeJS.Platform): Promise<boolean> {
+export async function isRunnableBinaryFile(candidate: string, platform: NodeJS.Platform = process.platform): Promise<boolean> {
   try {
     const stats = statSync(candidate)
     if (!stats.isFile()) return false
@@ -127,11 +127,23 @@ async function isRunnableFile(candidate: string, platform: NodeJS.Platform): Pro
   }
 }
 
-export async function runVersionProbe(binaryPath: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<string> {
+const DORO_VERSION_PATTERN = /^doro\s+(?:version\s+)?(?:v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|dev\b)/i
+
+export function isValidDoroVersionOutput(version: string): boolean {
+  return DORO_VERSION_PATTERN.test(version.trim())
+}
+
+export async function runVersionProbe(
+  binaryPath: string,
+  timeoutMs = PROBE_TIMEOUT_MS,
+  signal?: AbortSignal,
+): Promise<string> {
+  signal?.throwIfAborted()
   const { stdout, stderr } = await execFileAsync(binaryPath, ['--version'], {
     timeout: timeoutMs,
     windowsHide: true,
     maxBuffer: 64 * 1024,
+    ...(signal ? { signal } : {}),
   })
   const combined = `${stdout ?? ''}\n${stderr ?? ''}`
     .split(/\r?\n/)
@@ -139,6 +151,9 @@ export async function runVersionProbe(binaryPath: string, timeoutMs = PROBE_TIME
     .find(line => line.length > 0)
   if (!combined) {
     throw new Error('doro --version produced no output')
+  }
+  if (!isValidDoroVersionOutput(combined)) {
+    throw new Error(`Executable is not a supported doro binary (--version returned: ${combined.slice(0, 120)})`)
   }
   return combined
 }
@@ -149,7 +164,8 @@ export interface ProbeBinaryOptions {
   homeDir?: string
   platform?: NodeJS.Platform
   arch?: string
-  versionProbe?: (binaryPath: string) => Promise<string>
+  signal?: AbortSignal
+  versionProbe?: (binaryPath: string, signal?: AbortSignal) => Promise<string>
 }
 
 export async function probeDoroBinary(
@@ -161,14 +177,19 @@ export async function probeDoroBinary(
   const env = options?.env ?? process.env
   const home = options?.homeDir ?? homedir()
   const paths = options?.paths ?? resolveDoroPaths({ env, homeDir: home, platform })
-  const versionProbe = options?.versionProbe ?? runVersionProbe
+  const signal = options?.signal
+  const versionProbe = options?.versionProbe ?? ((bin: string, probeSignal?: AbortSignal) => runVersionProbe(bin, PROBE_TIMEOUT_MS, probeSignal))
   const platformAsset = platformAssetName(platform, arch)
   const exeNames = platform === 'win32' ? ['doro.exe', 'doro'] : ['doro']
 
   const checkCandidate = async (candidate: string, source: DoroBinarySource): Promise<DoroBinaryStatus | null> => {
-    if (!(await isRunnableFile(candidate, platform))) return null
+    signal?.throwIfAborted()
+    if (!(await isRunnableBinaryFile(candidate, platform))) return null
     try {
-      const version = await versionProbe(candidate)
+      const version = (await versionProbe(candidate, signal)).trim()
+      if (!isValidDoroVersionOutput(version)) {
+        throw new Error(`Executable is not a supported doro binary (--version returned: ${version.slice(0, 120)})`)
+      }
       return {
         found: true,
         source,
@@ -179,6 +200,7 @@ export async function probeDoroBinary(
         platformAsset,
       }
     } catch (error) {
+      if (signal?.aborted) throw error
       return {
         found: false,
         source,
@@ -272,6 +294,14 @@ function assertAllowedDownloadUrl(rawUrl: string): URL {
   return parsed
 }
 
+async function cancelResponseBody(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel()
+  } catch {
+    // Ignore stream cancellation errors.
+  }
+}
+
 async function fetchBoundedBytes(
   fetchImpl: typeof fetch,
   initialUrl: string,
@@ -289,19 +319,23 @@ async function fetchBoundedBytes(
     })
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location')
+      await cancelResponseBody(response)
       if (!location) throw new Error(`Redirect response (${response.status}) missing Location header.`)
       const next = new URL(location, currentUrl).toString()
       currentUrl = assertAllowedDownloadUrl(next).toString()
       continue
     }
     if (response.status === 404) {
+      await cancelResponseBody(response)
       return { status: 404, bytes: new Uint8Array(0) }
     }
     if (!response.ok) {
+      await cancelResponseBody(response)
       throw new Error(`GitHub download failed (${response.status} ${response.statusText}) for ${new URL(currentUrl).pathname}`)
     }
     const contentLength = Number(response.headers.get('content-length') ?? '0')
     if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      await cancelResponseBody(response)
       throw new Error(`Download size (${contentLength} bytes) exceeds limit (${maxBytes} bytes).`)
     }
     if (!response.body) {
@@ -324,6 +358,9 @@ async function fetchBoundedBytes(
         }
         chunks.push(value)
       }
+    } catch (error) {
+      await reader.cancel().catch(() => {})
+      throw error
     } finally {
       reader.releaseLock()
     }
@@ -366,7 +403,8 @@ export interface InstallDoroOptions {
   platform?: NodeJS.Platform
   arch?: string
   fetchImpl?: typeof fetch
-  versionProbe?: (binaryPath: string) => Promise<string>
+  versionProbe?: (binaryPath: string, signal?: AbortSignal) => Promise<string>
+  beforeReplace?: () => Promise<void> | void
   signal?: AbortSignal
 }
 
@@ -380,7 +418,7 @@ export async function installDoroFromGithubReleases(options?: InstallDoroOptions
   const paths = options?.paths ?? resolveDoroPaths({ platform })
   const repo = options?.repo ?? DORO_RELEASES_REPO
   const fetchImpl = options?.fetchImpl ?? fetch
-  const versionProbe = options?.versionProbe ?? runVersionProbe
+  const versionProbe = options?.versionProbe ?? ((bin: string, probeSignal?: AbortSignal) => runVersionProbe(bin, PROBE_TIMEOUT_MS, probeSignal))
 
   const timeoutController = new AbortController()
   const timer = setTimeout(() => timeoutController.abort(new Error('doro download timed out')), DOWNLOAD_TIMEOUT_MS)
@@ -460,19 +498,34 @@ export async function installDoroFromGithubReleases(options?: InstallDoroOptions
     )
 
     try {
+      signal.throwIfAborted()
       writeFileSync(tempPath, binRes.bytes)
       if (platform !== 'win32') chmodSync(tempPath, 0o755)
-      const version = await versionProbe(tempPath)
+      const version = (await versionProbe(tempPath, signal)).trim()
+      if (!isValidDoroVersionOutput(version)) {
+        throw new Error(`Downloaded asset is not a supported doro binary (--version returned: ${version.slice(0, 120)})`)
+      }
+      signal.throwIfAborted()
+      await options?.beforeReplace?.()
+      signal.throwIfAborted()
+
       try {
         renameSync(tempPath, paths.managedBinaryPath)
       } catch (renameErr) {
         if (platform === 'win32' && existsSync(paths.managedBinaryPath)) {
+          const backupPath = join(paths.binDir, `doro.${randomBytes(6).toString('hex')}.bak.exe`)
+          let backedUp = false
           try {
-            rmSync(paths.managedBinaryPath, { force: true })
+            renameSync(paths.managedBinaryPath, backupPath)
+            backedUp = true
             renameSync(tempPath, paths.managedBinaryPath)
-          } catch {
+            try { rmSync(backupPath, { force: true }) } catch { /* ignore backup cleanup error */ }
+          } catch (swapErr) {
+            if (backedUp && !existsSync(paths.managedBinaryPath) && existsSync(backupPath)) {
+              try { renameSync(backupPath, paths.managedBinaryPath) } catch { /* ignore restore error */ }
+            }
             throw new Error(
-              `Unable to replace running doro binary at ${paths.managedBinaryPath}; stop active Doro runs and retry. (${renameErr instanceof Error ? renameErr.message : String(renameErr)})`,
+              `Unable to replace running doro binary at ${paths.managedBinaryPath}; stop active Doro runs and retry. (${swapErr instanceof Error ? swapErr.message : String(swapErr)})`,
             )
           }
         } else {

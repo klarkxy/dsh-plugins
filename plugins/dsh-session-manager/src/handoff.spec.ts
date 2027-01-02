@@ -21,13 +21,8 @@ function host(
   options: {
     callerHeader?: { provider: string; model: string; reasoningEffort?: string }
     callerPending?: { provider: string; model: string } | null
-    aux?: { provider: string; model: string }
   } = {},
 ) {
-  const services = new Map<string, unknown>()
-  if (options.aux !== undefined) {
-    services.set('dshAuxiliaryModel', { ready: Promise.resolve(), snapshot: () => ({ revision: 1, model: options.aux }) })
-  }
   const prepareCall = vi.fn(async (config: any, _signal: AbortSignal) => {
     probe.prepared.push(config)
     return {
@@ -61,10 +56,6 @@ function host(
         : undefined,
     },
     agentDefaultModel: { currentSelection: () => ({ provider: 'fixture', model: 'requested-model' }) },
-    root: {
-      get: (name: string) => services.get(name),
-      provide: (name: string, value: unknown) => { services.set(name, value); return () => services.delete(name) },
-    },
   }
 }
 
@@ -107,11 +98,10 @@ it('retains local handoff when the model route is absent or fails, and never con
   await expect(active).rejects.toThrow()
 })
 
-it('resolves directly to caller session model -> host default chat model and ignores any auxiliary model', async () => {
+it('resolves directly to caller session model -> host default chat model', async () => {
   const probe: HostProbe = { prepared: [], sessionIds: [], userTexts: [] }
   const ctxWithCaller = host(JSON.stringify(valid), probe, {
     callerHeader: { provider: 'caller-p', model: 'caller-m' },
-    aux: { provider: 'aux-p', model: 'aux-m' },
   })
   const fromCaller = await nativeHandoffSummarizer(ctxWithCaller, 'caller-1')(
     turns, extractHandoff(turns), new AbortController().signal, 4_000)
@@ -121,10 +111,8 @@ it('resolves directly to caller session model -> host default chat model and ign
   expect(probe.sessionIds[0]).toBe('caller-1')
   expect(fromCaller.sections.objective.facts[0]?.references[0]?.sessionId).toBe('s')
 
-  // Without a live caller session, falls back straight to host default — never auxiliary.
-  const ctxDefault = host(JSON.stringify(valid), probe, {
-    aux: { provider: 'aux-p', model: 'aux-m' },
-  })
+  // Without a live caller session, falls back straight to host default.
+  const ctxDefault = host(JSON.stringify(valid), probe)
   const fromDefault = await nativeHandoffSummarizer(ctxDefault, 'caller-1')(
     turns, extractHandoff(turns), new AbortController().signal, 4_000)
   expect(fromDefault.requestedModel).toEqual({ provider: 'fixture', model: 'requested-model' })

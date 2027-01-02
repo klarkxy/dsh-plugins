@@ -1,13 +1,13 @@
 {
   "name": "@klarkxy/dsh-zhihu",
-  "version": "0.3.20",
+  "version": "0.3.24",
   "description": "Search Zhihu and the web, browse hot lists, Zhida, knowledge bases, Q&A, creator data, and drafts, and export local reports for deep research, opinion comparison, and rolling 30-day briefings.",
   "icon": "./icon.svg",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.0-rc.2"
+    "dsh": ">=0.4.0-rc.1"
   },
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -122,15 +122,15 @@
     "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.1",
-    "@deepseek-ai/dsh-credentials": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.5",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-credentials": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-storage-domain": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
     "react": "^19.3.1",
     "@types/react": "~19.3",
     "react-dom": "^19.3.1",
     "@types/react-dom": "~19.3",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5"
+    "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-rc.1"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -177,6 +177,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "98466ee551ce6ba004b08c8eaa5b8e102af96aab198cd87e806b15148291961b"
+    "contentHash": "a55e1492b20c073a5513705b2cb0e11dfc7653b1b4815380bdb52a3a9492407e"
   }
 }

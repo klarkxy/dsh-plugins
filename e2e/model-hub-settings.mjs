@@ -9,7 +9,8 @@ import { chromium } from 'playwright'
 
 // Browser interaction at the registered settings seat, backed by the real
 // Cordis contribution bus/cast CAS. Owner storage is an isolated fixture; the
-// page under test is the Subagents section (cast routes, efforts, tendencies).
+// page under test is the plugin's own Plugins-page settings entry (cast routes,
+// efforts, tendencies).
 const root = resolve(import.meta.dirname, '..')
 const output = resolve(root, 'e2e/out/model-hub-settings')
 const require = createRequire(resolve(root, 'package.json'))
@@ -28,9 +29,9 @@ let active='zh-CN'; const listeners=new Set(); window.switchLocale=next=>{active
 // stream shape. Installed DSH transport/reconnection remains a separate check.
 const streams=new Set(); window.receiveHubChange=frame=>{for(const receive of streams)receive(frame)};
 const remote={session:{modelCatalog:()=>window.hostCatalog()},$mount:async()=>async()=>{},KlarkxyDshModelHubModelSettingsChanges:{async *watch(signal){const pending=[];let wake;const receive=frame=>{pending.push(frame);wake?.()};streams.add(receive);const aborted=()=>wake?.();signal.addEventListener('abort',aborted,{once:true});try{yield {kind:'ready'};while(!signal.aborted){if(pending.length){yield pending.shift();continue}await new Promise(done=>{wake=done;if(pending.length||signal.aborted)done()});wake=undefined}}finally{streams.delete(receive);signal.removeEventListener('abort',aborted)}}},$stream({open}){const controller=new AbortController();const iterator=open(controller.signal)[Symbol.asyncIterator]();return {async *[Symbol.asyncIterator](){while(!controller.signal.aborted){const item=await iterator.next();if(item.done)return;yield {generation:1,value:item.value,signal:controller.signal,accept(){}}}},async dispose(){controller.abort();await iterator.return?.()}}}};
-const seats=new Set(['settings.section','settings.section.icon','conversation.session.header.lineage','conversation.session.header.actions']);
-let spec,component; const api={connection:{rpc:{call:async(_channel,endpoint,payload)=>{try{return {ok:true,value:await window.hubRpc(endpoint,payload)}}catch(error){return {ok:false,error:{message:error.message}}}}}},remote,effect:run=>run(),inject(_deps,run){const cleanup=[];run({remote,effect:effect=>cleanup.push(effect())});return {dispose(){for(const stop of cleanup)stop()}}},get:()=>undefined,locale:{getSnapshot:()=>({active}),subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn)},bind:()=>key=>key},sessions:{refreshProjections:async()=>{}},uiWorkspace:{openSession(){}},sidebarRight:{openResource(){}},slots:{inject(name,run){if(!seats.has(name))throw Error('Unexpected slot: '+name);run()},register(options,render){if(options.name==='settings.section'){spec=options;component=render}}}};
-await apply(api);if(!spec||spec.name!=='settings.section'||spec.id!=='model-hub'||spec.order!==180)throw Error('Wrong settings seat');createRoot(document.getElementById('root')).render(React.createElement(component,{...spec.inject()}));
+const seats=new Set(['plugins.bundle.settings','conversation.session.header.lineage','conversation.session.header.actions']);
+let spec,component; const api={connection:{rpc:{call:async(_channel,endpoint,payload)=>{try{return {ok:true,value:await window.hubRpc(endpoint,payload)}}catch(error){return {ok:false,error:{message:error.message}}}}}},remote,effect:run=>run(),inject(_deps,run){const cleanup=[];run({remote,effect:effect=>cleanup.push(effect())});return {dispose(){for(const stop of cleanup)stop()}}},get:()=>undefined,locale:{getSnapshot:()=>({active}),subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn)},bind:()=>key=>key},sessions:{refreshProjections:async()=>{}},uiWorkspace:{openSession(){}},sidebarRight:{openResource(){}},slots:{inject(name,run){if(!seats.has(name))throw Error('Unexpected slot: '+name);run()},register(options,render){if(options.name==='plugins.bundle.settings'){spec=options;component=render}}}};
+await apply(api);if(!spec||spec.name!=='plugins.bundle.settings'||spec.id!=='@klarkxy/dsh-model-hub')throw Error('Wrong settings seat');const subject={kind:'bundle',pkg:{name:'@klarkxy/dsh-model-hub',enabled:true,rows:[]}};createRoot(document.getElementById('root')).render(React.createElement(component,{...spec.inject(),subject}));
 </script></body></html>`
 
 const nativeCatalog = { groups: [{ id: 'host', name: 'DSH', models: [
@@ -116,6 +117,9 @@ try {
   }
   const headRefresh = tab => tab.locator('.cast-head').getByRole('button', { name: '刷新', exact: true })
   const castSwitch = tab => tab.getByRole('switch', { name: '启用子代理选模' })
+  // A row trigger shows only the model name, so its accessible name starts with
+  // that text and keeps the full route behind it (WCAG 2.5.3).
+  const rowMenu = (tab, model, route) => tab.getByRole('button', { name: `${model} (${route})`, exact: true })
   await attach(page)
   await page.goto(`http://127.0.0.1:${server.address().port}/`)
   await page.locator('.cast-root').waitFor()
@@ -132,27 +136,27 @@ try {
   await page.getByRole('button', { name: '添加模型…', exact: true }).click()
   await page.getByRole('menuitem', { name: /模型/ }).click()
   await page.getByRole('menuitemradio', { name: /Writer/ }).click()
-  await page.getByRole('button', { name: 'host / two', exact: true }).waitFor()
+  await rowMenu(page, 'Writer', 'host / two').waitFor()
   assert.equal(castValue.allowedModels.length, 2); assert.equal(nativeWrites, 1)
 
   // A reasoning effort is a plugin-side preference write through cast.setPreferences.
-  await page.getByRole('button', { name: 'host / one', exact: true }).click()
+  await rowMenu(page, 'Reasoner', 'host / one').click()
   await page.getByRole('menuitem', { name: /思考强度/ }).click()
   await page.getByRole('menuitemradio', { name: '高', exact: true }).click()
-  await page.getByRole('button', { name: 'host / one', exact: true }).filter({ hasText: '高' }).waitFor()
+  await rowMenu(page, 'Reasoner', 'host / one').filter({ hasText: '高' }).waitFor()
   assert.equal(preferenceWrites, 1)
   assert.equal(JSON.parse(readFileSync(castFile, 'utf8')).efforts['["host","one"]'], 'high')
-  assert.ok((await page.getByRole('button', { name: 'host / one', exact: true }).textContent()).includes('高'))
+  assert.ok((await rowMenu(page, 'Reasoner', 'host / one').textContent()).includes('高'))
 
   // A duplicate route is rejected with a banner; refreshing clears the write error.
   const nativeBefore = nativeWrites
-  await page.getByRole('button', { name: 'host / one', exact: true }).click()
+  await rowMenu(page, 'Reasoner', 'host / one').click()
   await page.getByRole('menuitem', { name: /模型/ }).click()
   await page.getByRole('menuitemradio', { name: /Writer/ }).click()
   await page.locator('.cast-banner').filter({ hasText: '路由 host/two 已在列表中' }).waitFor()
   assert.equal(nativeWrites, nativeBefore)
   await page.locator('.cast-banner').getByRole('button', { name: '刷新', exact: true }).click()
-  await page.getByRole('button', { name: 'host / one', exact: true }).waitFor()
+  await rowMenu(page, 'Reasoner', 'host / one').waitFor()
 
   // A stale native revision surfaces the conflict copy, not a silent retry.
   castRevision++
@@ -160,7 +164,7 @@ try {
   await page.locator('.cast-banner').filter({ hasText: '当前输入保留' }).waitFor()
   assert.equal(nativeWrites, nativeBefore)
   await page.locator('.cast-banner').getByRole('button', { name: '刷新', exact: true }).click()
-  await page.getByRole('button', { name: 'host / two', exact: true }).waitFor()
+  await rowMenu(page, 'Writer', 'host / two').waitFor()
 
   // Enabling writes through the native CAS and lands after the queued refresh.
   await castSwitch(page).click()
@@ -211,7 +215,7 @@ try {
   await page.getByRole('alert').filter({ hasText: '原文件已保留' }).waitFor()
   assert.equal(readFileSync(castFile, 'utf8'), '{ damaged')
   assert.ok(await tendency().isDisabled())
-  assert.ok(await page.getByRole('button', { name: 'host / one', exact: true }).isEnabled())
+  assert.ok(await rowMenu(page, 'Reasoner', 'host / one').isEnabled())
   await writeFile(castFile, JSON.stringify(migrated))
   await headRefresh(page).click()
   await page.getByRole('alert').filter({ hasText: '原文件已保留' }).waitFor({ state: 'hidden' })

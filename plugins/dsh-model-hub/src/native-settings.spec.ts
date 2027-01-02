@@ -167,4 +167,20 @@ describe('native SettingsForms projection and mutation', () => {
     host.entry.options.config = host.entry.fiber.config
     await expect(host.mutate({ ns: entry.ns, path: ['pool', '1'], route: {} })).rejects.toThrow('Not a detected model field')
   })
+
+  it('ignores real SettingsForms projections of DSH 0.4 auxiliary-model and auxiliary-model-* namespaces', async () => {
+    const exact = Schema.object({ provider: Schema.string().min(1).required(), model: Schema.string().min(1).required() })
+    const auxConfig = Schema.object({
+      model: Schema.union(['automatic', exact]).default('automatic').volatile(),
+      reasoningEffort: Schema.string().min(1).volatile(),
+      candidates: Schema.array(exact).default([{ provider: 'deepseek-account', model: 'deepseek-flash' }]),
+    })
+    const slotConfig = Schema.object({
+      model: Schema.union(['auxiliary', 'primary', exact]).volatile(),
+      reasoningEffort: Schema.string().min(1).volatile(),
+    })
+    const shared = await nativeSettings(auxConfig as never, { model: 'automatic' }, 'auxiliary-model')
+    const slot = await nativeSettings(slotConfig as never, { model: 'primary', reasoningEffort: 'low' }, 'auxiliary-model-session-title')
+    expect(listModelFields([...shared.descriptors(), ...slot.descriptors()])).toEqual([])
+  })
 })

@@ -12,6 +12,17 @@ export interface ProbeDescriptorLike {
   schema: unknown
   value: unknown
   revision?: number
+  autoGenerate?: boolean
+}
+
+/**
+ * Native DSH 0.4 auxiliary-model namespaces (`auxiliary-model` and
+ * `auxiliary-model-<task>`) store a policy union (`'automatic' | 'auxiliary' |
+ * 'primary' | Route`) with a sibling `reasoningEffort` and are owned by
+ * Settings → Models / Plugins (`autoGenerate: false`).
+ */
+export function isNativeAuxiliaryNamespace(ns: string): boolean {
+  return ns === 'auxiliary-model' || ns.startsWith('auxiliary-model-')
 }
 
 export interface ProbeField {
@@ -98,6 +109,7 @@ export interface HubEntry {
 export function listModelFields(descriptors: readonly ProbeDescriptorLike[]): HubEntry[] {
   const entries: HubEntry[] = []
   for (const descriptor of descriptors) {
+    if (isNativeAuxiliaryNamespace(descriptor.ns)) continue
     const fields = detectModelFields(descriptor.schema, { value: descriptor.value })
     if (!fields.length) continue
     entries.push({
@@ -144,7 +156,10 @@ export function planFieldWrite(entries: readonly HubEntry[], payload: unknown): 
   const field = entry?.fields.find(item => item.path.length === path.length && item.path.every((segment, index) => segment === path[index]))
   if (!entry || !field) throw new Error('Not a detected model field')
   if (field.editable === false) throw new Error('No collection item to edit')
-  const override = modelRouteOverride(normalizeModelRoute(row?.route))
+  const rawOverride = modelRouteOverride(normalizeModelRoute(row?.route))
+  const override = rawOverride && field.supportsReasoning === false
+    ? { provider: rawOverride.provider, model: rawOverride.model }
+    : rawOverride
   if (row?.expectedRevision !== undefined && (!Number.isSafeInteger(row.expectedRevision) || (row.expectedRevision as number) < 0)) throw new Error('Invalid revision')
   if (typeof row?.expectedRevision !== 'number') throw new Error('A valid expected revision is required; refresh and retry')
   const expectedRevision = row.expectedRevision

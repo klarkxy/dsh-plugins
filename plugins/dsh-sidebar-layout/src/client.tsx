@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { MenuGroup, MenuItemButton } from '@deepseek-ai/dsh-client-ui-primitives'
+import { registerPluginPageSettings, type PluginPageSettingsProps } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { activateOverlay, applyInert, focusElement, getFocusableElements } from '@klarkxy/dsh-plugin-kit/overlay-a11y'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
@@ -123,11 +124,12 @@ const layoutCss = `
 }
 `
 
-/* The settings row mirrors the native Settings → General item geometry (16px
- * padding, 0.5px l2 hairline, 14/22 title over a 12/18 description, a 240px
- * trailing control). */
+/* The settings row keeps the native settings-item geometry (16px padding,
+ * 14/22 title over a 12/18 description, a 240px trailing control). The row
+ * ends the entry and the host draws the rule below it, so the row itself
+ * omits border-bottom rather than adding a second hairline. */
 const rowCss = `
-.sl-root.sl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 16px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
+.sl-root.sl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 16px 0; }
 .sl-root .sl-row-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-right: 40px; }
 .sl-root .sl-row-title { font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); }
 .sl-root .sl-row-desc { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
@@ -264,10 +266,14 @@ export function SidebarLayoutMenu(props: InjectedProps & {
   )
 }
 
-/** The Settings → General row: own title and description on the left, a
+/** What the Plugins page composes for the settings entry: the host's
+ * `subject` and the injected face, so every read is type-checked. */
+interface SidebarLayoutRowProps extends PluginPageSettingsProps, InjectedProps {}
+
+/** The plugin-page settings row: own title and description on the left, a
  * native platform select (plugin-kit `dsh-ui-select`) on the trailing edge —
- * the same shape as the General column's own rows. */
-export function SidebarLayoutRow(props: InjectedProps) {
+ * the same shape as the host's own settings rows. */
+export function SidebarLayoutRow(props: SidebarLayoutRowProps) {
   const mode = props.useMode ? props.useMode(value => value) : 'push'
   const labelId = useId()
   const { t } = props
@@ -536,18 +542,13 @@ export function apply(ctx: Context): void {
     SidebarLayoutMenu,
   )), 'sidebar-layout.tab-menu')
 
-  // A merged-group General row: no own page, the component renders its own
-  // title and description inside the native column's geometry.
-  ctx.effect(() => client.slots.inject('settings.general.item', () => client.slots.register(
-    {
-      name: 'settings.general.item',
-      id: 'sidebar-layout',
-      order: 40,
-      locale: NS,
-      inject: () => ({ hooks: { mode: store }, selectMode }),
-    },
-    SidebarLayoutRow,
-  )), 'sidebar-layout.settings')
+  // The plugin's own page on the Plugins page (bundle detail → Settings tab):
+  // the kit helper keeps the row off every other bundle's page.
+  ctx.effect(() => registerPluginPageSettings(ctx, {
+    bundle: PLUGIN_NAME,
+    locale: NS,
+    inject: () => ({ hooks: { mode: store }, selectMode }),
+  }, SidebarLayoutRow), 'sidebar-layout.settings')
 
   /* Ctrl/Cmd+Alt+Shift+B cycles push → drawer → swap → push. The registry
    * checks every runtime/platform profile: the binding overlaps none of the

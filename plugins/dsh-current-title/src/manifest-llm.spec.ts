@@ -22,9 +22,13 @@ describe('current title host compatibility', () => {
     // transport metadata and accepts unfamiliar values, so the floor stays.
     const target = manifest.devDependencies[llmPackage]
     expect(semver.gte(target, '0.2.1-rc.1', { includePrerelease: true })).toBe(true)
-    expect(manifest.engines.dsh).toBe('>=0.2.1-rc.1')
+    expect(manifest.engines.dsh).toBe('>=0.4.0-rc.1')
     expect(manifest.peerDependencies[llmPackage]).toBe('>=0.2.1-rc.1')
     expect(manifest.peerDependenciesMeta[llmPackage].optional).toBe(true)
+    for (const pkg of ['@deepseek-ai/dsh-auxiliary-model', '@deepseek-ai/dsh-session-title-llm']) {
+      expect(manifest.peerDependencies[pkg]).toBe('>=0.4.0-rc.1')
+      expect(manifest.peerDependenciesMeta[pkg]?.optional).toBe(true)
+    }
     expect(semver.satisfies(installed, manifest.peerDependencies[llmPackage], { includePrerelease: true })).toBe(true)
   })
 

@@ -36,7 +36,7 @@ function descendants(node: unknown): ReactElement<Record<string, unknown>>[] {
 afterEach(() => { hooks.cursor = 0; hooks.cells = []; hooks.effects = []; hooks.refresh = () => {} })
 
 describe('title background read recovery', () => {
-  it('saves cadence changes via SegmentedTabs without writing any model field', async () => {
+  it('saves cadence changes via the segmented control without writing any model field', async () => {
     const saved = { ...status, settings: { ...status.settings, cadence: 'all-prompts' } }
     const writes: Record<string, unknown>[] = []
     const client = {
@@ -49,8 +49,9 @@ describe('title background read recovery', () => {
     const render = () => { hooks.cursor = 0; hooks.effects = []; return TitleSettings({ client: client as never, marker }) }
     render(); const cleanup = hooks.effects.map(effect => effect()); await flush()
     const tree = descendants(render())
-    const tabs = tree.find(element => Array.isArray(element.props.items) && typeof element.props.onChange === 'function')!
+    const tabs = tree.find(element => Array.isArray(element.props.options) && typeof element.props.onChange === 'function')!
     expect(tabs.props.value).toBe('all-prompts')
+    expect(tabs.props.disabled).toBe(false)
     ;(tabs.props.onChange as (value: string) => void)('first-prompt')
     await flush()
     expect(writes).toEqual([{ cadence: 'first-prompt', expectedRevision: 1 }])

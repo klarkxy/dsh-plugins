@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { Input } from '@deepseek-ai/dsh-client-ui-primitives'
+import { PLUGIN_PAGE_SETTINGS_SLOT } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { apply } from './client.tsx'
 import {
   guardImeEnter,
@@ -116,19 +117,13 @@ describe('public zhihu host compatibility', () => {
       remote: { credentials },
     }
     apply(ctx as never)
-    expect(injected).toEqual(['settings.section', 'settings.section.icon'])
-    expect(registrations).toHaveLength(2)
-    expect(registrations[0]).toMatchObject({ name: 'settings.section', id: 'zhihu', order: 160 })
-    // The nav icon shares the section's id/order seat.
-    expect(registrations[1]).toMatchObject({ name: 'settings.section.icon', id: 'zhihu', order: 160 })
-    // The section label is a thunk that follows the host locale.
-    expect((registrations[0] as { label(): string }).label()).toBe('知乎')
-    expect(renders).toHaveLength(2)
-    // The icon render receives owner props only and is the official question glyph.
-    const iconElement = renders[1]!({ size: 18, active: true })
-    expect(iconElement.props['data-icon']).toBe('question')
-    expect(iconElement.props['aria-hidden']).toBe('true')
-    const standalone = renders[0]!({ view: 'page' })
+    // One entry on the plugin's own Plugins page, registered through the kit
+    // helper: no section page and no nav icon in the host Settings list.
+    expect(injected).toEqual([PLUGIN_PAGE_SETTINGS_SLOT])
+    expect(registrations).toEqual([{ name: PLUGIN_PAGE_SETTINGS_SLOT, id: '@klarkxy/dsh-zhihu' }])
+    expect(renders).toHaveLength(1)
+    const own = { kind: 'bundle', pkg: { name: '@klarkxy/dsh-zhihu', enabled: true } }
+    const standalone = renders[0]!({ subject: own })
     const html = renderToStaticMarkup(standalone as never)
     expect(html).toContain('zhihu-settings-embed')
     expect(html).toContain('知乎凭证设置')
@@ -136,12 +131,13 @@ describe('public zhihu host compatibility', () => {
     expect(html).toContain('dsh-ui-stack')
     // SSR runs no effects, so the scope is unread and the knowledge tab —
     // gated on the full scope — is not in the initial markup.
-    for (const label of ['设置', '用量', '测试']) expect(html).toContain(label)
+    for (const label of ['凭证', '用量', '测试']) expect(html).toContain(label)
+    expect(html).not.toContain('>设置</button>')
     expect(html).not.toContain('知识库')
     expect(html).not.toContain('可用能力')
     expect(html).not.toContain('zhihu-open')
     expect(html).not.toContain('zhihu-dock')
-    const hosted = renders[0]!({ owner: { Select: MockSelect, Button: MockButton, Input: MockInput } })
+    const hosted = renders[0]!({ subject: own, owner: { Select: MockSelect, Button: MockButton, Input: MockInput } })
     expect(hosted.props).not.toHaveProperty('Select')
     expect(hosted.props).not.toHaveProperty('Button')
     expect(hosted.props).not.toHaveProperty('Input')
