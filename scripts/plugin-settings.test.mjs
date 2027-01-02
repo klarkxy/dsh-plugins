@@ -44,6 +44,7 @@ const nativeCellOverrides = new Map([
 // The plugins that own settings. Each registers through the kit helper, which
 // renders an entry only on its own bundle's page.
 const settingsPlugins = [
+  'dsh-acp-agents',
   'dsh-current-title',
   'dsh-font',
   'dsh-model-hub',

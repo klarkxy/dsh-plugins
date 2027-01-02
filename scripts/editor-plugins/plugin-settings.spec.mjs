@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { apply as acpAgents } from '../../plugins/dsh-acp-agents/src/client.tsx'
 import { apply as currentTitle } from '../../plugins/dsh-current-title/src/client.tsx'
 import { apply as font } from '../../plugins/dsh-font/src/client.tsx'
 import { apply as gitCommit } from '../../plugins/dsh-git-commit/src/client.tsx'
@@ -361,6 +362,7 @@ function createHost(initialSeats = []) {
 
 // The plugins that own settings. Each registers one entry for its own bundle.
 const plugins = [
+  { pkg: '@klarkxy/dsh-acp-agents', apply: acpAgents },
   { pkg: '@klarkxy/dsh-current-title', apply: currentTitle },
   { pkg: '@klarkxy/dsh-font', apply: font, nativeCell: 'font-size' },
   { pkg: '@klarkxy/dsh-model-hub', apply: modelHub },

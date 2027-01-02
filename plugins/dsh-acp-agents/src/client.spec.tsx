@@ -87,7 +87,7 @@ describe('ACP settings page', () => {
       await settle()
       const text = fixture.dom.window.document.body.textContent ?? ''
       expect(calls[0]).toEqual({ endpoint: 'acp.state.get', payload: { probeVersions: true } })
-      expect(text).toContain('ACP 智能体')
+      expect(text).toContain('发现本机命令行智能体')
       expect(text).toContain('Claude Code')
       expect(text).toContain('已找到')
       expect(text).toContain('1.2.3')

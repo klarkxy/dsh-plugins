@@ -260,8 +260,8 @@ describe('New API settings page', () => {
     const mounted = mountApply()
     const host = mounted.core.register({ name: 'root', children: { [PLUGIN_PAGE_SETTINGS_SLOT]: { kind: 'list', scope: 'root' } } }, () => null)
     apply(mounted.ctx as never)
-    // One entry, registered through the kit helper on the Plugins page seat.
-    expect(mounted.injected).toEqual([PLUGIN_PAGE_SETTINGS_SLOT])
+    // One settings entry on the Plugins page seat, plus the non-chat media views.
+    expect(mounted.injected).toEqual([PLUGIN_PAGE_SETTINGS_SLOT, 'tool.call.toolview', 'conversation.chat.commandview'])
     const entries: readonly StoredEntry[] = mounted.core.entriesOfSlot(PLUGIN_PAGE_SETTINGS_SLOT)
     expect(entries.map(entry => entry.options.id)).toEqual([PLUGIN_NAME])
     // Nothing in the host's Settings list.
