@@ -384,4 +384,35 @@ describe('SecretManagerSettings', () => {
       expect(dom.window.document.body.textContent).toContain('未检测到打开的会话')
     } finally { await cleanup() }
   })
+
+  it('resets the replace draft across slots and routes server createOnly conflicts to replace confirm', async () => {
+    let savedPayloads: unknown[] = []
+    const call = rpc((endpoint, payload) => {
+      if (endpoint === 'save') {
+        savedPayloads.push(payload)
+        if ((payload as { createOnly?: boolean }).createOnly) {
+          return { ok: false, error: { code: 'exists', message: 'already exists' } }
+        }
+        return saveOk()
+      }
+      return listOk()
+    })
+    const { dom, render, input, button, buttons, cleanup } = domFixture()
+    try {
+      await render(<SecretManagerSettings call={call} sessionId="s" t={t} />)
+      // Open replace on first secret, type draft, cancel, then open replace on second secret: draft must be cleared.
+      await act(async () => buttons('替换')[0]!.click())
+      await act(async () => changeValue(input('新值'), { target: { value: 'leaked-draft' } } as never))
+      await act(async () => button('取消').click())
+      await act(async () => buttons('替换')[1]!.click())
+      expect(input('新值').value).toBe('')
+      await act(async () => button('取消').click())
+      // Saving an unseen slot sends createOnly: true; if the server reports exists, open replace confirm with the entered value.
+      await act(async () => changeValue(input('名称（slot）'), { target: { value: 'raced-slot' } } as never))
+      await act(async () => changeValue(input('密钥值'), { target: { value: 'raced-secret' } } as never))
+      await act(async () => button('保存').click())
+      expect(savedPayloads[0]).toMatchObject({ slot: 'raced-slot', value: 'raced-secret', createOnly: true })
+      expect(input('新值').value).toBe('raced-secret')
+    } finally { await cleanup() }
+  })
 })

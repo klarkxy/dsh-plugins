@@ -515,6 +515,21 @@ describe('promptText', () => {
     expect(text).toContain('- {"provider":"a","model":"one"}: careful reviews')
   })
 
+  it('preserves preferences when removing one of two duplicate routes and bumps tendencyRevision when clearing the last', async () => {
+    const profileDir = tempProfile()
+    const target = host({ enabled: true, allowedModels: [{ provider: 'a', model: 'one' }, { provider: 'a', model: 'one' }] })
+    const cast = createCast(castDeps(target, profileDir).deps)
+    cast.setRoutePreferences('a', 'one', { tendency: 'careful', reasoningEffort: 'high' }, 0)
+    expect(cast.getCast().tendencyRevision).toBe(1)
+    const first = await cast.removeRoute(0, 3)
+    expect(first).toEqual({ committed: true })
+    expect(cast.getCast().tendencyRevision).toBe(1)
+    expect(cast.getCast().routes).toEqual([{ index: 0, provider: 'a', model: 'one', tendency: 'careful', reasoningEffort: 'high' }])
+    const second = await cast.setRoute(0, { provider: 'b', model: 'two' }, 4, 1)
+    expect(second).toEqual({ committed: true, tendencyRevision: 2 })
+    expect(cast.getCast().tendencyRevision).toBe(2)
+  })
+
   it('falls back to the settings descriptor when the service is missing or failing', () => {
     const profileDir = tempProfile()
     const target = host({ enabled: true, allowedModels: [{ provider: 'a', model: 'one' }] })

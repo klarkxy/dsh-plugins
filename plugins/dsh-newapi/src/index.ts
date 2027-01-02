@@ -719,7 +719,7 @@ export class NewApiRuntime {
     // cannot overwrite each other with stale pre-await field values.
     const previous = this.siteUpdates.get(input.siteId) ?? Promise.resolve()
     const task = previous.catch(() => {}).then(() => this.runUpdateSite(input))
-    const tracked = task.finally(() => {
+    const tracked = task.catch(() => {}).finally(() => {
       if (this.siteUpdates.get(input.siteId) === tracked) this.siteUpdates.delete(input.siteId)
     })
     this.siteUpdates.set(input.siteId, tracked)

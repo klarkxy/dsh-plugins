@@ -721,4 +721,48 @@ describe('New API settings page', () => {
       expect(free.textContent).toContain('暂无稳定标价')
     } finally { await cleanup() }
   })
+
+  it('preserves unrelated saved overrides and skips no-op capability saves', async () => {
+    const existing = { contextWindow: 128000, reasoningEfforts: ['low', 'high'] as const, toolCall: false }
+    const { client, calls } = clientFor('zh-CN', snapshot([site({
+      catalog: { siteId: 'lab', providerId: 'newapi-lab', usableGroups: [], models: [model('mock-gpt', { contextWindow: 128000, maxOutputTokens: 8192 })] },
+      modelMeta: { 'mock-gpt': existing },
+      noticeText: undefined, usingOfflineSnapshot: false,
+    })]))
+    const { dom, render, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      await settle()
+      const row = dom.window.document.querySelector('[data-model="mock-gpt"]')!
+      await act(async () => {
+        const toggle = [...row.querySelectorAll('button')].find(item => item.textContent === '能力覆盖')
+        toggle?.click()
+      })
+      // Clicking save without changes must NOT wipe existing overrides.
+      await act(async () => {
+        const save = [...row.querySelectorAll('button')].find(item => item.textContent === '保存能力')
+        save?.click()
+      })
+      await settle()
+      expect(calls.filter(call => call.endpoint === 'newapi.models.setMeta')).toEqual([])
+      // Changing only maxOutputTokens must preserve existing contextWindow, reasoningEfforts, and toolCall.
+      const numberInputs = [...row.querySelectorAll<HTMLInputElement>('input[type="number"]')]
+      await act(async () => changeValue(numberInputs[1]!, { target: { value: '16384' } } as never))
+      await act(async () => {
+        const save = [...row.querySelectorAll('button')].find(item => item.textContent === '保存能力')
+        save?.click()
+      })
+      await settle()
+      expect(calls.filter(call => call.endpoint === 'newapi.models.setMeta')).toEqual([{
+        channel: '/dsh-newapi',
+        endpoint: 'newapi.models.setMeta',
+        payload: {
+          siteId: 'lab',
+          model: 'mock-gpt',
+          meta: { contextWindow: 128000, maxOutputTokens: 16384, reasoningEfforts: ['low', 'high'], toolCall: false },
+        },
+      }])
+    } finally { await cleanup() }
+  })
 })

@@ -362,15 +362,19 @@ export function CastPage({ api, locale, renderFactorySlot }: {
     rowKeys.current = { ids: [], keys: [] }
     setCatalog(null)
     setPending(undefined)
-    void refresh(scope)
-    /* Only this page's own scope may re-read it; other model-settings traffic
-     * (a running subagent's route refresh) must not restart the read. The first
-     * ready frame also queues a refresh if anything changed while subscribing. */
+    /* Subscribe before the initial read so any change after listener setup is
+     * observed. Synchronous ready callbacks during subscribeChanges are covered
+     * by the initial refresh below; async ready frames trigger a re-read so no
+     * commit between the initial read and server listener setup can be missed. */
+    let subscribed = false
     const unsubscribe = api.subscribeChanges?.(() => {
       if (!scope.active) return
       setSyncError('')
+      if (!subscribed) return
       void refresh(scope)
     }, message => { if (scope.active) setSyncError(message) })
+    subscribed = true
+    void refresh(scope)
     return () => { scope.active = false; unsubscribe?.(); scopeRef.current = null }
   }, [api, refresh])
   const mutate = (key: string, run: (scope: RequestScope) => Promise<CastState | CastCommit>) => {

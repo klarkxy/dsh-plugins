@@ -332,11 +332,28 @@ describe('subagent configuration page', () => {
     ] })) })
     await render(root, client)
     await choose(dom, triggers(dom)[0]!)
-    expect(client.setCastRoute).toHaveBeenCalledWith({ index: 0, route: { provider: 'p', model: 'two' }, expectedRevision: 5 })
+    expect(client.setCastRoute).toHaveBeenCalledWith({ index: 0, route: { provider: 'p', model: 'two' }, expectedRevision: 5, expectedTendencyRevision: 2 })
     expect(client.setCastRoutePreferences).toHaveBeenCalledWith({
       provider: 'p', model: 'two',
       preferences: { reasoningEffort: 'high' },
       expectedRevision: 2,
+    })
+  }))
+
+  it('uses the bumped tendencyRevision from setCastRoute when carrying over effort', async () => mounted(async (dom, root) => {
+    const client = api({
+      getCast: vi.fn(async () => ({ ...state, routes: [
+        { provider: 'p', model: 'one', reasoningEffort: 'high', tendency: 'reviews' },
+        state.routes[1]!,
+      ] })),
+      setCastRoute: vi.fn(async () => ({ committed: true as const, tendencyRevision: 3 })),
+    })
+    await render(root, client)
+    await choose(dom, triggers(dom)[0]!)
+    expect(client.setCastRoutePreferences).toHaveBeenCalledWith({
+      provider: 'p', model: 'two',
+      preferences: { reasoningEffort: 'high' },
+      expectedRevision: 3,
     })
   }))
 
