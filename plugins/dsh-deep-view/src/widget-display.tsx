@@ -328,7 +328,7 @@ function codeLines(text: string): string[] {
   return lines.length === 0 ? [''] : lines
 }
 
-export function CodeNode({ node, lookup }: { node: ViewNode; lookup: (name: string) => unknown }) {
+export function CodeNode({ node, lookup, t = english }: { node: ViewNode; lookup: (name: string) => unknown; t?: ViewT }) {
   const code = textOf(resolve(node.code, lookup, ''))
   const language = textOf(resolve(node.language, lookup, ''))
   const title = textOf(resolve(node.title, lookup, ''))
@@ -336,12 +336,21 @@ export function CodeNode({ node, lookup }: { node: ViewNode; lookup: (name: stri
   const wrap = node.wrap === true
   const maxHeight = lineLimit(node.maxLines, DEFAULT_CODE_MAX_LINES) * CODE_LINE_HEIGHT
   const lines = lineNumbers ? codeLines(code) : []
+  const labelTitle = title.trim()
+  const labelLang = language.trim()
+  const scrollLabel = labelTitle !== '' && labelLang !== ''
+    ? `${labelTitle} (${labelLang})`
+    : labelTitle !== ''
+      ? labelTitle
+      : labelLang !== ''
+        ? `${t('Code')} (${labelLang})`
+        : t('Code')
   return <div className="dvui-code" data-wrap={wrap ? '' : undefined} data-line-numbers={lineNumbers ? '' : undefined}>
     {title !== '' || language !== '' ? <div className="dvui-code-head">
       {title !== '' ? <span className="dvui-code-title">{title}</span> : null}
       {language !== '' ? <span className="dvui-code-lang">{language}</span> : null}
     </div> : null}
-    <div className="dvui-code-scroll" style={{ maxHeight: `${maxHeight}px` }}>
+    <div className="dvui-code-scroll" role="region" aria-label={scrollLabel} tabIndex={0} style={{ maxHeight: `${maxHeight}px` }}>
       {lineNumbers
         ? <div className="dvui-code-lines">{lines.map((line, index) => <div className="dvui-code-row" key={index}>
           <span className="dvui-code-lineno" aria-hidden="true">{index + 1}</span>
@@ -401,11 +410,14 @@ function diffTotals(stat: unknown, hunks: readonly SafeDiffHunk[]): { added: num
   return { added, removed, declared: false }
 }
 
-export function DiffNode({ node }: { node: ViewNode }) {
+export function DiffNode({ node, t = english }: { node: ViewNode; t?: ViewT }) {
   const hunks = diffHunksOf(node.hunks)
   const totals = diffTotals(node.stat, hunks)
   const showStat = totals.declared || totals.added > 0 || totals.removed > 0
   const maxHeight = lineLimit(node.maxLines, DEFAULT_DIFF_MAX_LINES) * CODE_LINE_HEIGHT
+  const scrollLabel = showStat
+    ? t('Diff, {added} added, {removed} removed', { added: totals.added, removed: totals.removed })
+    : t('Diff')
   return <div className="dvui-diff">
     {showStat ? <div className="dvui-diff-head">
       <span className="dvui-diff-stat">
@@ -413,12 +425,16 @@ export function DiffNode({ node }: { node: ViewNode }) {
         <span className="dvui-diff-count dvui-diff-removed">-{totals.removed}</span>
       </span>
     </div> : null}
-    <div className="dvui-diff-scroll" style={{ maxHeight: `${maxHeight}px` }}>
+    <div className="dvui-diff-scroll" role="region" aria-label={scrollLabel} tabIndex={0} style={{ maxHeight: `${maxHeight}px` }}>
       {hunks.map((hunk, hunkIndex) => <div className="dvui-diff-hunk" key={hunkIndex}>
         {hunk.header !== undefined ? <div className="dvui-diff-hunk-header">{hunk.header}</div> : null}
         {hunk.lines.map((line, lineIndex) => <div className="dvui-diff-line" data-type={line.type} key={lineIndex}>
           <span className="dvui-diff-sign" aria-hidden="true">{line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}</span>
-          <span className="dvui-diff-text">{line.text}</span>
+          {line.type === 'add'
+            ? <><span className="dvui-sr-only">{`${t('Added')} `}</span><ins className="dvui-diff-text">{line.text}</ins></>
+            : line.type === 'del'
+              ? <><span className="dvui-sr-only">{`${t('Removed')} `}</span><del className="dvui-diff-text">{line.text}</del></>
+              : <span className="dvui-diff-text">{line.text}</span>}
         </div>)}
       </div>)}
     </div>

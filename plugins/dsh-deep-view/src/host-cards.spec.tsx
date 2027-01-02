@@ -20,7 +20,8 @@ let createRoot: typeof import('react-dom/client').createRoot
 beforeAll(async () => {
   createRoot = (await import('react-dom/client')).createRoot
 })
-const t = (key: string) => key
+const t = (key: string, params?: Record<string, unknown>) =>
+  key.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? `{${name}}`))
 const labels = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }
 afterEach(() => { document.body.innerHTML = '<div id="root"></div>' })
 
@@ -607,6 +608,91 @@ describe('code, diff and disclosure rendering', () => {
     expect(document.querySelectorAll('details.dvui-disclosure')).toHaveLength(80)
     expect(document.body.textContent).toContain('leaf')
     expect(document.body.textContent).toContain('node 89')
+  })
+
+  it('exposes diff line semantics with ins, del, and sr-only prefixes and makes diff scroll regions focusable', async () => {
+    const render = await mount()
+    await render(<WidgetCard view={{
+      type: 'diff',
+      hunks: [{
+        header: '@@ -1,2 +1,2 @@',
+        lines: [
+          { type: 'context', text: 'same' },
+          { type: 'del', text: 'old' },
+          { type: 'add', text: 'new' },
+        ],
+      }],
+      stat: { added: 3, removed: 1 },
+    }} t={t} labels={labels} />)
+
+    const scroll = document.querySelector('.dvui-diff-scroll') as HTMLElement
+    expect(scroll.tabIndex).toBe(0)
+    expect(scroll.getAttribute('role')).toBe('region')
+    expect(scroll.getAttribute('aria-label')).toBe('Diff, 3 added, 1 removed')
+
+    const lines = [...document.querySelectorAll('.dvui-diff-line')]
+    expect(lines).toHaveLength(3)
+
+    // Context line: no ins/del and no sr-only prefix.
+    expect(lines[0]!.querySelector('.dvui-diff-sign')?.getAttribute('aria-hidden')).toBe('true')
+    expect(lines[0]!.querySelector('.dvui-sr-only')).toBeNull()
+    expect(lines[0]!.querySelector('ins, del')).toBeNull()
+    expect(lines[0]!.querySelector('span.dvui-diff-text')?.textContent).toBe('same')
+
+    // Removed line: del element + sr-only "Removed" prefix + aria-hidden sign.
+    expect(lines[1]!.querySelector('.dvui-diff-sign')?.getAttribute('aria-hidden')).toBe('true')
+    expect(lines[1]!.querySelector('.dvui-sr-only')?.textContent?.trim()).toBe('Removed')
+    expect(lines[1]!.querySelector('del.dvui-diff-text')?.textContent).toBe('old')
+    expect(lines[1]!.querySelector('ins')).toBeNull()
+
+    // Added line: ins element + sr-only "Added" prefix + aria-hidden sign.
+    expect(lines[2]!.querySelector('.dvui-diff-sign')?.getAttribute('aria-hidden')).toBe('true')
+    expect(lines[2]!.querySelector('.dvui-sr-only')?.textContent?.trim()).toBe('Added')
+    expect(lines[2]!.querySelector('ins.dvui-diff-text')?.textContent).toBe('new')
+    expect(lines[2]!.querySelector('del')).toBeNull()
+
+    // Context-only diff without declared stat omits counts from the region label.
+    await render(<WidgetCard view={{
+      type: 'diff',
+      hunks: [{ lines: [{ type: 'context', text: 'unchanged' }] }],
+    }} t={t} labels={labels} />)
+    const plainScroll = document.querySelector('.dvui-diff-scroll') as HTMLElement
+    expect(plainScroll.tabIndex).toBe(0)
+    expect(plainScroll.getAttribute('role')).toBe('region')
+    expect(plainScroll.getAttribute('aria-label')).toBe('Diff')
+  })
+
+  it('makes code scroll regions keyboard-focusable with descriptive aria-labels', async () => {
+    const render = await mount()
+    await render(<WidgetCard view={{ type: 'code', code: 'x = 1', title: 'Config', language: 'yaml' }} t={t} labels={labels} />)
+    let scroll = document.querySelector('.dvui-code-scroll') as HTMLElement
+    expect(scroll.tabIndex).toBe(0)
+    expect(scroll.getAttribute('role')).toBe('region')
+    expect(scroll.getAttribute('aria-label')).toBe('Config (yaml)')
+
+    await render(<WidgetCard view={{ type: 'code', code: 'x = 1', title: 'Config' }} t={t} labels={labels} />)
+    scroll = document.querySelector('.dvui-code-scroll') as HTMLElement
+    expect(scroll.getAttribute('aria-label')).toBe('Config')
+
+    await render(<WidgetCard view={{ type: 'code', code: 'x = 1', language: 'ts' }} t={t} labels={labels} />)
+    scroll = document.querySelector('.dvui-code-scroll') as HTMLElement
+    expect(scroll.getAttribute('aria-label')).toBe('Code (ts)')
+
+    await render(<WidgetCard view={{ type: 'code', code: 'x = 1' }} t={t} labels={labels} />)
+    scroll = document.querySelector('.dvui-code-scroll') as HTMLElement
+    expect(scroll.tabIndex).toBe(0)
+    expect(scroll.getAttribute('role')).toBe('region')
+    expect(scroll.getAttribute('aria-label')).toBe('Code')
+  })
+
+  it('defines sr-only, ins/del text-decoration, and inset focus rules in deepViewStyles', () => {
+    expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-sr-only\s*\{[^}]*clip-path:\s*inset\(50%\)[^}]*user-select:\s*none/)
+    expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-diff-scroll\s*\{[^}]*isolation:\s*isolate/)
+    expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-diff-line\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*-1/)
+    expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-diff-text\s*\{[^}]*text-decoration:\s*none/)
+    expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-code-scroll:focus-visible\s*\{[^}]*outline-offset:\s*-2px/)
+    expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-diff-scroll:focus-visible\s*\{[^}]*outline-offset:\s*-2px/)
+    expect(deepViewStyles).toMatch(/\.dvui-root \.dvui-disclosure-summary:focus-visible\s*\{[^}]*outline-offset:\s*-2px/)
   })
 })
 

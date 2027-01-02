@@ -46,6 +46,10 @@ export const uiZh = {
   legacyCard: '旧版组件卡片',
   legacyNotice: '该卡片包含已精简的旧版组件，仅以只读摘要展示。',
   legacySource: '查看原始内容',
+  diff: '差异',
+  diffSummary: '差异，新增 {added} 行，删除 {removed} 行',
+  diffAdded: '新增',
+  diffRemoved: '删除',
 }
 
 export const uiEn: Record<keyof typeof uiZh, string> = {
@@ -96,4 +100,8 @@ export const uiEn: Record<keyof typeof uiZh, string> = {
   legacyCard: 'Legacy component card',
   legacyNotice: 'This card uses a retired component and is shown as a read-only summary.',
   legacySource: 'View original source',
+  diff: 'Diff',
+  diffSummary: 'Diff, {added} added, {removed} removed',
+  diffAdded: 'Added',
+  diffRemoved: 'Removed',
 }
