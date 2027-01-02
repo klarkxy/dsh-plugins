@@ -85,8 +85,9 @@ export function isDshSelfAssembly(persona: string | undefined, agent: unknown): 
 export function rewriteSections(presentation: PromptPresentation, settings: RewriteSettings, agent?: unknown): PromptPresentation {
   const present = new Set(presentation.sections.filter(s => s.text.trim() !== '').map(s => s.name))
   const has = (name: string): boolean => present.has(name)
-  const pwshOnly = settings.tools && has('tool:pwsh') && !has('tool:bash')
-    && !Object.hasOwn(settings.sections, 'tool:pwsh')
+  const pwshOverride = settings.sections['tool:pwsh']
+  const pwshRemoved = pwshOverride === null || (typeof pwshOverride === 'string' && pwshOverride.trim() === '')
+  const pwshOnly = settings.tools && has('tool:pwsh') && !has('tool:bash') && !pwshRemoved
   const persona = presentation.sections.find(s => s.name === PERSONA)
   const dropDev = settings.devContext === 'drop'
     || (settings.devContext === 'auto' && !isDshSelfAssembly(persona?.text, agent))

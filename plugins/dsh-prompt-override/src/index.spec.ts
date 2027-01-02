@@ -129,9 +129,16 @@ describe('rewriteSections', () => {
     expect(text(out, 'tool:subagent')).toBe('Shell commands, formatters, and scripts can overwrite concurrent edits.')
     expect(text(out, 'custom')).toBe(panel)
     expect(text(input, 'tool:pty-panel')).toBe(panel)
-    for (const options of [{ tools: false }, { sections: { 'tool:pwsh': null } }, { sections: { 'tool:pty-panel': panel } }]) {
+    for (const options of [{ tools: false }, { sections: { 'tool:pwsh': null } }, { sections: { 'tool:pwsh': '   ' } }]) {
       expect(text(rewriteSections(input, { ...defaults, ...options }), 'tool:pty-panel')).toBe(panel)
     }
+    const customPwsh = rewriteSections(input, { ...defaults, sections: { 'tool:pwsh': 'custom pwsh' } })
+    expect(text(customPwsh, 'tool:pwsh')).toBe('custom pwsh')
+    expect(text(customPwsh, 'tool:pty-panel')).toContain('use `pwsh` when available')
+    expect(text(customPwsh, 'tool:subagent')).toBe('Shell commands, formatters, and scripts can overwrite concurrent edits.')
+    const customPanel = 'Custom: keep using bash for short commands.'
+    expect(text(rewriteSections(input, { ...defaults, sections: { 'tool:pty-panel': customPanel } }), 'tool:pty-panel')).toBe(customPanel)
+    expect(names(rewriteSections(input, { ...defaults, sections: { 'tool:pty-panel': null } }))).not.toContain('tool:pty-panel')
   })
 
   it.each([['native', ''], ['native', 'native'], ['', '']])('keeps native terminal guidance for bash=%s pwsh=%s', (bash, pwsh) => {
