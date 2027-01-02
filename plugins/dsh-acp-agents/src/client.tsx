@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { IconModelNetworkSettings, registerSettingsSectionIcon } from '@klarkxy/dsh-plugin-kit/client-utils'
+import { registerPluginPageSettings } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AccountState, AcpSettingsState, CliState, LoginOperationState, LoginStatus } from './protocol.ts'
@@ -9,8 +9,7 @@ import type { AccountState, AcpSettingsState, CliState, LoginOperationState, Log
 export const name = 'dsh-acp-agents-client'
 export const inject = ['slots', 'connection', 'locale'] as const
 export const CHANNEL = '/dsh-acp-agents'
-export const SECTION_ID = 'acp-agents'
-export const SECTION_ORDER = 176
+export const PLUGIN_NAME = '@klarkxy/dsh-acp-agents'
 
 interface RpcValue<T> { ok: boolean; value?: T; error?: { message?: string } }
 export interface AcpClient {
@@ -20,6 +19,7 @@ export interface AcpClient {
   }
   connection: { rpc: { call(channel: string, endpoint: string, payload: unknown): Promise<RpcValue<unknown>> } }
   locale?: { getSnapshot(): { active: string }; subscribe?(listener: () => void): () => void }
+  effect?(callback: () => unknown, label?: string): unknown
 }
 
 export const acpAgentsScopedCss = `
@@ -124,7 +124,7 @@ function CliCard({ zh, cli, state, busy, run }: {
   const [accountName, setAccountName] = useState('')
   return <section className="acp-cli" data-testid={`acp-cli-${cli.id}`}>
     <div className="acp-row">
-      <div className="acp-main"><h3 className="dsh-ui-heading">{cli.name}</h3></div>
+      <div className="acp-main"><h4 className="dsh-ui-heading">{cli.name}</h4></div>
       <Tag tone={cli.found ? 'success' : 'warning'}>{cli.found ? text(zh, '已找到', 'Found') : text(zh, '未找到', 'Not found')}</Tag>
       {cli.version ? <Tag tone="neutral">{cli.version}</Tag> : null}
     </div>
@@ -172,7 +172,7 @@ function CustomAgents({ zh, state, busy, run }: {
     void run('acp.custom.upsert', payload, reset)
   }
   return <section className="acp-cli" data-testid="acp-custom-agents">
-    <div className="acp-row"><div className="acp-main"><h3 className="dsh-ui-heading">{text(zh, '自定义智能体', 'Custom agents')}</h3></div></div>
+    <div className="acp-row"><div className="acp-main"><h4 className="dsh-ui-heading">{text(zh, '自定义智能体', 'Custom agents')}</h4></div></div>
     {state.customAgents.map(agent => <div className="acp-row" key={agent.id} data-testid={`acp-custom-${agent.id}`}>
       <div className="acp-main"><strong>{agent.name}</strong> <span className="dsh-ui-meta">{agent.command} {agent.args.join(' ')}</span></div>
       {agent.source === 'config' ? <Tag tone="neutral">{text(zh, '来自配置', 'From config')}</Tag> : <>
@@ -243,27 +243,24 @@ export function AcpSettingsPage({ client }: { client: AcpClient }) {
       if (!state.clis.length) await load(false).catch(() => {})
     } finally { setBusy(false) }
   }, [client, load, state.clis.length])
-  return <section className="dsh-acp-agents-root dsh-ui-page" aria-label={text(zh, 'ACP 智能体', 'ACP Agents')}>
+  return <div className="dsh-acp-agents-root dsh-ui-panel" data-testid="acp-settings">
     <style>{officialUiCss('dsh-acp-agents-root')}{acpAgentsScopedCss}</style>
     <div className="acp-row">
-      <div className="acp-main"><h2 className="dsh-ui-title">{text(zh, 'ACP 智能体', 'ACP Agents')}</h2><p className="dsh-ui-meta">{text(zh, '发现本机命令行智能体，管理隔离账号和自定义 ACP 命令。', 'Discover local CLI agents and manage isolated accounts and custom ACP commands.')}</p></div>
+      <div className="acp-main"><p className="dsh-ui-meta">{text(zh, '发现本机命令行智能体，管理隔离账号和自定义 ACP 命令。', 'Discover local CLI agents and manage isolated accounts and custom ACP commands.')}</p></div>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void run('acp.refresh', {})}>{text(zh, '刷新', 'Refresh')}</Button>
     </div>
     {error ? <div className="dsh-ui-banner dsh-ui-banner--danger" role="alert">{error}</div> : null}
     {state.clis.map(cli => <CliCard key={cli.id} zh={zh} cli={cli} state={state} busy={busy} run={run} />)}
     <CustomAgents zh={zh} state={state} busy={busy} run={run} />
-  </section>
+  </div>
 }
 
 export function apply(ctx: unknown): void {
   const client = ctx as AcpClient
-  installClientPluginLogger(ctx, '@klarkxy/dsh-acp-agents')
-  client.slots.inject('settings.section', () => [
-    client.slots.register({
-      name: 'settings.section', id: SECTION_ID, order: SECTION_ORDER,
-      label: () => zhActive(client) ? 'ACP 智能体' : 'ACP Agents',
-      inject: () => ({ client }),
-    }, AcpSettingsPage),
-    registerSettingsSectionIcon(ctx as Context, SECTION_ID, SECTION_ORDER, IconModelNetworkSettings),
-  ])
+  installClientPluginLogger(ctx, PLUGIN_NAME)
+  const register = () => registerPluginPageSettings(ctx as Context, { bundle: PLUGIN_NAME }, () => (
+    <AcpSettingsPage client={client} />
+  ))
+  if (client.effect) client.effect(register, 'acp-agents.settings')
+  else register()
 }

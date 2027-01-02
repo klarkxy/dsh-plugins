@@ -9,7 +9,7 @@ Mechanical constraints are enforced by `pnpm check` and `pnpm site:market:check`
 - **Check this repo before upstream**: Debug local plugin code, config, and recent commits first; base any claim about DSH host behavior on direct evidence.
 - **Keep READMEs user-facing**: `README.md` / `README.en.md` cover what a plugin does, how to install/use it, and major limits; keep internal APIs, storage paths, schemas, and migration details in code and commit messages.
 - **Scope global events to human top-level sessions by default**: Writes or LLM calls hooked to `agent/pre-step`, `agent/turn-stopping`, `agent/status`, or `session/event` must gate on `isSubagentSession(session)` from `plugin-kit` unless explicitly opted in with a code comment explaining why.
-- **Shared settings sections are not plugin dependencies**: Multi-plugin settings sections belong in `plugin-kit`; enabling any participating plugin standalone must mount the section without cross-plugin dependencies or duplicate settings pages.
+- **Settings live on the plugin's own Plugins page**: Every plugin registers its settings through `registerPluginPageSettings` (`plugin-kit`), which renders them only on that bundle's page in the Plugins page's Settings tab; nothing goes into the host's Settings list (`settings.section`, `settings.general.item`, `settings.models.footer`), and a plugin never depends on another plugin for its settings page.
 - **Single source of truth for site catalog**: `site/catalog.json` is the only hand-edited catalog file; run `pnpm release:docs` and `pnpm site:market` after edits.
 
 ## UI Acceptance

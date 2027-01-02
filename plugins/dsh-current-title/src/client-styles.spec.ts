@@ -19,6 +19,14 @@ describe('current-title official token guard', () => {
 })
 
 describe('current-title scope guard', () => {
+  it('separates its rows with a hairline and leaves the last row without one', () => {
+    // The entry ends where the host's component list begins: the host draws
+    // that top rule itself, so a trailing hairline would read as a seam.
+    expect(currentTitleOwnCss).toMatch(/\.ct-root > \* \{[^}]*border-bottom: 0\.5px solid var\(--dsw-alias-border-l2\)/)
+    expect(currentTitleOwnCss).toMatch(/\.ct-root > :last-child \{[^}]*border-bottom: none/)
+    expect(currentTitleOwnCss).not.toContain('ct-item')
+  })
+
   it('keeps every top-level rule of its own segment under the plugin root', () => {
     // The shared model-menu recipe is library-owned and exempt (it carries the
     // .dsh-model-menu-* namespace by design); the plugin's own segment must

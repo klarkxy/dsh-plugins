@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { SubagentModelsPage } from './client.tsx'
 import { castCopy } from './client-cast.tsx'
 import { hubMessage, hubMessages } from './client-copy.ts'
+import { CAST_MESSAGES } from './cast.ts'
 
 async function mounted(run: (dom: JSDOM, root: Root) => Promise<void>) {
   const dom = new JSDOM('<div id="root"></div>')
@@ -33,7 +34,7 @@ describe('subagent settings locale', () => {
     const listeners = new Set<() => void>()
     const locale = { getSnapshot: () => ({ active }), subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } } }
     const state = { enabled: true, revision: 1, tendencyRevision: 0, routes: [{ provider: 'p', model: 'one', tendency: 'Reviews' }] }
-    const api = { getCast: vi.fn(async () => state), modelCatalog: vi.fn(async () => ({ groups: [] })), subscribeChanges: (fn: () => void) => { changed = fn; return () => {} } }
+    const api = { getCast: vi.fn(async () => state), modelCatalog: vi.fn(async () => ({ groups: [] })), subscribeChanges: (fn: () => void) => { changed = fn; fn(); return () => {} } }
     await act(async () => root.render(<SubagentModelsPage locale={locale} api={api} />))
     const input = dom.window.document.querySelector<HTMLInputElement>('.cast-row-tendency input')!
     await act(async () => changeValue(input, { target: { value: 'Local draft' } }))
@@ -54,5 +55,13 @@ describe('subagent settings locale', () => {
     }
     for (const language of ['zh', 'en'] as const) expect(hubMessage('Remote 原样', language)).toBe('Remote 原样')
     for (const [zh, en] of hubMessages) expect(hubMessage(zh, 'en')).toBe(en)
+    // The browser half cannot import host code, so its table repeats the
+    // server strings: every rejection the server answers with must have a zh
+    // translation here, or a wording change silently leaves zh users English.
+    const english = new Set(hubMessages.map(([, en]) => en))
+    for (const message of Object.values(CAST_MESSAGES)) {
+      expect(english.has(message), message).toBe(true)
+      expect(hubMessage(message, 'zh')).not.toBe(message)
+    }
   })
 })

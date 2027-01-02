@@ -2,9 +2,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import { migrateFontPreferences, type FontRole, type FontTheme, type FontThemeSnapshot } from './preferences.ts'
 import { Button, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
-import { IconFontSettings, registerSettingsSectionIcon } from '@klarkxy/dsh-plugin-kit/client-utils'
+import { registerPluginPageSettings } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { createClientPluginLogger, installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import {
   CODE_FONT_PRESETS, CONVERSATION_FONT_SELECTOR, FONT_SIZE_SPECS,
   PLUGIN_NAME, UI_FONT_PRESETS,
@@ -18,14 +18,6 @@ import {
 export const name = 'dsh-font-client'
 export const inject = ['slots', 'theme', 'locale'] as const
 
-/** The settings.section contribution spec: the shell nav reads id/order/label
- * (label may be a thunk resolved at read time); owner props carry `close`. */
-interface SettingsSectionSpec {
-  name: 'settings.section'
-  id: string
-  order: number
-  label: () => string
-}
 /** A cell inside a declared list slot: id + order, with priority deciding which
  * entry renders when several share one id (lowest wins). */
 interface SettingsItemSpec {
@@ -40,7 +32,7 @@ type Client = {
   locale: { getSnapshot(): { active: string }; subscribe(fn: () => void): () => void }
   slots: {
     inject(key: string, callback: () => unknown): () => void
-    register(spec: SettingsSectionSpec | SettingsItemSpec, render: unknown): () => void
+    register(spec: SettingsItemSpec, render: unknown): () => void
   }
   on(event: 'theme/change', listener: (snapshot: FontThemeSnapshot) => void): () => void
 }
@@ -78,6 +70,7 @@ const COPY = {
     fontsLoaded: (count: number) => `已读取 ${count} 款系统字体。`,
     fontsPartial: '仅当前用户安装的字体可能缺失；可直接输入字体名。',
     fontsDenied: '无法读取系统字体，可直接输入字体名。',
+    writeFailed: '字体设置未能保存，请重试。',
     systemGroup: '系统字体',
     resetFonts: '恢复默认字体',
     resetSizes: '恢复默认字号',
@@ -114,6 +107,7 @@ const COPY = {
     fontsLoaded: (count: number) => `${count} installed fonts loaded.`,
     fontsPartial: 'Fonts installed only for the current user may be missing; type a family name directly.',
     fontsDenied: 'System fonts are unavailable here; you can still type a font name.',
+    writeFailed: 'The font setting could not be saved. Try again.',
     systemGroup: 'Installed fonts',
     resetFonts: 'Reset fonts',
     resetSizes: 'Reset font sizes',
@@ -146,8 +140,8 @@ const styles = `${officialUiCss('font-root')}
 @media (hover:hover) { .font-root .font-stepper-arrow:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-1); } }
 .font-root .font-stepper-arrow:disabled { color: var(--dsw-alias-label-caption); cursor: default; }
 .font-root .font-stepper-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
-/* The last row keeps the hairline off the page's bottom edge, mirroring the
- * host's own last-child rule inside a settings column. */
+/* The last row drops its hairline: the host's component list below the entry
+ * already opens with its own top rule, and two rules would read as a seam. */
 .font-root > :last-child, .font-root > :last-child > :last-child { border-bottom: none; }
 @media (max-width: 767px) {
   .font-root .font-row-text { padding-right: 16px; }
@@ -164,9 +158,12 @@ function readStorage(): FontSettingsStorage | undefined {
 }
 
 function useLocale(client: Client): 'zh' | 'en' {
-  const getSnapshot = () => (client.locale.getSnapshot().active.toLowerCase().startsWith('zh') ? 'zh' : 'en') as 'zh' | 'en'
+  // A new subscribe function on every render would tear the host subscription
+  // down and rebuild it each time the panel re-renders.
+  const subscribe = useCallback((fn: () => void) => client.locale.subscribe(fn), [client])
+  const getSnapshot = useCallback(() => (client.locale.getSnapshot().active.toLowerCase().startsWith('zh') ? 'zh' : 'en') as 'zh' | 'en', [client])
   return useSyncExternalStore(
-    fn => client.locale.subscribe(fn),
+    subscribe,
     getSnapshot,
     getSnapshot,
   )
@@ -359,36 +356,41 @@ export function FontSizeField(props: {
   </div>
 }
 
-/** The plugin's own settings page (Settings → Font): every font control in one
- * column — interface family, conversation family + content size, code family +
- * size, terminal family + size — followed by the shared actions. It writes the
- * same theme service entries the native General font-size cell uses, so sizes
- * and families stay in sync with any other writer (keyboard zoom included). */
+/** The plugin's own settings, rendered on its Plugins page (Settings tab):
+ * every font control in one column — interface family, conversation family +
+ * content size, code family + size, terminal family + size — followed by the
+ * shared actions. It writes the same theme service entries the native General
+ * font-size cell uses, so sizes and families stay in sync with any other writer
+ * (keyboard zoom included). */
 export function FontSettingsGroup(props: {
   client: Client
   conversation: ConversationFontStore
 }) {
   const locale = useLocale(props.client)
   const text = COPY[locale]
-  const snapshot = useSyncExternalStore(
-    fn => props.client.on('theme/change', () => fn()),
-    () => props.client.theme.getTheme(),
-    () => props.client.theme.getTheme(),
-  )
+  const { client, conversation } = props
+  // Every subscribe/getSnapshot pair is memoized: useSyncExternalStore would
+  // otherwise tear the host subscription down and rebuild it on every render.
+  const subscribeTheme = useCallback((fn: () => void) => client.on('theme/change', () => fn()), [client])
+  const readTheme = useCallback(() => client.theme.getTheme(), [client])
+  const snapshot = useSyncExternalStore(subscribeTheme, readTheme, readTheme)
   const settings: FontSettings = { uiFont: snapshot.fontFamilies.text, codeFont: snapshot.fontFamilies.code }
   const terminalFont = snapshot.fontFamilies.terminal
-  const conversationFont = useSyncExternalStore(
-    fn => props.conversation.subscribe(fn),
-    () => props.conversation.get(),
-    () => props.conversation.get(),
-  )
+  const subscribeConversation = useCallback((fn: () => void) => conversation.subscribe(fn), [conversation])
+  const readConversation = useCallback(() => conversation.get(), [conversation])
+  const conversationFont = useSyncExternalStore(subscribeConversation, readConversation, readConversation)
   // System font list is shared by the font fields: one permission prompt, one list.
   const [fontList, setFontList] = useState<{ state: 'idle' | 'loading' | 'ready' | 'denied'; families: readonly SystemFontFamily[] }>(
     { state: 'idle', families: [] },
   )
+  // The in-flight guard is a ref, not the rendered state: two clicks inside one
+  // render tick read the same closure, so a state guard would let both start an
+  // enumeration — two permission prompts for one list.
+  const loadingFontsRef = useRef(false)
+  const [writeError, setWriteError] = useState(false)
 
   async function loadSystemFonts() {
-    if (fontList.state === 'loading') return
+    if (loadingFontsRef.current) return
     // Every click re-enumerates: fonts installed after the first read appear
     // on the next one (the button relabels to "reload" once a list exists).
     // Local Font Access API: Chromium-only and gated behind a permission
@@ -400,6 +402,7 @@ export function FontSettingsGroup(props: {
       setFontList({ state: 'denied', families: [] })
       return
     }
+    loadingFontsRef.current = true
     setFontList(current => ({ state: 'loading', families: current.families }))
     try {
       const fonts = await query()
@@ -409,14 +412,44 @@ export function FontSettingsGroup(props: {
     } catch (error) {
       createClientPluginLogger(PLUGIN_NAME).warn('system-fonts.denied', 'System font enumeration was denied or failed.', error)
       setFontList(current => ({ state: 'denied', families: current.families }))
+    } finally {
+      loadingFontsRef.current = false
     }
   }
 
+  // The theme service throws on a rejected value (a size outside the role's
+  // bounds) and swallows a failed persistence write, so a write that does not
+  // stick would otherwise leave the control silently unchanged.
+  function writeTheme(write: () => void): boolean {
+    try {
+      write()
+      setWriteError(false)
+      return true
+    } catch (error) {
+      createClientPluginLogger(PLUGIN_NAME).warn('theme.write-failed', 'A font preference write was rejected.', error)
+      setWriteError(true)
+      return false
+    }
+  }
+
+  function writeThemeBatch(writes: Array<() => void>) {
+    let failed = false
+    for (const write of writes) {
+      try {
+        write()
+      } catch (error) {
+        createClientPluginLogger(PLUGIN_NAME).warn('theme.write-failed', 'A font preference write was rejected.', error)
+        failed = true
+      }
+    }
+    setWriteError(failed)
+  }
+
   function updateFamily(role: FontRole, value: string) {
-    props.client.theme.setFontFamily(role, normalizeFontFamily(value))
+    writeTheme(() => client.theme.setFontFamily(role, normalizeFontFamily(value)))
   }
   function updateSize(role: FontRole, px: number) {
-    props.client.theme.setFontSize(role, px)
+    writeTheme(() => client.theme.setFontSize(role, px))
   }
 
   const sizeField = (role: FontRole, label: string, help: string) => (
@@ -460,7 +493,7 @@ export function FontSettingsGroup(props: {
       customLabel={text.customOption}
       customPlaceholder={text.customConversationPlaceholder}
       systemGroupLabel={text.systemGroup}
-      onCommit={value => props.conversation.set(value)}
+      onCommit={value => conversation.set(value)}
     />
     {sizeField('text', text.textSize, text.textSizeHelp)}
     <FontField
@@ -498,6 +531,7 @@ export function FontSettingsGroup(props: {
         {fontList.state === 'ready' ? <div className="font-row-desc" role="status">{text.fontsLoaded(fontList.families.length)}</div> : null}
         {fontList.state === 'ready' ? <div className="font-row-desc" role="status">{text.fontsPartial}</div> : null}
         {fontList.state === 'denied' ? <div className="font-row-desc" role="status">{text.fontsDenied}</div> : null}
+        {writeError ? <div className="font-row-desc" role="status">{text.writeFailed}</div> : null}
       </div>
       <div className="font-row-control">
         <Button variant="outline" size="sm" disabled={fontList.state === 'loading'}
@@ -505,15 +539,19 @@ export function FontSettingsGroup(props: {
           {fontList.state === 'loading' ? text.loadingFonts : fontList.state === 'ready' ? text.reloadFonts : text.loadFonts}
         </Button>
         <Button variant="outline" size="sm" onClick={() => {
-          updateFamily('text', '')
-          updateFamily('code', '')
-          updateFamily('terminal', '')
-          props.conversation.set('')
+          writeThemeBatch([
+            () => client.theme.setFontFamily('text', ''),
+            () => client.theme.setFontFamily('code', ''),
+            () => client.theme.setFontFamily('terminal', ''),
+          ])
+          conversation.set('')
         }}>{text.resetFonts}</Button>
         <Button variant="outline" size="sm" onClick={() => {
-          updateSize('text', FONT_SIZE_SPECS.text.default)
-          updateSize('code', FONT_SIZE_SPECS.code.default)
-          updateSize('terminal', FONT_SIZE_SPECS.terminal.default)
+          writeThemeBatch([
+            () => client.theme.setFontSize('text', FONT_SIZE_SPECS.text.default),
+            () => client.theme.setFontSize('code', FONT_SIZE_SPECS.code.default),
+            () => client.theme.setFontSize('terminal', FONT_SIZE_SPECS.terminal.default),
+          ])
         }}>{text.resetSizes}</Button>
       </div>
     </div>
@@ -561,30 +599,21 @@ export function apply(ctx: Context): void {
     const unsubscribe = conversation.subscribe(write)
     return () => { unsubscribe(); style.remove() }
   }, 'font.conversation')
-  // Fonts get their own settings section, not a General item row. The
-  // shadowing entry waits on the General item list separately and lives inside
-  // the section callback's lifetime: a same-id entry at lower priority renders
-  // nothing in the native font-size cell's place, so the cell is hidden exactly
-  // while both the Font page and the General column exist — section collapse
-  // or plugin unload cancels the wait and the native cell renders again (and
-  // a late or re-declared General section re-installs it). The native entry is
-  // never touched; shadowing is the slot ledger's own override semantics.
-  ctx.effect(() => client.slots.inject('settings.section', () => [
-    client.slots.register(
-      {
-        name: 'settings.section',
-        id: 'font',
-        order: 5,
-        label: () => (client.locale.getSnapshot().active.toLowerCase().startsWith('zh') ? COPY.zh.label : COPY.en.label),
-      },
-      () => <FontSettingsGroup client={client} conversation={conversation} />,
-    ),
-    client.slots.inject('settings.general.item', () => client.slots.register(
-      { name: 'settings.general.item', id: 'font-size', order: 11, priority: -10 },
-      () => null,
-    )),
-    // Nav icon seat is separate from the section list; nesting its wait inside
-    // the section's keeps the letter-A bound to this page's exact lifetime.
-    registerSettingsSectionIcon(ctx, 'font', 5, IconFontSettings),
-  ]), 'font.settings')
+  // The settings live on this plugin's own Plugins page (the bundle page's
+  // Settings tab); the helper renders the entry only while this bundle's page
+  // is the open one and the bundle is enabled.
+  ctx.effect(() => registerPluginPageSettings(ctx, { bundle: PLUGIN_NAME }, () => (
+    <FontSettingsGroup client={client} conversation={conversation} />
+  )), 'font.settings')
+  // The plugin page carries the font-size setting, so the host's General row
+  // must not show it a second time. A same-id entry at lower priority renders
+  // nothing in the native cell's place: the native entry stays on the ledger
+  // and renders again when the plugin unloads. This wait is not nested in any
+  // other seat, so the shadow lives exactly as long as the plugin — for as long
+  // as the host declares the General item list. Shadowing is the slot ledger's
+  // own override semantics; the native entry is never touched.
+  ctx.effect(() => client.slots.inject('settings.general.item', () => client.slots.register(
+    { name: 'settings.general.item', id: 'font-size', order: 11, priority: -10 },
+    () => null,
+  )), 'font.general-shadow')
 }

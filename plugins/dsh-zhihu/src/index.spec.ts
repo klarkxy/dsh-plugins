@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { apply as applyTools } from './tools.ts'
 import { createZhihuService } from './index.ts'
-import { createZhihuUsageRecorder, type ZhihuUsageTableLike } from './usage.ts'
+import { createZhihuUsageRecorder, dayKey, type ZhihuUsageTableLike } from './usage.ts'
 import { createZhihuResearchTool } from './tool-definitions.ts'
 import type { ZhihuSearchFetcher } from './zhihu-client.ts'
 const signal = () => new AbortController().signal
@@ -50,6 +50,9 @@ describe('independent Zhihu service', () => {
     expect(results.every(result=>result.ok)).toBe(true)
     const summary=await service.usageSummary(1)
     expect(summary.days).toEqual([expect.objectContaining({calls:13,failures:0,results:0})])
+    // The summary carries the host's own day key, so a browser in another time
+    // zone reads the day its counters were written under.
+    expect(summary.today).toBe(dayKey())
     await service.dispose()
   })
   it('reports network errors distinctly from successful empty results',async () => {
@@ -89,6 +92,7 @@ it('tracks optional Tool execution through service unload and flushes its one fa
 describe('tool scope RPC', () => {
   it('reads and writes the tool scope through uncounted endpoints', async () => {
     const service = fixture(empty)
+    expect(await service.call('usage.summary', { days: 1 }, signal())).toEqual({ ok: true, value: { days: [expect.objectContaining({ calls: 0 })], today: dayKey() } })
     expect(await service.call('tools.scope.get', {}, signal())).toEqual({ ok: true, value: { scope: 'search' } })
     expect(await service.call('tools.scope.set', { scope: 'full' }, signal())).toEqual({ ok: true, value: { scope: 'full' } })
     expect(service.toolScope()).toBe('full')

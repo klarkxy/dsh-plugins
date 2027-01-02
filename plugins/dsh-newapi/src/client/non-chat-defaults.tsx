@@ -199,14 +199,14 @@ export function NonChatDefaultsCard({ zh, sites, defaults, busy, client, run }: 
 
   return <section className="dsh-ui-card" data-testid="newapi-nonchat-defaults" aria-label={txt(zh, '非对话默认服务', 'Non-chat default services')}>
     <div className="newapi-site-head">
-      <div className="newapi-title-row"><h3 className="dsh-ui-heading">{txt(zh, '非对话默认服务', 'Non-chat default services')}</h3>{dirty ? <Tag tone="warning">{txt(zh, '有未保存更改', 'Unsaved changes')}</Tag> : null}</div>
+      <div className="newapi-title-row"><h4 className="dsh-ui-heading">{txt(zh, '非对话默认服务', 'Non-chat default services')}</h4>{dirty ? <Tag tone="warning">{txt(zh, '有未保存更改', 'Unsaved changes')}</Tag> : null}</div>
       <span className="dsh-ui-meta">{txt(zh, '生图 · 语音 · 视频', 'Image · Audio · Video')}</span>
     </div>
     <p className="dsh-ui-help">{txt(zh, '配置默认的图像、语音合成、语音识别与视频模型。配置后可直接在对话中输入「帮我画…」「读一下这段文字」「生成一段视频」，或使用斜杠命令直接出结果。推理使用分组对应的 sk- 令牌；指定未启用的分组只会创建推理令牌，不会打开对话分组或注册对话模型。', 'Choose default image, TTS, STT and video models. Use them in conversation prompts or slash commands once configured.')}</p>
     {error || converted.error ? <div className="dsh-ui-banner dsh-ui-banner--danger" role="alert"><p>{error || converted.error}</p></div> : null}
 
     <div className="dsh-ui-section">
-      <h4 className="dsh-ui-heading">{txt(zh, '1. 图像生成与编辑（默认生图）', '1. Image generation & edit')}</h4>
+      <h5 className="dsh-ui-heading">{txt(zh, '1. 图像生成与编辑（默认生图）', '1. Image generation & edit')}</h5>
       <div className="dsh-ui-fields-grid">
         {renderTargetFields('image', draft.image, part => setDraft(d => ({ ...d, image: { ...d.image, ...part } })))}
         <FieldWrap label={txt(zh, '默认尺寸（可选）', 'Default size')}>
@@ -222,7 +222,7 @@ export function NonChatDefaultsCard({ zh, sites, defaults, busy, client, run }: 
     </div>
 
     <div className="dsh-ui-section">
-      <h4 className="dsh-ui-heading">{txt(zh, '2. 语音合成（TTS，文字转语音）', '2. Text to speech (TTS)')}</h4>
+      <h5 className="dsh-ui-heading">{txt(zh, '2. 语音合成（TTS，文字转语音）', '2. Text to speech (TTS)')}</h5>
       <div className="dsh-ui-fields-grid">
         {renderTargetFields('tts', draft.tts, part => setDraft(d => ({ ...d, tts: { ...d.tts, ...part } })))}
         <FieldWrap label={txt(zh, '默认音色', 'Default voice')}>
@@ -240,7 +240,7 @@ export function NonChatDefaultsCard({ zh, sites, defaults, busy, client, run }: 
     </div>
 
     <div className="dsh-ui-section">
-      <h4 className="dsh-ui-heading">{txt(zh, '3. 语音识别（STT，转写/翻译）', '3. Speech to text (STT)')}</h4>
+      <h5 className="dsh-ui-heading">{txt(zh, '3. 语音识别（STT，转写/翻译）', '3. Speech to text (STT)')}</h5>
       <div className="dsh-ui-fields-grid">
         {renderTargetFields('stt', draft.stt, part => setDraft(d => ({ ...d, stt: { ...d.stt, ...part } })))}
         <FieldWrap label={txt(zh, '语言提示（可选）', 'Language hint')}>
@@ -253,7 +253,7 @@ export function NonChatDefaultsCard({ zh, sites, defaults, busy, client, run }: 
     </div>
 
     <div className="dsh-ui-section">
-      <h4 className="dsh-ui-heading">{txt(zh, '4. 视频生成', '4. Video generation')}</h4>
+      <h5 className="dsh-ui-heading">{txt(zh, '4. 视频生成', '4. Video generation')}</h5>
       <div className="dsh-ui-fields-grid">
         {renderTargetFields('video', draft.video, part => setDraft(d => ({ ...d, video: { ...d.video, ...part } })))}
         <FieldWrap label={txt(zh, '接口协议', 'Protocol mode')} hint={txt(zh, 'auto 兼容新版 OpenAI 视频协议与传统任务接口', 'auto bridges /v1/videos and legacy task routes')}>
@@ -330,7 +330,7 @@ export function NonChatCatalogSection({ zh, site, busy, client, run }: {
 
   return <section className="dsh-ui-section" data-testid={`newapi-nonchat-section-${site.siteId}`} aria-label={txt(zh, '非对话模型', 'Non-chat models')}>
     <div className="newapi-section-head">
-      <h4 className="dsh-ui-heading">{txt(zh, '非对话模型（生图 / 语音 / 视频）', 'Non-chat models (image / audio / video)')}</h4>
+      <h5 className="dsh-ui-heading">{txt(zh, '非对话模型（生图 / 语音 / 视频）', 'Non-chat models (image / audio / video)')}</h5>
       <div className="newapi-title-row">
         <span className="dsh-ui-meta">{txt(zh, `${items.length} 个`, `${items.length}`)}</span>
         <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? txt(zh, '收起', 'Hide') : txt(zh, '管理标签', 'Manage tags')}</Button>

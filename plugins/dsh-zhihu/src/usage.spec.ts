@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayKey } from './usage.ts'
+import { dayKey, todayKey } from './usage.ts'
 import {
   createZhihuUsageRecorder,
   mergeZhihuUsage,
@@ -60,6 +60,11 @@ describe('zhihu search usage accounting', () => {
     await recorder.record({ ok: true, results: 2 })
     const row = table.rows.get(dayKey())
     expect(row).toMatchObject({ date: dayKey(), calls: 1, results: 2 })
+  })
+
+  it('names the host calendar day the counters are keyed by', () => {
+    expect(todayKey(new Date(2026, 8, 15, 23, 59))).toBe('2026-09-15')
+    expect(todayKey()).toBe(dayKey())
   })
 
   it('rejects out-of-range day counts', async () => {

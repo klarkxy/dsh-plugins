@@ -225,28 +225,3 @@ export interface DshWebManagementDescriptor {
  * Plugins that gate Creator-only tools or prompt sections compare against this.
  */
 export const CREATOR_PRESET_ID = 'cordis'
-
-/**
- * Shared "Session Management" settings section id. The section is provided by
- * shared infrastructure (see `registerSessionSettingsItem` in `client-utils`),
- * not by any one business plugin: every participant registers only a row into
- * {@link SESSION_SETTINGS_ITEM_SLOT}, so any enabled subset yields the same page.
- */
-export const SESSION_SETTINGS_SECTION_ID = 'session-manager'
-
-/**
- * Child list slot declared by the shared Session Management page. Neutral
- * naming on purpose: participants never import each other, they only
- * contribute `{id, order}` rows into this slot while the page is alive.
- */
-export const SESSION_SETTINGS_ITEM_SLOT = 'dsh.session-settings.item'
-
-/**
- * Host-owned nav icon seat: a root-scoped list where each entry's `id` must
- * equal the `settings.section` id it decorates. Owner props are
- * `{size, active}`; icons stay `aria-hidden` so the section label remains the
- * accessible name. Contributors into a shared section may register the same
- * icon `id` with different priorities — the ledger keeps every entry while the
- * host renders one icon per section.
- */
-export const SETTINGS_SECTION_ICON_SLOT = 'settings.section.icon'

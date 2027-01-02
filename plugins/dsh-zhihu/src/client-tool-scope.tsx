@@ -1,4 +1,5 @@
 import { SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useId } from 'react'
 import { ZHIHU_TOOL_SCOPES, type ZhihuToolScope } from './contracts.ts'
 import { useT, type Translate } from './client-locale.ts'
 
@@ -40,6 +41,9 @@ export function ZhihuToolScopeSection(props: {
 }) {
   const { scope, loadFailed, pending, saveFailed, onChange } = props
   const t = useT()
+  // Per-mount ids: the control derives each tab's id and the id of the panel it
+  // claims to control from its own id, and two mounted copies must not share one.
+  const controlId = useId()
   return <section className="dsh-ui-stack" aria-label={t('模型可用的工具', 'Tools available to the model')}>
     <h4 className="dsh-ui-heading">{t('模型可用的工具', 'Tools available to the model')}</h4>
     {scope === null ? <p className="dsh-ui-help">{loadFailed
@@ -47,16 +51,19 @@ export function ZhihuToolScopeSection(props: {
       : t('读取工具档位…', 'Loading tool scope…')}</p> : <>
       <div>
         <SegmentedControl
-          id="zhihu-tool-scope"
+          id={controlId}
           value={scope}
           options={ZHIHU_TOOL_SCOPES.map(value => ({ value, label: scopeLabel(value, t) }))}
           onChange={onChange}
           label={t('模型可用的工具', 'Tools available to the model')}
           disabled={pending} />
       </div>
-      <p className="dsh-ui-hint zhihu-tool-scope-hint">
-        {scopeHint(scope, t)}
-      </p>
+      {/* One hint per scope, each carrying the id its segment claims to control;
+          only the selected scope's line is shown. */}
+      {ZHIHU_TOOL_SCOPES.map(value => <p key={value} className="dsh-ui-hint zhihu-tool-scope-hint"
+        id={`${controlId}-${value}-panel`} hidden={value !== scope}>
+        {scopeHint(value, t)}
+      </p>)}
       {saveFailed ? <p className="dsh-ui-error" role="alert">{t('保存工具档位失败，请重试。', 'Failed to save the tool scope. Try again.')}</p> : null}
     </>}
   </section>

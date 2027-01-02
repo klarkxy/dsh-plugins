@@ -20,7 +20,7 @@ Switch the DeepSeek Harness right Sidebar between **Push**, **Drawer**, and **Bo
 | Entry point | What it does |
 | --- | --- |
 | **Tab context menu** | Right-click any right-panel tab to pick Push / Drawer / Body under **Sidebar layout** |
-| **Settings row** | Same global mode under **Settings → General → Sidebar layout** |
+| **Settings row** | Same global mode under **Plugins → Sidebar Layout → Settings** |
 | **Shortcut** | `Ctrl/Cmd + Alt + Shift + B` cycles all three modes (bind in Shortcuts on Linux web) |
 | **`open_sidebar` tool** | Agents open workspace files (with line or float placement) or URLs; click **Open in sidebar** on tool cards to reopen |
 

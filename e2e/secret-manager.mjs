@@ -888,12 +888,11 @@ async function runBrowserHalf() {
     await page.waitForFunction(() => typeof window.seatInfo === 'function' && window.seatInfo().section !== null, null, { timeout: 30000 })
 
     const seats = await page.evaluate(() => window.seatInfo())
-    check('clientRegistersSettingsSection', seats.section?.name === 'settings.section' && seats.section?.id === 'secret-manager')
-    check('clientSectionOrderIs170', seats.section?.order === 170)
+    check('clientRegistersPluginPageSettings', seats.section?.name === 'plugins.bundle.settings' && seats.section?.id === '@klarkxy/dsh-secret-manager')
     check('clientRegistersToolView', seats.tool?.name === 'tool.call.toolview' && seats.tool?.key === 'request_secret')
     check('clientToolViewHasLocale', typeof seats.tool?.locale === 'string' && seats.tool.locale.length > 0)
 
-    // The settings page mounts and renders the masked input.
+    // The settings entry mounts on the plugin's own page and renders the masked input.
     await page.evaluate(() => window.mountSettings())
     await page.waitForSelector('[data-testid="sm-settings"]', { timeout: 15000 })
     // The list must actually load: a page that only renders its shell is not
@@ -913,12 +912,26 @@ async function runBrowserHalf() {
     check('settingsListCallHappened', settingsState.listCalls >= 1)
     check('settingsHasNoReadFailure', !settingsState.hasReadFailure)
     check('settingsShowsTheStoredRow', settingsState.hasRows >= 1)
+
+    // The host renders the seat on every bundle page: another plugin's page
+    // and a switched-off bundle show nothing at all.
+    await page.evaluate(() => window.mountForeignSettings())
+    await page.waitForFunction(() => document.querySelector('[data-testid="sm-settings"]') === null, null, { timeout: 5000 })
+    check('settingsEntryHiddenOnAnotherBundle', true)
+    await page.evaluate(() => window.mountDisabledSettings())
+    await page.waitForFunction(() => document.querySelector('[data-testid="sm-settings"]') === null, null, { timeout: 5000 })
+    check('settingsEntryHiddenWhenBundleDisabled', true)
+    await page.evaluate(() => window.mountSettings())
+    await page.waitForSelector('[data-testid="sm-settings"]', { timeout: 15000 })
     if (settingsState.hasReadFailure) {
       await captureDiagnostics(page, 'settings-read-failure')
       throw new Error('the settings page reported a read failure')
     }
     const inputInfo = await page.evaluate((codes) => {
-      const input = document.querySelector('input[aria-labelledby="sm-value-label"]')
+      // The control's ids come from React useId(), so it is found by its
+      // visible label, the way a reader of the page would.
+      const label = [...document.querySelectorAll('.dsh-ui-label')].find(item => item.textContent === '密钥值')
+      const input = label ? document.getElementById(label.id)?.closest('.dsh-ui-field')?.querySelector('input') : null
       if (!input) return null
       return {
         typeCodes: [...input.getAttribute('type') ?? ''].map(ch => ch.codePointAt(0)).join(','),

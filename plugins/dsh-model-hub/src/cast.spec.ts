@@ -412,6 +412,26 @@ describe('route preferences', () => {
       expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ schemaVersion: 3, revision: (version === 1 ? 0 : 4) + 1 })
     }
   })
+
+  it('forgets a removed or replaced route preference so re-adding the model starts clean', async () => {
+    const profileDir = tempProfile()
+    const target = host({ enabled: true, allowedModels: [{ provider: 'a', model: 'one' }, { provider: 'b', model: 'two' }] })
+    const notify = vi.fn()
+    const cast = createCast({ ...castDeps(target, profileDir).deps, notifyTendenciesChanged: notify })
+    cast.setRoutePreferences('a', 'one', { tendency: 'careful reviews', reasoningEffort: 'high' }, 0)
+    cast.setRoutePreferences('b', 'two', { tendency: 'fast drafts' }, 1)
+    // Replacing a route drops the preferences of the model it replaced.
+    await cast.setRoute(0, { provider: 'c', model: 'three' }, 3)
+    expect(cast.getCast().routes[0]).toEqual({ index: 0, provider: 'c', model: 'three' })
+    // Removing the other route drops its own.
+    await cast.removeRoute(1, 4)
+    const stored = JSON.parse(readFileSync(join(profileDir, 'data', 'model-hub', 'cast.json'), 'utf8'))
+    expect(stored.tendencies).toEqual({})
+    expect(stored.efforts).toEqual({})
+    // Re-adding a model starts clean instead of resurrecting the old values.
+    await cast.addRoute({ provider: 'a', model: 'one' }, 5)
+    expect(cast.getCast().routes.find(route => route.model === 'one')).toEqual({ index: 1, provider: 'a', model: 'one' })
+  })
 })
 
 describe('buildCastPrompt', () => {
@@ -493,6 +513,21 @@ describe('promptText', () => {
     setTendency(cast, 'a', 'one', 'careful reviews')
     const text = cast.promptText(() => ({ enabled: true, allowedModels: [{ provider: 'a', model: 'one' }] }))
     expect(text).toContain('- {"provider":"a","model":"one"}: careful reviews')
+  })
+
+  it('preserves preferences when removing one of two duplicate routes and bumps tendencyRevision when clearing the last', async () => {
+    const profileDir = tempProfile()
+    const target = host({ enabled: true, allowedModels: [{ provider: 'a', model: 'one' }, { provider: 'a', model: 'one' }] })
+    const cast = createCast(castDeps(target, profileDir).deps)
+    cast.setRoutePreferences('a', 'one', { tendency: 'careful', reasoningEffort: 'high' }, 0)
+    expect(cast.getCast().tendencyRevision).toBe(1)
+    const first = await cast.removeRoute(0, 3)
+    expect(first).toEqual({ committed: true })
+    expect(cast.getCast().tendencyRevision).toBe(1)
+    expect(cast.getCast().routes).toEqual([{ index: 0, provider: 'a', model: 'one', tendency: 'careful', reasoningEffort: 'high' }])
+    const second = await cast.setRoute(0, { provider: 'b', model: 'two' }, 4, 1)
+    expect(second).toEqual({ committed: true, tendencyRevision: 2 })
+    expect(cast.getCast().tendencyRevision).toBe(2)
   })
 
   it('falls back to the settings descriptor when the service is missing or failing', () => {

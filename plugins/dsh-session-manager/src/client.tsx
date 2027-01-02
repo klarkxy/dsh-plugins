@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { MenuItemButton } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useSyncExternalStore } from 'react'
-import { copyLocale, type CopyLocale, type UiTextKey } from './ui-copy.ts'
+import { copyLocale, type CopyLocale } from './ui-copy.ts'
 import {
   CONTINUE_GHOST_ID,
   PLUGIN_NAME,
@@ -12,7 +12,6 @@ import {
   USER_ACTIONS_SLOT,
   WELCOME_BACK_CARD_ID,
   TURN_TAIL_SLOT,
-  SESSION_SETTINGS_ITEMS,
 } from './contracts.ts'
 import { installContextMenuForwarding } from './context-menu.ts'
 import { CreateNoticeDialog, DeleteChatDialog } from './free-panel.tsx'
@@ -22,7 +21,7 @@ import { bindHost, createFreeChatModel, createRetryModel, type FreeChatModel, ty
 import { bindPresenceHost, createContinueModel, createPresenceConfigModel, createWelcomeBackModel } from './presence-model.ts'
 import { AutoContinueOption } from './auto-continue-option.tsx'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
-import { registerSessionSettingsItem } from '@klarkxy/dsh-plugin-kit/client-utils'
+import { registerPluginPageSettings } from '@klarkxy/dsh-plugin-kit/client-utils'
 import {
   ContinueGhost,
   createContinuePlaceholderBridge,
@@ -30,13 +29,7 @@ import {
   type PlaceholderSlotRegistry,
   type WelcomeBackTurn,
 } from './presence-panel.tsx'
-import {
-  AgentActionsSettings,
-  AutoContinueSettings,
-  ComposerSettings,
-  ReturnSettings,
-  SessionSettingsDetails,
-} from './settings-panel.tsx'
+import { SessionManagerSettings } from './settings-panel.tsx'
 import { freeChatCss } from './styles.ts'
 import { UserMessageActions } from './user-actions.tsx'
 import { UserNodeWithEdit } from './user-node.tsx'
@@ -197,55 +190,12 @@ export function apply(ctx: Context): void {
         />
       ))
     )))
-    // Session preferences contribute four rows to the shared Session
-    // Management settings section: three collapsible rows and one direct
-    // toggle row for self-fork. The kit-owned base service owns the page, so
-    // this plugin neither registers a section itself nor falls back to the
-    // General page.
-    const registerCollapsibleRow = (
-      item: (typeof SESSION_SETTINGS_ITEMS)[number],
-      testId: string,
-      titleKey: UiTextKey,
-      descKey: UiTextKey,
-      body: (locale: CopyLocale) => React.ReactNode,
-    ) => stops.push(registerSessionSettingsItem(
-      ctx,
-      item,
-      () => {
-        const locale = useLiveLocale(client.locale)
-        return (
-          <SessionSettingsDetails testId={testId} titleKey={titleKey} descKey={descKey} locale={locale}>
-            {body(locale)}
-          </SessionSettingsDetails>
-        )
-      },
-    ))
-    registerCollapsibleRow(
-      SESSION_SETTINGS_ITEMS[0],
-      'session-manager-composer-settings-item',
-      'composerGroupTitle',
-      'composerGroupHint',
-      locale => <ComposerSettings model={presenceConfig} locale={locale} />,
-    )
-    registerCollapsibleRow(
-      SESSION_SETTINGS_ITEMS[1],
-      'session-manager-auto-continue-settings-item',
-      'autoContinueGroup',
-      'autoContinueGroupHint',
-      locale => <AutoContinueSettings model={presenceConfig} locale={locale} />,
-    )
-    registerCollapsibleRow(
-      SESSION_SETTINGS_ITEMS[2],
-      'session-manager-return-settings-item',
-      'returnGroupTitle',
-      'returnGroupHint',
-      locale => <ReturnSettings model={presenceConfig} locale={locale} />,
-    )
-    stops.push(registerSessionSettingsItem(
-      ctx,
-      SESSION_SETTINGS_ITEMS[3],
-      () => <AgentActionsSettings model={presenceConfig} locale={useLiveLocale(client.locale)} />,
-    ))
+    // Session preferences live on this plugin's own Plugins page (the bundle
+    // page's Settings tab): one entry with every group visible. The kit helper
+    // keeps it off every other bundle's page.
+    stops.push(registerPluginPageSettings(ctx, { bundle: PLUGIN_NAME }, () => (
+      <SessionManagerSettings model={presenceConfig} locale={useLiveLocale(client.locale)} />
+    )))
     stops.push(client.slots.inject('shell.overlay', () => (
       client.slots.register({
         name: 'shell.overlay',

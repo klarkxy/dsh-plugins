@@ -137,6 +137,8 @@ export interface GroupRuntimeView {
   name: string
   description: string
   ratio: number
+  /** False when the group is no longer in the site's usable groups; its ratio is then unknown. */
+  available?: boolean
   enabled: boolean
   providerId?: string
   credentialRef?: string

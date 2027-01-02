@@ -3,11 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it, vi } from 'vitest'
 import { createPresenceConfigModel, type PresenceHost } from './presence-model.ts'
-import {
-  AutoContinueSettings,
-  ComposerSettings,
-  ReturnSettings,
-} from './settings-panel.tsx'
+import { SessionManagerSettings } from './settings-panel.tsx'
 import { CONFIG_READ_ENDPOINT, CONFIG_WRITE_ENDPOINT, type ConfigView } from './contracts.ts'
 
 async function useDom(run: (dom: JSDOM) => Promise<void>): Promise<void> {
@@ -28,7 +24,6 @@ async function useDom(run: (dom: JSDOM) => Promise<void>): Promise<void> {
   assign('MouseEvent', dom.window.MouseEvent)
   assign('Event', dom.window.Event)
   assign('InputEvent', dom.window.InputEvent)
-  assign('KeyboardEvent', dom.window.KeyboardEvent)
   assign('IS_REACT_ACT_ENVIRONMENT', true)
   try {
     await run(dom)
@@ -94,7 +89,14 @@ function press(dom: JSDOM, element: HTMLElement, key: string): void {
   props?.onKeyDown?.({ key })
 }
 
-describe('session manager settings rows', () => {
+/** One group of the entry, by the test id its row has carried since the host Settings list. */
+function group(dom: JSDOM, name: 'composer' | 'auto-continue' | 'return' | 'agent-actions'): HTMLElement {
+  const found = dom.window.document.querySelector<HTMLElement>(`[data-testid="session-manager-${name}-settings-item"]`)
+  if (!found) throw new Error(`missing group ${name}`)
+  return found
+}
+
+describe('session manager settings groups', () => {
   it('renders no model pickers in composer, auto-continue, or return settings', async () => {
     await useDom(async dom => {
       let current: ConfigView = { ...initial, continueMode: 'auto', recapMinutes: 15 }
@@ -106,18 +108,58 @@ describe('session manager settings rows', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<>
-            <div id="composer"><ComposerSettings model={model} locale="zh" /></div>
-            <div id="auto"><AutoContinueSettings model={model} locale="zh" /></div>
-            <div id="return"><ReturnSettings model={model} locale="zh" /></div>
-          </>)
+          root.render(<SessionManagerSettings model={model} locale="zh" />)
         })
         expect(dom.window.document.querySelectorAll('.dsh-model-menu-trigger')).toHaveLength(0)
         expect(dom.window.document.body.textContent).not.toContain('默认辅助模型')
         expect(dom.window.document.body.textContent).not.toContain('摘要模型')
         expect(dom.window.document.body.textContent).not.toContain('判断模型')
         expect(dom.window.document.body.textContent).not.toContain('生成模型')
-        expect(dom.window.document.getElementById('composer')!.textContent).toContain('复用当前会话模型')
+        expect(group(dom, 'composer').textContent).toContain('复用当前会话模型')
+      } finally {
+        await act(async () => { root?.unmount() })
+      }
+    })
+  })
+
+  it('shows one loading line until the first read lands, then every group', async () => {
+    await useDom(async dom => {
+      let release: (value: unknown) => void = () => {}
+      const model = createPresenceConfigModel({ rpc: { call: () => new Promise(resolve => { release = resolve }) } }, () => Promise.resolve())
+      let root: Root | undefined
+      try {
+        await act(async () => {
+          root = createRoot(dom.window.document.getElementById('root')!)
+          root.render(<SessionManagerSettings model={model} locale="en" />)
+        })
+        // One shared gate for the whole entry, not one per group.
+        expect(dom.window.document.querySelectorAll('.dsh-ui-loading')).toHaveLength(1)
+        expect(dom.window.document.querySelector('.dsm-group')).toBeNull()
+        await act(async () => { release({ ok: true, value: initial }) })
+        expect(dom.window.document.querySelector('.dsh-ui-loading')).toBeNull()
+        expect(dom.window.document.querySelectorAll('.dsm-group')).toHaveLength(4)
+      } finally {
+        await act(async () => { root?.unmount() })
+      }
+    })
+  })
+
+  it('keeps every group when a later refresh fails', async () => {
+    await useDom(async dom => {
+      let offline = false
+      const { model } = configModel({ read: () => { if (offline) throw new Error('offline'); return initial } })
+      let root: Root | undefined
+      try {
+        await act(async () => {
+          root = createRoot(dom.window.document.getElementById('root')!)
+          root.render(<SessionManagerSettings model={model} locale="en" />)
+        })
+        expect(dom.window.document.querySelectorAll('.dsm-group')).toHaveLength(4)
+        offline = true
+        await act(async () => { await model.load() })
+        // A failed background read must not take the controls away or drop a draft.
+        expect(dom.window.document.querySelectorAll('.dsm-group')).toHaveLength(4)
+        expect(group(dom, 'composer').querySelector<HTMLInputElement>('input')!.value).toBe('')
       } finally {
         await act(async () => { root?.unmount() })
       }
@@ -135,21 +177,21 @@ describe('session manager settings rows', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<ComposerSettings model={model} locale="zh" />)
+          root.render(<SessionManagerSettings model={model} locale="zh" />)
         })
         expect(dom.window.document.body.textContent).toContain('固定文本内容')
-        const fixed = dom.window.document.querySelector<HTMLInputElement>('input')!
+        const fixed = group(dom, 'composer').querySelector<HTMLInputElement>('input')!
         await act(async () => { change(dom, fixed, 'please continue') })
-        expect(dom.window.document.body.textContent).not.toContain('已保存')
+        expect(group(dom, 'composer').textContent).not.toContain('已保存')
         await act(async () => { fixed.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true })) })
         expect(patches).toEqual([{ continueText: 'please continue' }])
-        expect(dom.window.document.body.textContent).toContain('已保存')
+        expect(group(dom, 'composer').textContent).toContain('已保存')
         await act(async () => { fixed.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true })) })
         expect(patches).toHaveLength(1)
         await act(async () => { button(dom, '模型生成').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
         expect(patches[1]).toEqual({ continueMode: 'auto' })
-        expect(dom.window.document.body.textContent).toContain('复用当前会话模型')
-        expect(dom.window.document.body.textContent).toContain('按 Tab 填入建议')
+        expect(group(dom, 'composer').textContent).toContain('复用当前会话模型')
+        expect(group(dom, 'composer').textContent).toContain('按 Tab 填入建议')
       } finally {
         await act(async () => { root?.unmount() })
       }
@@ -163,14 +205,15 @@ describe('session manager settings rows', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<AutoContinueSettings model={model} locale="en" />)
+          root.render(<SessionManagerSettings model={model} locale="en" />)
         })
-        expect(dom.window.document.body.textContent).toContain('Maximum continuations')
-        expect(dom.window.document.body.textContent).toContain('per session when creating it')
-        const input = dom.window.document.querySelector<HTMLInputElement>('input')!
+        const auto = group(dom, 'auto-continue')
+        expect(auto.textContent).toContain('Maximum continuations')
+        expect(auto.textContent).toContain('per session when creating it')
+        const input = auto.querySelector<HTMLInputElement>('input')!
         await act(async () => { change(dom, input, '0') })
         expect(input.getAttribute('aria-invalid')).toBe('true')
-        expect(dom.window.document.body.textContent).toContain('from 1 to 10')
+        expect(auto.textContent).toContain('from 1 to 10')
         await act(async () => { input.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true })) })
         expect(patches).toEqual([])
         await act(async () => { change(dom, input, '5') })
@@ -190,9 +233,9 @@ describe('session manager settings rows', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<ComposerSettings model={model} locale="en" />)
+          root.render(<SessionManagerSettings model={model} locale="en" />)
         })
-        const input = dom.window.document.querySelector<HTMLInputElement>('input')!
+        const input = group(dom, 'composer').querySelector<HTMLInputElement>('input')!
         await act(async () => { change(dom, input, 'my draft') })
         current = { ...current, continueText: 'external' }
         await act(async () => { await model.load() })
@@ -213,9 +256,9 @@ describe('session manager settings rows', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<ComposerSettings model={model} locale="en" />)
+          root.render(<SessionManagerSettings model={model} locale="en" />)
         })
-        const input = dom.window.document.querySelector<HTMLInputElement>('input')!
+        const input = group(dom, 'composer').querySelector<HTMLInputElement>('input')!
         expect(input.value).toBe('')
         current = { ...current, continueText: 'external' }
         await act(async () => { await model.load() })
@@ -237,17 +280,18 @@ describe('session manager settings rows', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<ReturnSettings model={model} locale="zh" />)
+          root.render(<SessionManagerSettings model={model} locale="zh" />)
         })
         expect(switchRow(dom, '显示会话摘要').getAttribute('aria-checked')).toBe('true')
         expect(switchRow(dom, '建议压缩上下文').getAttribute('aria-checked')).toBe('false')
-        const inputs = [...dom.window.document.querySelectorAll<HTMLInputElement>('input')]
+        const back = group(dom, 'return')
+        const inputs = [...back.querySelectorAll<HTMLInputElement>('input')]
         expect(inputs).toHaveLength(2)
         const compactInput = inputs[1]!
         expect(compactInput.value).toBe('60')
         expect(compactInput.disabled).toBe(true)
-        expect(dom.window.document.querySelectorAll('.dsm-feature')).toHaveLength(2)
-        expect(dom.window.document.querySelectorAll('.dsm-minutes-control')).toHaveLength(2)
+        expect(back.querySelectorAll('.dsm-feature')).toHaveLength(2)
+        expect(back.querySelectorAll('.dsm-minutes-control')).toHaveLength(2)
         await act(async () => { switchRow(dom, '建议压缩上下文').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
         expect(patches).toEqual([{ compactMinutes: 60 }])
         await act(async () => { switchRow(dom, '显示会话摘要').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
@@ -261,7 +305,7 @@ describe('session manager settings rows', () => {
     })
   })
 
-  it('flushes a second row edit made while another row is saving, and shows the status only in the writing row', async () => {
+  it('flushes a second group edit made while another group is saving, and shows the status only in the writing group', async () => {
     await useDom(async dom => {
       let current: ConfigView = { ...initial, compactMinutes: 0 }
       const patches: Partial<ConfigView>[] = []
@@ -281,20 +325,17 @@ describe('session manager settings rows', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<>
-            <div id="composer"><ComposerSettings model={model} locale="en" /></div>
-            <div id="return"><ReturnSettings model={model} locale="zh" /></div>
-          </>)
+          root.render(<SessionManagerSettings model={model} locale="en" />)
         })
         await act(async () => { button(dom, 'Model-generated').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
         expect(patches).toEqual([{ continueMode: 'auto' }])
-        await act(async () => { switchRow(dom, '建议压缩上下文').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
+        await act(async () => { switchRow(dom, 'Suggest context compaction').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
         expect(patches).toHaveLength(1)
         await act(async () => { release() })
         expect(patches).toEqual([{ continueMode: 'auto' }, { compactMinutes: 60 }])
         expect(current).toMatchObject({ continueMode: 'auto', compactMinutes: 60 })
-        expect(dom.window.document.getElementById('return')!.textContent).toContain('已保存')
-        expect(dom.window.document.getElementById('composer')!.textContent).not.toContain('Saved')
+        expect(group(dom, 'return').textContent).toContain('Saved')
+        expect(group(dom, 'composer').textContent).not.toContain('Saved')
       } finally {
         await act(async () => { root?.unmount() })
       }
@@ -313,11 +354,11 @@ describe('session manager settings rows', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<ReturnSettings model={model} locale="en" />)
+          root.render(<SessionManagerSettings model={model} locale="en" />)
         })
         await act(async () => { switchRow(dom, 'Show session recap').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
-        expect(dom.window.document.body.textContent).toContain("This action's result could not be confirmed")
-        expect(dom.window.document.body.textContent).not.toContain('Saved')
+        expect(group(dom, 'return').textContent).toContain("This action's result could not be confirmed")
+        expect(group(dom, 'return').textContent).not.toContain('Saved')
       } finally {
         await act(async () => { root?.unmount() })
       }
@@ -334,9 +375,11 @@ describe('session manager settings rows', () => {
       try {
         await act(async () => {
           root = createRoot(dom.window.document.getElementById('root')!)
-          root.render(<ComposerSettings model={unavailable} locale="en" />)
+          root.render(<SessionManagerSettings model={unavailable} locale="en" />)
         })
         expect(dom.window.document.body.textContent).toContain('This runtime cannot complete that action')
+        // Nothing is known to edit: the entry shows the failure instead of the groups.
+        expect(dom.window.document.querySelector('.dsm-group')).toBeNull()
       } finally {
         await act(async () => { root?.unmount() })
       }

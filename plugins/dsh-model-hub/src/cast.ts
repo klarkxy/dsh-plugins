@@ -27,6 +27,35 @@ export const CAST_TENDENCIES_NAMESPACE = '@klarkxy/dsh-model-hub/cast-tendencies
 /** Tendency ids are limited like host route ids; notes stay short prompt lines. */
 export const CAST_LIMITS = { id: 250, tendency: 500, effort: 80 } as const
 
+/**
+ * Every rejection this module answers with, in one place. The browser half
+ * cannot import host code, so its message table repeats these strings; a spec
+ * checks the table against this object, and a wording change here fails it
+ * instead of leaving zh users with English text.
+ */
+export const CAST_MESSAGES = {
+  routeIdsRequired: 'A route requires non-empty provider and model ids',
+  routeIdsTooLong: `Route provider and model ids are limited to ${CAST_LIMITS.id} characters`,
+  revisionRequired: 'A valid expected revision is required; refresh and retry',
+  routeIndex: 'Invalid route index',
+  enabledState: 'Invalid enabled state',
+  namespaceMissing: 'native subagent-model-selection-settings not found',
+  settingsChanged: 'Settings changed; refresh and retry',
+  castNeedsModel: 'Add a model before enabling subagent cast',
+  noProfileDir: 'No profile directory; cast preferences cannot be stored',
+  storeUnreadable: 'Cast preference store cannot be read; restore access to cast.json and refresh',
+  storeDamaged: 'Cast preference store is damaged; repair cast.json and refresh',
+  storeVersion: 'Cast preference store version is unsupported; use a compatible plugin before saving',
+  storeSchema: 'Cast preference store schema is invalid; repair cast.json and refresh',
+  preferenceIdsRequired: 'A route preference requires non-empty provider and model ids',
+  preferencesChanged: 'Cast preferences changed; refresh and retry',
+  preferenceRevisionLimit: 'Cast preference revision limit reached',
+  tendencyType: 'A tendency must be a string',
+  tendencyTooLong: `A tendency is limited to ${CAST_LIMITS.tendency} characters`,
+  effortType: 'A reasoning effort must be a string',
+  effortTooLong: `A reasoning effort is limited to ${CAST_LIMITS.effort} characters`,
+} as const
+
 /** One valid route of the cast. `index` is the write handle (see createCast). */
 export interface CastRoute {
   /** Position inside the raw native allowedModels array. Malformed entries are
@@ -49,8 +78,10 @@ export interface CastState {
   tendencyError?: string
   routes: CastRoute[]
 }
-/** Native saves acknowledge only the commit; getCast owns later reads. */
-export interface CastCommit { committed: true }
+/** Native saves acknowledge the commit and, when route cleanup bumped the
+ * plugin preference store from a known base revision, the resulting preference
+ * revision so a paired effort write does not collide with our own cleanup. */
+export interface CastCommit { committed: true; tendencyRevision?: number }
 
 /**
  * One route's plugin-side preferences. An absent field keeps its stored value;
@@ -121,22 +152,22 @@ function normalizeRouteInput(input: unknown): { provider: string; model: string 
   const row = isRecord(input) ? input : {}
   const provider = typeof row.provider === 'string' ? row.provider.trim() : ''
   const model = typeof row.model === 'string' ? row.model.trim() : ''
-  if (!provider || !model) throw new Error('A route requires non-empty provider and model ids')
+  if (!provider || !model) throw new Error(CAST_MESSAGES.routeIdsRequired)
   if (provider.length > CAST_LIMITS.id || model.length > CAST_LIMITS.id) {
-    throw new Error(`Route provider and model ids are limited to ${CAST_LIMITS.id} characters`)
+    throw new Error(CAST_MESSAGES.routeIdsTooLong)
   }
   return { provider, model }
 }
 
 function validateRevision(value: unknown): number {
   if (!Number.isSafeInteger(value) || (value as number) < 0) {
-    throw new Error('A valid expected revision is required; refresh and retry')
+    throw new Error(CAST_MESSAGES.revisionRequired)
   }
   return value as number
 }
 
 function validateIndex(value: unknown): number {
-  if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error('Invalid route index')
+  if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error(CAST_MESSAGES.routeIndex)
   return value as number
 }
 
@@ -176,7 +207,7 @@ export function buildCastPrompt(enabled: boolean, routes: readonly CastRoute[]):
 
 export function createCast(deps: CastDeps) {
   const castFile = (): string => {
-    if (!deps.profileDir) throw new Error('No profile directory; cast preferences cannot be stored')
+    if (!deps.profileDir) throw new Error(CAST_MESSAGES.noProfileDir)
     return join(deps.profileDir, 'data', 'model-hub', 'cast.json')
   }
 
@@ -192,16 +223,16 @@ export function createCast(deps: CastDeps) {
       raw = readFileSync(castFile(), 'utf8')
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { revision: 0, tendencies: {}, efforts: {} }
-      throw new Error('Cast preference store cannot be read; restore access to cast.json and refresh', { cause: error })
+      throw new Error(CAST_MESSAGES.storeUnreadable, { cause: error })
     }
     let parsed: unknown
     try { parsed = JSON.parse(raw) } catch (error) {
       deps.pluginLogger?.fault('cast.preferences-corrupt', 'Cast preference store JSON is damaged.', error)
-      throw new Error('Cast preference store is damaged; repair cast.json and refresh', { cause: error })
+      throw new Error(CAST_MESSAGES.storeDamaged, { cause: error })
     }
     const version = isRecord(parsed) ? parsed.schemaVersion : undefined
     if (version !== 1 && version !== 2 && version !== 3) {
-      throw new Error('Cast preference store version is unsupported; use a compatible plugin before saving')
+      throw new Error(CAST_MESSAGES.storeVersion)
     }
     try {
       if (!isRecord(parsed) || !isRecord(parsed.tendencies)) throw new Error('Invalid preference store schema')
@@ -222,7 +253,7 @@ export function createCast(deps: CastDeps) {
         efforts: efforts as Record<string, string>,
       }
     } catch (error) {
-      throw new Error('Cast preference store schema is invalid; repair cast.json and refresh', { cause: error })
+      throw new Error(CAST_MESSAGES.storeSchema, { cause: error })
     }
   }
 
@@ -246,7 +277,7 @@ export function createCast(deps: CastDeps) {
 
   const readRaw = (): RawCast => {
     const descriptor = deps.describe().find(entry => entry.ns === CAST_NAMESPACE)
-    if (!descriptor) throw new Error('native subagent-model-selection-settings not found')
+    if (!descriptor) throw new Error(CAST_MESSAGES.namespaceMissing)
     const value = isRecord(descriptor.value) ? descriptor.value : {}
     const parsed = parseAllowedModels(value.allowedModels)
     return {
@@ -287,9 +318,41 @@ export function createCast(deps: CastDeps) {
   const write = async (expectedRevision: unknown, plan: (raw: RawCast) => SettingsOp[]): Promise<CastCommit> => {
     const revision = validateRevision(expectedRevision)
     const raw = readRaw()
-    if (raw.revision !== revision) throw new Error('Settings changed; refresh and retry')
+    if (raw.revision !== revision) throw new Error(CAST_MESSAGES.settingsChanged)
     await deps.mutate(CAST_NAMESPACE, plan(raw), revision)
     return { committed: true }
+  }
+
+  /**
+   * Drop the plugin-side preferences of a route the native list no longer
+   * holds. Without this, re-adding the same model would resurrect the tendency
+   * and effort it had before it was removed or replaced. The route commit is
+   * already acknowledged, so a damaged or unwritable store is left alone
+   * instead of turning a committed route write into a failure.
+   */
+  const forgetRoute = (route: { provider: string; model: string } | undefined, expectedTendencyRevision?: unknown): number | undefined => {
+    if (!route || !deps.profileDir) return undefined
+    const key = tendencyKey(route.provider, route.model)
+    try {
+      const stored = readPreferences()
+      if (!(key in stored.tendencies) && !(key in stored.efforts)) return undefined
+      if (stored.revision === Number.MAX_SAFE_INTEGER) return undefined
+      const next = { tendencies: { ...stored.tendencies }, efforts: { ...stored.efforts } }
+      Reflect.deleteProperty(next.tendencies, key)
+      Reflect.deleteProperty(next.efforts, key)
+      const bumped = stored.revision + 1
+      writePreferences(next, bumped)
+      try { deps.notifyTendenciesChanged?.(bumped) } catch { /* Already committed. */ }
+      // Only report the bumped revision when cleanup advanced from the caller's
+      // expected revision (or when no base was given); a concurrent edit from
+      // another tab still triggers a CAS conflict on the follow-up write.
+      if (expectedTendencyRevision === undefined || stored.revision === expectedTendencyRevision) return bumped
+      return undefined
+    } catch {
+      // The route is committed; its orphaned preferences stay until the store
+      // is readable again.
+      return undefined
+    }
   }
 
   const assertUnique = (route: { provider: string; model: string }, raw: RawCast, except?: number): void => {
@@ -301,9 +364,9 @@ export function createCast(deps: CastDeps) {
   /* Async all the way down: argument validation must reject, never throw
    * synchronously, so RPC callers and specs see one failure channel. */
   const setEnabled = async (enabled: unknown, expectedRevision: unknown): Promise<CastCommit> => {
-    if (typeof enabled !== 'boolean') throw new Error('Invalid enabled state')
+    if (typeof enabled !== 'boolean') throw new Error(CAST_MESSAGES.enabledState)
     const committed = await write(expectedRevision, raw => {
-      if (enabled && raw.routes.length === 0) throw new Error('Add a model before enabling subagent cast')
+      if (enabled && raw.routes.length === 0) throw new Error(CAST_MESSAGES.castNeedsModel)
       return [{ op: 'set', path: ['enabled'], value: enabled }]
     })
     deps.pluginLogger?.info('cast.enabled-updated', 'Updated subagent cast enabled state.', { enabled })
@@ -320,26 +383,42 @@ export function createCast(deps: CastDeps) {
     return committed
   }
 
-  const setRoute = async (index: unknown, input: unknown, expectedRevision: unknown): Promise<CastCommit> => {
+  const setRoute = async (index: unknown, input: unknown, expectedRevision: unknown, expectedTendencyRevision?: unknown): Promise<CastCommit> => {
     const route = normalizeRouteInput(input)
     const at = validateIndex(index)
+    let replaced: IndexedRoute | undefined
+    let replacedStillUsed = false
     const committed = await write(expectedRevision, raw => {
-      if (at >= raw.length) throw new Error('Invalid route index')
+      if (at >= raw.length) throw new Error(CAST_MESSAGES.routeIndex)
       assertUnique(route, raw, at)
+      replaced = raw.routes.find(entry => entry.index === at)
+      replacedStillUsed = Boolean(
+        replaced && raw.routes.some(entry => entry.index !== at && entry.provider === replaced!.provider && entry.model === replaced!.model),
+      )
       return [{ op: 'set', path: ['allowedModels', String(at)], value: route }]
     })
+    const tendencyRevision = replaced && !replacedStillUsed && (replaced.provider !== route.provider || replaced.model !== route.model)
+      ? forgetRoute(replaced, expectedTendencyRevision)
+      : undefined
     deps.pluginLogger?.info('cast.route-updated', 'Updated subagent cast route.', { index: at, provider: route.provider, model: route.model })
-    return committed
+    return tendencyRevision !== undefined ? { ...committed, tendencyRevision } : committed
   }
 
   const removeRoute = async (index: unknown, expectedRevision: unknown): Promise<CastCommit> => {
     const at = validateIndex(index)
+    let removed: IndexedRoute | undefined
+    let removedStillUsed = false
     const committed = await write(expectedRevision, raw => {
-      if (at >= raw.length) throw new Error('Invalid route index')
+      if (at >= raw.length) throw new Error(CAST_MESSAGES.routeIndex)
+      removed = raw.routes.find(entry => entry.index === at)
+      removedStillUsed = Boolean(
+        removed && raw.routes.some(entry => entry.index !== at && entry.provider === removed!.provider && entry.model === removed!.model),
+      )
       const ops: SettingsOp[] = [{ op: 'unset', path: ['allowedModels', String(at)] }]
       if (raw.enabled && !raw.routes.some(route => route.index !== at)) ops.push({ op: 'set', path: ['enabled'], value: false })
       return ops
     })
+    if (removed && !removedStillUsed) forgetRoute(removed)
     deps.pluginLogger?.info('cast.route-removed', 'Removed subagent cast route.', { index: at })
     return committed
   }
@@ -351,27 +430,27 @@ export function createCast(deps: CastDeps) {
    */
   const setRoutePreferences = (provider: unknown, model: unknown, preferences: unknown, expectedRevision: unknown, signal?: AbortSignal): CastState => {
     if (typeof provider !== 'string' || !provider.trim() || typeof model !== 'string' || !model.trim()) {
-      throw new Error('A route preference requires non-empty provider and model ids')
+      throw new Error(CAST_MESSAGES.preferenceIdsRequired)
     }
-    if (!deps.profileDir) throw new Error('No profile directory; cast preferences cannot be stored')
+    if (!deps.profileDir) throw new Error(CAST_MESSAGES.noProfileDir)
     const revision = validateRevision(expectedRevision)
     const stored = readPreferences()
-    if (stored.revision !== revision) throw new Error('Cast preferences changed; refresh and retry')
-    if (revision === Number.MAX_SAFE_INTEGER) throw new Error('Cast preference revision limit reached')
+    if (stored.revision !== revision) throw new Error(CAST_MESSAGES.preferencesChanged)
+    if (revision === Number.MAX_SAFE_INTEGER) throw new Error(CAST_MESSAGES.preferenceRevisionLimit)
     const patch = isRecord(preferences) ? preferences : {}
     const next = { tendencies: { ...stored.tendencies }, efforts: { ...stored.efforts } }
     const key = tendencyKey(provider.trim(), model.trim())
     if ('tendency' in patch) {
-      if (typeof patch.tendency !== 'string') throw new Error('A tendency must be a string')
+      if (typeof patch.tendency !== 'string') throw new Error(CAST_MESSAGES.tendencyType)
       const text = patch.tendency.trim()
-      if (text.length > CAST_LIMITS.tendency) throw new Error(`A tendency is limited to ${CAST_LIMITS.tendency} characters`)
+      if (text.length > CAST_LIMITS.tendency) throw new Error(CAST_MESSAGES.tendencyTooLong)
       if (text) next.tendencies[key] = text
       else Reflect.deleteProperty(next.tendencies, key)
     }
     if ('reasoningEffort' in patch) {
-      if (typeof patch.reasoningEffort !== 'string') throw new Error('A reasoning effort must be a string')
+      if (typeof patch.reasoningEffort !== 'string') throw new Error(CAST_MESSAGES.effortType)
       const effort = patch.reasoningEffort.trim()
-      if (effort.length > CAST_LIMITS.effort) throw new Error(`A reasoning effort is limited to ${CAST_LIMITS.effort} characters`)
+      if (effort.length > CAST_LIMITS.effort) throw new Error(CAST_MESSAGES.effortTooLong)
       if (effort) next.efforts[key] = effort
       else Reflect.deleteProperty(next.efforts, key)
     }
@@ -391,7 +470,7 @@ export function createCast(deps: CastDeps) {
 
   /** Synchronous read/CAS/rename in one host turn; no native settings write. */
   const setTendency = (provider: unknown, model: unknown, tendency: unknown, expectedRevision: unknown, signal?: AbortSignal): CastState => {
-    if (typeof tendency !== 'string') throw new Error('A tendency must be a string')
+    if (typeof tendency !== 'string') throw new Error(CAST_MESSAGES.tendencyType)
     return setRoutePreferences(provider, model, { tendency }, expectedRevision, signal)
   }
 

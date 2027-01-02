@@ -225,7 +225,7 @@ describe('subagent catalog model readout', () => {
     const cleanup: Array<() => void | Promise<void>> = []
     await apply({
       slots: {
-        inject: (name: string, fn: () => void) => { waiting.push(fn) },
+        inject: (name: string, fn: () => void) => { waiting.push(fn); return () => {} },
         register: (options: Record<string, unknown>, component: unknown) => { registered.push({ options, component }) },
       },
       connection: { rpc: { call: async () => ({ ok: true, value: [] }) } },

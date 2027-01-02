@@ -72,8 +72,8 @@
     <!-- Row 1 -->
     <rect x="54" y="248" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
     <rect x="54" y="248" width="5" height="58" rx="2.5" fill="#2563eb"/>
-    <text x="72" y="271" class="f t-card">共享「会话管理」设置页</text>
-    <text x="72" y="292" class="f t-desc">独立挂载「会话管理」设置区与导航图标</text>
+    <text x="72" y="271" class="f t-card">插件页设置注册</text>
+    <text x="72" y="292" class="f t-desc">条目只在自己的插件页渲染</text>
 
     <rect x="343" y="248" width="274" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
     <rect x="343" y="248" width="5" height="58" rx="2.5" fill="#0d9488"/>

@@ -10,9 +10,9 @@ Keeps each DeepSeek Harness session title aligned with your current task while p
 
 ## Settings UI
 
-Open **Settings → Session Management → Auto Title** to switch update timing, edit the full built-in prompt (with reset to default), or regenerate the active session's title; model and reasoning effort are managed natively under **Settings → Models → Default auxiliary model** and **Plugins → Auto Title → Settings**:
+Open **Plugins → Auto Title → Settings** to switch update timing, edit the full built-in prompt (with reset to default), or regenerate the active session's title; model and reasoning effort are managed natively under **Settings → Models → Default auxiliary model** and on the same plugin page:
 
-![Settings → Session Management → Auto Title](docs/settings.png)
+![Auto Title settings](docs/settings.png)
 
 ## Install
 

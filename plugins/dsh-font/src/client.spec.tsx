@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { JSDOM } from 'jsdom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { PLUGIN_PAGE_SETTINGS_SLOT } from '@klarkxy/dsh-plugin-kit/client-utils'
 import {
   CODE_FONT_PRESETS, CONVERSATION_STORAGE_KEY, STORAGE_KEY, TEXT_DEFAULT_FONT_VARIABLE,
   UI_FONT_PRESETS, UI_FONT_VARIABLE, createConversationFontStore, cssVar,
@@ -186,29 +187,33 @@ describe('font client apply', () => {
     expect(families).toHaveLength(3)
   })
 
-  it('registers its own settings section and waits on the General list for the shadow', () => {
+  it('registers its settings on its own Plugins page and shadows the native font-size cell', () => {
     const mounted = mountClient()
-    expect(mounted.injected).toEqual(['settings.section', 'settings.general.item', 'settings.section.icon'])
-    expect(mounted.registrations).toHaveLength(3)
-    const section = mounted.registrations[0].spec
-    expect(section).toMatchObject({ name: 'settings.section', id: 'font', order: 5 })
-    expect(typeof section.label).toBe('function')
-    expect((section.label as () => string)()).toBe('字体')
-    const shadow = mounted.registrations[1].spec
-    expect(shadow).toEqual({ name: 'settings.general.item', id: 'font-size', order: 11, priority: -10 })
+    // The page entry goes through the kit helper, which owns the seat and the
+    // bundle check; the only host Settings-list registration left is the shadow.
+    expect(mounted.injected).toEqual([PLUGIN_PAGE_SETTINGS_SLOT, 'settings.general.item'])
+    expect(mounted.registrations).toHaveLength(2)
+    const page = mounted.registrations[0]
+    expect(page.spec).toEqual({ name: PLUGIN_PAGE_SETTINGS_SLOT, id: '@klarkxy/dsh-font' })
+    const shadow = mounted.registrations[1]
+    expect(shadow.spec).toEqual({ name: 'settings.general.item', id: 'font-size', order: 11, priority: -10 })
     // The shadow component replaces the native cell's render output with nothing.
-    expect((mounted.registrations[1].render as () => ReactNode)()).toBeNull()
-    // The nav icon mirrors the section id and renders the owner {size, active}
-    // props as an aria-hidden currentColor svg of the requested edge.
-    const icon = mounted.registrations[2]
-    expect(icon.spec).toMatchObject({ name: 'settings.section.icon', id: 'font', order: 5 })
-    const iconElement = (icon.render as (props: unknown) => { type: string; props: Record<string, unknown> })({ size: 18, active: true })
-    expect(iconElement.type).toBe('svg')
-    expect(iconElement.props['aria-hidden']).toBe('true')
-    expect(iconElement.props.width).toBe(18)
-    expect(iconElement.props.stroke).toBe('currentColor')
-    // No General-section item of its own: the plugin contributes no 'font' row.
+    expect((shadow.render as () => ReactNode)()).toBeNull()
+    // No section page, no nav icon and no 'font' row of its own.
+    expect(mounted.registrations.some(entry => entry.spec.name === 'settings.section' || entry.spec.name === 'settings.section.icon')).toBe(false)
     expect(mounted.registrations.some(entry => entry.spec.name === 'settings.general.item' && entry.spec.id === 'font')).toBe(false)
+  })
+
+  it('renders the settings entry only on the page of its own bundle', () => {
+    const mounted = mountClient()
+    const render = mounted.registrations[0].render as (props: unknown) => ReactNode
+    const own = { subject: { kind: 'bundle', pkg: { name: '@klarkxy/dsh-font', enabled: true } } }
+    expect(renderToStaticMarkup(render(own))).toContain('data-testid="font-settings"')
+    // Another plugin's page, a row page, a switched-off bundle and props it cannot read show nothing.
+    expect(render({ subject: { kind: 'bundle', pkg: { name: '@klarkxy/dsh-zhihu', enabled: true } } })).toBeNull()
+    expect(render({ subject: { kind: 'row', pkg: { name: '@klarkxy/dsh-font' } } })).toBeNull()
+    expect(render({ subject: { kind: 'bundle', pkg: { name: '@klarkxy/dsh-font', enabled: false } } })).toBeNull()
+    expect(render({})).toBeNull()
   })
 
   it('stops writing after unload', async () => {
@@ -224,11 +229,10 @@ describe('font client apply', () => {
 
 describe('native font-size cell shadowing', () => {
   /**
-   * Real SlotCore lifecycle. The shadow nests two declaration waits:
-   * settings.section gates the font page and the second wait itself, and
-   * settings.general.item gates the shadow entry — so the native cell is
-   * hidden exactly while the font page exists, and only for as long as the
-   * General column is declared.
+   * Real SlotCore lifecycle. The shadow has one declaration wait of its own,
+   * on the General item list: it installs as soon as that list is declared and
+   * lives exactly as long as the plugin, so the native cell is hidden whenever
+   * the plugin page exists — whatever the host Settings section list is doing.
    */
 
   /** Minimal declaration-lifetime wait: runs the callback while the key is
@@ -291,21 +295,24 @@ describe('native font-size cell shadowing', () => {
     return core.register({ name: 'root', priority, children: { [key]: { kind: 'list', scope: 'root' } } }, () => 'decl')
   }
 
-  /** Host-side topology: the sections list, the General section declaring the
-   * item list through its children table, and the native font-size cell at
-   * the default priority. */
+  /** Host-side topology: the Plugins page settings list, the sections list, the
+   * General section declaring the item list through its children table, and the
+   * native font-size cell at the default priority. */
   function hostSeats(core: SlotCore) {
     const native = () => 'native font-size cell'
+    const disposePage = declareListSlot(core, PLUGIN_PAGE_SETTINGS_SLOT, 2)
     const disposeShell = declareListSlot(core, 'settings.section')
     const disposeGeneral = core.register({
       name: 'settings.section', id: 'general', order: 0,
       children: { 'settings.general.item': { kind: 'list', scope: 'root' } },
     }, () => 'general section')
     core.register({ name: 'settings.general.item', id: 'font-size', order: 11 }, native)
-    return { native, disposeShell, disposeGeneral }
+    return { native, disposePage, disposeShell, disposeGeneral }
   }
 
-  it('shadows the native cell while the font section lives and restores it on unload', () => {
+  const pageIds = (core: SlotCore) => core.entriesOfSlot(PLUGIN_PAGE_SETTINGS_SLOT).map(entry => entry.options.id)
+
+  it('shadows the native cell for the plugin lifetime and restores it on unload', () => {
     const core = new SlotCore()
     const { native } = hostSeats(core)
     expect(core.entriesOfSlot('settings.general.item').map(entry => entry.component)).toEqual([native])
@@ -316,21 +323,22 @@ describe('native font-size cell shadowing', () => {
     expect(winner).toHaveLength(1)
     expect(winner[0].options.priority).toBe(-10)
     expect(winner[0].component()).toBeNull()
-    expect(core.entriesOfSlot('settings.section').some(entry => entry.options.id === 'font')).toBe(true)
+    expect(pageIds(core)).toEqual(['@klarkxy/dsh-font'])
     mounted.unload()
     expect(core.entriesOfSlot('settings.general.item').map(entry => entry.component)).toEqual([native])
-    expect(core.entriesOfSlot('settings.section').some(entry => entry.options.id === 'font')).toBe(false)
+    expect(pageIds(core)).toEqual([])
   })
 
   it('installs the shadow only after the General list is declared and re-shadows on redeclare', () => {
     const core = new SlotCore()
+    declareListSlot(core, PLUGIN_PAGE_SETTINGS_SLOT, 2)
     declareListSlot(core, 'settings.section')
     const mounted = mountWithCore(core)
-    // The font page registers immediately; the general wait holds because the
+    // The plugin page registers immediately; the shadow wait holds because the
     // item list is undeclared — nothing shadows anything yet.
-    expect(core.entriesOfSlot('settings.section').some(entry => entry.options.id === 'font')).toBe(true)
+    expect(pageIds(core)).toEqual(['@klarkxy/dsh-font'])
     expect(core.entries('settings.general.item')).toHaveLength(0)
-    // The General section arrives later: the nested wait installs the shadow.
+    // The General section arrives later: the wait installs the shadow.
     const { native, disposeGeneral } = (() => {
       const native = () => 'native font-size cell'
       const disposeGeneral = core.register({
@@ -356,7 +364,7 @@ describe('native font-size cell shadowing', () => {
     expect(core.entriesOfSlot('settings.general.item').map(entry => entry.component)).toEqual([native])
   })
 
-  it('restores the native cell when the settings.section declaration collapses', () => {
+  it('keeps the shadow when the Settings section list collapses under it', () => {
     const core = new SlotCore()
     // The two declarations live under different root entries so the sections
     // list can collapse while the General item list survives.
@@ -366,25 +374,30 @@ describe('native font-size cell shadowing', () => {
     core.register({ name: 'settings.section', id: 'placeholder', order: 99 }, () => null)
     const mounted = mountWithCore(core)
     expect(core.entriesOfSlot('settings.general.item')[0].options.priority).toBe(-10)
-    // The sections list collapses (e.g. the shell entry leaves): the font
-    // page and its nested shadow wait die together.
+    // The sections list collapses (e.g. the shell entry leaves): the shadow
+    // wait never depended on it, so the native cell stays hidden.
     disposeSections()
+    expect(core.entriesOfSlot('settings.general.item')[0].options.priority).toBe(-10)
+    expect(core.entries('settings.general.item')).toHaveLength(2)
+    mounted.unload()
     expect(core.entriesOfSlot('settings.general.item')).toHaveLength(1)
     expect(core.entriesOfSlot('settings.general.item')[0].options.priority ?? 0).toBe(0)
-    mounted.unload()
     disposeItemList()
   })
 
-  it('leaves the native cell alone while the settings.section slot is undeclared', () => {
+  it('shadows the native cell with no Settings section list and no Plugins page declared', () => {
     const core = new SlotCore()
     const disposeItemList = declareListSlot(core, 'settings.general.item')
     core.register({ name: 'settings.general.item', id: 'font-size', order: 11 }, () => 'native')
     const mounted = mountWithCore(core)
-    // The outer wait is still pending: no section page and no shadow.
+    // Neither seat the plugin used to depend on exists: the shadow installs
+    // anyway, because the plugin page it hides the row for is the Plugins page.
     expect(core.entriesOfSlot('settings.general.item')).toHaveLength(1)
-    expect(core.entriesOfSlot('settings.general.item')[0].options.priority ?? 0).toBe(0)
+    expect(core.entriesOfSlot('settings.general.item')[0].options.priority).toBe(-10)
     expect(core.entriesOfSlot('settings.section')).toHaveLength(0)
+    expect(pageIds(core)).toEqual([])
     mounted.unload()
+    expect(core.entriesOfSlot('settings.general.item')[0].options.priority ?? 0).toBe(0)
     disposeItemList()
   })
 })

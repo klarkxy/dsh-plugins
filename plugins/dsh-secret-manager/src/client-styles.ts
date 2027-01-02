@@ -45,9 +45,11 @@ export const secretClientStyles = `${officialUiCss('sm-root')}
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px 12px;
-  padding: 10px 12px;
+  padding: 12px 0;
   align-items: center;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
 }
+.sm-secret-row:last-child { border-bottom: none; }
 .sm-secret-actions { display: flex; align-items: center; gap: 6px; grid-row: span 2; justify-content: end; }
 .sm-secret-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 @media (max-width: 560px) {
@@ -62,9 +64,6 @@ export const secretClientStyles = `${officialUiCss('sm-root')}
   .sm-add-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* --- Session grant rows: the granted scope reads as text, the revoke action
- * sits on the trailing edge. --- */
-.sm-grant-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; }
 .sm-mono { font-family: var(--ds-font-family-code); font-size: 12px; }
 }
 `

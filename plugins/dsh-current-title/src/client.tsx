@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { NativeSurfaceClient } from '@klarkxy/dsh-plugin-kit/client-utils'
-import { createPluginReadGate, registerSessionSettingsItem, useFeatureRefresh, useNativeSeat } from '@klarkxy/dsh-plugin-kit/client-utils'
-import { Button, IconChevronDownOutlineRegular, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { createPluginReadGate, registerPluginPageSettings, useFeatureRefresh, useNativeSeat } from '@klarkxy/dsh-plugin-kit/client-utils'
+import { Button, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { modelSettingsChangesIdentity } from '@klarkxy/dsh-plugin-kit/contracts'
@@ -50,6 +50,8 @@ export function TitleSettings(props: {
   const saving = useRef(false)
   const saveSeq = useRef(0)
   const queuedCadence = useRef<TitleCadence | undefined>(undefined)
+  // A cadence the server refused: the choice survives until the user retries.
+  const failedCadence = useRef<TitleCadence | undefined>(undefined)
   const pending = useRef(false)
   const syncRef = useRef<() => void>(() => {})
   const flushCadenceRef = useRef<() => void>(() => {})
@@ -60,7 +62,12 @@ export function TitleSettings(props: {
   if (!readGateRef.current) readGateRef.current = createPluginReadGate()
   const readGate = readGateRef.current
   const busyRef = useRef(busy)
-  busyRef.current = busy
+  /* The settings the last store put into `status`. A queued cadence flush runs
+   * in the same microtask as the `setStatus` of the save before it, before React
+   * re-renders, so it must read the revision and the saved prompt from here: the
+   * render closure still holds the pre-save values, and the server would refuse
+   * the user's own change as stale. */
+  const settingsRef = useRef<TitleStatus['settings'] | undefined>(undefined)
   const changeBusy = (value: boolean) => {
     busyRef.current = value; setBusy(value)
     if (!value) {
@@ -79,21 +86,19 @@ export function TitleSettings(props: {
   }
 
   useEffect(() => () => { saveSeq.current += 1; readGate.reset(); work.dispose() }, [work, readGate])
-  useEffect(() => props.client.connection.generation?.subscribe(() => {
-    readGate.reset()
-    work.beginLoad()
-    reading.current = false
-    setLoadingSettings(false)
-    if (!saving.current) {
-      busyRef.current = false
-      setBusy(false)
-    }
-  }), [props.client, work, readGate])
+
+  /** Store a status read. A draft or a save in flight owns the settings, so the
+   * read refreshes everything else and the settings ref follows what is stored. */
+  function storeStatus(next: TitleStatus, keepSettings: boolean) {
+    settingsRef.current = keepSettings ? settingsRef.current ?? next.settings : next.settings
+    setStatus(current => current && keepSettings ? { ...next, settings: current.settings } : next)
+  }
 
   useEffect(() => {
     const generation = work.beginLoad()
     reading.current = true; pending.current = false
-    setLoadingSettings(true)
+    // Same rule as a background read: a draft keeps the prompt editable.
+    if (!dirty.current) setLoadingSettings(true)
     readGate.reset()
     const isCurrent = () => work.isLoad(generation)
     // Clear stale session info immediately so switching sessions never flashes
@@ -112,7 +117,7 @@ export function TitleSettings(props: {
       failedMessage: messages.failed,
       onStatus: next => {
         if (pending.current) return
-        setStatus(current => current && (external.current || saving.current) ? { ...next, settings: current.settings } : next)
+        storeStatus(next, external.current || saving.current)
       },
       onError: message => { if (!pending.current) setError(message) },
       onMarker: commitMarker,
@@ -130,7 +135,12 @@ export function TitleSettings(props: {
     if (!readGate.canRead() || shouldSkipTitleRefresh({ busy: busyRef.current }) || work.disposed) return
     if (reading.current) return
     reading.current = true
-    setLoadingSettings(true)
+    // A background read must never take the textarea away mid-edit: the flag
+    // disables the prompt, so a focus or session event would drop the caret.
+    const markLoading = !dirty.current
+    if (markLoading) setLoadingSettings(true)
+    // The saved note describes the write that just landed; a newer read makes it stale.
+    setNote('')
     readGate.reset()
     const token = work.beginRequest()
     void runTitleStatusLoad({
@@ -140,7 +150,7 @@ export function TitleSettings(props: {
       failedMessage: messages.failed,
       onStatus: next => {
         if (pending.current || shouldSkipTitleRefresh({ busy: busyRef.current })) return
-        setStatus(current => current && (external.current || saving.current) ? { ...next, settings: current.settings } : next)
+        storeStatus(next, external.current || saving.current)
         setError('')
       },
       onError: message => { if (!pending.current) setError(message) },
@@ -151,11 +161,30 @@ export function TitleSettings(props: {
     }).finally(() => {
       if (!work.isRequest(token)) return
       reading.current = false
-      setLoadingSettings(false)
+      if (markLoading) setLoadingSettings(false)
       if (queuedCadence.current !== undefined && !busyRef.current) flushCadenceRef.current()
       else if (pending.current) syncRef.current()
     })
   }, [props.client, props.marker, sessionId, work])
+
+  // A reconnect invalidates whatever the last read returned. With no session
+  // selected the feature refresh below is disabled, so this callback is the
+  // only place a read can start again: without it the settings would stay stale
+  // until the settings stream happened to fire.
+  useEffect(() => props.client.connection.generation?.subscribe(() => {
+    readGate.reset()
+    work.beginLoad()
+    reading.current = false
+    setLoadingSettings(false)
+    if (saving.current) {
+      // A save in flight owns the settings; read once it lands.
+      pending.current = true
+      return
+    }
+    busyRef.current = false
+    setBusy(false)
+    refreshStatus()
+  }), [props.client, work, readGate, refreshStatus])
 
   useFeatureRefresh(
     props.client,
@@ -164,13 +193,24 @@ export function TitleSettings(props: {
     status?.session?.sessionId === sessionId && status?.session?.generating === true && !busy,
     Boolean(sessionId),
   )
-  syncRef.current = () => {
-    if (work.disposed) return
-    if (reading.current || busyRef.current) { pending.current = true; return }
-    pending.current = false
-    if (dirty.current) { external.current = true; setExternalChange(true); return }
-    readGate.reset(); refreshStatus()
-  }
+  // The callbacks the async work reaches through refs, refreshed after every
+  // commit: assigning them during render would let a discarded render's
+  // closures run with that render's settings and draft.
+  useEffect(() => {
+    busyRef.current = busy
+    syncRef.current = () => {
+      if (work.disposed) return
+      if (reading.current || busyRef.current) { pending.current = true; return }
+      pending.current = false
+      if (dirty.current) { external.current = true; setExternalChange(true); return }
+      readGate.reset(); refreshStatus()
+    }
+    flushCadenceRef.current = () => {
+      const next = queuedCadence.current
+      queuedCadence.current = undefined
+      if (next !== undefined) saveCadence(next)
+    }
+  })
   useEffect(() => {
     setSyncError('')
     let live = true
@@ -194,14 +234,11 @@ export function TitleSettings(props: {
   const weOwn = status?.support?.weOwn === true
   const canRegenerate = sessionMatches && weOwn && !busy && !loadingSettings && !externalChange
   const promptId = `${controlId}-prompt`
-  const allTabId = `${controlId}-all`
-  const firstTabId = `${controlId}-first`
-  const allPanelId = `${controlId}-all-panel`
-  const firstPanelId = `${controlId}-first-panel`
   const cadenceHintId = `${controlId}-cadence-hint`
 
-  function commitSettingsSave(patch: { prompt?: string; cadence?: TitleCadence }, clearPrompt: boolean) {
-    if (!status || busyRef.current || reading.current || external.current) return
+  function commitSettingsSave(patch: { prompt?: string; cadence?: TitleCadence }, clearPrompt: boolean, failed?: () => void) {
+    const settings = settingsRef.current
+    if (!settings || busyRef.current || reading.current || external.current) return
     readGate.reset()
     const token = ++saveSeq.current
     saving.current = true
@@ -210,7 +247,7 @@ export function TitleSettings(props: {
     void runTitleSettingsSave({
       call,
       ...patch,
-      expectedRevision: status.settings.revision,
+      expectedRevision: settings.revision,
       isCurrent: () => !work.disposed && saveSeq.current === token,
       savedMessage: messages.saved,
       failedMessage: messages.failed,
@@ -218,40 +255,38 @@ export function TitleSettings(props: {
         saving.current = value
         changeBusy(value)
       },
-      onSettings: settings => {
-        setStatus(current => current ? { ...current, settings } : current)
+      onSettings: next => {
+        settingsRef.current = next
+        setStatus(current => current ? { ...current, settings: next } : current)
         if (clearPrompt) {
           dirty.current = false
           setPrompt(undefined)
         }
       },
       onNote: setNote,
-      onError: setError,
+      onError: message => { setError(message); failed?.() },
     })
   }
 
   function saveCadence(next: TitleCadence) {
-    if (!status || external.current) return
+    const settings = settingsRef.current
+    if (!settings || external.current) return
     if (busyRef.current || reading.current) {
       queuedCadence.current = next
       return
     }
     queuedCadence.current = undefined
-    const pendingPrompt = promptToSave(prompt, savedPrompt, seat.locale)
-    if (next === cadence && pendingPrompt === undefined) return
+    failedCadence.current = undefined
+    const pendingPrompt = promptToSave(prompt, settings.prompt, seat.locale)
+    if (next === settings.cadence && pendingPrompt === undefined) return
     commitSettingsSave(
       {
         cadence: next,
         ...(pendingPrompt !== undefined ? { prompt: pendingPrompt } : {}),
       },
       pendingPrompt !== undefined,
+      () => { failedCadence.current = next },
     )
-  }
-
-  flushCadenceRef.current = () => {
-    const next = queuedCadence.current
-    queuedCadence.current = undefined
-    if (next !== undefined) saveCadence(next)
   }
 
   function savePrompt(next: string) {
@@ -259,10 +294,11 @@ export function TitleSettings(props: {
   }
 
   function resetPrompt() {
-    if (!status || busyRef.current || reading.current || external.current) return
+    const settings = settingsRef.current
+    if (!settings || busyRef.current || reading.current || external.current) return
     setNote('')
     setError('')
-    if (savedPrompt === '') {
+    if (settings.prompt === '') {
       dirty.current = false
       setPrompt(undefined)
       return
@@ -275,8 +311,21 @@ export function TitleSettings(props: {
     refreshStatus()
   }
 
+  /** Retry after a failed read or save. A cadence the server refused is not
+   * lost: it is queued again and re-sent once the fresh read lands, so the
+   * retry also picks up a revision a conflict check refused. */
+  function retryKeepingCadence() {
+    const failed = failedCadence.current
+    if (failed !== undefined) {
+      failedCadence.current = undefined
+      queuedCadence.current = failed
+    }
+    refreshKeepingDraft()
+  }
+
   function reloadFromConflict() {
     queuedCadence.current = undefined
+    failedCadence.current = undefined
     setPrompt(undefined)
     dirty.current = false
     external.current = false
@@ -286,9 +335,10 @@ export function TitleSettings(props: {
   }
 
   async function handleRegenerate() {
-    if (!sessionId || !status || busyRef.current || reading.current || external.current) return
+    const settings = settingsRef.current
+    if (!sessionId || !settings || busyRef.current || reading.current || external.current) return
     readGate.reset()
-    const pendingPrompt = promptToSave(prompt, savedPrompt, seat.locale)
+    const pendingPrompt = promptToSave(prompt, settings.prompt, seat.locale)
     setError('')
     setNote('')
     if (pendingPrompt !== undefined) {
@@ -298,7 +348,7 @@ export function TitleSettings(props: {
       await runTitleSettingsSave({
         call,
         prompt: pendingPrompt,
-        expectedRevision: status.settings.revision,
+        expectedRevision: settings.revision,
         isCurrent: () => !work.disposed && saveSeq.current === saveToken,
         savedMessage: messages.saved,
         failedMessage: messages.failed,
@@ -306,9 +356,10 @@ export function TitleSettings(props: {
           saving.current = value
           changeBusy(value)
         },
-        onSettings: settings => {
+        onSettings: next => {
           saved = true
-          setStatus(current => current ? { ...current, settings } : current)
+          settingsRef.current = next
+          setStatus(current => current ? { ...current, settings: next } : current)
           dirty.current = false
           setPrompt(undefined)
         },
@@ -324,13 +375,13 @@ export function TitleSettings(props: {
       isCurrent: () => work.isRequest(token),
       failedMessage: messages.failed,
       onBusy: changeBusy,
-      onStatus: next => setStatus(current => current && external.current ? { ...next, settings: current.settings } : next),
+      onStatus: next => storeStatus(next, external.current),
       onError: setError,
       onMarker: commitMarker,
     })
   }
 
-  return <section className="current-title-settings ct-root ct-body" lang={seat.locale} data-testid="current-title-settings">
+  return <div className="ct-root dsh-ui-panel" lang={seat.locale} data-testid="current-title-settings">
     {!status && !error ? <p role="status" className="dsh-ui-hint">{text.loading}</p> : null}
     {status && !weOwn ? (
       <p role="status" className="dsh-ui-hint">
@@ -344,19 +395,19 @@ export function TitleSettings(props: {
         aria-describedby={cadenceHintId}
         onMouseDown={event => { if (dirty.current && !external.current) event.preventDefault() }}
       >
-        <SegmentedTabs<'all-prompts' | 'first-prompt'>
-          size="sm"
+        <SegmentedControl<TitleCadence>
+          id={`${controlId}-cadence`}
           label={text.cadence}
-          items={[
-            { id: allTabId, panelId: allPanelId, value: 'all-prompts', label: text.cadenceAll },
-            { id: firstTabId, panelId: firstPanelId, value: 'first-prompt', label: text.cadenceFirst },
+          options={[
+            { value: 'all-prompts', label: text.cadenceAll },
+            { value: 'first-prompt', label: text.cadenceFirst },
           ]}
           value={cadence}
+          // Nothing is known to save against until the status arrives.
+          disabled={!status}
           onChange={saveCadence}
         />
       </div>
-      <div role="tabpanel" id={allPanelId} aria-labelledby={allTabId} hidden={cadence !== 'all-prompts'} />
-      <div role="tabpanel" id={firstPanelId} aria-labelledby={firstTabId} hidden={cadence !== 'first-prompt'} />
       <p className="dsh-ui-help" id={cadenceHintId}>{text.cadenceHint}</p>
     </div>
 
@@ -385,8 +436,9 @@ export function TitleSettings(props: {
         disabled={busy || loadingSettings || !status}
         onChange={event => { dirty.current = true; setPrompt(event.target.value); setNote('') }}
         onBlur={() => {
-          if (!status || busyRef.current || reading.current || external.current) return
-          const next = promptToSave(prompt, savedPrompt, seat.locale)
+          const settings = settingsRef.current
+          if (!settings || busyRef.current || reading.current || external.current) return
+          const next = promptToSave(prompt, settings.prompt, seat.locale)
           if (next === undefined) { dirty.current = false; setPrompt(undefined); return }
           savePrompt(next)
         }}
@@ -398,7 +450,7 @@ export function TitleSettings(props: {
     {error ? (
       <div className="dsh-ui-row ct-feedback">
         <p role="alert" className="dsh-ui-error dsh-ui-wrap">{titleMessage(error, seat.locale)}</p>
-        <Button variant="outline" size="sm" disabled={busy} onClick={refreshKeepingDraft}>
+        <Button variant="outline" size="sm" disabled={busy} onClick={retryKeepingCadence}>
           {text.retry}
         </Button>
       </div>
@@ -444,69 +496,29 @@ export function TitleSettings(props: {
         </Button>
       </footer>
     ) : null}
-  </section>
+  </div>
 }
 
-/**
- * The settings row: a named native details group. The content mounts
- * on the first expand only — the shared page must not fire every plugin's
- * status requests — and stays mounted afterwards so a collapsed group
- * never drops an unsaved prompt draft or an in-flight write.
- */
-export function TitleSettingsItem(props: {
-  client: Client
-  marker: { active: boolean }
-  subscribeSettings?: (change: () => void, error?: (message: string) => void) => () => void
-}) {
-  const seat = useNativeSeat(props.client)
-  const text = titleCopy[seat.locale]
-  const [visited, setVisited] = useState(false)
-  return (
-    <details
-      className="ct-root ct-item"
-      lang={seat.locale}
-      data-testid="current-title-settings-item"
-      onToggle={event => { if ((event.currentTarget as HTMLDetailsElement).open) setVisited(true) }}
-    >
-      <summary className="ct-item-summary">
-        <span>
-          <span className="ct-item-title">{text.label}</span>
-          <span className="ct-item-desc">{text.groupHint}</span>
-        </span>
-        <IconChevronDownOutlineRegular className="ct-item-chevron" aria-hidden="true" />
-      </summary>
-      {visited ? (
-        <div className="ct-item-body">
-          <TitleSettings client={props.client} marker={props.marker} subscribeSettings={props.subscribeSettings} />
-        </div>
-      ) : null}
-    </details>
-  )
-}
-
-/* The contract owns every type tier, the field rhythm, the focus ring, and the
- * textarea shell. The only geometry left here is this panel's own: vertical
- * spacing, prompt box height, prompt header alignment, compact active-session
- * footer row, and the settings group's row geometry (mirroring the native item
- * rows: 16px padding, a 0.5px l2 rule, 24px label-control gutter). */
+/* The contract owns every type tier, the field rhythm, the focus ring, the
+ * textarea shell and the entry's own column (dsh-ui-panel). What is left here
+ * is this entry's own geometry: the hairline between its rows, prompt box
+ * height, prompt header alignment and the compact active-session footer row. */
 export const currentTitleOwnCss = `
-.ct-root.ct-body { display: flex; flex-direction: column; gap: 12px; }
+.ct-root > * { padding-bottom: 16px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
+/* The kit's field recipe already separates two adjacent fields with a top
+ * rule and 12px of padding; the entry's own row hairline replaces it, so the
+ * pair shows one rule and one rhythm instead of both. */
+.ct-root > .dsh-ui-field + .dsh-ui-field { padding-top: 0; border-top: 0; }
+/* The last row ends the entry: the host draws its own top rule above the
+ * component list below it, so a second hairline here would read as a seam. */
+.ct-root > :last-child { padding-bottom: 0; border-bottom: none; }
 .ct-root .ct-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
 .ct-root .ct-prompt { min-height: 186px; line-height: 1.55; }
 .ct-root .ct-reset { flex-shrink: 0; }
 .ct-root .ct-feedback { justify-content: space-between; flex-wrap: wrap; }
-.ct-root .ct-session-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 0.5px solid var(--dsw-alias-border-l2); min-width: 0; }
+.ct-root .ct-session-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .ct-root .ct-session-info { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .ct-root .ct-session-title { font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }
-.ct-root.ct-item { padding: 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
-.ct-root .ct-item-summary { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px 0; list-style: none; cursor: pointer; }
-.ct-root .ct-item-summary::-webkit-details-marker { display: none; }
-.ct-root .ct-item-summary > span:first-child { min-width: 0; }
-.ct-root .ct-item-title { display: block; font-size: 14px; line-height: 20px; color: var(--dsw-alias-label-primary); }
-.ct-root .ct-item-desc { display: block; margin-top: 4px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
-.ct-root .ct-item-chevron { width: 14px; height: 14px; color: var(--dsw-alias-label-secondary); transition: transform 0.15s ease; }
-.ct-root.ct-item[open] > .ct-item-summary .ct-item-chevron { transform: rotate(180deg); }
-.ct-root .ct-item-body { padding: 0 0 16px; }
 `
 export const currentTitleStyles = `${officialUiCss('ct-root')}${currentTitleOwnCss}`
 const styles = currentTitleStyles
@@ -535,18 +547,16 @@ export function apply(ctx: Context): void {
     document.head.appendChild(style)
     return () => style.remove()
   }, 'current-title.styles')
-  // The settings group is one row on the shared Session Management page; the
-  // page is root-owned shared infrastructure, so this plugin contributes only
-  // its row and never depends on another plugin.
-  ctx.effect(() => registerSessionSettingsItem(
-    ctx,
-    { id: 'current-title', order: 70 },
-    // A slot component never receives `ctx`: the host composes its own props, and a
-    // Cordis context throws on any undeclared property read (so feeding one back
-    // through `useNativeSeat` crashed the entry and abdicated its keyed cell).
-    // The client and marker stay in the apply closure instead.
-    () => <TitleSettingsItem client={client} marker={marker} subscribeSettings={subscribeSettings} />,
-  ), 'current-title.settings')
+  // The settings live on this plugin's own Plugins page (the bundle page's
+  // Settings tab); the kit helper renders the entry only while this bundle's
+  // page is the open one and the bundle is enabled.
+  // A slot component never receives `ctx`: the host composes its own props, and a
+  // Cordis context throws on any undeclared property read (so feeding one back
+  // through `useNativeSeat` crashed the entry and abdicated its keyed cell).
+  // The client and marker stay in the apply closure instead.
+  ctx.effect(() => registerPluginPageSettings(ctx, { bundle: packageName }, () => (
+    <TitleSettings client={client} marker={marker} subscribeSettings={subscribeSettings} />
+  )), 'current-title.settings')
   ctx.effect(() => {
     let live = true
     void client.connection.rpc.call(RPC_CHANNEL, 'status', {}).then(result => {

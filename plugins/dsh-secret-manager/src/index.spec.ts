@@ -315,6 +315,17 @@ describe('regressions', () => {
     expect(await h.rpc('revoke', { slot: 'db-prod' }, h.signal)).toEqual({ ok: true, value: { revoked: 1 } })
   })
 
+  it('revokes nothing once the request was cancelled', async () => {
+    const h = harness()
+    await h.rpc('save', { slot: 'db-prod', value: SECRET }, h.signal)
+    h.grants.grant('db-prod', 'session-a', { kind: 'env' })
+    const cancelled = new AbortController()
+    cancelled.abort()
+    expect(await h.rpc('revoke', { slot: 'db-prod' }, cancelled.signal)).toMatchObject({ ok: false, error: { code: 'cancelled' } })
+    // The grant survives a request that never ran.
+    expect(h.grants.heldBy('db-prod', 'session-a')).toEqual({ envGranted: true, httpGranted: false })
+  })
+
   it('deletes the record and every hold on it', async () => {
     const h = harness()
     await h.rpc('save', { slot: 'db-prod', value: SECRET }, h.signal)

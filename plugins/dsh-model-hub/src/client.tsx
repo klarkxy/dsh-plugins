@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { officialUiCss } from '@klarkxy/dsh-plugin-kit/official-ui'
 import { installClientPluginLogger } from '@klarkxy/dsh-plugin-kit/client-logger'
 import { modelSettingsChangesIdentity } from '@klarkxy/dsh-plugin-kit/contracts'
-import { IconModelNetworkSettings, registerSettingsSectionIcon } from '@klarkxy/dsh-plugin-kit/client-utils'
+import { registerPluginPageSettings, type PluginPageSettingsProps } from '@klarkxy/dsh-plugin-kit/client-utils'
 import { createModelSettingsSubscriber, mountModelSettingsChanges, type ModelSettingsSubscriberContext } from '@klarkxy/dsh-plugin-kit/model-settings-client'
 import { modelCatalogInject, readModelCatalog, type ModelCatalogClient } from '@klarkxy/dsh-model-route'
 import { modelMenuCss } from '@klarkxy/dsh-model-route/ui'
@@ -17,21 +17,21 @@ export const CHANNEL = '/dsh-model-hub'
 export const BUNDLE = '@klarkxy/dsh-model-hub'
 
 type Locale = LocaleLike & { bind(namespace: string): (key: string, params?: Record<string, string | number>) => string }
-function localeActive(locale: Locale): string {
-  return String(typeof locale === 'string' ? locale : locale?.getSnapshot?.()?.active ?? 'en')
-}
 
 const css = `${officialUiCss('dsh-model-hub')}${modelMenuCss}`
-export function SubagentModelsPage({ api, locale, renderFactorySlot }: {
+export function SubagentModelsPage({ api, locale, renderFactorySlot }: PluginPageSettingsProps & {
   api: CastApi
   locale: Locale
   /** Framework-composed factory renderer; absent under direct test renders. */
   renderFactorySlot?: RenderFactorySlot
 }) {
-  return <section className="dsh-model-hub dsh-ui-page" aria-label={localeActive(locale).toLowerCase().startsWith('zh') ? '子代理' : 'Subagents'}>
+  /* The host already draws the plugin title, its description and the tab
+   * label around this entry, so the root stays an unlabelled panel that fills
+   * the host column instead of a second page heading. */
+  return <div className="dsh-model-hub dsh-ui-panel" data-testid="model-hub-settings">
     <style>{css}</style>
     <CastPage api={api} locale={locale} renderFactorySlot={renderFactorySlot} />
-  </section>
+  </div>
 }
 
 interface HubClientContext {
@@ -41,7 +41,7 @@ interface HubClientContext {
   }
   connection: { rpc: { call(channel: string, endpoint: string, payload: unknown): Promise<{ ok: boolean; value?: unknown; error?: { message?: string } }> } }
   remote?: ModelCatalogClient['remote']
-  effect(callback: () => () => void | Promise<void>): unknown
+  effect(callback: () => () => void | Promise<void>, label?: string): unknown
   locale: Locale
   sessions: { refreshProjections(sessionId: string): Promise<void> }
   uiWorkspace: { openSession(target: SubagentAddress): void }
@@ -76,14 +76,12 @@ export function apply(ctx: unknown): void {
     setCastRoutePreferences: (payload: { provider: string; model: string; preferences: { tendency?: string; reasoningEffort?: string }; expectedRevision: number }) => call('cast.setPreferences', payload),
   })
   const locale = client.locale
-  client.slots.inject('settings.section', () => [
-    client.slots.register({
-      name: 'settings.section', id: 'model-hub', order: 180,
-      label: () => localeActive(locale).toLowerCase().startsWith('zh') ? '子代理' : 'Subagents',
-      inject: () => ({ api, locale }),
-    }, SubagentModelsPage),
-    registerSettingsSectionIcon(ctx as Context, 'model-hub', 180, IconModelNetworkSettings),
-  ])
+  // The plugin's own page on the Plugins page (bundle detail → Settings tab):
+  // the kit helper keeps the entry off every other bundle's page.
+  client.effect(() => registerPluginPageSettings(ctx as Context, {
+    bundle: BUNDLE,
+    inject: () => ({ api, locale }),
+  }, SubagentModelsPage), 'model-hub.settings')
 
   /* Replace the native catalog cell; the original returns on plugin unload. */
   const sidebarChatAvailable = Boolean(client.get?.('resources'))

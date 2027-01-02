@@ -96,7 +96,9 @@ describe('subagent configuration page', () => {
     expect(client.getCast).toHaveBeenCalledTimes(2)
     expect(castSwitch(dom).getAttribute('aria-checked')).toBe('false')
     expect(castSwitch(dom).disabled).toBe(false)
-    expect(dom.window.document.querySelector('[role="status"]')).toBeNull()
+    // The post-commit re-read keeps the confirmation: only the next write or
+    // an explicit refresh clears it.
+    expect(dom.window.document.querySelector('[role="status"]')!.textContent).toBe('Saved.')
     await choose(dom, triggers(dom)[0]!)
     expect(client.setCastRoute).toHaveBeenCalledWith({ index: 0, route: { provider: 'p', model: 'two' }, expectedRevision: 17 })
   }))
@@ -164,7 +166,9 @@ describe('subagent configuration page', () => {
     await render(root, api(), 'zh-CN')
     expect(triggers(dom)[0]!.textContent).toBe('One · 默认')
     // The full route stays in the accessible name and the tooltip.
-    expect(triggers(dom)[0]!.getAttribute('aria-label')).toBe('p / one')
+    // The accessible name starts with the visible text (WCAG 2.5.3) and keeps
+    // the full route behind it.
+    expect(triggers(dom)[0]!.getAttribute('aria-label')).toBe('One (p / one)')
     expect(triggers(dom)[0]!.getAttribute('title')).toBe('p / one')
     expect(dom.window.document.body.textContent).toContain('名单用于新建会话；思考强度用于新建子代理。')
   }))
@@ -218,7 +222,7 @@ describe('subagent configuration page', () => {
   it('preserves a dirty draft and its old revision on remote changes, then explicitly rebases on user refresh', async () => mounted(async (dom, root) => {
     let changed!: () => void, current = state
     const client = api({ getCast: async () => current,
-      subscribeChanges: onChange => { changed = onChange; return () => {} },
+      subscribeChanges: onChange => { changed = onChange; onChange(); return () => {} },
       setCastTendency: vi.fn(async payload => {
         if (payload.expectedRevision !== current.tendencyRevision) throw Error('Cast tendencies changed; refresh and retry')
         return current = { ...current, tendencyRevision: payload.expectedRevision + 1, routes: [{ ...current.routes[0]!, tendency: payload.tendency }, current.routes[1]!] }
@@ -244,7 +248,7 @@ describe('subagent configuration page', () => {
 
   it('keeps drafts when an earlier route is removed and updates clean rows on notification', async () => mounted(async (dom, root) => {
     let changed!: () => void, current = state
-    const client = api({ getCast: async () => current, subscribeChanges: onChange => { changed = onChange; return () => {} } })
+    const client = api({ getCast: async () => current, subscribeChanges: onChange => { changed = onChange; onChange(); return () => {} } })
     await render(root, client)
     await act(async () => changeValue(tendencies(dom)[1]!, { target: { value: 'second draft' } } as never))
     current = { ...state, revision: 6, tendencyRevision: 3, routes: [{ ...state.routes[1]!, index: 0, tendency: 'remote' }] }
@@ -328,11 +332,28 @@ describe('subagent configuration page', () => {
     ] })) })
     await render(root, client)
     await choose(dom, triggers(dom)[0]!)
-    expect(client.setCastRoute).toHaveBeenCalledWith({ index: 0, route: { provider: 'p', model: 'two' }, expectedRevision: 5 })
+    expect(client.setCastRoute).toHaveBeenCalledWith({ index: 0, route: { provider: 'p', model: 'two' }, expectedRevision: 5, expectedTendencyRevision: 2 })
     expect(client.setCastRoutePreferences).toHaveBeenCalledWith({
       provider: 'p', model: 'two',
       preferences: { reasoningEffort: 'high' },
       expectedRevision: 2,
+    })
+  }))
+
+  it('uses the bumped tendencyRevision from setCastRoute when carrying over effort', async () => mounted(async (dom, root) => {
+    const client = api({
+      getCast: vi.fn(async () => ({ ...state, routes: [
+        { provider: 'p', model: 'one', reasoningEffort: 'high', tendency: 'reviews' },
+        state.routes[1]!,
+      ] })),
+      setCastRoute: vi.fn(async () => ({ committed: true as const, tendencyRevision: 3 })),
+    })
+    await render(root, client)
+    await choose(dom, triggers(dom)[0]!)
+    expect(client.setCastRoutePreferences).toHaveBeenCalledWith({
+      provider: 'p', model: 'two',
+      preferences: { reasoningEffort: 'high' },
+      expectedRevision: 3,
     })
   }))
 
@@ -355,6 +376,9 @@ describe('subagent configuration page', () => {
     expect(client.addCastRoute).toHaveBeenCalledWith({ route: { provider: 'p', model: 'two' }, expectedRevision: 5 })
     // The add control now offers the effort levels of the model it added.
     expect(triggers(dom)[2]!.textContent).toContain('Two')
+    // A row shows that model too, so the add control keeps its own name.
+    expect(triggers(dom)[2]!.getAttribute('aria-label')).toBe('Two (p / two) · Add model…')
+    expect(triggers(dom)[1]!.getAttribute('aria-label')).toBe('Two (p / two)')
     await chooseEffort(dom, triggers(dom)[2]!)
     expect(client.setCastRoutePreferences).toHaveBeenCalledWith({
       provider: 'p', model: 'two',
@@ -457,12 +481,141 @@ describe('subagent configuration page', () => {
   it('refreshes on a change notification and reports sync failures', async () => mounted(async (dom, root) => {
     let changed!: () => void, failed!: (message: string) => void
     const client = api({
-      subscribeChanges: (onChange, onError) => { changed = onChange; failed = onError!; return () => {} },
+      subscribeChanges: (onChange, onError) => { changed = onChange; failed = onError!; onChange(); return () => {} },
     })
     await render(root, client)
+    // The stream's ready frame arrived with the subscription and the mount
+    // read already covers it: one notification reads once more.
+    expect(client.getCast).toHaveBeenCalledTimes(1)
     await act(async () => changed())
     expect(client.getCast).toHaveBeenCalledTimes(2)
     await act(async () => failed('Model settings sync service unavailable'))
     expect(dom.window.document.querySelector('[role="alert"]')!.textContent).toContain('Live sync unavailable: Model settings sync service unavailable')
+  }))
+
+  it('keeps a committed route when only the effort step fails, and never locks the page', async () => mounted(async (dom, root) => {
+    let current: CastState = { ...state, routes: [{ provider: 'p', model: 'one', reasoningEffort: 'high' }, state.routes[1]!] }
+    const client = api({
+      getCast: vi.fn(async () => current),
+      setCastRoute: vi.fn(async ({ index, route }) => {
+        current = { ...current, revision: current.revision + 1, routes: current.routes.map((row, at) => at === index ? { ...row, ...route, reasoningEffort: undefined } : row) }
+        return { committed: true as const }
+      }),
+      setCastRoutePreferences: vi.fn(async () => { throw new Error('Cast preferences changed; refresh and retry') }),
+    })
+    await render(root, client)
+    await choose(dom, triggers(dom)[0]!)
+    expect(client.setCastRoute).toHaveBeenCalledTimes(1)
+    expect(client.setCastRoutePreferences).toHaveBeenCalledTimes(1)
+    // The route is committed: its own message, the queued refresh and no lock.
+    expect(dom.window.document.body.textContent).toContain('Model saved; reasoning effort not saved: Cast preferences changed; refresh and retry')
+    expect(dom.window.document.querySelector('.cast-banner')).toBeNull()
+    expect(client.getCast).toHaveBeenCalledTimes(2)
+    expect(castSwitch(dom).disabled).toBe(false)
+    expect(triggers(dom).every(button => !button.disabled)).toBe(true)
+  }))
+
+  it('hides only the effort pane while the preference store is unavailable', async () => mounted(async (dom, root) => {
+    const client = api({ getCast: async () => ({ enabled: true, revision: 2, routes: [{ provider: 'p', model: 'one' }], tendencyError: 'store damaged' }) })
+    await render(root, client)
+    const trigger = triggers(dom)[0]!
+    expect(trigger.disabled).toBe(false)
+    await act(async () => trigger.click())
+    const cells = Array.from(dom.window.document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    // The model pane stays reachable; the effort pane is gone.
+    expect(cells).toHaveLength(1)
+    await act(async () => cells[0]!.click())
+    expect(dom.window.document.querySelectorAll('[role="menuitemradio"]').length).toBeGreaterThan(0)
+  }))
+
+  it('disables the entry controls until the first read lands', async () => mounted(async (dom, root) => {
+    const pending = deferred<CastState>()
+    const client = api({ getCast: vi.fn(() => pending.promise) })
+    await render(root, client)
+    expect(triggers(dom).every(button => button.disabled)).toBe(true)
+    await act(async () => pending.resolve(state))
+    expect(triggers(dom).every(button => !button.disabled)).toBe(true)
+    expect(client.addCastRoute).not.toHaveBeenCalled()
+  }))
+
+  it('keeps a conflict until the user refreshes, and the catalog retry never rebases a draft', async () => mounted(async (dom, root) => {
+    let changed!: () => void, current = state, catalogBroken = false
+    const client = api({ getCast: async () => current,
+      subscribeChanges: onChange => { changed = onChange; onChange(); return () => {} },
+      modelCatalog: vi.fn(async () => catalogBroken ? { groups: [{ id: 'p', models: null }] } : catalog),
+      setCastTendency: vi.fn(async () => current),
+      setCastRoute: vi.fn(async () => { throw new Error('settings namespace "subagent-model-selection-settings" changed since it was read (expected revision 5, now 6)') }),
+    })
+    await render(root, client)
+    await act(async () => changeValue(tendencies(dom)[0]!, { target: { value: 'local draft' } } as never))
+    // A remote change and a failing catalog read arrive together.
+    current = { ...state, tendencyRevision: 3, routes: [{ ...state.routes[0]!, tendency: 'remote note' }, state.routes[1]!] }
+    catalogBroken = true
+    await act(async () => changed())
+    expect(tendencies(dom)[0]!.value).toBe('local draft')
+    expect(dom.window.document.body.textContent).toContain('Currently saved: remote note')
+    // The catalog retry only re-reads: the draft keeps the revision it was based on.
+    catalogBroken = false
+    const retry = Array.from(dom.window.document.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Retry')!
+    expect(retry).toBeDefined()
+    await act(async () => retry.click())
+    await act(async () => blurElement(tendencies(dom)[0]!))
+    expect(client.setCastTendency).toHaveBeenCalledWith({ provider: 'p', model: 'one', tendency: 'local draft', expectedRevision: 2 })
+    // A write rejected with the host's own conflict text is recognised.
+    await choose(dom, triggers(dom)[0]!, 'Three')
+    expect(dom.window.document.querySelector('.cast-banner')!.textContent).toContain('Settings changed elsewhere; your draft is preserved.')
+    // An automatic notification re-reads without reviewing the conflict.
+    await act(async () => changed())
+    expect(dom.window.document.querySelector('.cast-banner')).not.toBeNull()
+    expect(castSwitch(dom).disabled).toBe(true)
+    // Only the banner's own refresh reviews it.
+    await act(async () => dom.window.document.querySelector<HTMLButtonElement>('.cast-banner button')!.click())
+    expect(dom.window.document.querySelector('.cast-banner')).toBeNull()
+    expect(castSwitch(dom).disabled).toBe(false)
+  }))
+
+  it('keeps the row and its trigger across a model change', async () => mounted(async (dom, root) => {
+    let current: CastState = { ...state, routes: [{ provider: 'p', model: 'one', tendency: 'reviews' }, state.routes[1]!] }
+    const client = api({
+      getCast: vi.fn(async () => current),
+      setCastRoute: vi.fn(async ({ index, route }) => {
+        current = { ...current, revision: current.revision + 1, routes: current.routes.map((row, at) => at === index ? { ...row, ...route } : row) }
+        return { committed: true as const }
+      }),
+    })
+    await render(root, client)
+    const trigger = triggers(dom)[0]!
+    await choose(dom, trigger, 'Three')
+    expect(client.setCastRoute).toHaveBeenCalledTimes(1)
+    expect(triggers(dom)).toHaveLength(3)
+    expect(triggers(dom)[0]!.textContent).toContain('Three')
+    // The same trigger element survives the model change: the row is updated,
+    // not remounted, so its keyboard focus is not dropped to the body.
+    expect(triggers(dom)[0]).toBe(trigger)
+  }))
+
+  it('closes an open menu when its trigger stops being visible', async () => mounted(async (dom, root) => {
+    const observed: Element[] = []
+    let emit: ((entries: { isIntersecting: boolean }[]) => void) | undefined
+    class FakeObserver {
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) { emit = callback }
+      observe(target: Element) { observed.push(target) }
+      disconnect() {}
+    }
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver')
+    Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: FakeObserver })
+    try {
+      await render(root, api())
+      const trigger = triggers(dom)[0]!
+      await act(async () => trigger.click())
+      expect(dom.window.document.querySelector('[role="menu"]')).not.toBeNull()
+      // The host hides the settings panel instead of unmounting it.
+      await act(async () => { emit!([{ isIntersecting: false }]) })
+      expect(dom.window.document.querySelector('[role="menu"]')).toBeNull()
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'IntersectionObserver', previous)
+      else Reflect.deleteProperty(globalThis, 'IntersectionObserver')
+    }
   }))
 })

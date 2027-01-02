@@ -32,13 +32,23 @@ describe('wire readers', () => {
     expect(readSubmitOutcome({ status: 'ready', ref: 'secret://a', slot: 'a', envKey: 'DSH_SECRET_A', envGranted: true, httpGranted: false }))
       .toMatchObject({ status: 'ready', envGranted: true })
     expect(readSubmitOutcome({ status: 'other', ref: 'x', slot: 'a', envKey: 'k', envGranted: true, httpGranted: true })).toBeUndefined()
-    const entries = readListOutcome({ entries: [{
+    const outcome = readListOutcome({ entries: [{
       ref: 'secret://a', slot: 'a', envKey: 'DSH_SECRET_A', configured: true,
       envGrantedSessions: 2, httpGrantedSessions: 0, envGranted: true, httpGranted: false,
     }] })
-    expect(entries).toHaveLength(1)
-    expect(entries?.[0]).toMatchObject({ envGrantedSessions: 2, envGranted: true })
-    expect(readListOutcome({ entries: [{ ref: 1 }] })).toBeUndefined()
+    expect(outcome?.entries).toHaveLength(1)
+    expect(outcome?.entries[0]).toMatchObject({ envGrantedSessions: 2, envGranted: true })
+    expect(outcome?.skipped).toBe(0)
+    // A row the contract does not cover is skipped and counted, never fatal:
+    // the readable rows still reach the page.
+    const partial = readListOutcome({ entries: [{ ref: 1 }, {
+      ref: 'secret://b', slot: 'b', envKey: 'DSH_SECRET_B', configured: true,
+      envGrantedSessions: 0, httpGrantedSessions: 1, envGranted: false, httpGranted: true,
+    }] })
+    expect(partial?.entries.map(entry => entry.slot)).toEqual(['b'])
+    expect(partial?.skipped).toBe(1)
+    // A payload that is not a list at all still fails the whole read.
+    expect(readListOutcome({ entries: 'nope' })).toBeUndefined()
     // Missing grant flags read as not-granted — never as granted.
     expect(readSecretEntry({ ref: 'secret://a', slot: 'a', envKey: 'K', configured: true, envGrantedSessions: 0, httpGrantedSessions: 0 }))
       .toMatchObject({ envGranted: false, httpGranted: false })

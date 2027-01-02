@@ -1,7 +1,7 @@
 {
   "name": "@klarkxy/dsh-plugin-kit",
   "version": "0.9.0",
-  "description": "Shared support library for klarkxy DSH plugins, providing shared session settings, diagnostic logging, independent feature contexts, RPC, UI helpers and optional shared model picker integration; installed automatically by dependent plugins.",
+  "description": "Shared support library for klarkxy DSH plugins, providing plugin-page settings, diagnostic logging, independent feature contexts, RPC, UI helpers and optional shared model picker integration; installed automatically by dependent plugins.",
   "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/plugin-kit/",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",

@@ -2,6 +2,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import { expect, it, vi } from 'vitest'
+import { blur as blurElement, change as changeValue } from '@dsh-test/react-events'
 import { CONVERSATION_STORAGE_KEY, createConversationFontStore } from './contracts.ts'
 import { FontSettingsGroup } from './client.tsx'
 import { type FontRole, type FontThemeSnapshot } from './preferences.ts'
@@ -125,10 +126,28 @@ it('loads system fonts through the browser API and degrades cleanly without it',
     expect(document.body.textContent).toContain('已读取 1 款系统字体')
     expect(document.body.textContent).toContain('重新读取系统字体')
 
+    // A second click in the same tick reads the same render closure; the in-flight
+    // guard is a ref, so one click pair asks the browser for the list only once.
+    let calls = 0
+    let release: (() => void) | undefined
+    vi.stubGlobal('queryLocalFonts', () => { calls += 1; return new Promise(done => { release = () => done([{ family: 'Later Sans', fullName: '' }]) }) })
+    const reload = buttonByText('重新读取系统字体')
+    await act(async () => {
+      reload.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+      reload.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+    })
+    expect(calls).toBe(1)
+    await act(async () => { release?.() })
+    expect(document.querySelectorAll('option[value="sys:Later Sans"]')).toHaveLength(4)
+    // The guard releases with the read, so a later click enumerates again.
+    await act(async () => buttonByText('重新读取系统字体').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    expect(calls).toBe(2)
+    await act(async () => { release?.() })
+
     vi.stubGlobal('queryLocalFonts', undefined)
     await act(async () => buttonByText('重新读取系统字体').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
     expect(document.body.textContent).toContain('无法读取系统字体')
-    expect(document.querySelector('option[value="sys:Test Sans"]')).toBeNull()
+    expect(document.querySelector('option[value="sys:Later Sans"]')).toBeNull()
   } finally {
     await act(async () => root.unmount()); vi.unstubAllGlobals(); dom.window.close()
   }
@@ -327,6 +346,54 @@ it('syncs and clears the polite live region on external changes, reset, locale s
     expect(liveRegion.textContent).toBe('')
 
     observer.disconnect()
+  } finally {
+    await act(async () => root.unmount()); vi.unstubAllGlobals(); dom.window.close()
+  }
+})
+
+it('reports a rejected theme write and clears the line on the next accepted one', async () => {
+  const dom = new JSDOM('<div id="root"></div>')
+  vi.stubGlobal('window', dom.window); vi.stubGlobal('document', dom.window.document)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  let snapshot: FontThemeSnapshot = { fontSizes: { text: 14, code: 11, terminal: 13 }, fontFamilies: { text: '', code: '', terminal: '' } }
+  const listeners = new Set<() => void>()
+  const publish = () => { for (const fn of listeners) fn() }
+  let rejected = 0
+  const client = {
+    theme: {
+      getTheme: () => snapshot,
+      setFontSize() {},
+      // The host service throws when it refuses a value; persistence failures
+      // it swallows, so a rejection is the only signal a write can give.
+      setFontFamily(role: FontRole, value: string) {
+        if (value.includes('Broken')) { rejected += 1; throw new Error(`${role} font list was refused`) }
+        snapshot = { ...snapshot, fontFamilies: { ...snapshot.fontFamilies, [role]: value } }; publish()
+      },
+    },
+    locale: { getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} },
+    on(_event: string, fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } },
+    slots: { inject: () => () => {}, register: () => () => {} },
+  }
+  const conversation = createConversationFontStore(undefined)
+  const root = createRoot(document.getElementById('root')!)
+  try {
+    await act(async () => root.render(<FontSettingsGroup client={client} conversation={conversation} />))
+    const status = () => [...document.querySelectorAll('[role="status"]')].map(node => node.textContent).join('|')
+    expect(status()).not.toContain('could not be saved')
+    // A write the host rejects must not leave the control silently unchanged.
+    const pick = async (index: number, value: string) => {
+      await act(async () => { changeValue(document.querySelectorAll('select')[index] as HTMLSelectElement, { target: { value } }) })
+    }
+    await pick(2, 'custom')
+    const custom = document.querySelector('input')!
+    await act(async () => { changeValue(custom, { target: { value: 'Broken Mono' } }) })
+    await act(async () => { blurElement(custom) })
+    expect(rejected).toBe(1)
+    expect(status()).toContain('could not be saved')
+    // The next accepted write clears the line.
+    await pick(2, 'consolas')
+    expect(status()).not.toContain('could not be saved')
+    expect(snapshot.fontFamilies.code).toBe('Consolas, monospace')
   } finally {
     await act(async () => root.unmount()); vi.unstubAllGlobals(); dom.window.close()
   }

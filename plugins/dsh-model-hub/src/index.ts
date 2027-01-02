@@ -52,7 +52,7 @@ export function apply(ctx: Context): void {
         if (endpoint === 'cast.get') return { ok: true, value: cast.getCast() }
         if (endpoint === 'cast.setEnabled') return { ok: true, value: await cast.setEnabled(row.enabled, row.expectedRevision) }
         if (endpoint === 'cast.addRoute') return { ok: true, value: await cast.addRoute(row.route, row.expectedRevision) }
-        if (endpoint === 'cast.setRoute') return { ok: true, value: await cast.setRoute(row.index, row.route, row.expectedRevision) }
+        if (endpoint === 'cast.setRoute') return { ok: true, value: await cast.setRoute(row.index, row.route, row.expectedRevision, row.expectedTendencyRevision) }
         if (endpoint === 'cast.removeRoute') return { ok: true, value: await cast.removeRoute(row.index, row.expectedRevision) }
         if (endpoint === 'cast.setTendency') return { ok: true, value: cast.setTendency(row.provider, row.model, row.tendency, row.expectedRevision, signal) }
         if (endpoint === 'cast.setPreferences') return { ok: true, value: cast.setRoutePreferences(row.provider, row.model, row.preferences, row.expectedRevision, signal) }
