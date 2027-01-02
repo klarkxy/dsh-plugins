@@ -452,6 +452,7 @@ export class QuickReviewService {
   }
 
   status(query: { readonly sourceSessionId?: string; readonly reviewSessionId?: string }): { readonly review?: ReviewStatus; readonly isReview?: boolean } {
+    this.assertLive()
     const sessionId = query.reviewSessionId ?? query.sourceSessionId
     const record = query.reviewSessionId !== undefined
       ? this.reviews.get(query.reviewSessionId)

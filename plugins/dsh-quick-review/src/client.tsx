@@ -158,15 +158,29 @@ function errorText(t: Translate, error: { code: string; message: string }): stri
 const STATUS_POLL_BASE_MS = 2000
 const STATUS_POLL_MAX_MS = 16000
 const STATUS_POLL_ERROR_THRESHOLD = 3
+const STATUS_POLL_INITIAL_MAX_RETRIES = 2
+const STATUS_POLL_RUNNING_MAX_ERRORS = 8
+const NON_RETRYABLE_POLL_ERROR_CODES = new Set(['disposed', 'bad-request', 'not-found'])
+const NON_RETRYABLE_POLL_TRANSPORT_RE = /(?:^|\s)transport failure for .+: HTTP (?:400|401|403|404|405|415)\b/
 
 function statusPollBackoffMs(consecutiveErrors: number): number {
   const step = Math.max(0, consecutiveErrors - 1)
   return Math.min(STATUS_POLL_BASE_MS * (2 ** step), STATUS_POLL_MAX_MS)
 }
 
+function isNonRetryablePollError(panelError: { code: string; message: string }): boolean {
+  return NON_RETRYABLE_POLL_ERROR_CODES.has(panelError.code)
+    || NON_RETRYABLE_POLL_TRANSPORT_RE.test(panelError.message)
+}
+
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden'
+}
+
 interface ReviewStatusPollState {
   readonly pollError: { code: string; message: string } | null
   readonly consecutiveErrors: number
+  readonly retrying: boolean
 }
 
 function useReviewStatusPoll(
@@ -180,63 +194,126 @@ function useReviewStatusPoll(
   onValueRef.current = onValue
   const [pollError, setPollError] = useState<{ code: string; message: string } | null>(null)
   const [consecutiveErrors, setConsecutiveErrors] = useState(0)
+  const [retrying, setRetrying] = useState(false)
 
   useEffect(() => {
     setPollError(null)
     setConsecutiveErrors(0)
+    setRetrying(false)
     if (!enabled || call === undefined || queryId === undefined) return
     let live = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let errors = 0
+    let observedRunning = false
     let keepPolling = true
+    let inFlight = false
+    let pausedForVisibility = false
+
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+    }
 
     const schedule = (delayMs: number) => {
-      if (!live) return
-      if (timer !== undefined) clearTimeout(timer)
+      if (!live || !keepPolling) return
+      clearTimer()
+      if (isDocumentHidden()) {
+        pausedForVisibility = true
+        return
+      }
+      pausedForVisibility = false
       timer = setTimeout(() => {
         timer = undefined
+        if (!live || !keepPolling) return
+        if (isDocumentHidden()) {
+          pausedForVisibility = true
+          return
+        }
         void load()
       }, delayMs)
     }
 
     const load = async () => {
+      if (!live || !keepPolling || inFlight) return
+      if (isDocumentHidden()) {
+        pausedForVisibility = true
+        return
+      }
+      pausedForVisibility = false
+      inFlight = true
       try {
         const value = await callPluginRpc<ReviewStatusValue>(call, 'status', { [queryKey]: queryId })
         if (!live) return
         errors = 0
         setConsecutiveErrors(0)
         setPollError(null)
+        setRetrying(false)
         onValueRef.current(value)
-        keepPolling = value.review?.state === 'running'
+        const isRunning = value.review?.state === 'running'
+        if (isRunning) observedRunning = true
+        keepPolling = isRunning
         if (keepPolling) schedule(STATUS_POLL_BASE_MS)
       } catch (reason) {
         if (!live) return
         const panelError = toPanelError(reason)
-        if (panelError.code === 'disposed') {
+        if (isNonRetryablePollError(panelError)) {
           keepPolling = false
           errors = 0
           setConsecutiveErrors(0)
+          setRetrying(false)
           setPollError(panelError)
           return
         }
         errors += 1
         setConsecutiveErrors(errors)
         setPollError(panelError)
-        if (keepPolling) schedule(statusPollBackoffMs(errors))
+        const withinBudget = observedRunning
+          ? errors < STATUS_POLL_RUNNING_MAX_ERRORS
+          : errors <= STATUS_POLL_INITIAL_MAX_RETRIES
+        if (keepPolling && withinBudget) {
+          setRetrying(true)
+          schedule(statusPollBackoffMs(errors))
+        } else {
+          keepPolling = false
+          setRetrying(false)
+        }
+      } finally {
+        inFlight = false
       }
+    }
+
+    const onVisibilityChange = () => {
+      if (!live || !keepPolling) return
+      if (isDocumentHidden()) {
+        if (timer !== undefined) {
+          clearTimer()
+          pausedForVisibility = true
+        }
+        return
+      }
+      if (pausedForVisibility && !inFlight) {
+        pausedForVisibility = false
+        void load()
+      }
+    }
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
     }
 
     void load()
     return () => {
       live = false
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        timer = undefined
+      clearTimer()
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
       }
     }
   }, [call, queryKey, queryId, enabled])
 
-  return { pollError, consecutiveErrors }
+  return { pollError, consecutiveErrors, retrying }
 }
 
 function ReviewIcon() {
@@ -341,7 +418,7 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
 
   // Track the latest review for this source session so the button flips to a
   // running chip while one is in flight; polling stops as soon as it settles.
-  const { pollError, consecutiveErrors } = useReviewStatusPoll(
+  const { retrying, consecutiveErrors } = useReviewStatusPoll(
     call,
     'sourceSessionId',
     sessionId,
@@ -392,7 +469,7 @@ export function QuickReviewAction({ sessionId, useSession, call, t, client, open
   if (blank || subagent || isReviewSession) return null
 
   const reviewing = review?.state === 'running'
-  const showPollWarning = pollError !== null && pollError.code !== 'disposed' && consecutiveErrors >= STATUS_POLL_ERROR_THRESHOLD
+  const showPollWarning = retrying && consecutiveErrors >= STATUS_POLL_ERROR_THRESHOLD
   const scopeText = scope === undefined
     ? (loadingScope ? t('scopeLoading') : '')
     : scope.kind === 'session'
@@ -762,7 +839,7 @@ export function QuickReviewTab({ useResource, useTabInfo, SessionProvider, rende
 
   const text = useCallback((key: Key) => (t ?? ((k: Key) => en[k]))(key), [t])
 
-  const { pollError, consecutiveErrors } = useReviewStatusPoll(
+  const { retrying, consecutiveErrors } = useReviewStatusPoll(
     call,
     'reviewSessionId',
     reviewSessionId,
@@ -788,7 +865,7 @@ export function QuickReviewTab({ useResource, useTabInfo, SessionProvider, rende
 
   const label = stateText(status?.state, text)
   const reason = status?.state === 'failed' ? reasonText(status.error, text) : ''
-  const showPollWarning = pollError !== null && pollError.code !== 'disposed' && consecutiveErrors >= STATUS_POLL_ERROR_THRESHOLD
+  const showPollWarning = retrying && consecutiveErrors >= STATUS_POLL_ERROR_THRESHOLD
   const statusText = [
     label !== '' ? `${label}${reason !== '' ? ` · ${reason}` : ''}` : '',
     showPollWarning ? text('pollRetrying') : '',

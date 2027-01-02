@@ -449,4 +449,194 @@ describe('quick review status polling resilience', () => {
       await restore()
     }
   })
+
+  it.each([
+    ['HTTP 404 transport error', () => Promise.reject(new Error('transport failure for /dsh-quick-review/status: HTTP 404'))],
+    ['HTTP 403 transport error', () => Promise.reject(new Error('transport failure for /dsh-quick-review/status: HTTP 403'))],
+    ['bad-request RPC error', async () => ({ ok: false, error: { code: 'bad-request', message: 'invalid payload' } })],
+    ['not-found RPC error', async () => ({ ok: false, error: { code: 'not-found', message: 'unknown endpoint' } })],
+  ])('stops polling immediately without retrying on permanent %s', async (_label, failNext) => {
+    vi.useFakeTimers()
+    const { dom, root, restore } = mount()
+    try {
+      let attempt = 0
+      const call = vi.fn(async (endpoint: string) => {
+        if (endpoint !== 'status') return { ok: true, value: {} }
+        attempt += 1
+        if (attempt === 1) return { ok: true, value: { review: runningReview } }
+        return failNext()
+      })
+      const t = ((key: string) => key) as never
+      const document = dom.window.document
+
+      await act(async () => {
+        root.render(
+          <QuickReviewTab
+            useResource={(() => ({ value: undefined })) as never}
+            useTabInfo={(() => ({ tab: { contentId: 'dsh-resource://quickreview/session/review-1?source=s1' } })) as never}
+            SessionProvider={(({ children }: { children: unknown }) => children) as never}
+            renderSlot={(() => null) as never}
+            call={call}
+            t={t}
+          />,
+        )
+      })
+      expect(call).toHaveBeenCalledTimes(1)
+
+      // Poll 2 hits a permanent error: stop immediately and never schedule retries.
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(call).toHaveBeenCalledTimes(2)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('statusRunning')
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+      expect(call).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+      await restore()
+    }
+  })
+
+  it('stops polling and clears the retry warning after reaching the max consecutive failure limit while running', async () => {
+    vi.useFakeTimers()
+    const { dom, root, restore } = mount()
+    try {
+      let attempt = 0
+      const call = vi.fn(async (endpoint: string) => {
+        if (endpoint !== 'status') return { ok: true, value: {} }
+        attempt += 1
+        if (attempt === 1) return { ok: true, value: { review: runningReview } }
+        throw new Error(`persistent failure #${attempt}`)
+      })
+      const t = ((key: string) => key) as never
+      const document = dom.window.document
+
+      await act(async () => {
+        root.render(
+          <QuickReviewTab
+            useResource={(() => ({ value: undefined })) as never}
+            useTabInfo={(() => ({ tab: { contentId: 'dsh-resource://quickreview/session/review-1?source=s1' } })) as never}
+            SessionProvider={(({ children }: { children: unknown }) => children) as never}
+            renderSlot={(() => null) as never}
+            call={call}
+            t={t}
+          />,
+        )
+      })
+      expect(call).toHaveBeenCalledTimes(1)
+
+      // Advance through all 7 retries (errors 1..7 at 2s, 2s, 4s, 8s, 16s, 16s, 16s) plus the 8th failing attempt (+16s).
+      const delays = [2000, 2000, 4000, 8000, 16000, 16000, 16000, 16000]
+      for (let i = 0; i < delays.length; i += 1) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(delays[i]!) })
+      }
+      expect(call).toHaveBeenCalledTimes(9)
+      // Once polling gives up, the retrying hint is cleared.
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('statusRunning')
+
+      // Advancing further must not fire any more status RPCs.
+      await act(async () => { await vi.advanceTimersByTimeAsync(120000) })
+      expect(call).toHaveBeenCalledTimes(9)
+    } finally {
+      vi.useRealTimers()
+      await restore()
+    }
+  })
+
+  it('caps initial probe retries on an idle session instead of polling forever', async () => {
+    vi.useFakeTimers()
+    const { root, restore } = mount()
+    try {
+      const call = vi.fn(async (endpoint: string) => {
+        if (endpoint !== 'status') return { ok: true, value: {} }
+        throw new Error('transient startup error')
+      })
+      const useSession = ((selector: (snapshot: Record<string, unknown>) => unknown) => selector({})) as never
+      const t = ((key: string) => key) as never
+
+      await act(async () => {
+        root.render(
+          <QuickReviewAction
+            sessionId="s1"
+            useSession={useSession}
+            call={call}
+            t={t}
+          />,
+        )
+      })
+      // Attempt 1 (initial probe) failed -> schedules retry #1 at +2000ms.
+      expect(call).toHaveBeenCalledTimes(1)
+
+      // Retry #1 at +2000ms fails -> schedules retry #2 at +4000ms.
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(call).toHaveBeenCalledTimes(2)
+
+      // Retry #2 at +4000ms fails -> budget exhausted, stops polling.
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+      expect(call).toHaveBeenCalledTimes(3)
+
+      // No further retries even after waiting a long time.
+      await act(async () => { await vi.advanceTimersByTimeAsync(120000) })
+      expect(call).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+      await restore()
+    }
+  })
+
+  it('pauses polling while the document is hidden and resumes when visible again', async () => {
+    vi.useFakeTimers()
+    const { dom, root, restore } = mount()
+    try {
+      let attempt = 0
+      const call = vi.fn(async (endpoint: string) => {
+        if (endpoint !== 'status') return { ok: true, value: {} }
+        attempt += 1
+        if (attempt <= 2) return { ok: true, value: { review: runningReview } }
+        return { ok: true, value: { review: sentReview } }
+      })
+      const t = ((key: string) => key) as never
+      const document = dom.window.document
+      let visibilityState: 'visible' | 'hidden' = 'visible'
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => visibilityState,
+      })
+
+      await act(async () => {
+        root.render(
+          <QuickReviewTab
+            useResource={(() => ({ value: undefined })) as never}
+            useTabInfo={(() => ({ tab: { contentId: 'dsh-resource://quickreview/session/review-1?source=s1' } })) as never}
+            SessionProvider={(({ children }: { children: unknown }) => children) as never}
+            renderSlot={(() => null) as never}
+            call={call}
+            t={t}
+          />,
+        )
+      })
+      expect(call).toHaveBeenCalledTimes(1)
+
+      // Hide document before the next poll fires; advancing timers must not poll.
+      visibilityState = 'hidden'
+      await act(async () => {
+        document.dispatchEvent(new dom.window.Event('visibilitychange'))
+      })
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+      expect(call).toHaveBeenCalledTimes(1)
+
+      // Become visible again: polling resumes immediately and converges to sent.
+      visibilityState = 'visible'
+      await act(async () => {
+        document.dispatchEvent(new dom.window.Event('visibilitychange'))
+      })
+      expect(call).toHaveBeenCalledTimes(2)
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(call).toHaveBeenCalledTimes(3)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('statusSent')
+    } finally {
+      vi.useRealTimers()
+      await restore()
+    }
+  })
 })
