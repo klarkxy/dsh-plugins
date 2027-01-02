@@ -90,8 +90,15 @@ function jsonOutput(value: MediaResultValue) { return JSON.parse(JSON.stringify(
 
 function unquote(value: string): string {
   const s = value.trim()
-  if (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) return s.slice(1, -1)
-  return s
+  if (s.length < 2) return s
+  const q = s[0]
+  if ((q !== '"' && q !== "'") || s[s.length - 1] !== q) return s
+  // Only strip outer quotes when the entire value is one single matched quoted segment.
+  for (let i = 1; i < s.length - 1; i += 1) {
+    if (s[i] === '\\' && q === '"') { i += 1; continue }
+    if (s[i] === q) return s
+  }
+  return s.slice(1, -1)
 }
 
 function numFlag(raw: string | undefined, label: string): number | undefined {
@@ -308,6 +315,7 @@ export function registerMediaCommands(commands: CommandsLike, ops: MediaOperatio
       const value = await ops.imageEdit({
         ...commonRouteArgs(parsed.flags), prompt: unquote(parsed.text), attachmentIds, paths,
         ...(parsed.flags.size ? { size: parsed.flags.size } : {}),
+        ...(parsed.flags.quality ? { quality: parsed.flags.quality } : {}),
         ...(intFlag(parsed.flags.n, '--n') !== undefined ? { n: intFlag(parsed.flags.n, '--n') } : {}),
       }, toCommandExec(ops, invocation))
       return { kind: 'success', text: encodeMediaCommandResult(value) }
@@ -339,7 +347,8 @@ export function registerMediaCommands(commands: CommandsLike, ops: MediaOperatio
     handler: invocation => run(async () => {
       const parsed = parseCommandArgs(invocation.rawInput, ['model', 'group', 'site', 'language'], ['translate'])
       if (parsed.error) return { kind: 'error', text: parsed.error }
-      const firstAttachment = invocation.attachments.map(block => cleanId(block.attachment?.attachmentId)).find(Boolean) || ''
+      const audioCandidate = invocation.attachments.find(block => block.type === 'file' && Boolean(cleanId(block.attachment?.attachmentId)))
+      const firstAttachment = cleanId(audioCandidate?.attachment?.attachmentId)
       const path = unquote(parsed.text)
       if (!path && !firstAttachment) return { kind: 'error', text: '请附加一个音频文件后发送 /newapi-stt，或在命令后写音频文件路径' }
       const value = await ops.audioTranscribe({
@@ -360,7 +369,8 @@ export function registerMediaCommands(commands: CommandsLike, ops: MediaOperatio
       const parsed = parseCommandArgs(invocation.rawInput, ['model', 'group', 'site', 'size', 'ratio', 'duration', 'resolution', 'protocol'], ['background'])
       if (parsed.error) return { kind: 'error', text: parsed.error }
       if (!parsed.text.trim()) return { kind: 'error', text: '请在命令后输入视频提示词，例如：/newapi-video 海浪拍打礁石，电影感慢镜头' }
-      const firstImage = invocation.attachments.find(block => block.type === 'image' || block.type === 'file')
+      const firstImage = invocation.attachments.find(block => block.type === 'image' && Boolean(cleanId(block.attachment?.attachmentId)))
+        ?? invocation.attachments.find(block => block.type === 'file' && Boolean(cleanId(block.attachment?.attachmentId)) && /\.(?:png|jpe?g|gif|webp)$/i.test(String((block.attachment as { name?: unknown } | undefined)?.name ?? '')))
       const imageAttachmentId = cleanId(firstImage?.attachment?.attachmentId)
       const args: Record<string, unknown> = {
         ...commonRouteArgs(parsed.flags), prompt: unquote(parsed.text),

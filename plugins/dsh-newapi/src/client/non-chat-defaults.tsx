@@ -130,7 +130,8 @@ export function NonChatDefaultsCard({ zh, sites, defaults, busy, client, run }: 
   useEffect(() => { setDraft(fromDefaults(baseline)); setError('') }, [baseline])
 
   const converted = draftToDefaults(draft)
-  const dirty = converted.value ? JSON.stringify(converted.value) !== JSON.stringify(baseline) : JSON.stringify(draft) !== JSON.stringify(fromDefaults(baseline))
+  const normalizedBaseline = useMemo(() => draftToDefaults(fromDefaults(baseline)).value ?? baseline, [baseline])
+  const dirty = converted.value ? JSON.stringify(converted.value) !== JSON.stringify(normalizedBaseline) : JSON.stringify(draft) !== JSON.stringify(fromDefaults(baseline))
 
   const enabledSites = sites.filter(site => site.enabled !== false)
   const groupsForSite = (siteId: string): string[] => {
@@ -142,10 +143,11 @@ export function NonChatDefaultsCard({ zh, sites, defaults, busy, client, run }: 
     }
     return [...names]
   }
-  const modelOptionsFor = (kind: MediaServiceKind): Array<{ value: string; label: string }> => {
+  const modelOptionsFor = (kind: MediaServiceKind, siteId: string): Array<{ value: string; label: string }> => {
     const out: Array<{ value: string; label: string }> = []
     const seen = new Set<string>()
-    for (const site of enabledSites) {
+    const pool = siteId ? enabledSites.filter(site => site.siteId === siteId) : enabledSites
+    for (const site of pool) {
       for (const item of site.catalog?.nonChatModels ?? []) {
         if (!item.capabilities.includes(kind) || (site.disabledModels ?? []).includes(item.bareModel)) continue
         const key = `${site.siteId}:${item.bareModel}`
@@ -160,13 +162,18 @@ export function NonChatDefaultsCard({ zh, sites, defaults, busy, client, run }: 
 
   const renderTargetFields = (kind: MediaServiceKind, value: { siteId: string; model: string; group: string }, patch: (part: Partial<{ siteId: string; model: string; group: string }>) => void) => {
     const listId = `newapi-nonchat-models-${kind}`
-    const options = modelOptionsFor(kind)
+    const options = modelOptionsFor(kind, value.siteId)
     const groups = groupsForSite(value.siteId)
     if (value.group && !groups.includes(value.group)) groups.push(value.group)
+    const siteUnavailable = Boolean(value.siteId) && !enabledSites.some(site => site.siteId === value.siteId)
     return <>
-      <FieldWrap label={txt(zh, '站点', 'Site')}>
-        <SelectInput label={`${kind} site`} value={value.siteId} onChange={next => patch({ siteId: next })}>
+      <FieldWrap label={txt(zh, '站点', 'Site')} hint={siteUnavailable ? txt(zh, `当前配置的站点「${value.siteId}」已停用或不存在，请改选其他站点或自动选择`, `Configured site "${value.siteId}" is disabled or removed`) : undefined}>
+        <SelectInput label={`${kind} site`} value={value.siteId} onChange={next => {
+          const nextGroups = groupsForSite(next)
+          patch({ siteId: next, ...(value.group && !nextGroups.includes(value.group) ? { group: '' } : {}) })
+        }}>
           <option value="">{txt(zh, '自动选择站点', 'Automatic')}</option>
+          {siteUnavailable ? <option value={value.siteId}>{`${value.siteId} (${txt(zh, '不可用', 'unavailable')})`}</option> : null}
           {enabledSites.map(site => <option key={site.siteId} value={site.siteId}>{site.siteName}</option>)}
         </SelectInput>
       </FieldWrap>
@@ -301,14 +308,15 @@ export function NonChatCatalogSection({ zh, site, busy, client, run }: {
   const [customModel, setCustomModel] = useState('')
   const [customCaps, setCustomCaps] = useState<MediaServiceKind[]>(['image'])
   const allItems = site.catalog?.nonChatModels ?? []
-  // Also surface models that only carry a manual nonChatCapabilities override.
+  // Also surface models that carry a manual nonChatCapabilities override (including explicit empty [] overrides so they remain manageable).
   const manualOnly = Object.entries(site.modelMeta ?? {})
-    .filter(([bare, meta]) => Array.isArray(meta?.nonChatCapabilities) && meta.nonChatCapabilities.length > 0 && !allItems.some(item => item.bareModel === bare))
+    .filter(([bare, meta]) => Array.isArray(meta?.nonChatCapabilities) && !allItems.some(item => item.bareModel === bare))
     .map(([bare, meta]) => ({
       siteId: site.siteId, bareModel: bare, displayName: bare, capabilities: (meta.nonChatCapabilities ?? []).filter(kind => (MEDIA_SERVICE_KINDS as readonly string[]).includes(kind)),
       supportedEndpointTypes: [], groups: [],
     }))
   const items = [...allItems, ...manualOnly]
+  const activeItems = items.filter(item => item.capabilities.length > 0)
 
   const effectiveCaps = (bareModel: string, fallback: MediaServiceKind[]): MediaServiceKind[] => {
     const override = site.modelMeta?.[bareModel]?.nonChatCapabilities
@@ -371,9 +379,9 @@ export function NonChatCatalogSection({ zh, site, busy, client, run }: {
           }}>{txt(zh, '添加标签', 'Add tags')}</Button>
         </div>
       </div>
-    </div> : items.length ? <div className="newapi-tags">
-      {items.slice(0, 12).map(item => <Tag key={item.bareModel} tone={item.capabilities.includes('image') ? 'info' : item.capabilities.includes('video') ? 'warning' : 'neutral'}>{item.bareModel} · {item.capabilities.map(kind => capabilityLabel(kind, zh)).join('/')}</Tag>)}
-      {items.length > 12 ? <span className="dsh-ui-meta">+{items.length - 12}</span> : null}
+    </div> : activeItems.length ? <div className="newapi-tags">
+      {activeItems.slice(0, 12).map(item => <Tag key={item.bareModel} tone={item.capabilities.includes('image') ? 'info' : item.capabilities.includes('video') ? 'warning' : 'neutral'}>{item.bareModel} · {item.capabilities.map(kind => capabilityLabel(kind, zh)).join('/')}</Tag>)}
+      {activeItems.length > 12 ? <span className="dsh-ui-meta">+{activeItems.length - 12}</span> : null}
     </div> : null}
   </section>
 }

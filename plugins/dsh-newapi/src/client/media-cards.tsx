@@ -201,7 +201,8 @@ export function MediaResultBody({ value, zh, onOpenPath }: { value: MediaResultV
     : value.service === 'stt' ? t(zh, '语音转写', 'Transcript')
       : t(zh, badge.zh, badge.en)
   const copyText = async (text: string) => {
-    try { await navigator.clipboard?.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { /* clipboard optional */ }
+    if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') return
+    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { /* clipboard optional */ }
   }
   const openTranscript = value.transcriptPath && onOpenPath ? () => onOpenPath(value.transcriptPath!) : undefined
   return <div className="dsh-newapi-root dsh-newapi-media" data-testid="newapi-media-result" data-service={value.service}>

@@ -443,7 +443,18 @@ function SiteCard({ zh, site, state, busy, run, client }: {
           </Button>
         </div> : null}
         {showModels && filtered.length === 0 ? <p className="dsh-ui-muted">{text(zh, '没有匹配的模型。', 'No matching models.')}</p> : null}
-        {showModels ? filtered.map(model => <ModelRow key={model.bareModel} zh={zh} busy={busy} client={client} run={run} siteId={site.siteId} model={model} disabled={(site.disabledModels ?? []).includes(model.bareModel)} override={(site.modelMeta ?? {})[model.bareModel] as ManualModelMeta | undefined} />) : null}
+        {showModels ? filtered.map(model => {
+          const rawMeta = (site.modelMeta ?? {})[model.bareModel] as ManualModelMeta | undefined
+          const chatOverride = rawMeta && (
+            rawMeta.contextWindow !== undefined ||
+            rawMeta.maxOutputTokens !== undefined ||
+            rawMeta.inputModalities !== undefined ||
+            rawMeta.reasoning !== undefined ||
+            rawMeta.reasoningEfforts !== undefined ||
+            rawMeta.toolCall !== undefined
+          ) ? rawMeta : undefined
+          return <ModelRow key={model.bareModel} zh={zh} busy={busy} client={client} run={run} siteId={site.siteId} model={model} disabled={(site.disabledModels ?? []).includes(model.bareModel)} override={chatOverride} />
+        }) : null}
       </> : <p className="dsh-ui-muted">{text(zh, '同步后显示可用模型。', 'Available models appear after synchronization.')}</p>}
     </section>
 

@@ -51,7 +51,7 @@ export function defaultNonChatDefaults(): NonChatDefaults {
   return {
     image: { model: '' },
     tts: { model: '', voice: 'alloy', format: 'mp3' },
-    stt: { model: '' },
+    stt: { model: '', translate: false },
     video: { model: '', videoProtocol: 'auto' },
   }
 }

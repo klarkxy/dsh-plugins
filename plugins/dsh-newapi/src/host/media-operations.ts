@@ -1,9 +1,9 @@
 import { createReadStream } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { basename, extname, join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
-import { confinedPath, insideDirectory, mediaWorkspace, publishMedia, stageMedia, MEDIA_LIMITS, type MediaHost, type MediaInput, type PublishedMedia } from '@klarkxy/dsh-plugin-kit/cli-media'
+import { confinedPath, insideDirectory, inspectMedia, mediaWorkspace, publishMedia, stageMedia, CliMediaError, MEDIA_LIMITS, type MediaHost, type MediaInput, type PublishedMedia } from '@klarkxy/dsh-plugin-kit/cli-media'
 import type { NewapiSite } from '../protocol.js'
 import {
   TTS_AUDIO_FORMATS, VIDEO_PROTOCOL_MODES,
@@ -102,7 +102,60 @@ export function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> 
 }
 
 function errorText(error: unknown): string {
+  if (error === undefined || error === null) return ''
   return error instanceof Error ? error.message : String(error)
+}
+
+const SAFE_INLINE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+const SAFE_INLINE_MEDIA_TYPES = new Set([
+  ...SAFE_INLINE_IMAGE_TYPES,
+  'audio/mpeg', 'audio/wav', 'audio/flac', 'audio/ogg', 'audio/mp4', 'audio/webm',
+  'video/mp4', 'video/quicktime', 'video/webm',
+])
+
+function sniffSafeMediaType(head: Uint8Array, hint?: string): string | undefined {
+  if (head.byteLength < 4) return undefined
+  const buf = Buffer.isBuffer(head) ? head : Buffer.from(head.buffer, head.byteOffset, head.byteLength)
+  if (buf.byteLength >= 8 && buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png'
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
+  if (buf.byteLength >= 6 && /^GIF8[79]a$/.test(buf.toString('ascii', 0, 6))) return 'image/gif'
+  if (buf.byteLength >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp'
+  if (buf.byteLength >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WAVE') return 'audio/wav'
+  if (buf.toString('ascii', 0, 3) === 'ID3' || (buf[0] === 0xff && (buf[1]! & 0xe0) === 0xe0)) return 'audio/mpeg'
+  if (buf.toString('ascii', 0, 4) === 'fLaC') return 'audio/flac'
+  if (buf.toString('ascii', 0, 4) === 'OggS') return 'audio/ogg'
+  if (buf.byteLength >= 12 && buf.toString('ascii', 4, 8) === 'ftyp') {
+    const brand = buf.toString('ascii', 8, 12)
+    if (/^(?:heic|heix|hevc|hevx|mif1|msf1)$/.test(brand)) return undefined
+    if (brand === 'qt  ') return 'video/quicktime'
+    return hint?.startsWith('audio/') ? 'audio/mp4' : 'video/mp4'
+  }
+  if (buf.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) {
+    return hint?.startsWith('audio/') ? 'audio/webm' : 'video/webm'
+  }
+  return undefined
+}
+
+async function readFileHead(path: string, bytes = 64): Promise<Buffer> {
+  const handle = await open(path, 'r')
+  try {
+    const head = Buffer.alloc(bytes)
+    const { bytesRead } = await handle.read(head, 0, bytes, 0)
+    return head.subarray(0, bytesRead)
+  } finally {
+    await handle.close()
+  }
+}
+
+function parseByteRange(rangeHeader: string, total: number): { start: number; end: number } | undefined {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
+  if (!match || (match[1] === '' && match[2] === '')) return undefined
+  const rawStart = match[1] === '' ? Math.max(0, total - Number(match[2])) : Number(match[1])
+  const rawEnd = match[1] === '' ? total - 1 : match[2] === '' ? total - 1 : Math.min(total - 1, Number(match[2]))
+  const start = Math.max(0, Math.floor(rawStart))
+  const end = Math.min(total - 1, Math.floor(rawEnd))
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= total) return undefined
+  return { start, end }
 }
 
 function buildOutputDir(workspace: string, rawSubdir?: string): { target: string; rel: string } {
@@ -121,7 +174,7 @@ function audioExtForFormat(format: TtsAudioFormat): string {
 
 export class MediaOperations {
   private currentDefaults: NonChatDefaults = defaultNonChatDefaults()
-  private defaultsLoaded = false
+  private loadPromise?: Promise<void>
   private readonly defaultsListeners = new Set<() => void>()
   private readonly fetchImpl?: typeof fetch
   private readonly pollIntervalMs: number
@@ -136,27 +189,39 @@ export class MediaOperations {
 
   get defaults(): NonChatDefaults { return structuredClone(this.currentDefaults) }
 
-  async load(): Promise<void> {
-    if (this.defaultsLoaded) return
-    this.defaultsLoaded = true
-    try {
-      const raw = JSON.parse(await readFile(this.defaultsPath, 'utf8')) as unknown
-      const candidate = raw && typeof raw === 'object' && !Array.isArray(raw) && 'defaults' in raw ? (raw as { defaults: unknown }).defaults : raw
-      this.currentDefaults = sanitizeNonChatDefaults(candidate)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') this.ctx.logger?.warn?.('dsh-newapi', '读取非对话默认配置失败，使用默认值', error)
-      this.currentDefaults = defaultNonChatDefaults()
+  private notifyDefaultsChanged(): void {
+    for (const listener of [...this.defaultsListeners]) {
+      try { listener() } catch { /* observer errors stay isolated */ }
     }
   }
 
+  async load(): Promise<void> {
+    if (!this.loadPromise) {
+      this.loadPromise = (async () => {
+        try {
+          const raw = JSON.parse(await readFile(this.defaultsPath, 'utf8')) as unknown
+          const candidate = raw && typeof raw === 'object' && !Array.isArray(raw) && 'defaults' in raw ? (raw as { defaults: unknown }).defaults : raw
+          this.currentDefaults = sanitizeNonChatDefaults(candidate)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') this.ctx.logger?.warn?.('dsh-newapi', '读取非对话默认配置失败，使用默认值', error)
+          this.currentDefaults = defaultNonChatDefaults()
+        }
+        this.notifyDefaultsChanged()
+      })()
+    }
+    return this.loadPromise
+  }
+
   async saveDefaults(input: unknown): Promise<NonChatDefaults> {
+    if (this.loadPromise) await this.loadPromise.catch(() => {})
     const next = sanitizeNonChatDefaults(input)
     await mkdir(this.runtime.stateDir, { recursive: true })
     const tmp = `${this.defaultsPath}.${process.pid}.${randomUUID()}.tmp`
     await writeFile(tmp, `${JSON.stringify({ version: 1, defaults: next }, null, 2)}\n`, 'utf8')
     await rename(tmp, this.defaultsPath)
     this.currentDefaults = next
-    for (const listener of [...this.defaultsListeners]) { try { listener() } catch { /* observer errors stay isolated */ } }
+    this.loadPromise = Promise.resolve()
+    this.notifyDefaultsChanged()
     return this.defaults
   }
 
@@ -198,7 +263,30 @@ export class MediaOperations {
 
   private async ensureDestination(workspace: string, subdir?: string): Promise<{ target: string; rel: string }> {
     const { target, rel } = buildOutputDir(workspace, subdir)
-    await mkdir(target, { recursive: true })
+    const rootInfo = await lstat(workspace)
+    if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
+      throw new CliMediaError('outside-workspace', 'The workspace is unavailable or a symbolic link.')
+    }
+    const base = await realpath(workspace)
+    let part = base
+    for (const segment of rel.split('/').filter(Boolean)) {
+      part = join(part, segment)
+      try {
+        const info = await lstat(part)
+        if (info.isSymbolicLink()) {
+          throw new CliMediaError('outside-workspace', 'Symbolic links are not accepted for outputDir.')
+        }
+        if (!info.isDirectory()) {
+          throw new CliMediaError('invalid-destination', `outputDir path segment is not a directory: ${segment}`)
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+          await mkdir(part)
+        } else {
+          throw error
+        }
+      }
+    }
     await confinedPath(workspace, target)
     return { target, rel }
   }
@@ -248,29 +336,46 @@ export class MediaOperations {
 
     const strong: Array<{ site: NewapiSite; item?: NonChatModelItem }> = []
     const loose: Array<{ site: NewapiSite; item?: NonChatModelItem }> = []
+    let blockedReason = ''
     for (const site of sites) {
       if (opts.requireModel === false || !model) { loose.push({ site }); continue }
+      const lowerModel = model.toLowerCase()
+      const isDisabled = site.disabledModels.some(entry => entry === model || entry.toLowerCase() === lowerModel)
+      if (isDisabled) {
+        blockedReason = `模型 ${model} 已在站点设置中停用`
+        continue
+      }
+      const metaEntry = site.modelMeta?.[model]
+        ?? Object.entries(site.modelMeta ?? {}).find(([key]) => key.toLowerCase() === lowerModel)?.[1]
+      if (Array.isArray(metaEntry?.nonChatCapabilities) && !metaEntry.nonChatCapabilities.includes(kind)) {
+        blockedReason = `模型 ${model} 未启用「${SERVICE_LABEL[kind].zh}」非对话能力`
+        continue
+      }
       const nc = (this.runtime.catalogs.get(site.id)?.nonChatModels ?? []).filter(row => !site.disabledModels.includes(row.bareModel))
-      const item = nc.find(row => row.bareModel === model) ?? nc.find(row => row.bareModel.toLowerCase() === model.toLowerCase())
+      const item = nc.find(row => row.bareModel === model) ?? nc.find(row => row.bareModel.toLowerCase() === lowerModel)
       if (!item) loose.push({ site })
       else if (item.capabilities.includes(kind)) strong.push({ site, item })
+      else blockedReason = `模型 ${model} 不支持「${SERVICE_LABEL[kind].zh}」`
     }
     const ordered = [...strong, ...loose]
-    let lastError = ''
+    let lastError = blockedReason
     for (const { site, item } of ordered) {
       const catalog = this.runtime.catalogs.get(site.id)
       const enabledGroups = Object.values(site.groupProviders).filter(row => row.enabled && row.tokenStatus !== 'invalid').map(row => row.group)
       const catalogGroups = item?.groups.map(g => g.group) ?? []
       const preferred = groupHint
         ? [groupHint]
-        : [...new Set([
-            ...catalogGroups.filter(g => enabledGroups.includes(g)),
-            ...enabledGroups,
-            ...catalogGroups,
-            ...(catalog?.defaultGroup ? [catalog.defaultGroup] : []),
-            ...(catalog?.usableGroups?.[0]?.name ? [catalog.usableGroups[0].name] : []),
-            'default',
-          ])].slice(0, 5)
+        : catalogGroups.length > 0
+          ? [...new Set([
+              ...catalogGroups.filter(g => enabledGroups.includes(g)),
+              ...catalogGroups,
+            ])].slice(0, 5)
+          : [...new Set([
+              ...enabledGroups,
+              ...(catalog?.defaultGroup ? [catalog.defaultGroup] : []),
+              ...(catalog?.usableGroups?.[0]?.name ? [catalog.usableGroups[0].name] : []),
+              'default',
+            ])].slice(0, 5)
       for (const group of preferred) {
         if (catalog?.usableGroups?.length && !catalog.usableGroups.some(row => row.name === group) && !site.groupProviders[group]) {
           lastError = `分组 ${group} 在该站点不可用`
@@ -307,15 +412,34 @@ export class MediaOperations {
     const workspace = await this.ensureWorkspace(exec)
     const dest = await this.ensureDestination(workspace, outputDir)
     return this.withStaging(async stageDir => {
-      const items: MediaResultItem[] = []
+      const stagedFiles: Array<{ file: string; revisedPrompt?: string }> = []
       for (const [index, candidate] of candidates.slice(0, 10).entries()) {
         exec.signal.throwIfAborted()
         const file = join(stageDir, `image-${index}.bin`)
         await writeFile(file, candidate.data, { flag: 'wx', signal: exec.signal })
-        const pub = await publishMedia(this.mediaHost, file, stageDir, dest.target, workspace, 'image', exec.signal)
-        items.push(this.toResultItem(pub, candidate.revisedPrompt))
+        const info = await inspectMedia(file, 'image')
+        if (!SAFE_INLINE_IMAGE_TYPES.has(info.mediaType)) {
+          throw new CliMediaError('unsupported-media', 'The host cannot attach this image format. Use PNG, JPEG, GIF or WebP.')
+        }
+        await this.mediaHost.attachments.validateImage({ data: candidate.data, mediaType: info.mediaType as never, name: `image-${index}.bin` })
+        stagedFiles.push({ file, revisedPrompt: candidate.revisedPrompt })
       }
-      if (items.length === 0) throw new Error('上游未返回可发布的图像')
+      if (stagedFiles.length === 0) throw new Error('上游未返回可发布的图像')
+      const items: MediaResultItem[] = []
+      const writtenWorkspacePaths: string[] = []
+      try {
+        for (const staged of stagedFiles) {
+          exec.signal.throwIfAborted()
+          const pub = await publishMedia(this.mediaHost, staged.file, stageDir, dest.target, workspace, 'image', exec.signal)
+          writtenWorkspacePaths.push(pub.path)
+          items.push(this.toResultItem(pub, staged.revisedPrompt))
+        }
+      } catch (error) {
+        for (const relPath of writtenWorkspacePaths) {
+          await rm(join(workspace, relPath), { force: true }).catch(() => {})
+        }
+        throw error
+      }
       return { ...this.baseResult('image', action, route), prompt, items }
     })
   }
@@ -467,7 +591,8 @@ export class MediaOperations {
   private async runVideoTask(route: ResolvedRoute, model: string, taskId: string, via: 'videos' | 'generations', timeoutMs: number, outputDir: string | undefined, prompt: string | undefined, exec: MediaExecContext): Promise<MediaResultValue> {
     const client = this.gatewayFor(route)
     const prefer = via === 'videos' ? 'videos' : 'generations'
-    const deadline = Date.now() + timeoutMs
+    const finiteTimeout = Number.isFinite(timeoutMs)
+    const deadline = finiteTimeout ? Date.now() + timeoutMs : Number.POSITIVE_INFINITY
     let consecutiveErrors = 0
     let lastPollError = ''
     let lastProgress = ''
@@ -482,21 +607,42 @@ export class MediaOperations {
         consecutiveErrors += 1
         lastPollError = errorText(error)
         if (consecutiveErrors >= 6) throw new Error(`连续多次查询视频任务状态失败（任务 ${taskId}）：${lastPollError}`)
-        await sleepWithSignal(this.pollIntervalMs, exec.signal)
+        if (Date.now() >= deadline) {
+          return {
+            ...this.baseResult('video', 'video', { ...route, model }),
+            taskId,
+            ...(prompt ? { prompt } : {}),
+            statusText: `查询视频任务超时（最近错误：${lastPollError}）。稍后可用 newapi_video_task 继续等待并下载，参数 taskId="${taskId}"、siteId="${route.site.id}"、group="${route.group}"。`,
+            items: [],
+          }
+        }
+        const waitMs = finiteTimeout ? Math.min(this.pollIntervalMs, Math.max(0, deadline - Date.now())) : this.pollIntervalMs
+        if (waitMs > 0) await sleepWithSignal(waitMs, exec.signal)
         continue
       }
       lastProgress = `${snap.rawStatus}${snap.progress ? ` ${snap.progress}` : ''}`
       exec.onProgress?.(`视频任务 ${taskId}：${lastProgress}`)
       if (snap.state === 'failed') throw new Error(`视频任务失败（任务 ${taskId}）：${snap.error || snap.rawStatus}`)
       if (snap.state === 'succeeded') {
-        const workspace = await this.ensureWorkspace(exec)
-        const dest = await this.ensureDestination(workspace, outputDir)
-        const item = await this.withStaging(async stageDir => {
-          const file = join(stageDir, `video-${randomUUID().slice(0, 8)}.mp4`)
-          await client.downloadVideoToFile(snap!.urls, taskId, file, MEDIA_LIMITS.video, exec.signal)
-          return this.toResultItem(await publishMedia(this.mediaHost, file, stageDir, dest.target, workspace, 'video', exec.signal))
-        })
-        return { ...this.baseResult('video', 'video', { ...route, model }), taskId, ...(prompt ? { prompt } : {}), items: [item] }
+        try {
+          const workspace = await this.ensureWorkspace(exec)
+          const dest = await this.ensureDestination(workspace, outputDir)
+          const item = await this.withStaging(async stageDir => {
+            const file = join(stageDir, `video-${randomUUID().slice(0, 8)}.mp4`)
+            await client.downloadVideoToFile(snap!.urls, taskId, file, MEDIA_LIMITS.video, exec.signal)
+            return this.toResultItem(await publishMedia(this.mediaHost, file, stageDir, dest.target, workspace, 'video', exec.signal))
+          })
+          return { ...this.baseResult('video', 'video', { ...route, model }), taskId, ...(prompt ? { prompt } : {}), items: [item] }
+        } catch (error) {
+          if (exec.signal.aborted) throw error
+          return {
+            ...this.baseResult('video', 'video', { ...route, model }),
+            taskId,
+            ...(prompt ? { prompt } : {}),
+            statusText: `视频已在服务端生成完成，但下载或保存失败（${errorText(error)}）。稍后可用 newapi_video_task 重试下载，参数 taskId="${taskId}"、siteId="${route.site.id}"、group="${route.group}"。`,
+            items: [],
+          }
+        }
       }
       if (Date.now() >= deadline) {
         return {
@@ -507,7 +653,8 @@ export class MediaOperations {
           items: [],
         }
       }
-      await sleepWithSignal(this.pollIntervalMs, exec.signal)
+      const waitMs = finiteTimeout ? Math.min(this.pollIntervalMs, Math.max(0, deadline - Date.now())) : this.pollIntervalMs
+      if (waitMs > 0) await sleepWithSignal(waitMs, exec.signal)
     }
   }
 
@@ -539,9 +686,11 @@ export class MediaOperations {
     await this.ensureDestination(preflightWorkspace, clean(args.outputDir) || undefined)
     const client = this.gatewayFor(route)
     const submitted = await client.submitVideo(body, protocol, exec.signal)
-    const timeoutMs = typeof args.timeoutMs === 'number' && Number.isFinite(args.timeoutMs) && args.timeoutMs >= 1000
-      ? Math.min(args.timeoutMs, 1_800_000)
-      : 600_000
+    const timeoutMs = args.timeoutMs === Number.POSITIVE_INFINITY
+      ? Number.POSITIVE_INFINITY
+      : typeof args.timeoutMs === 'number' && Number.isFinite(args.timeoutMs) && args.timeoutMs >= 1000
+        ? Math.min(args.timeoutMs, 1_800_000)
+        : 600_000
     return this.runVideoTask(route, route.model, submitted.taskId, submitted.via, timeoutMs, clean(args.outputDir) || undefined, prompt, exec)
   }
 
@@ -550,8 +699,8 @@ export class MediaOperations {
     if (!taskId) throw new Error('taskId 不能为空')
     await this.load()
     const route = await this.resolveRoute('video', { siteId: clean(args.siteId) || undefined, group: clean(args.group) || undefined, model: clean(args.model) || undefined }, { requireModel: false, signal: exec.signal })
-    const prefer = clean(args.videoProtocol) === 'openai-video' ? 'videos' : 'generations'
-    const via = prefer === 'videos' ? 'videos' : 'generations'
+    const rawProtocol = clean(args.videoProtocol) || this.currentDefaults.video.videoProtocol || 'auto'
+    const via = rawProtocol === 'video-generations' ? 'generations' : 'videos'
     const waitSeconds = typeof args.waitSeconds === 'number' && Number.isFinite(args.waitSeconds) ? Math.max(0, Math.min(args.waitSeconds, 900)) : 300
     return this.runVideoTask(route, clean(args.model) || this.currentDefaults.video.model || 'video', taskId, via, waitSeconds * 1000, clean(args.outputDir) || undefined, undefined, exec)
   }
@@ -570,11 +719,13 @@ export class MediaOperations {
       outputLimitBytes: 16_384,
       run: (handle: { updateProgress(line: string): void }) => {
         const runExec: MediaExecContext = { ...exec, signal, onProgress: line => handle.updateProgress(line.slice(0, 200)) }
-        const done = this.videoGenerate({ ...args, timeoutMs: 1_800_000 }, runExec).then((value) => {
+        const done = this.videoGenerate({ ...args, timeoutMs: Number.POSITIVE_INFINITY }, runExec).then((value) => {
           const ok = value.items.length > 0
           return { status: ok ? 'completed' as const : 'failed' as const, ...(ok ? {} : { detail: value.statusText }), result: summarizeMediaResult(value) }
         }).catch((error: unknown) => {
-          if (signal.aborted) return { status: 'killed' as const, detail: errorText(controller.signal.reason) || '已取消' }
+          if (signal.aborted) {
+            return { status: 'killed' as const, detail: errorText(controller.signal.reason) || errorText(this.lifetime.signal.reason) || '已取消' }
+          }
           return { status: 'failed' as const, detail: errorText(error).slice(0, 400) }
         })
         return {
@@ -587,26 +738,45 @@ export class MediaOperations {
   }
 
   /** Authenticated, Range-capable streaming resource for stored image/audio/video attachments. */
-  async serveAttachment(request: Request, peer?: { principal?: { kind?: string } }): Promise<Response> {
-    if (peer && peer.principal?.kind !== 'owner') return new Response('Forbidden', { status: 403 })
+  async serveAttachment(request: Request, peer?: { principal?: { kind?: string }; signal?: AbortSignal }): Promise<Response> {
+    if (peer !== undefined) {
+      if (peer.signal?.aborted) return new Response('Unauthorized', { status: 401, headers: { 'cache-control': 'no-store' } })
+      if (peer.principal?.kind !== 'owner') return new Response('Forbidden', { status: 403, headers: { 'cache-control': 'no-store' } })
+    } else {
+      const connection = this.ctx.get?.('connection') as { requestRejection?(req: unknown): number | undefined } | undefined
+      if (typeof connection?.requestRejection === 'function') {
+        const rejection = connection.requestRejection(request)
+        if (rejection !== undefined) return new Response('Forbidden', { status: rejection, headers: { 'cache-control': 'no-store' } })
+      } else {
+        return new Response('Service unavailable', { status: 503, headers: { 'cache-control': 'no-store' } })
+      }
+    }
     const url = new URL(request.url)
     const refRaw = url.searchParams.get('ref')
-    const ctRaw = url.searchParams.get('ct') ?? 'application/octet-stream'
+    const ctQuery = url.searchParams.get('ct')?.trim().toLowerCase()
     if (!refRaw || refRaw.length > 16_384) return new Response('Bad request', { status: 400 })
-    if (!/^(?:image|audio|video)\/[a-z0-9.+-]{1,40}$/.test(ctRaw)) return new Response('Unsupported media type', { status: 415 })
+    if (ctQuery !== undefined && !SAFE_INLINE_MEDIA_TYPES.has(ctQuery)) {
+      return new Response('Unsupported media type', { status: 415 })
+    }
     let ref: NonNullable<ReturnType<typeof parseMediaResultAttachment>> | undefined
     try { ref = parseMediaResultAttachment(JSON.parse(refRaw)) } catch { return new Response('Bad request', { status: 400 }) }
     if (!ref) return new Response('Bad request', { status: 400 })
+    if (ref.type === 'image') {
+      const declaredType = ref.attachment.mediaType.trim().toLowerCase()
+      if (!SAFE_INLINE_IMAGE_TYPES.has(declaredType)) return new Response('Unsupported media type', { status: 415 })
+      if (ctQuery !== undefined && ctQuery !== declaredType) return new Response('Unsupported media type', { status: 415 })
+    }
     const attachments = this.attachments
     const headOnly = request.method === 'HEAD'
     const displayName = ref.type === 'file' ? ref.attachment.name : ref.attachment.name || 'image'
-    const baseHeaders: Record<string, string> = {
-      'content-type': ctRaw,
-      'accept-ranges': 'bytes',
+    const makeHeaders = (contentType: string, acceptRanges: boolean): Record<string, string> => ({
+      'content-type': contentType,
+      ...(acceptRanges ? { 'accept-ranges': 'bytes' } : {}),
       'cache-control': 'private, max-age=31536000, immutable',
       'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; sandbox",
       'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(displayName)}`,
-    }
+    })
     const hostPath = ref.type === 'image' ? attachments.imageHostPath?.(ref.attachment) : attachments.fileHostPath?.(ref.attachment)
     if (hostPath) {
       try {
@@ -614,28 +784,40 @@ export class MediaOperations {
         if (!info.isFile()) return new Response('Not found', { status: 404 })
         const total = info.size
         if (total !== ref.attachment.bytes) return new Response('Attachment length mismatch', { status: 409 })
+        const head = await readFileHead(hostPath)
+        const sniffed = sniffSafeMediaType(head, ctQuery)
+        if (!sniffed || !SAFE_INLINE_MEDIA_TYPES.has(sniffed)) {
+          return new Response('Unsupported media type', { status: 415 })
+        }
+        if (ref.type === 'image' && !SAFE_INLINE_IMAGE_TYPES.has(sniffed)) {
+          return new Response('Unsupported media type', { status: 415 })
+        }
+        const baseHeaders = makeHeaders(ref.type === 'image' ? ref.attachment.mediaType : sniffed, true)
         const range = request.headers.get('range')
         if (range) {
-          const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
-          if (!match || (match[1] === '' && match[2] === '')) {
+          const parsedRange = parseByteRange(range, total)
+          if (!parsedRange) {
             return new Response('Range not satisfiable', { status: 416, headers: { 'content-range': `bytes */${total}` } })
           }
-          const rawStart = match[1] === '' ? Math.max(0, total - Number(match[2])) : Number(match[1])
-          const rawEnd = match[1] === '' ? total - 1 : match[2] === '' ? total - 1 : Math.min(total - 1, Number(match[2]))
-          const start = Math.max(0, Math.floor(rawStart))
-          const end = Math.min(total - 1, Math.floor(rawEnd))
-          if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= total) {
-            return new Response('Range not satisfiable', { status: 416, headers: { 'content-range': `bytes */${total}` } })
-          }
+          const { start, end } = parsedRange
           const length = end - start + 1
+          if (headOnly) {
+            return new Response(null, {
+              status: 206,
+              headers: { ...baseHeaders, 'content-length': String(length), 'content-range': `bytes ${start}-${end}/${total}` },
+            })
+          }
           const stream = createReadStream(hostPath, { start, end })
-          return new Response(headOnly ? null : (Readable.toWeb(stream) as unknown as BodyInit), {
+          return new Response(Readable.toWeb(stream) as unknown as BodyInit, {
             status: 206,
             headers: { ...baseHeaders, 'content-length': String(length), 'content-range': `bytes ${start}-${end}/${total}` },
           })
         }
+        if (headOnly) {
+          return new Response(null, { status: 200, headers: { ...baseHeaders, 'content-length': String(total) } })
+        }
         const stream = createReadStream(hostPath)
-        return new Response(headOnly ? null : (Readable.toWeb(stream) as unknown as BodyInit), {
+        return new Response(Readable.toWeb(stream) as unknown as BodyInit, {
           status: 200, headers: { ...baseHeaders, 'content-length': String(total) },
         })
       } catch {
@@ -645,23 +827,92 @@ export class MediaOperations {
     try {
       if (ref.type === 'image') {
         const stored = await attachments.readImage(ref.attachment, request.signal)
-        const copy = new Uint8Array(stored.data.byteLength)
-        copy.set(stored.data)
-        return new Response(copy, { status: 200, headers: { ...baseHeaders, 'content-length': String(copy.byteLength) } })
+        if (stored.data.byteLength > MEDIA_LIMITS.image) return new Response('Too large', { status: 413 })
+        const sniffed = sniffSafeMediaType(stored.data.subarray(0, 64), ctQuery)
+        if (!sniffed || !SAFE_INLINE_IMAGE_TYPES.has(sniffed)) {
+          return new Response('Unsupported media type', { status: 415 })
+        }
+        const total = stored.data.byteLength
+        const baseHeaders = makeHeaders(ref.attachment.mediaType, true)
+        const range = request.headers.get('range')
+        if (range) {
+          const parsedRange = parseByteRange(range, total)
+          if (!parsedRange) {
+            return new Response('Range not satisfiable', { status: 416, headers: { 'content-range': `bytes */${total}` } })
+          }
+          const slice = stored.data.slice(parsedRange.start, parsedRange.end + 1)
+          return new Response(headOnly ? null : slice, {
+            status: 206,
+            headers: { ...baseHeaders, 'content-length': String(slice.byteLength), 'content-range': `bytes ${parsedRange.start}-${parsedRange.end}/${total}` },
+          })
+        }
+        const copy = headOnly ? null : stored.data.slice()
+        return new Response(copy, { status: 200, headers: { ...baseHeaders, 'content-length': String(total) } })
       }
-      const chunks: Buffer[] = []
-      let size = 0
-      const limit = ref.attachment.bytes || MEDIA_LIMITS.video
-      for await (const chunk of attachments.readFileStream(ref.attachment, request.signal)) {
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-        size += buf.byteLength
-        if (size > Math.max(limit, 1)) return new Response('Too large', { status: 413 })
-        chunks.push(buf)
+      const maxBytes = MEDIA_LIMITS.video
+      const iterable = attachments.readFileStream(ref.attachment, request.signal)
+      const iterator = iterable[Symbol.asyncIterator]()
+      const prefixChunks: Buffer[] = []
+      let prefixSize = 0
+      let streamDone = false
+      try {
+        while (prefixSize < 64) {
+          const next = await iterator.next()
+          if (next.done) { streamDone = true; break }
+          const buf = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value)
+          prefixSize += buf.byteLength
+          if (prefixSize > maxBytes) {
+            await iterator.return?.()
+            return new Response('Too large', { status: 413 })
+          }
+          prefixChunks.push(buf)
+        }
+      } catch (err) {
+        await iterator.return?.().catch(() => {})
+        throw err
       }
-      const full = Buffer.concat(chunks)
-      const copy = new Uint8Array(full.byteLength)
-      copy.set(full)
-      return new Response(copy, { status: 200, headers: { ...baseHeaders, 'content-length': String(copy.byteLength) } })
+      const headBuf = Buffer.concat(prefixChunks, prefixSize)
+      const sniffed = sniffSafeMediaType(headBuf.subarray(0, 64), ctQuery)
+      if (!sniffed || !SAFE_INLINE_MEDIA_TYPES.has(sniffed)) {
+        if (!streamDone) await iterator.return?.().catch(() => {})
+        return new Response('Unsupported media type', { status: 415 })
+      }
+      const baseHeaders = makeHeaders(sniffed, false)
+      if (headOnly) {
+        if (!streamDone) await iterator.return?.().catch(() => {})
+        return new Response(null, { status: 200, headers: baseHeaders })
+      }
+      let sent = prefixSize
+      let prefixEmitted = false
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            if (!prefixEmitted) {
+              prefixEmitted = true
+              if (headBuf.byteLength > 0) controller.enqueue(new Uint8Array(headBuf.buffer, headBuf.byteOffset, headBuf.byteLength))
+              if (streamDone) controller.close()
+              return
+            }
+            const next = await iterator.next()
+            if (next.done) { controller.close(); return }
+            const buf = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value)
+            sent += buf.byteLength
+            if (sent > maxBytes) {
+              await iterator.return?.().catch(() => {})
+              controller.error(new Error('Attachment exceeds media size limit'))
+              return
+            }
+            controller.enqueue(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength))
+          } catch (err) {
+            await iterator.return?.().catch(() => {})
+            controller.error(err)
+          }
+        },
+        async cancel() {
+          await iterator.return?.().catch(() => {})
+        },
+      })
+      return new Response(body, { status: 200, headers: baseHeaders })
     } catch {
       return new Response('Attachment unavailable', { status: 404 })
     }

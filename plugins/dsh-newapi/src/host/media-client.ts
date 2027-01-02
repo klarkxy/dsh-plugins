@@ -63,7 +63,10 @@ function decodeBase64Bounded(raw: string, maxBytes: number): Buffer {
 
 async function readResponseBuffer(res: Response, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
   const lengthHeader = Number(res.headers.get('content-length') ?? 0)
-  if (Number.isFinite(lengthHeader) && lengthHeader > maxBytes) throw new MediaHttpError('上游响应超过大小上限', res.status)
+  if (Number.isFinite(lengthHeader) && lengthHeader > maxBytes) {
+    await res.body?.cancel().catch(() => {})
+    throw new MediaHttpError('上游响应超过大小上限', res.status)
+  }
   if (!res.body) {
     const buf = Buffer.from(await res.arrayBuffer())
     if (buf.byteLength > maxBytes) throw new MediaHttpError('上游响应超过大小上限', res.status)
@@ -72,17 +75,19 @@ async function readResponseBuffer(res: Response, maxBytes: number, signal?: Abor
   const reader = res.body.getReader()
   const chunks: Buffer[] = []
   let total = 0
+  let finished = false
   try {
     for (;;) {
       signal?.throwIfAborted()
       const { done, value } = await reader.read()
-      if (done) break
+      if (done) { finished = true; break }
       const chunk = Buffer.from(value)
       total += chunk.byteLength
       if (total > maxBytes) throw new MediaHttpError('上游响应超过大小上限', res.status)
       chunks.push(chunk)
     }
   } finally {
+    if (!finished) await reader.cancel().catch(() => {})
     reader.releaseLock()
   }
   return Buffer.concat(chunks, total)
@@ -196,7 +201,23 @@ export class MediaGatewayClient {
         const next = new URL(location, current)
         if (next.protocol !== 'http:' && next.protocol !== 'https:') throw new MediaHttpError('媒体重定向到不支持的协议')
         current = next.href
-        currentInit = { method: currentInit.method === 'POST' && res.status !== 307 && res.status !== 308 ? 'GET' : (currentInit.method ?? 'GET'), headers: canAuth ? { authorization: `Bearer ${this.apiKey}` } : {} }
+        const preserveBody = res.status === 307 || res.status === 308
+        const nextMethod = !preserveBody && (res.status === 303 || ((res.status === 301 || res.status === 302) && (currentInit.method ?? 'GET').toUpperCase() === 'POST'))
+          ? 'GET'
+          : (currentInit.method ?? 'GET')
+        const nextHeaders = new Headers(currentInit.headers as HeadersInit | undefined)
+        nextHeaders.delete('authorization')
+        if (!preserveBody && nextMethod === 'GET') {
+          nextHeaders.delete('content-type')
+          nextHeaders.delete('content-length')
+        }
+        currentInit = {
+          ...currentInit,
+          method: nextMethod,
+          headers: nextHeaders,
+          redirect: 'manual',
+          ...(preserveBody ? {} : { body: undefined }),
+        }
         continue
       }
       return { res, finalUrl: current }
@@ -281,7 +302,8 @@ export class MediaGatewayClient {
     }
     const contentType = (res.headers.get('content-type') ?? 'application/octet-stream').split(';', 1)[0]!.trim().toLowerCase()
     if (contentType.includes('json')) {
-      const buf = await readResponseBuffer(res, MAX_ERROR_BODY * 8, signal)
+      const jsonLimit = Math.ceil(maxBytes * 4 / 3) + 65_536
+      const buf = await readResponseBuffer(res, jsonLimit, signal)
       let parsed: Record<string, unknown> | undefined
       try { parsed = asRecord(JSON.parse(buf.toString('utf8'))) } catch { /* fall through */ }
       const b64 = parsed && (nonEmptyString(parsed.audio) ?? nonEmptyString(parsed.data) ?? nonEmptyString(asRecord(parsed.data)?.audio))
@@ -374,7 +396,7 @@ export class MediaGatewayClient {
     const errors: string[] = []
     for (const candidate of candidates) {
       signal.throwIfAborted()
-      const url = candidate.startsWith('/') ? `${new URL(this.base).origin}${candidate}` : candidate
+      const url = candidate.startsWith('/') ? this.url(candidate) : candidate
       try {
         if (/^data:/i.test(url)) {
           const buf = decodeBase64Bounded(url, maxBytes)

@@ -93,4 +93,25 @@ describe('NewApiRuntime non-chat integration', () => {
       runtime.dispose()
     } finally { await rm(dir, { recursive: true, force: true }) }
   })
+
+  it('ensureMediaGroupKey creates brand-new group records with enabled=false so chat providers stay disabled', async () => {
+    const dir = await cachedDir()
+    try {
+      const creds = memoryCredentials()
+      const runtime = new NewApiRuntime({ credentials: creds, get() { return undefined }, logger: { warn() {} } } as never, options, dir)
+      await runtime.load()
+      // Pre-populate no groupProviders record for 'default' and stub tokens.getOrCreateGroupKey + clientFor.
+      runtime.state.sites[0]!.groupProviders = {}
+      runtime.clientFor = async () => ({} as never)
+      runtime.tokens.getOrCreateGroupKey = async () => 'sk-new-media-key'
+      const key = await runtime.ensureMediaGroupKey('default', 'default')
+      expect(key).toBe('sk-new-media-key')
+      expect(runtime.state.sites[0]!.groupProviders['default']?.enabled).toBe(false)
+      const persisted = JSON.parse(await (await import('node:fs/promises')).readFile(join(dir, 'sites.json'), 'utf8'))
+      expect(persisted.sites[0].groupProviders.default.enabled).toBe(false)
+      await runtime.reconcileSiteProfiles(runtime.state.sites[0]!)
+      expect(runtime.bridge.registeredProfiles()).toEqual({})
+      runtime.dispose()
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
 })

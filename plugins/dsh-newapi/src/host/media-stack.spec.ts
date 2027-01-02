@@ -486,4 +486,54 @@ describe('New API media stack integration', () => {
     expect(outcome.status).toBe('completed')
     expect(outcome.result).toContain('.mp4')
   })
+
+  it('blocks SVG XSS, missing/revoked peers, disabled models, and preserves /newapi-edit --quality and multi-quote prompts', async () => {
+    const ops = makeOps()
+    await ops.saveDefaults({ ...defaultNonChatDefaults(), image: { model: 'gpt-image-1', group: 'default' } })
+    const result = await ops.imageGenerate({ prompt: 'sec-test' }, { signal: new AbortController().signal, sessionId: 'sess-1', session: { id: 'sess-1', header: { cwd: workspace } } })
+    const item = result.items[0]!
+    const refParam = encodeURIComponent(JSON.stringify(item.attachment))
+    // 1. Client-supplied image/svg+xml is rejected with 415.
+    const svgCt = await ops.serveAttachment(new Request(`http://127.0.0.1/dsh-newapi-media?ref=${refParam}&ct=image%2Fsvg%2Bxml`), { principal: { kind: 'owner' } })
+    expect(svgCt.status).toBe(415)
+    // 2. Uploaded SVG file attachment is rejected even if ?ct=image/png is requested.
+    const svgFile = await attachments.saveFileStream({ data: (async function* () { yield Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>') })(), name: 'logo.svg' })
+    const svgRef = encodeURIComponent(JSON.stringify({ type: 'file', attachment: svgFile }))
+    const svgFileRes = await ops.serveAttachment(new Request(`http://127.0.0.1/dsh-newapi-media?ref=${svgRef}&ct=image%2Fpng`), { principal: { kind: 'owner' } })
+    expect(svgFileRes.status).toBe(415)
+    // 3. Missing peer fails closed (503) and revoked peer is rejected (401).
+    const validUrl = `http://127.0.0.1${mediaContentUrl(item)}`
+    expect((await ops.serveAttachment(new Request(validUrl))).status).toBe(503)
+    const revoked = new AbortController()
+    revoked.abort()
+    expect((await ops.serveAttachment(new Request(validUrl), { principal: { kind: 'owner' }, signal: revoked.signal })).status).toBe(401)
+    // 4. HEAD returns 200 with CSP sandbox header and empty body.
+    const headRes = await ops.serveAttachment(new Request(validUrl, { method: 'HEAD' }), { principal: { kind: 'owner' } })
+    expect(headRes.status).toBe(200)
+    expect(headRes.headers.get('content-security-policy')).toContain('sandbox')
+    expect((await headRes.arrayBuffer()).byteLength).toBe(0)
+
+    // 5. Disabled models and explicit empty nonChatCapabilities are blocked from loose fallback.
+    site.disabledModels.push('gpt-image-1')
+    await expect(ops.resolveRoute('image', { model: 'gpt-image-1' })).rejects.toThrow(/停用|无法/)
+    site.disabledModels = []
+    site.modelMeta['gpt-image-1'] = { nonChatCapabilities: [] }
+    await expect(ops.resolveRoute('image', { model: 'gpt-image-1' })).rejects.toThrow(/未启用|无法/)
+    delete site.modelMeta['gpt-image-1']
+
+    // 6. /newapi-edit forwards --quality and preserves multi-quoted prompt text.
+    await writeFile(join(workspace, 'ref.png'), PNG_BYTES)
+    const defs = new Map<string, Parameters<CommandsLike['register']>[0]>()
+    registerMediaCommands({ register(def) { defs.set(def.name, def); return () => {} } }, ops, {})
+    const editRes = await defs.get(MEDIA_COMMAND_NAMES.edit)!.handler({
+      agent: { session: { id: 'sess-1', header: { cwd: workspace } } },
+      rawInput: '--quality high --path ref.png "一只猫" "在月亮上"',
+      attachments: [],
+      signal: new AbortController().signal,
+    })
+    expect(editRes.kind).toBe('success')
+    const editReq = mock.requests.filter(r => r.path === '/v1/images/edits').at(-1)!
+    expect(editReq.json.quality).toBe('high')
+    expect(editReq.json.prompt).toBe('"一只猫" "在月亮上"')
+  })
 })

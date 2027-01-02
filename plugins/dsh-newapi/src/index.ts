@@ -752,21 +752,36 @@ export class NewApiRuntime {
   /** Provision or reuse a group sk- key for non-chat media calls without enabling a chat provider. */
   async ensureMediaGroupKey(siteId: string, group: string, signal?: AbortSignal): Promise<string> {
     const site = this.state.sites.find(row => row.id === siteId)
-    if (!site) throw new Error(`site not found: ${siteId}`)
+    if (!site || this.removing.has(siteId) || this.disposed) throw new Error(`site not found: ${siteId}`)
     if (site.enabled === false) throw new Error('site disabled')
     const name = group.trim()
     if (!name) throw new Error('group is required')
+    const epochKey = this.groupEpochKey(site.id, name)
+    const epoch = this.groupEpochs.get(epochKey) ?? 0
+    const isInvalidated = () => this.disposed || !this.isLive(site) || (this.groupEpochs.get(epochKey) ?? 0) !== epoch
+    await this.disablingGroups.get(epochKey)?.catch(() => {})
+    if (isInvalidated()) throw new Error('site or group state changed')
     const catalog = this.catalogs.get(site.id)
     if (catalog?.usableGroups?.length && !catalog.usableGroups.some(row => row.name === name)) {
       throw new Error(`group is not available: ${name}`)
     }
-    if (!site.groupProviders[name]) {
-      ensureGroupProviderRecord(site, name, this.state.sites, this.reservedProviderIds())
+    let record = site.groupProviders[name]
+    if (!record) {
+      record = ensureGroupProviderRecord(site, name, this.state.sites, this.reservedProviderIds())
+      record.enabled = false
       await this.save()
+      if (isInvalidated()) throw new Error('site or group state changed')
     }
     const stored = await this.groupKeys.readGroupToken(site.id, name).catch(() => undefined)
+    if (isInvalidated()) throw new Error('site or group state changed')
     if (stored && stored.trim() && !stored.includes('*')) return stored.trim()
-    const key = await this.tokens.getOrCreateGroupKey(site.id, name, await this.clientFor(site), signal)
+    const client = await this.clientFor(site)
+    if (isInvalidated()) throw new Error('site or group state changed')
+    const key = await this.tokens.getOrCreateGroupKey(site.id, name, client, signal)
+    if (isInvalidated()) {
+      await this.groupKeys.deleteCredentialRef(record.credentialRef).catch(() => {})
+      throw new Error('site or group state changed')
+    }
     if (!key || !key.trim()) throw new Error(`分组 ${name} 的模型密钥为空`)
     // Deliberately leave record.enabled and pi-ai chat profiles untouched.
     return key.trim()
@@ -1006,7 +1021,7 @@ export function apply(ctx: Context, config: { syncIntervalMinutes: number; defau
           kind: 'exact',
           path: MEDIA_ROUTE_PATH,
           auth: 'required',
-          resource: (request: Request, peer?: { principal?: { kind?: string } }) => media.serveAttachment(request, peer),
+          resource: (request: Request, peer?: { principal?: { kind?: string }; signal?: AbortSignal }) => media.serveAttachment(request, peer),
         })
       } catch (error) {
         ctx.logger?.warn?.('dsh-newapi', 'media stream route unavailable on this host', error)
