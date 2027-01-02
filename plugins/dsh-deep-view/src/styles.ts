@@ -59,8 +59,15 @@ export const viewStyles = `
 .dvui-root .dvui-num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dvui-root .dvui-ask { flex: none; display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border: .5px solid var(--dsw-alias-border-l3); border-radius: 999px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; line-height: 20px; white-space: nowrap; cursor: pointer; }
 .dvui-root .dvui-ask:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-.dvui-root .dvui-table tr[aria-expanded] { cursor: pointer; }
-.dvui-root .dvui-table tr[aria-expanded]:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.dvui-root .dvui-table tr[data-followup] { cursor: pointer; }
+.dvui-root .dvui-table .dvui-row-lead { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+.dvui-root .dvui-table .dvui-row-cell { flex: 1 1 auto; min-width: 0; }
+.dvui-root .dvui-table .dvui-row-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-inline-start: -4px; padding: 0; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-tertiary); cursor: pointer; }
+.dvui-root .dvui-table .dvui-row-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.dvui-root .dvui-table .dvui-row-toggle[aria-expanded=true] { color: var(--dsw-alias-label-primary); }
+.dvui-root .dvui-table .dvui-row-toggle svg { transition: transform .15s ease; }
+.dvui-root .dvui-table .dvui-row-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
+.dvui-root .dvui-table .dvui-row-toggle:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 .dvui-root .dvui-table .dvui-row-action td { padding: 4px 12px 8px; text-align: end; }
 .dvui-root .dvui-table .dvui-row-action .dvui-ask { min-height: 28px; }
 .dvui-root .dvui-progress { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

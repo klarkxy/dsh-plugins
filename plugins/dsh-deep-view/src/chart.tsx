@@ -617,8 +617,12 @@ export function ChartTable({ data, rows = data, t = english, ask }: { data: Char
               label: pt.category,
               value: scatter.columns.map(col => `${col} ${asText(pt.row[col])}`).join(' · '),
             }
-            return renderRow(at, rowElement, scatter.columns.map(col =>
-              <td key={col} className={typeof pt.row[col] === 'number' ? 'dvui-num' : undefined}>{asText(pt.row[col])}</td>), scatter.columns.length)
+            return renderRow(at, rowElement, toggle => scatter.columns.map((col, colIndex) =>
+              <td key={col} className={typeof pt.row[col] === 'number' ? 'dvui-num' : undefined}>
+                {colIndex === 0 && toggle
+                  ? <div className="dvui-row-lead">{toggle}<div className="dvui-row-cell">{asText(pt.row[col])}</div></div>
+                  : asText(pt.row[col])}
+              </td>), scatter.columns.length)
           })}
         </tbody>
       </table>
@@ -632,8 +636,8 @@ export function ChartTable({ data, rows = data, t = english, ask }: { data: Char
   })
   return <div className="dvui-table"><table>
     <thead><tr><th scope="col" />{heads.map((head, index) => <th key={index} scope="col" className="dvui-num">{head}</th>)}</tr></thead>
-    <tbody>{categories.map((label, at) => renderRow(at, rowElement(at), <>
-      <th scope="row">{label}</th>
+    <tbody>{categories.map((label, at) => renderRow(at, rowElement(at), toggle => <>
+      <th scope="row">{toggle ? <div className="dvui-row-lead">{toggle}<div className="dvui-row-cell">{label}</div></div> : label}</th>
       {series.map((item, index) => <td key={index} className="dvui-num">{withUnit(item.values[at]!, series.length === 1 && !item.name ? '' : unit)}</td>)}
     </>, series.length + 1))}</tbody>
   </table></div>

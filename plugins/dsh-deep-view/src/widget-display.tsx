@@ -117,8 +117,12 @@ export function WidgetTable({ node, lookup, Markdown, labels, ask, t }: { node: 
           ? <button type="button" className="dvui-table-sort" onClick={() => sortBy(index)}>{column.label}<span aria-hidden="true">{sort?.index === index ? (sort.desc ? '↓' : '↑') : '↕'}</span></button>
           : column.label}
       </th>
-    })}</tr></thead><tbody>{order.map(rowIndex => renderRow(rowIndex, rowElement(rawRows[rowIndex]!),
-      columns.map((column, index) => <td key={column.key ?? index} className={cellClass(index)}>{renderCell(rawRows[rowIndex]![index], column, index)}</td>),
+    })}</tr></thead><tbody>{order.map(rowIndex => renderRow(rowIndex, rowElement(rawRows[rowIndex]!), toggle =>
+      columns.map((column, index) => <td key={column.key ?? index} className={cellClass(index)}>
+        {index === 0 && toggle
+          ? <div className="dvui-row-lead">{toggle}<div className="dvui-row-cell">{renderCell(rawRows[rowIndex]![index], column, index)}</div></div>
+          : renderCell(rawRows[rowIndex]![index], column, index)}
+      </td>),
       columns.length, highlight.has(rowIndex)))}</tbody></table></div>
     {caption !== '' ? <div className="dvui-caption">{caption}</div> : null}
   </div>
