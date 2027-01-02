@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-plugin-kit",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Shared support library for klarkxy DSH plugins, providing plugin-page settings, diagnostic logging, independent feature contexts, RPC, UI helpers and optional shared model picker integration; installed automatically by dependent plugins.",
   "homepage": "https://klarkxy.github.io/dsh-plugins/plugins/plugin-kit/",
   "license": "SEE LICENSE IN LICENSE",
@@ -199,6 +199,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "e37feaabb6568b7cb867d4a7bef3315801801f75d85a686659facc0633a33df8"
+    "contentHash": "376a8cd1168a6e5f1f915d52c7324c431911fb2062f35bb382649c0a6b7b249e"
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-git-commit",
-  "version": "0.3.22",
+  "version": "0.3.23",
   "description": "Git Commit: commit workspace changes from the conversation, with the model grouping commits and generating commit messages.",
   "icon": "./icon.svg",
   "license": "SEE LICENSE IN LICENSE",
@@ -139,6 +139,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "c1b7a06361cade867b69f96dea3c354e889438459a61f7eb84748945476e9214"
+    "contentHash": "8ca5b36516f5a784dda52478fea34e3bd2f9ae49454e37dce8263291d4cd9a9a"
   }
 }
