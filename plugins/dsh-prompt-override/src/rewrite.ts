@@ -85,6 +85,9 @@ export function isDshSelfAssembly(persona: string | undefined, agent: unknown): 
 export function rewriteSections(presentation: PromptPresentation, settings: RewriteSettings, agent?: unknown): PromptPresentation {
   const present = new Set(presentation.sections.filter(s => s.text.trim() !== '').map(s => s.name))
   const has = (name: string): boolean => present.has(name)
+  const pwshOverride = settings.sections['tool:pwsh']
+  const pwshRemoved = pwshOverride === null || (typeof pwshOverride === 'string' && pwshOverride.trim() === '')
+  const pwshOnly = settings.tools && has('tool:pwsh') && !has('tool:bash') && !pwshRemoved
   const persona = presentation.sections.find(s => s.name === PERSONA)
   const dropDev = settings.devContext === 'drop'
     || (settings.devContext === 'auto' && !isDshSelfAssembly(persona?.text, agent))
@@ -96,6 +99,21 @@ export function rewriteSections(presentation: PromptPresentation, settings: Rewr
     // "harness:source": "…" really rescues the section the drop would remove.
     const userDeclared = Object.hasOwn(settings.sections, section.name)
     if (!userDeclared && dropDev && DEV_CONTEXT_SECTIONS.includes(section.name)) continue
+    // DSH 0.4 ships Unix examples even in Windows assemblies. Match only
+    // the host's shell references, leaving commands and permission rules intact.
+    if (pwshOnly && !userDeclared) {
+      if (section.name === 'tool:pty-panel') {
+        const text = section.text
+          .replace('keep using bash for short commands', 'use `pwsh` when available for short commands')
+          .replace('run it with bash instead', 'use `pwsh` instead if available')
+        out.push({ ...section, text })
+        continue
+      }
+      if (section.name === 'tool:subagent') {
+        out.push({ ...section, text: section.text.replace('Bash, formatters,', 'Shell commands, formatters,') })
+        continue
+      }
+    }
     const rewrite = settings.tools && !userDeclared ? TOOL_REWRITES[section.name] : undefined
     if (rewrite !== undefined && has(section.name)) {
       out.push({ ...section, text: rewrite(has), interpolate: false })

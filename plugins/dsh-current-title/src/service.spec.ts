@@ -141,9 +141,9 @@ describe('CurrentTitleService', () => {
       store: persisted,
     })
     await service.start()
-    expect((await service.updateLocale('en', 0)).locale).toBe('auto')
+    expect((await service.updateSettings({ expectedRevision: 0 })).locale).toBe('auto')
     expect(persisted.value()).toMatchObject({ locale: 'auto', prompt: '', model: { provider: '', model: '' } })
-    await expect(service.updateLocale('zh', 0)).rejects.toThrow(/changed/)
+    await expect(service.updateSettings({ expectedRevision: 0 })).rejects.toThrow(/changed/)
     expect(service.status().settings.locale).toBe('auto')
     await service.dispose()
     const again = new CurrentTitleService({
@@ -169,7 +169,7 @@ describe('CurrentTitleService', () => {
       store: { load: () => undefined, save: async () => { throw new Error('disk') } },
     })
     await service.start()
-    await expect(service.updateLocale('zh', 0)).rejects.toThrow(/disk/)
+    await expect(service.updateSettings({ expectedRevision: 0 })).rejects.toThrow(/disk/)
     expect(service.status().settings.locale).toBe('auto')
     await service.dispose()
   })

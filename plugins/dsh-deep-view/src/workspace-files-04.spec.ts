@@ -1,7 +1,7 @@
 import { mkdtemp, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve as resolvePath } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { WorkspaceFiles } from '@deepseek-ai/dsh-api-workspace-files'
 import { TYPERT_REMOTE } from '@deepseek-ai/dsh-api-workspace-files/remote'
@@ -210,10 +210,10 @@ describe('DSH 0.4.0-rc.1 real WorkspaceFiles host integration', () => {
         workspaceFiles: workspaceFiles as unknown as CanvasServices['workspaceFiles'],
         sandboxPolicy: { workspaceRoot: root },
       },
-    }, undefined, probes, { makeId: () => 'probe-real', probeTimeoutMs: 300 }) as unknown as Tool
+    }, undefined, probes, { makeId: () => 'probe-real', probeTimeoutMs: 2000 }) as unknown as Tool
 
     const pending = tool.execute({ path: 'sub/demo.html', title: 'Real Demo' }, exec)
-    await new Promise<void>(r => setTimeout(r, 20))
+    await vi.waitFor(() => expect(probes.size).toBe(1), { interval: 10, timeout: 1500 })
     const probeQuery = await rpc('canvas.probe', { sessionId: 'session-real', callId: 'call-real-04' }, new AbortController().signal)
     expect(probeQuery).toMatchObject({
       ok: true,

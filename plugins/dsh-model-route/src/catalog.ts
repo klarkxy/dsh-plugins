@@ -31,9 +31,6 @@ export interface ModelMenuChoice {
   readonly officialPriceLabel?: string
 }
 
-/** @deprecated Legacy namespace dependencies; use modelCatalogInject for both runtimes. */
-export const MODEL_CATALOG_INJECT = ['remote', 'remote.session'] as const
-
 /**
  * Either version-specific namespace may be absent. Cordis inject metadata does
  * not make a dependency optional, so depend only on the shared root and use

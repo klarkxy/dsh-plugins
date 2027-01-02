@@ -412,6 +412,26 @@
       },
       "repository": "https://github.com/klarkxy/dsh-plugins",
       "directory": "plugins/dsh-tool-graph"
+    },
+    {
+      "slug": "fxtwitter",
+      "package": "@klarkxy/dsh-fxtwitter",
+      "category": "models",
+      "kind": "plugin",
+      "title": {
+        "zh": "FX Twitter 工具",
+        "en": "FX Twitter Tools"
+      },
+      "summary": {
+        "zh": "为智能体提供六个只读的 X/Twitter 读取工具：单条帖子、推文串、回复会话、账号资料、带媒体帖子与文章；基于公开的 FxTwitter 接口，无需登录或 API Key。",
+        "en": "Six read-only X/Twitter tools for agents: one post, an unrolled thread, a conversation with replies, a profile, an account's media posts and articles; backed by the public FxTwitter API with no login or API key."
+      },
+      "readme": {
+        "zh": "README.md",
+        "en": "README.en.md"
+      },
+      "repository": "https://github.com/klarkxy/dsh-plugins",
+      "directory": "plugins/dsh-fxtwitter"
     }
   ]
 }

@@ -52,6 +52,7 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 | Models and the web | [`@klarkxy/dsh-model-hub`](plugins/dsh-model-hub/README.en.md) | **Subagents**: Configure subagent models and reasoning effort, and review their last-used models. |
 | Models and the web | [`@klarkxy/dsh-model-picker`](plugins/dsh-model-picker/README.en.md) | **Model picker**: Pick a model and reasoning effort in the composer from periodic-table style cards or a searchable list; other plugins can reuse it. |
 | Models and the web | [`@klarkxy/dsh-newapi`](plugins/dsh-newapi/README.en.md) | **New API Gateway**: Manage New API site accounts with model catalog, group ratios and balance sync, generating native model providers for each enabled group. |
+| Models and the web | [`@klarkxy/dsh-fxtwitter`](plugins/dsh-fxtwitter/README.en.md) | **FX Twitter Tools**: Six read-only X/Twitter tools for agents: one post, an unrolled thread, a conversation with replies, a profile, an account's media posts and articles; backed by the public FxTwitter API with no login or API key. |
 | Plugin development | [`@klarkxy/dsh-dev-index`](plugins/dsh-dev-index/README.en.md) | **DSH Docs**: Browse official DSH developer documentation in the Plugins page; in Creator mode the agent also gets two read-only tools to search docs and inspect plugins across the catalog, npm, and GitHub (dsh_docs, dsh_plugins). |
 
 Shared libraries: [`@klarkxy/dsh-plugin-kit`](plugins/dsh-plugin-kit/README.en.md) (Plugin Kit) and [`@klarkxy/dsh-model-route`](plugins/dsh-model-route/README.en.md) (Model Route), installed automatically by dependent plugins.
@@ -62,6 +63,7 @@ Published cataloged packages listed above follow the normal update workflow; the
 
 | Package | Lifecycle | Notes |
 | --- | --- | --- |
+| [@klarkxy/dsh-acp-agents](plugins/dsh-acp-agents/README.en.md) | Draft (`draft`) | The ACP agent bridge is still in development and has not entered release acceptance. |
 | [@klarkxy/dsh-quick-review](plugins/dsh-quick-review/README.en.md) | Testing (`testing`) | Read-only review session and sidebar tab passed first-release acceptance; the first npm release goes through the manual first_release workflow. |
 <!-- plugin-release-states:end -->
 

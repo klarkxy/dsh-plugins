@@ -339,10 +339,16 @@ describe('favorites & hidden arrangement', () => {
 })
 
 describe('list helpers: moveCardKey, toggleKey, mergeSubsetOrder', () => {
-  it('moves a key to the front or end and returns a copy for missing keys', () => {
+  it('moves a key to the front/end or one step earlier/later and returns a copy for missing or boundary keys', () => {
     expect(moveCardKey(['a', 'b', 'c'], 'a', 'last')).toEqual(['b', 'c', 'a'])
     expect(moveCardKey(['a', 'b', 'c'], 'c', 'first')).toEqual(['c', 'a', 'b'])
+    expect(moveCardKey(['a', 'b', 'c'], 'b', 'prev')).toEqual(['b', 'a', 'c'])
+    expect(moveCardKey(['a', 'b', 'c'], 'b', 'next')).toEqual(['a', 'c', 'b'])
+    expect(moveCardKey(['a', 'b', 'c'], 'a', 'prev')).toEqual(['a', 'b', 'c'])
+    expect(moveCardKey(['a', 'b', 'c'], 'c', 'next')).toEqual(['a', 'b', 'c'])
     expect(moveCardKey(['a', 'b', 'c'], 'z', 'first')).toEqual(['a', 'b', 'c'])
+    expect(moveCardKey(['a', 'b', 'c'], 'z', 'prev')).toEqual(['a', 'b', 'c'])
+    expect(moveCardKey(['a', 'b', 'c'], 'z', 'next')).toEqual(['a', 'b', 'c'])
   })
 
   it('toggles key membership preserving order', () => {

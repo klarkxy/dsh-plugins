@@ -21,7 +21,6 @@ export default defineConfig({
     'model-settings-changes': 'src/model-settings-changes.ts',
     'model-settings-client': 'src/model-settings-client.ts',
     'client-utils': 'src/client-utils.ts',
-    'model-menu': 'src/model-menu.ts',
     'model-picker': 'src/model-picker.tsx',
     'llm-call': 'src/llm-call.ts',
     'auxiliary-context': 'src/auxiliary-context.ts',

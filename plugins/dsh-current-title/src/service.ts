@@ -195,11 +195,6 @@ export class CurrentTitleService {
     }
   }
 
-  /** @deprecated Locale is always auto. Kept so older clients still save a revision. */
-  async updateLocale(_locale: TitleLocaleMode, expectedRevision: number): Promise<TitleSettings> {
-    return this.updateSettings({ expectedRevision })
-  }
-
   async regenerate(sessionId: string, signal: AbortSignal): Promise<TitleSnapshot | undefined> {
     if (!this.support.weOwn) throw Object.assign(new Error('title provider is inactive'), { code: 'unavailable' })
     const session = this.options.sessions?.get(sessionId)

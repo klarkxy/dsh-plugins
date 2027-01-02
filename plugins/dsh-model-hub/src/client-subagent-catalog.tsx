@@ -41,6 +41,7 @@ import {
   MenuSurface, StateDot, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { officialFocus } from '@klarkxy/dsh-plugin-kit/official-ui'
+import { useOverlayA11y } from '@klarkxy/dsh-plugin-kit/overlay-a11y'
 import { StatusBanner } from '@klarkxy/dsh-plugin-kit/ui-helpers'
 
 /* ------------------------------------------------------------------ *
@@ -295,10 +296,16 @@ const css = `
 .dsh-model-hub-subagent :where(.mh-menu-body){display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:auto}
 .dsh-model-hub-subagent :where(.mh-node){position:relative;min-width:0}
 .dsh-model-hub-subagent :where(.mh-row){position:relative;display:flex;align-items:flex-start;gap:6px;box-sizing:border-box;width:100%;min-height:44px;padding:6px 7px 6px 9px;border:0;border-radius:var(--dsw-radius-lg);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;line-height:17px;text-align:left;cursor:pointer}
-.dsh-model-hub-subagent :where(.mh-row:focus-visible){${officialFocus('-2px')}}
-.dsh-model-hub-subagent :where(.mh-clickarea){box-sizing:border-box;display:flex;flex:1;align-self:stretch;align-items:flex-start;gap:6px;min-width:0;margin:-6px -7px;padding:6px 7px;border-radius:var(--dsw-radius-lg)}
+.dsh-model-hub-subagent :where(.mh-row:focus-visible),.dsh-model-hub-subagent :where(.mh-clickarea:focus-visible){${officialFocus('-2px')}}
+.dsh-model-hub-subagent :where(.mh-cell-disclosure){display:inline-flex;flex:none;align-items:center;justify-content:center}
+.dsh-model-hub-subagent :where(.mh-cell-main){display:flex;flex:1;align-self:stretch;min-width:0}
+.dsh-model-hub-subagent :where(.mh-cell-sidebar){display:inline-flex;flex:none;align-items:center}
+.dsh-model-hub-subagent :where(.mh-status-row),.dsh-model-hub-subagent :where(.mh-status-cell){display:block;min-width:0;width:100%}
+.dsh-model-hub-subagent :where(.mh-clickarea){box-sizing:border-box;display:flex;flex:1;align-self:stretch;align-items:flex-start;gap:6px;min-width:0;margin:-6px -7px -6px 0;padding:6px 7px;border-radius:var(--dsw-radius-lg)}
+.dsh-model-hub-subagent .mh-clickarea{margin-left:0}
 .dsh-model-hub-subagent :where(.mh-row-activity-slot){display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:17px}
-.dsh-model-hub-subagent :where(.mh-disclosure),.dsh-model-hub-subagent :where(.mh-disclosure-space){flex:none;width:14px;height:17px}
+.dsh-model-hub-subagent :where(.mh-disclosure),.dsh-model-hub-subagent :where(.mh-disclosure-space){flex:none;width:24px;height:24px}
+.dsh-model-hub-subagent .mh-disclosure,.dsh-model-hub-subagent .mh-disclosure-space{min-width:24px;min-height:24px}
 .dsh-model-hub-subagent :where(.mh-disclosure){display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
 .dsh-model-hub-subagent :where(.mh-disclosure-open){transform:rotate(90deg)}
 .dsh-model-hub-subagent :where(.mh-content){display:flex;flex:1;flex-direction:column;min-width:0}
@@ -311,7 +318,8 @@ const css = `
 .dsh-model-hub-subagent :where(.mh-error){display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--dsw-alias-state-error-primary)}
 .dsh-model-hub-subagent :where(.mh-refresh){display:inline-flex;flex:none;align-items:center;gap:3px;padding:3px 5px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;cursor:pointer}
 .dsh-model-hub-subagent :where(.mh-route){display:block;min-width:0;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
-.dsh-model-hub-subagent :where(.mh-route-retry){max-width:100%;padding:0 9px 4px 29px;border:0;background:transparent;font:inherit;cursor:pointer;text-decoration:underline}
+.dsh-model-hub-subagent :where(.mh-route-retry){box-sizing:border-box;max-width:100%;min-height:24px;padding:4px 9px 5px 39px;border:0;background:transparent;font-family:inherit;cursor:pointer;text-decoration:underline}
+.dsh-model-hub-subagent .mh-route-retry{min-height:24px}
 .dsh-model-hub-subagent :where(.mh-sidebar-space){flex:none;width:28px}
 `
 /** Exported so the spec can check selectors and theme tokens. */
@@ -381,10 +389,10 @@ interface CatalogSnapshot {
 }
 type Catalogs = Readonly<Record<string, CatalogSnapshot>>
 
-/** Focusable rows of one rendered tree. */
+/** Focusable primary row controls of one rendered treegrid. */
 function treeItems(root: HTMLDivElement | null): HTMLElement[] {
   if (root === null) return []
-  return Array.from(root.querySelectorAll<HTMLElement>('[role="treeitem"]:not([aria-disabled="true"])'))
+  return Array.from(root.querySelectorAll<HTMLElement>('[role="row"]:not([aria-disabled="true"]) .mh-clickarea[role="button"]:not([aria-disabled="true"])'))
 }
 
 /** Compact token count shared in shape with the conversation stats strip. */
@@ -522,14 +530,22 @@ function CatalogRows({
   }, [catalog, projections, summaries, requestProjection])
 
   return <>
-    {emptyLoading ? <StatusBanner tone="loading" variant="unstyled" className={cx(NATIVE_CLASS.notice, 'mh-notice')}>{t('loading.label')}</StatusBanner> : null}
-    {catalog.state === 'error' ? <StatusBanner tone="danger" variant="unstyled" className={cx(NATIVE_CLASS.error, 'mh-error')}>
-      <span>{catalog.error?.message ?? t('load.error')}</span>
-      <button type="button" className={cx(NATIVE_CLASS.refresh, 'mh-refresh')} onClick={() => refreshProjection(parentSessionId)}>
-        <IconRefreshOutlineRegular size={14} />{t('retry')}
-      </button>
-    </StatusBanner> : null}
-    {catalog.entries.map((entry) => {
+    {emptyLoading ? <div role="row" aria-level={level} className="mh-status-row">
+      <div role="gridcell" className="mh-status-cell">
+        <StatusBanner tone="loading" variant="unstyled" className={cx(NATIVE_CLASS.notice, 'mh-notice')}>{t('loading.label')}</StatusBanner>
+      </div>
+    </div> : null}
+    {catalog.state === 'error' ? <div role="row" aria-level={level} className="mh-status-row">
+      <div role="gridcell" className="mh-status-cell">
+        <StatusBanner tone="danger" variant="unstyled" className={cx(NATIVE_CLASS.error, 'mh-error')}>
+          <span>{catalog.error?.message ?? t('load.error')}</span>
+          <button type="button" className={cx(NATIVE_CLASS.refresh, 'mh-refresh')} onClick={() => refreshProjection(parentSessionId)}>
+            <IconRefreshOutlineRegular size={14} />{t('retry')}
+          </button>
+        </StatusBanner>
+      </div>
+    </div> : null}
+    {catalog.entries.map((entry, index) => {
       const external = entry.mode === 'external'
       const childCatalog = catalogs[entry.id]
       const isCurrent = entry.id === currentSessionId
@@ -565,6 +581,7 @@ function CatalogRows({
         closeCatalog()
       }
       const handleKey = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.ctrlKey || event.metaKey || event.altKey) return
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           event.stopPropagation()
@@ -581,62 +598,84 @@ function CatalogRows({
         toggleBranch(entry.id)
       }
       return <div key={entry.id} className={cx(NATIVE_CLASS.node, 'mh-node')}>
-        <div className={cx(NATIVE_CLASS.row, 'mh-row')}>
-          {!canExpand ? (reserveDisclosure ? <span className={cx(NATIVE_CLASS.disclosureSpace, 'mh-disclosure-space')} /> : null)
-            : <button type="button" tabIndex={-1}
-              className={cx(NATIVE_CLASS.disclosure, 'mh-disclosure', isExpanded ? NATIVE_CLASS.disclosureOpen : '', isExpanded ? 'mh-disclosure-open' : '')}
-              aria-label={t(isExpanded ? 'branch.collapse' : 'branch.expand', { label })}
-              onClick={toggle}
+        <div
+          role="row"
+          aria-level={level}
+          aria-posinset={index + 1}
+          aria-setsize={catalog.entries.length}
+          aria-current={isCurrent || undefined}
+          aria-disabled={external || undefined}
+          {...canExpand ? { 'aria-expanded': isExpanded } : {}}
+          className={cx(NATIVE_CLASS.row, 'mh-row')}
+        >
+          {!canExpand && !reserveDisclosure ? null
+            : <div role="gridcell" className="mh-cell-disclosure">
+              {!canExpand ? <span className={cx(NATIVE_CLASS.disclosureSpace, 'mh-disclosure-space')} />
+                : <button type="button" tabIndex={-1}
+                  className={cx(NATIVE_CLASS.disclosure, 'mh-disclosure', isExpanded ? NATIVE_CLASS.disclosureOpen : '', isExpanded ? 'mh-disclosure-open' : '')}
+                  aria-label={t(isExpanded ? 'branch.collapse' : 'branch.expand', { label })}
+                  onClick={toggle}
+                >
+                  <IconChevronRightOutlineRegular />
+                </button>}
+            </div>}
+          <div role="gridcell" className="mh-cell-main">
+            <div
+              role="button"
+              tabIndex={external ? -1 : 0}
+              aria-disabled={external || undefined}
+              aria-current={isCurrent || undefined}
+              aria-label={[label, secondary, metrics, routeLine].filter((value) => value !== '').join(' ')}
+              className={cx(NATIVE_CLASS.clickarea, 'mh-clickarea')}
+              onClick={open}
+              onKeyDown={handleKey}
             >
-              <IconChevronRightOutlineRegular />
-            </button>}
-          <div
-            role="treeitem"
-            tabIndex={external ? -1 : 0}
-            aria-disabled={external || undefined}
-            aria-level={level}
-            aria-current={isCurrent || undefined}
-            aria-label={[label, secondary, metrics, routeLine].filter((value) => value !== '').join(' ')}
-            {...canExpand ? { 'aria-expanded': isExpanded } : {}}
-            className={cx(NATIVE_CLASS.clickarea, 'mh-clickarea')}
-            onClick={open}
-            onKeyDown={handleKey}
-          >
-            <span className={cx(NATIVE_CLASS.rowActivitySlot, 'mh-row-activity-slot')}>
-              <StateDot state={entry.activity === 'running' ? 'ongoing' : completed ? 'done' : 'idle'} />
-            </span>
-            <span className={cx(NATIVE_CLASS.content, 'mh-content')}>
-              <span className={cx(NATIVE_CLASS.label, 'mh-label', isCurrent ? NATIVE_CLASS.currentLabel : '')}>{label}</span>
-              <span className={cx(NATIVE_CLASS.summary, 'mh-summary')}>{secondary}</span>
-              {route.kind === 'failed'
-                ? null
-                : <span className="mh-route" title={route.kind === 'used' ? `${route.selection.provider} / ${route.selection.model} · ${route.selection.reasoningEffort ?? routeT('route.effortDefault')}` : undefined}>{routeLine}</span>}
-            </span>
-            {metrics !== '' ? <span className={cx(NATIVE_CLASS.metrics, 'mh-metrics')}>
-              {tokenMetric !== undefined ? <span className={cx(NATIVE_CLASS.metricToken, 'mh-metric-token')}>{tokenMetric}</span> : null}
-              {durationMetric !== undefined ? <span className={cx(NATIVE_CLASS.metricDuration, 'mh-metric-duration')} title={t('duration.exactTitle', { duration: durationMetric.exact })}>{durationMetric.compact}</span> : null}
-            </span> : null}
+              <span className={cx(NATIVE_CLASS.rowActivitySlot, 'mh-row-activity-slot')}>
+                <StateDot state={entry.activity === 'running' ? 'ongoing' : completed ? 'done' : 'idle'} />
+              </span>
+              <span className={cx(NATIVE_CLASS.content, 'mh-content')}>
+                <span className={cx(NATIVE_CLASS.label, 'mh-label', isCurrent ? NATIVE_CLASS.currentLabel : '')}>{label}</span>
+                <span className={cx(NATIVE_CLASS.summary, 'mh-summary')}>{secondary}</span>
+                {route.kind === 'failed'
+                  ? null
+                  : <span className="mh-route" title={route.kind === 'used' ? `${route.selection.provider} / ${route.selection.model} · ${route.selection.reasoningEffort ?? routeT('route.effortDefault')}` : undefined}>{routeLine}</span>}
+              </span>
+              {metrics !== '' ? <span className={cx(NATIVE_CLASS.metrics, 'mh-metrics')}>
+                {tokenMetric !== undefined ? <span className={cx(NATIVE_CLASS.metricToken, 'mh-metric-token')}>{tokenMetric}</span> : null}
+                {durationMetric !== undefined ? <span className={cx(NATIVE_CLASS.metricDuration, 'mh-metric-duration')} title={t('duration.exactTitle', { duration: durationMetric.exact })}>{durationMetric.compact}</span> : null}
+              </span> : null}
+            </div>
           </div>
-          {isCurrent || external ? <span className={cx(NATIVE_CLASS.sidebarSpace, 'mh-sidebar-space')} />
-            : <Tooltip label={t('open.sidebar')} side="bottom" align="end">
-              <button type="button" className={cx(NATIVE_CLASS.sidebarButton, 'mh-sidebar-button')}
-                aria-label={t('open.sidebar.aria', { label })}
-                onClick={(event) => {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  openChildAside({ parentSessionId, childSessionId: entry.id, mode: addressMode(entry) })
-                  closeCatalog()
-                }}
-              >
-                <IconChevronRightOutlineRegular />
-              </button>
-            </Tooltip>}
+          <div role="gridcell" className="mh-cell-sidebar">
+            {isCurrent || external ? <span className={cx(NATIVE_CLASS.sidebarSpace, 'mh-sidebar-space')} />
+              : <Tooltip label={t('open.sidebar')} side="bottom" align="end">
+                <button type="button" className={cx(NATIVE_CLASS.sidebarButton, 'mh-sidebar-button')}
+                  aria-label={t('open.sidebar.aria', { label })}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    openChildAside({ parentSessionId, childSessionId: entry.id, mode: addressMode(entry) })
+                    closeCatalog()
+                  }}
+                >
+                  <IconChevronRightOutlineRegular />
+                </button>
+              </Tooltip>}
+          </div>
         </div>
         {route.kind === 'failed'
-          ? <button type="button" className="mh-route mh-route-retry" aria-label={routeT('route.failed.aria', { label })} onClick={(event) => { event.stopPropagation(); requestProjection(entry.id, true) }}>{routeLine}</button>
+          ? <div role="row" aria-level={level} className="mh-status-row">
+            <div role="gridcell" className="mh-status-cell">
+              <button type="button" className="mh-route mh-route-retry" aria-label={routeT('route.failed.aria', { label })} onClick={(event) => { event.stopPropagation(); requestProjection(entry.id, true) }}>{routeLine}</button>
+            </div>
+          </div>
           : null}
-        {isExpanded ? <div role="group" className={cx(NATIVE_CLASS.children, 'mh-children')} aria-busy={childLoading || undefined}>
-          {childCatalog === undefined ? <div className={cx(NATIVE_CLASS.notice, 'mh-notice')}>{t('loading.label')}</div>
+        {isExpanded ? <div className={cx(NATIVE_CLASS.children, 'mh-children')} aria-busy={childLoading || undefined}>
+          {childCatalog === undefined ? <div role="row" aria-level={level + 1} className="mh-status-row">
+            <div role="gridcell" className="mh-status-cell">
+              <StatusBanner tone="loading" variant="unstyled" className={cx(NATIVE_CLASS.notice, 'mh-notice')}>{t('loading.label')}</StatusBanner>
+            </div>
+          </div>
             : <CatalogRows
               parentSessionId={entry.id}
               currentSessionId={currentSessionId}
@@ -822,6 +861,19 @@ function CatalogDropdown({
     }
   }, [refreshProjection])
 
+  useOverlayA11y({
+    open,
+    containerRef: menuRef,
+    initialFocus: 'none',
+    trapFocus: false,
+    restoreFocus: false,
+    onEscape: () => {
+      const active = document.activeElement
+      const focusInside = active instanceof Node
+        && Boolean(menuRef.current?.contains(active) || rootRef.current?.contains(active))
+      changeOpen(false, focusInside)
+    },
+  })
   useEffect(() => {
     if (!open) return
     const closeOutside = (event: Event): void => {
@@ -870,13 +922,11 @@ function CatalogDropdown({
     items[(index + items.length) % items.length]?.focus()
   }
   const navigate = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return
     const items = treeItems(menuRef.current)
     const active = document.activeElement as HTMLElement | null
     const index = active ? items.indexOf(active) : -1
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      changeOpen(false, true)
-    } else if (event.key === 'Home') {
+    if (event.key === 'Home') {
       event.preventDefault()
       focusAt(0)
     } else if (event.key === 'End') {
@@ -889,14 +939,14 @@ function CatalogDropdown({
         return
       }
       const node = active?.closest('.mh-node') ?? null
-      const rowItem = node?.querySelector<HTMLElement>('[role="treeitem"]') ?? null
+      const rowItem = node?.querySelector<HTMLElement>('[role="row"] .mh-clickarea[role="button"]') ?? null
       const rowIndex = rowItem ? items.indexOf(rowItem) : -1
       if (rowIndex >= 0) {
         if (event.key === 'ArrowDown') {
           focusAt(Math.min(items.length - 1, rowIndex + 1))
         } else {
-          // Retry sits below `.mh-row`, so ArrowUp returns to its own row's treeitem;
-          // inline row controls (sidebar/disclosure) move to the preceding treeitem
+          // Retry sits below `.mh-row`, so ArrowUp returns to its own row's primary control;
+          // inline row controls (sidebar/disclosure) move to the preceding row's primary control
           // and clamp at the first row rather than wrapping to the end of the catalog.
           focusAt(active?.closest('.mh-route-retry') ? rowIndex : Math.max(0, rowIndex - 1))
         }
@@ -917,7 +967,7 @@ function CatalogDropdown({
       className={variant === 'switcher'
         ? cx(NATIVE_CLASS.switcherTrigger, 'mh-switcher-trigger', ancestorSwitcher ? NATIVE_CLASS.ancestorSwitcherTrigger : '', ancestorSwitcher ? 'mh-ancestor-switcher-trigger' : '')
         : cx(NATIVE_CLASS.trigger, 'mh-trigger')}
-      aria-haspopup="tree"
+      aria-haspopup="grid"
       aria-expanded={open}
       aria-label={variant === 'switcher'
         ? t('switcher.aria', { title: switcherDisplayTitle })
@@ -957,7 +1007,7 @@ function CatalogDropdown({
       onPointerLeave={scheduleHoverClose}
     >
       <div className={cx(NATIVE_CLASS.menuBody, 'mh-menu-body')}>
-        <div role="tree" aria-label={t('tree.aria')}>
+        <div role="treegrid" aria-label={t('tree.aria')}>
           <CatalogRows
             parentSessionId={rootSessionId}
             currentSessionId={currentSessionId}

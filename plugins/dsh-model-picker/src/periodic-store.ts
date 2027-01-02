@@ -336,11 +336,25 @@ export function dropModeFromRatio(ratio: number): CardDropMode {
   return 'swap'
 }
 
-/** Move `key` to the first or last slot; a no-op copy when the key is absent. */
-export function moveCardKey(keys: readonly string[], key: string, mode: 'first' | 'last'): string[] {
+export type CardMoveMode = 'first' | 'prev' | 'next' | 'last'
+
+/** Move `key` to the first/last slot or one step earlier/later; a no-op copy when absent or at boundary. */
+export function moveCardKey(keys: readonly string[], key: string, mode: CardMoveMode): string[] {
   const index = keys.indexOf(key)
   if (index < 0) return [...keys]
   const next = [...keys]
+  if (mode === 'prev') {
+    if (index === 0) return next
+    next[index] = next[index - 1]!
+    next[index - 1] = key
+    return next
+  }
+  if (mode === 'next') {
+    if (index === next.length - 1) return next
+    next[index] = next[index + 1]!
+    next[index + 1] = key
+    return next
+  }
   next.splice(index, 1)
   if (mode === 'first') next.unshift(key)
   else next.push(key)

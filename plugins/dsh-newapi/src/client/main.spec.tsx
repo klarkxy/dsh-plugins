@@ -11,6 +11,7 @@ import {
   ALERT_PREVIEW, CHANGELOG_LIMIT, GROUP_MODEL_PREVIEW, IDLE_POLL_MS, MODEL_CATALOG_COLLAPSE_AFTER, MODEL_TAG_PREVIEW, PLUGIN_NAME, SYNC_POLL_MS,
   NewApiSettingsPage, apply, assertResultOk, compactTokens, draftInt, filterModels, fmtTime, localizeError, newapiScopedCss, relayOriginError, stableSnapshot, syncStatusLabel, tokenStatusLabel,
 } from './main.tsx'
+import { formatModelPriceTooltip } from '../pricing-format.ts'
 
 function model(id: string, patch: Partial<MergedModelCatalogItem> = {}): MergedModelCatalogItem {
   return {
@@ -643,6 +644,40 @@ describe('New API settings page', () => {
     } finally { await cleanup() }
   })
 
+  it('shows expression pricing states instead of invented prices in group tooltips', async () => {
+    const fixedExpr = model('expr-fixed', {
+      groups: [{ group: 'vip', description: 'VIP', groupRatio: 0.1, quotaType: 0, billingMode: 'tiered_expr', expressionState: 'fixed', inputUsdPer1M: 0.2, outputUsdPer1M: 1, badgeLabel: 'vip · 0.1x · $0.2/$1.0' }],
+    })
+    const dynamicExpr = model('expr-dynamic', {
+      groups: [{ group: 'vip', description: 'VIP', groupRatio: 0.1, quotaType: 0, billingMode: 'tiered_expr', expressionState: 'dynamic', badgeLabel: 'vip · 0.1x · 动态计价' }],
+    })
+    const redactedExpr = model('expr-redacted', {
+      groups: [{ group: 'vip', description: 'VIP', groupRatio: 0.1, quotaType: 0, billingMode: 'tiered_expr', expressionState: 'unavailable', badgeLabel: 'vip · 0.1x · 未公开计价' }],
+    })
+    const { client } = clientFor('zh-CN', snapshot([site({
+      groups: [{ name: 'vip', description: 'VIP', ratio: 0.1, enabled: true, providerId: 'newapi-lab-vip', tokenStatus: 'ready' }],
+      catalog: { siteId: 'lab', providerId: 'newapi-lab', usableGroups: [], models: [fixedExpr, dynamicExpr, redactedExpr] },
+    })]))
+    const { dom, render, cleanup } = domFixture()
+    try {
+      await render(<NewApiSettingsPage client={client as never} />)
+      await settle()
+      await settle()
+      const vip = dom.window.document.querySelector('[data-group="vip"]')!
+      expect(vip.querySelectorAll('.newapi-group-model').length).toBe(3)
+      // Hover copy comes from the shared formatter; jsdom does not render the portal.
+      expect(formatModelPriceTooltip(true, fixedExpr, fixedExpr.groups[0])).toContain('输入 $0.2 / 1M')
+      expect(formatModelPriceTooltip(true, fixedExpr, fixedExpr.groups[0])).toContain('表达式计价')
+      expect(formatModelPriceTooltip(true, dynamicExpr, dynamicExpr.groups[0])).toContain('动态计价')
+      expect(formatModelPriceTooltip(true, redactedExpr, redactedExpr.groups[0])).toContain('未公开')
+      // The model list badges carry the explicit states instead of a bogus $7.50.
+      const modelRows = [...dom.window.document.querySelectorAll('.newapi-model-row')]
+      const badges = modelRows.map(row => row.querySelector('.newapi-tags')?.textContent ?? '').join('\n')
+      expect(badges).toContain('动态计价')
+      expect(badges).toContain('未公开计价')
+      expect(badges).toContain('$0.2/$1.0')
+    } finally { await cleanup() }
+  })
   it('lists each group\'s models in the open page and folds a huge chip row', async () => {
     const extra = Array.from({ length: GROUP_MODEL_PREVIEW + 3 }, (_, index) => model(`gpt-extra-${index + 1}`, {
       displayName: `GPT Extra ${index + 1}`,

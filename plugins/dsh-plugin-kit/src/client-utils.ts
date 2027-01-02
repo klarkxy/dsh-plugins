@@ -1,5 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { createElement, useCallback, useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  createElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  type CSSProperties, type ReactNode, type RefObject,
+} from 'react'
 import type { PluginLogger } from './log-shared.ts'
 
 /** Fixed pause for failing background reads; manual work is never replayed. */
@@ -210,4 +213,155 @@ export function registerPluginPageSettings<P extends object>(
     if (read(subject, 'kind') !== 'bundle' || readString(pkg, 'name') !== spec.bundle || read(pkg, 'enabled') === false) return null
     return createElement(component, props)
   }))
+}
+
+export interface AnchoredPositionOptions {
+  open: boolean
+  anchorRef: RefObject<HTMLElement | null>
+  panelRef: RefObject<HTMLElement | null>
+  side?: 'top' | 'bottom'
+  align?: 'start' | 'end'
+  gap: number
+  margin: number
+}
+
+/**
+ * Local replacement for the host's useAnchoredPosition primitive, which was
+ * removed from @deepseek-ai/dsh-client-ui-primitives after 0.2.2-rc.1. Same
+ * contract: absolute-placement coordinates for the panel, or null until the
+ * first measurement. Flips to the side with more room, clamps into the
+ * viewport margin, and re-measures on resize and scroll while open.
+ */
+export function useAnchoredPosition(options: AnchoredPositionOptions): CSSProperties | null {
+  const { open, anchorRef, panelRef, side = 'bottom', align = 'start', gap, margin } = options
+  const [position, setPosition] = useState<CSSProperties | null>(null)
+  const frame = useRef(0)
+
+  const measure = () => {
+    const anchor = anchorRef.current
+    const panel = panelRef.current
+    if (!anchor) return
+    const anchorRect = anchor.getBoundingClientRect()
+    const panelWidth = panel?.offsetWidth ?? 0
+    const panelHeight = panel?.offsetHeight ?? 0
+    const preferTop = side === 'top' || anchorRect.bottom + gap + panelHeight > window.innerHeight - margin
+    const top = preferTop
+      ? Math.max(margin, anchorRect.top - gap - panelHeight)
+      : Math.min(anchorRect.bottom + gap, window.innerHeight - margin - panelHeight)
+    const anchorStart = align === 'end' ? anchorRect.right - panelWidth : anchorRect.left
+    const left = Math.min(Math.max(anchorStart, margin), Math.max(margin, window.innerWidth - margin - panelWidth))
+    setPosition({ left, top })
+  }
+
+  const schedule = () => {
+    if (typeof requestAnimationFrame !== 'function') { measure(); return }
+    if (frame.current) cancelAnimationFrame(frame.current)
+    frame.current = requestAnimationFrame(measure)
+  }
+
+  useLayoutEffect(() => {
+    if (!open) { setPosition(null); return }
+    measure()
+    window.addEventListener('resize', schedule)
+    window.addEventListener('scroll', schedule, true)
+    return () => {
+      window.removeEventListener('resize', schedule)
+      window.removeEventListener('scroll', schedule, true)
+      if (frame.current && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame.current)
+      frame.current = 0
+    }
+  }, [open, anchorRef, panelRef, side, align, gap, margin])
+
+  useEffect(() => () => { if (frame.current && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame.current) }, [])
+
+  return position
+}
+
+/**
+ * Widen an outside-pointer dismiss check (`panel.contains(node)`) so clicks
+ * inside matching portaled menus (e.g. `.gcm-menu-portal`) count as "inside".
+ * The returned proxy satisfies `RefObject<HTMLElement | null>` for
+ * `useDismissOnOutsidePointer`.
+ */
+export function usePortalContainsRef(
+  panelRef: RefObject<HTMLElement | null>,
+  portalSelector: string,
+): { current: HTMLElement | null } {
+  return useMemo((): { current: HTMLElement | null } => ({
+    get current() {
+      const panel = panelRef.current
+      if (!panel) return null
+      return {
+        contains: (node: Node | null): boolean =>
+          panel.contains(node)
+          || [...document.querySelectorAll(portalSelector)].some(menu => menu.contains(node)),
+      } as unknown as HTMLElement
+    },
+  }), [panelRef, portalSelector])
+}
+
+/** Structural host locale service (the `locale` Cordis service). */
+export interface HostLocaleService {
+  getSnapshot?(): { active?: string } | undefined
+  subscribe?(listener: () => void): () => void
+}
+
+/** Follow the host locale service with a configurable fallback (defaults to `'en'`). */
+export function useHostLocale(service?: HostLocaleService, fallback = 'en'): string {
+  const subscribe = useCallback(
+    (listener: () => void) => service?.subscribe?.(listener) ?? (() => {}),
+    [service],
+  )
+  const snapshot = useCallback(
+    () => service?.getSnapshot?.()?.active ?? fallback,
+    [service, fallback],
+  )
+  return useSyncExternalStore(subscribe, snapshot, snapshot)
+}
+
+export interface RpcFailureDetail {
+  readonly code?: string
+  readonly message?: string
+  readonly [key: string]: unknown
+}
+
+/** A failed plugin RPC keeps its machine code and optional raw error payload. */
+export class RpcError extends Error {
+  readonly code: string
+  readonly detail?: RpcFailureDetail
+  constructor(code: string, message: string, detail?: RpcFailureDetail) {
+    super(message)
+    this.name = 'RpcError'
+    this.code = code
+    if (detail !== undefined) this.detail = detail
+  }
+}
+
+/** Unwrap a standard `{ ok: true, value }` / `{ ok: false, error }` plugin RPC response. */
+export async function callPluginRpc<T>(
+  call: (endpoint: string, payload: unknown) => Promise<unknown>,
+  endpoint: string,
+  payload: unknown = {},
+  fallback = '',
+): Promise<T> {
+  const result = await call(endpoint, payload) as
+    | { ok: true; value: T }
+    | { ok: false; error?: RpcFailureDetail }
+    | undefined
+  if (!result || result.ok !== true) {
+    const failed = result && typeof result === 'object' && 'error' in result ? result.error : undefined
+    throw new RpcError(
+      failed?.code ?? 'unknown',
+      failed?.message ? failed.message : fallback,
+      failed,
+    )
+  }
+  return result.value
+}
+
+/** Normalize an unknown failure into `{ code, message }` for panel error banners. */
+export function toPanelError(reason: unknown): { code: string; message: string } {
+  return reason instanceof RpcError
+    ? { code: reason.code, message: reason.message }
+    : { code: 'unknown', message: reason instanceof Error ? reason.message : String(reason) }
 }

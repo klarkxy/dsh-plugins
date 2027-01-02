@@ -52,6 +52,7 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 | 模型与联网 | [`@klarkxy/dsh-model-hub`](plugins/dsh-model-hub/README.md) | **子代理**：配置子代理模型与思考强度，并查看最后使用的模型。 |
 | 模型与联网 | [`@klarkxy/dsh-model-picker`](plugins/dsh-model-picker/README.md) | **模型选择器**：在输入框用元素周期表式卡片或可搜索列表选择模型和思考强度；其他插件可复用。 |
 | 模型与联网 | [`@klarkxy/dsh-newapi`](plugins/dsh-newapi/README.md) | **New API 网关**：接入 New API 站点账号，同步模型目录、分组倍率与余额，并按勾选分组生成宿主原生模型提供商。 |
+| 模型与联网 | [`@klarkxy/dsh-fxtwitter`](plugins/dsh-fxtwitter/README.md) | **FX Twitter 工具**：为智能体提供六个只读的 X/Twitter 读取工具：单条帖子、推文串、回复会话、账号资料、带媒体帖子与文章；基于公开的 FxTwitter 接口，无需登录或 API Key。 |
 | 插件开发 | [`@klarkxy/dsh-dev-index`](plugins/dsh-dev-index/README.md) | **DSH 文档**：在插件页浏览 DSH 官方开发文档；Creator 模式下智能体另获两个只读工具检索文档与核对插件（dsh_docs、dsh_plugins）。 |
 
 共享库：[`@klarkxy/dsh-plugin-kit`](plugins/dsh-plugin-kit/README.md)（插件共享库）、[`@klarkxy/dsh-model-route`](plugins/dsh-model-route/README.md)（模型路由字段契约），由依赖它们的插件自动安装。
@@ -62,6 +63,7 @@ https://raw.githubusercontent.com/klarkxy/dsh-plugins/main/index.json
 
 | 包 | 生命周期 | 说明 |
 | --- | --- | --- |
+| [@klarkxy/dsh-acp-agents](plugins/dsh-acp-agents/README.md) | 草稿 (`draft`) | ACP 智能体桥接处于开发中，尚未进入发布验收。 |
 | [@klarkxy/dsh-quick-review](plugins/dsh-quick-review/README.md) | 测试中 (`testing`) | 只读评审会话与侧边栏标签页已完成首次发布验收；首次 npm 发布走手动 first_release 流程。 |
 <!-- plugin-release-states:end -->
 

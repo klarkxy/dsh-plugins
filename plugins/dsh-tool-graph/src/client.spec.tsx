@@ -12,6 +12,7 @@ import * as geometry from './geometry.ts'
 import { installToolGraphSlot, type BridgeSlotRegistry, type StoredSlotEntry } from './native-bridge.tsx'
 import type { RootSnap, RootSnapNode } from './run.ts'
 import type { ToolBlock } from './project.ts'
+import { styles } from './styles.ts'
 
 describe('tool-call slot', () => {
   it('injects locale and slots and replaces only the tool-call chat node', () => {
@@ -90,6 +91,7 @@ function render(props: ToolGraphProps): { root: Root; element: HTMLElement } {
 }
 
 const zhLocale = { getSnapshot: () => ({ active: 'zh-CN' }), subscribe: () => () => {} }
+const enLocale = { getSnapshot: () => ({ active: 'en-US' }), subscribe: () => () => {} }
 
 describe('run trajectory rendering', () => {
   let mounted: Root | undefined
@@ -142,6 +144,20 @@ describe('run trajectory rendering', () => {
     expect(Array.from(view.element.querySelectorAll('.tgr-line-remove')).map(el => el.textContent)).toEqual(['- old line'])
     expect(Array.from(view.element.querySelectorAll('.tgr-line-add')).map(el => el.textContent)).toEqual(['+ new line'])
     expect(view.element.querySelector('[data-call-id="ed"]')?.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('leaves unchanged middle lines neutral and keeps their position between edits', () => {
+    const edit = node('edit-node', settled('ed', 'edit', 0, 10, 1, {
+      path: 'src/a.ts', old_string: 'a\nsame\nb', new_string: 'x\nsame\ny',
+    }))
+    const view = render({ node: edit, useChat: chat(snapFor([edit])), locale: zhLocale })
+    mounted = view.root
+    expect(view.element.querySelector('.tgr-diff-add')?.textContent).toBe('+2')
+    expect(view.element.querySelector('.tgr-diff-remove')?.textContent).toBe('−2')
+    act(() => { (view.element.querySelector('[data-call-id="ed"]') as HTMLButtonElement).click() })
+    const block = view.element.querySelector('.tgr-line-remove')!.parentElement!
+    expect(Array.from(block.children, line => line.textContent)).toEqual(['- a', '+ x', '  same', '- b', '+ y'])
+    expect(block.children[2]!.className).toBe('')
   })
 
   it('resolves session cwd from sessionId and useSessions for both row summary and expanded details', () => {
@@ -411,7 +427,18 @@ describe('run trajectory rendering', () => {
       observe() {}
       disconnect() {}
     }
+    const rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = []
+    let nextRafId = 1
     vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextRafId++
+      rafQueue.push({ id, cb })
+      return id
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      const idx = rafQueue.findIndex(item => item.id === id)
+      if (idx >= 0) rafQueue.splice(idx, 1)
+    })
     const warns: Array<{ event: string; context?: Record<string, unknown> }> = []
     const logger = {
       debug: () => true,
@@ -422,16 +449,443 @@ describe('run trajectory rendering', () => {
       },
       error: () => true,
     }
-    const read = node('read-node', settled('rd', 'read', 0, 10, 1, { file_path: 'src/a.ts' }))
-    const view = render({ node: read, useChat: chat(snapFor([read])), locale: zhLocale, logger })
-    mounted = view.root
-    act(() => {
-      for (let i = 0; i < 40; i++) callbacks[0]?.()
+    try {
+      const read = node('read-node', settled('rd', 'read', 0, 10, 1, { file_path: 'src/a.ts' }))
+      const view = render({ node: read, useChat: chat(snapFor([read])), locale: zhLocale, logger })
+      mounted = view.root
+      act(() => {
+        for (let i = 0; i < 40; i++) {
+          callbacks[0]?.()
+          const next = rafQueue.shift()
+          next?.cb(i * 16)
+        }
+      })
+      const burstWarns = warns.filter(w => w.event === 'layout.measure_burst')
+      expect(burstWarns).toHaveLength(1)
+      expect(burstWarns[0]?.context).toMatchObject({ rowCount: 1, useNative: false })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('does not re-render settled NativeToolRow items when only an active row updates across parent renders', () => {
+    const settledA = node('a', settled('call-a', 'read', 0, 10, 1, { path: 'src/a.ts' }))
+    const settledB = node('b', settled('call-b', 'grep', 11, 20, 1, { pattern: 'foo' }))
+    const activeV1 = node('c', {
+      phase: 'start', callId: 'call-c', name: 'bash', turn: 1, step: 2, time: 25,
+      argsRaw: JSON.stringify({ command: 'echo 1' }),
     })
-    vi.unstubAllGlobals()
-    const burstWarns = warns.filter(w => w.event === 'layout.measure_burst')
-    expect(burstWarns).toHaveLength(1)
-    expect(burstWarns[0]?.context).toMatchObject({ rowCount: 1, useNative: false })
+    const renderCounts = new Map<string, number>()
+
+    function CountingNativeTree(treeProps: Record<string, unknown>) {
+      const n = treeProps.node as { data: { root: ToolBlock } }
+      const id = n.data.root.callId ?? 'unknown'
+      renderCounts.set(id, (renderCounts.get(id) ?? 0) + 1)
+      return <div className="native-card" data-call-id={id}>{id}</div>
+    }
+
+    const renderSlot = () => null
+    let currentSnap = snapFor([settledA, settledB, activeV1])
+    const stableUseChat: ToolGraphProps['useChat'] = selector => selector(currentSnap)
+    const view = render({
+      node: settledA,
+      useChat: stableUseChat,
+      locale: zhLocale,
+      cwd: 'C:/repo',
+      nativeTree: CountingNativeTree,
+      renderSlot,
+      customHostKey: 'stable',
+    })
+    mounted = view.root
+    expect(renderCounts.get('call-a')).toBe(1)
+    expect(renderCounts.get('call-b')).toBe(1)
+    expect(renderCounts.get('call-c')).toBe(1)
+
+    // Repeated parent renders where only active row's ToolBlock changes; forwarded host props stay identical by value.
+    for (let i = 2; i <= 5; i++) {
+      const activeNext = node('c', {
+        phase: 'start', callId: 'call-c', name: 'bash', turn: 1, step: 2, time: 25 + i,
+        argsRaw: JSON.stringify({ command: `echo ${i}` }),
+      })
+      currentSnap = snapFor([settledA, settledB, activeNext])
+      act(() => {
+        view.root.render(
+          <ToolGraphNode
+            node={settledA}
+            useChat={stableUseChat}
+            locale={zhLocale}
+            cwd="C:/repo"
+            nativeTree={CountingNativeTree}
+            renderSlot={renderSlot}
+            customHostKey="stable"
+          />,
+        )
+      })
+    }
+
+    expect(renderCounts.get('call-a')).toBe(1)
+    expect(renderCounts.get('call-b')).toBe(1)
+    expect(renderCounts.get('call-c')).toBe(5)
+  })
+
+  it('propagates changes to forwarded passthrough host props such as cwd or custom keys to NativeToolRow', () => {
+    const a = node('a', settled('call-a', 'read', 0, 10, 1, { path: 'src/a.ts' }))
+    const snap = snapFor([a])
+    const stableUseChat = chat(snap)
+    const seenProps: Array<{ cwd: unknown; customHostKey: unknown; hasPrivate: boolean }> = []
+
+    function InspectingNativeTree(treeProps: Record<string, unknown>) {
+      seenProps.push({
+        cwd: treeProps.cwd,
+        customHostKey: treeProps.customHostKey,
+        hasPrivate: 'nativeTree' in treeProps || 'locale' in treeProps || 'onNativeError' in treeProps || 'logger' in treeProps,
+      })
+      return <div className="native-card">{String(treeProps.cwd)}:{String(treeProps.customHostKey)}</div>
+    }
+
+    const view = render({
+      node: a,
+      useChat: stableUseChat,
+      locale: zhLocale,
+      cwd: 'C:/repo-1',
+      customHostKey: 'v1',
+      nativeTree: InspectingNativeTree,
+    })
+    mounted = view.root
+    expect(seenProps).toEqual([{ cwd: 'C:/repo-1', customHostKey: 'v1', hasPrivate: false }])
+
+    act(() => {
+      view.root.render(
+        <ToolGraphNode
+          node={a}
+          useChat={stableUseChat}
+          locale={zhLocale}
+          cwd="C:/repo-2"
+          customHostKey="v1"
+          nativeTree={InspectingNativeTree}
+        />,
+      )
+    })
+    expect(seenProps).toEqual([
+      { cwd: 'C:/repo-1', customHostKey: 'v1', hasPrivate: false },
+      { cwd: 'C:/repo-2', customHostKey: 'v1', hasPrivate: false },
+    ])
+
+    act(() => {
+      view.root.render(
+        <ToolGraphNode
+          node={a}
+          useChat={stableUseChat}
+          locale={zhLocale}
+          cwd="C:/repo-2"
+          customHostKey="v2"
+          nativeTree={InspectingNativeTree}
+        />,
+      )
+    })
+    expect(seenProps).toHaveLength(3)
+    expect(seenProps[2]).toEqual({ cwd: 'C:/repo-2', customHostKey: 'v2', hasPrivate: false })
+    expect(view.element.querySelector('.native-card')?.textContent).toBe('C:/repo-2:v2')
+  })
+
+  it('persists ResizeObserver across streaming updates, coalesces rAF callbacks, incrementally observes/unobserves rows, and cancels frames on unmount', () => {
+    let constructions = 0
+    let disconnects = 0
+    const observed: Element[] = []
+    const unobserved: Element[] = []
+    const roCallbacks: Array<() => void> = []
+
+    class TrackingResizeObserver {
+      constructor(cb: () => void) {
+        constructions += 1
+        roCallbacks.push(cb)
+      }
+      observe(el: Element) { observed.push(el) }
+      unobserve(el: Element) { unobserved.push(el) }
+      disconnect() { disconnects += 1 }
+    }
+
+    const rafQueue = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    const cancelledRafIds: number[] = []
+    vi.stubGlobal('ResizeObserver', TrackingResizeObserver)
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextRafId++
+      rafQueue.set(id, cb)
+      return id
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      cancelledRafIds.push(id)
+      rafQueue.delete(id)
+    })
+
+    let offsetHeightReads = 0
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get() {
+        offsetHeightReads += 1
+        return 26
+      },
+    })
+
+    try {
+      const a = node('a', settled('call-a', 'read', 0, 10, 1, { path: 'src/a.ts' }))
+      const bV1 = node('b', {
+        phase: 'start', callId: 'call-b', name: 'bash', turn: 1, step: 2, time: 15,
+        argsRaw: JSON.stringify({ command: 'echo 1' }),
+      })
+      let currentSnap = snapFor([a, bV1])
+      const stableUseChat: ToolGraphProps['useChat'] = selector => selector(currentSnap)
+
+      const view = render({ node: a, useChat: stableUseChat, locale: zhLocale })
+      mounted = view.root
+      expect(constructions).toBe(1)
+      expect(disconnects).toBe(0)
+      // Observed the <ol> list + 2 initial <li> rows.
+      expect(observed).toHaveLength(3)
+      const initialReads = offsetHeightReads
+      expect(initialReads).toBeGreaterThan(0)
+
+      // Streaming updates to existing row should not recreate ResizeObserver, re-observe, or run measure().
+      observed.length = 0
+      unobserved.length = 0
+      offsetHeightReads = 0
+      for (let i = 2; i <= 5; i++) {
+        const bNext = node('b', {
+          phase: 'start', callId: 'call-b', name: 'bash', turn: 1, step: 2, time: 15 + i,
+          argsRaw: JSON.stringify({ command: `echo ${i}` }),
+        })
+        currentSnap = snapFor([a, bNext])
+        act(() => {
+          view.root.render(<ToolGraphNode node={a} useChat={stableUseChat} locale={zhLocale} />)
+        })
+      }
+      expect(constructions).toBe(1)
+      expect(disconnects).toBe(0)
+      expect(observed).toHaveLength(0)
+      expect(unobserved).toHaveLength(0)
+      expect(offsetHeightReads).toBe(0)
+
+      // Multiple ResizeObserver callbacks within the same frame coalesce to one rAF and one measure() pass.
+      act(() => {
+        roCallbacks[0]?.()
+        roCallbacks[0]?.()
+        roCallbacks[0]?.()
+      })
+      expect(rafQueue.size).toBe(1)
+      expect(offsetHeightReads).toBe(0)
+      act(() => {
+        const [[id, cb]] = [...rafQueue.entries()]
+        rafQueue.delete(id)
+        cb(16)
+      })
+      expect(offsetHeightReads).toBe(initialReads)
+
+      // Appending a new row observes only the newly added <li> without recreating the observer.
+      const c = node('c', settled('call-c', 'grep', 30, 40, 3, { pattern: 'bar' }))
+      currentSnap = snapFor([a, bV1, c])
+      act(() => {
+        view.root.render(<ToolGraphNode node={a} useChat={stableUseChat} locale={zhLocale} />)
+      })
+      expect(constructions).toBe(1)
+      expect(disconnects).toBe(0)
+      expect(observed).toHaveLength(1)
+      expect(unobserved).toHaveLength(0)
+      const addedRowEl = observed[0]
+
+      // Removing that row calls unobserve() only for the removed <li>.
+      observed.length = 0
+      currentSnap = snapFor([a, bV1])
+      act(() => {
+        view.root.render(<ToolGraphNode node={a} useChat={stableUseChat} locale={zhLocale} />)
+      })
+      expect(constructions).toBe(1)
+      expect(disconnects).toBe(0)
+      expect(observed).toHaveLength(0)
+      expect(unobserved).toEqual([addedRowEl])
+
+      // Unmount cancels pending animation frames and disconnects the observer.
+      act(() => {
+        roCallbacks[0]?.()
+      })
+      expect(rafQueue.size).toBe(1)
+      const [pendingId] = [...rafQueue.keys()]
+      act(() => {
+        view.root.unmount()
+      })
+      mounted = undefined
+      expect(cancelledRafIds).toContain(pendingId)
+      expect(disconnects).toBe(1)
+    } finally {
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight)
+      else delete (HTMLElement.prototype as { offsetHeight?: unknown }).offsetHeight
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('falls back to microtask coalescing when requestAnimationFrame is unavailable and cancels on unmount', async () => {
+    const roCallbacks: Array<() => void> = []
+    let disconnects = 0
+    class TrackingResizeObserver {
+      constructor(cb: () => void) { roCallbacks.push(cb) }
+      observe() {}
+      unobserve() {}
+      disconnect() { disconnects += 1 }
+    }
+    vi.stubGlobal('ResizeObserver', TrackingResizeObserver)
+    vi.stubGlobal('requestAnimationFrame', undefined)
+    vi.stubGlobal('cancelAnimationFrame', undefined)
+
+    let offsetHeightReads = 0
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get() {
+        offsetHeightReads += 1
+        return 26
+      },
+    })
+
+    try {
+      const a = node('a', settled('call-a', 'read', 0, 10, 1, { path: 'src/a.ts' }))
+      const view = render({ node: a, useChat: chat(snapFor([a])), locale: zhLocale })
+      mounted = view.root
+      const mountReads = offsetHeightReads
+      expect(mountReads).toBeGreaterThan(0)
+
+      offsetHeightReads = 0
+      act(() => {
+        roCallbacks[0]?.()
+        roCallbacks[0]?.()
+        roCallbacks[0]?.()
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(offsetHeightReads).toBe(mountReads)
+
+      // Schedule another microtask then unmount before it drains; measure() must not run.
+      offsetHeightReads = 0
+      act(() => {
+        roCallbacks[0]?.()
+        view.root.unmount()
+      })
+      mounted = undefined
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(offsetHeightReads).toBe(0)
+      expect(disconnects).toBe(1)
+    } finally {
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight)
+      else delete (HTMLElement.prototype as { offsetHeight?: unknown }).offsetHeight
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('exposes keyboard-focusable labeled .tgr-block regions and accessible focus/target CSS rules', () => {
+    const output = Array.from({ length: 16 }, (_, index) => `line ${index + 1}`).join('\n')
+    const bash = node('bash-a11y', settled('sh-a11y', 'bash', 0, 10, 1, {
+      command: 'pnpm test', description: 'Run tests',
+    }, output))
+    const view = render({ node: bash, useChat: chat(snapFor([bash])), locale: enLocale })
+    mounted = view.root
+    act(() => { (view.element.querySelector('[data-call-id="sh-a11y"]') as HTMLButtonElement).click() })
+
+    const blocks = Array.from(view.element.querySelectorAll('.tgr-block')) as HTMLElement[]
+    expect(blocks).toHaveLength(2)
+    const labelIds = new Set<string>()
+    for (const block of blocks) {
+      expect(block.tabIndex).toBe(0)
+      expect(block.getAttribute('role')).toBe('region')
+      const labelledBy = block.getAttribute('aria-labelledby')
+      expect(labelledBy).toBeTruthy()
+      labelIds.add(labelledBy!)
+      const labelEl = document.getElementById(labelledBy!)
+      expect(labelEl?.classList.contains('tgr-detail-label')).toBe(true)
+      expect(labelEl?.textContent).toBeTruthy()
+    }
+    expect(labelIds.size).toBe(2)
+
+    // Toggling .tgr-more keeps static tabIndex and region labeling intact.
+    const more = view.element.querySelector('.tgr-more') as HTMLButtonElement
+    act(() => { more.click() })
+    expect(blocks[1]?.tabIndex).toBe(0)
+    expect(blocks[1]?.getAttribute('role')).toBe('region')
+
+    // Verify stylesheet rules for focus ring, 24px target sizing, sr-only, and forced-colors.
+    expect(styles).toMatch(/\.tgr-root \.tgr-block:focus-visible\s*\{[^}]*outline:[^}]*--dsw-focus-ring-width[^}]*--dsw-focus-ring-color/)
+    expect(styles).toMatch(/\.tgr-root \.tgr-more\s*\{[^}]*display:\s*inline-flex[^}]*align-items:\s*center[^}]*min-width:\s*24px[^}]*min-height:\s*24px/)
+    expect(styles).toContain('.tgr-root .tgr-sr-only')
+    expect(styles).toMatch(/@media \(forced-colors: active\)\s*\{[\s\S]*\.tgr-root \.tgr-block:focus-visible[\s\S]*\.tgr-root \.tgr-more/)
+  })
+
+  it('renders timeline aria-label and .tgr-sr-only branch and parallel hierarchy text in fallback and native modes', () => {
+    const subChild = settled('sub-1', 'read', 10, 20, 1, { path: 'src/a.ts' })
+    const parent = node('p', {
+      ...settled('pa', 'subagent', 0, 30, 1, { description: 'Inspect code' }),
+      subCalls: [subChild],
+    })
+    const sibling = node('s', settled('pb', 'grep', 5, 25, 1, { pattern: 'foo' }))
+    const nextStep = node('n', settled('pc', 'read', 40, 50, 2, { path: 'src/b.ts' }))
+    const snap = snapFor([parent, sibling, nextStep])
+
+    // Fallback mode (en)
+    const fallbackView = render({ node: parent, useChat: chat(snap), locale: enLocale })
+    mounted = fallbackView.root
+    const fallbackList = fallbackView.element.querySelector('ol.tgr-rows')
+    expect(fallbackList?.getAttribute('aria-label')).toBe('Tool call trajectory')
+    expect(fallbackList?.querySelectorAll('ol')).toHaveLength(0)
+    expect(fallbackList?.children).toHaveLength(4)
+
+    const fallbackSr = (id: string) => fallbackView.element.querySelector(`.tgr-row-button[data-call-id="${id}"] .tgr-sr-only`)?.textContent ?? null
+    expect(fallbackSr('pa')).toBe(', Parallel group item 1 of 2')
+    expect(fallbackSr('sub-1')).toBe(', Child of Subtask Inspect code')
+    expect(fallbackSr('pb')).toBe(', Branch depth 1, Parallel group item 2 of 2')
+    expect(fallbackSr('pc')).toBeNull()
+    expect(fallbackView.element.querySelector('.tgr-row-button[data-call-id="sub-1"]')?.textContent).toContain('src/a.ts, Child of Subtask Inspect code')
+
+    act(() => { fallbackView.root.unmount() })
+    mounted = undefined
+
+    // Native mode (zh)
+    function FakeNativeTree(treeProps: Record<string, unknown>) {
+      const n = treeProps.node as { data: { root: ToolBlock } }
+      return <div className="native-card">{n.data.root.callId}</div>
+    }
+    const nativeView = render({
+      node: parent,
+      useChat: chat(snap),
+      locale: zhLocale,
+      nativeTree: FakeNativeTree,
+    })
+    mounted = nativeView.root
+    const nativeList = nativeView.element.querySelector('ol.tgr-rows')
+    expect(nativeList?.getAttribute('aria-label')).toBe('工具调用轨迹')
+    expect(nativeList?.querySelectorAll('ol')).toHaveLength(0)
+    expect(nativeList?.children).toHaveLength(4)
+
+    const nativeSr = (id: string) => nativeView.element.querySelector(`li.tgr-row[data-call-id="${id}"] .tgr-native-host > .tgr-sr-only`)?.textContent ?? null
+    expect(nativeSr('pa')).toBe('并行组第 1 项，共 2 项')
+    expect(nativeSr('sub-1')).toBe('属于 子任务 Inspect code')
+    expect(nativeSr('pb')).toBe('分支层级 1，并行组第 2 项，共 2 项')
+    expect(nativeSr('pc')).toBeNull()
+
+    act(() => { nativeView.root.unmount() })
+    mounted = undefined
+
+    // An unnamed parent without a summary should not leak its raw callId into child sr-only text.
+    const orphanSub = settled('sub-orphan', 'read', 10, 20, 1, { path: 'src/c.ts' })
+    const unnamedParent = node('up', {
+      ...settled('call_opaque_123', '', 0, 30, 1),
+      call: { name: '', argsRaw: '' },
+      subCalls: [orphanSub],
+    })
+    const unnamedView = render({ node: unnamedParent, useChat: chat(snapFor([unnamedParent])), locale: enLocale })
+    mounted = unnamedView.root
+    const orphanSr = unnamedView.element.querySelector('.tgr-row-button[data-call-id="sub-orphan"] .tgr-sr-only')?.textContent ?? null
+    expect(orphanSr).toBeNull()
   })
 })
 

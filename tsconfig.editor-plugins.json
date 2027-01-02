@@ -55,9 +55,6 @@
       "@klarkxy/dsh-plugin-kit/client-utils": [
         "./plugins/dsh-plugin-kit/src/client-utils.ts"
       ],
-      "@klarkxy/dsh-plugin-kit/model-menu": [
-        "./plugins/dsh-plugin-kit/src/model-menu.ts"
-      ],
       "@klarkxy/dsh-plugin-kit/model-picker": [
         "./plugins/dsh-plugin-kit/src/model-picker.tsx"
       ],

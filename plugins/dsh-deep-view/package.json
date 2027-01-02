@@ -1,6 +1,6 @@
 {
   "name": "@klarkxy/dsh-deep-view",
-  "version": "0.4.13",
+  "version": "0.5.1",
   "description": "Intelligent reply interfaces with streaming DSL, inline HTML cards, native visuals, interactive math, node graphs, maps and validated answers.",
   "icon": "./icon.svg",
   "license": "Apache-2.0",
@@ -45,6 +45,11 @@
       "import": "./lib/widget.js",
       "default": "./lib/widget.js"
     },
+    "./styles": {
+      "types": "./lib/styles.d.ts",
+      "import": "./lib/styles.js",
+      "default": "./lib/styles.js"
+    },
     "./copy": {
       "types": "./lib/copy.d.ts",
       "import": "./lib/copy.js",
@@ -87,6 +92,19 @@
       ]
     }
   },
+  "dshEditor": {
+    "role": "feature",
+    "visibility": "public",
+    "wrapClient": true,
+    "entries": [
+      {
+        "id": "deep-view",
+        "title": "Deep View 智能界面",
+        "description": "在助手回复中渲染原生图表、表格、代码与交互卡片，并将选择直接作为回答",
+        "feature": "deep-view"
+      }
+    ]
+  },
   "scripts": {
     "build": "node scripts/map-worker.mjs && node scripts/vendor-css.mjs && tsdown && node ../../scripts/editor-plugins/wrap-client.mjs @klarkxy/dsh-deep-view",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -95,7 +113,6 @@
   "dependencies": {
     "@dagrejs/dagre": "^3.1.4",
     "@klarkxy/dsh-plugin-kit": "workspace:*",
-    "@xyflow/react": "12.12.1",
     "jsonrepair": "3.15.0",
     "mafs": "0.21.0",
     "maplibre-gl": "6.18.0",
@@ -200,6 +217,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dshRelease": {
-    "contentHash": "4fc486ab0d4a021a9e2d27009add8523f21610680db43d53e3e5fa16645e7307"
+    "contentHash": "257cf956dadefc58907d35123ab465c491fa349dff26c010e902dd0341e5b666"
   }
 }

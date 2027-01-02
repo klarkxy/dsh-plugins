@@ -59,11 +59,26 @@ export interface PluginConfig {
   defaultMaxOutputTokens: number
 }
 
+/** How New API bills this model: legacy ratio/per-call or a `billing_expr` expression. */
+export type BillingMode = 'ratio' | 'tiered_expr'
+
+/**
+ * What the catalog knows about an expression-billed model's price:
+ * - `fixed`: expression reduces to one list price (token rates or per-call).
+ * - `dynamic`: price depends on request shape (context length, time window, params).
+ * - `unavailable`: expression was not disclosed, so no list price can be derived.
+ */
+export type ExpressionPricingState = 'fixed' | 'dynamic' | 'unavailable'
+
 export interface NormalizedGroupPricing {
   group: string
   description: string
   groupRatio: number
   quotaType: 0 | 1
+  /** Defaults to `ratio` when omitted (legacy rows and cached snapshots). */
+  billingMode?: BillingMode
+  /** Present only for `billingMode: 'tiered_expr'` rows. */
+  expressionState?: ExpressionPricingState
   inputUsdPer1M?: number
   outputUsdPer1M?: number
   cacheReadUsdPer1M?: number

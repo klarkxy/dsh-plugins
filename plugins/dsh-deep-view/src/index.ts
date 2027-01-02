@@ -234,7 +234,10 @@ function resolveView(title: unknown, view: unknown, base: ViewSnapshot | undefin
   // the title statement alone keeps the heading the current card already shows
   // instead of the empty or older title the merged source compiles to.
   const inherited = base !== undefined && patch !== undefined && !patchRewritesTitle(view) ? base.title : undefined
-  const shown = checkedShown(title === undefined || title === null ? (inherited ?? compiled.shown.title) : title, compiled.shown.view)
+  // A blank tool title defers to the compiled card title. Re-validating the
+  // normalized view cannot recover a root node title, so never pass it empty.
+  const missingTitle = title === undefined || title === null || (typeof title === 'string' && title.trim() === '')
+  const shown = checkedShown(missingTitle ? (inherited ?? compiled.shown.title) : title, compiled.shown.view)
   if (!isShown(shown)) return { error: shown.error }
   // The stored source is what the next patch merges into, so it keeps the
   // heading this card actually showed.
@@ -1052,9 +1055,11 @@ export function createRpc(
   waiters: Map<string, PendingWaiter> = new Map(),
   latest: Map<string, ViewSnapshot> = new Map(),
   canvasProbes: Map<string, CanvasProbeWaiter> = new Map(),
+  selectionFollowups = false,
 ) {
   const claims = new Set<string>()
   return async (endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult> => {
+    if (endpoint === 'preferences') return ok({ selectionFollowups })
     if (!isRecord(payload) || !short(payload.sessionId, 200)) return fail('bad-request', 'A bounded sessionId is required')
     const sessionId = resolveSessionId(redirects, payload.sessionId)
     if (endpoint === 'canvas.probe') {
@@ -1405,5 +1410,5 @@ export async function apply(ctx: Context, config?: DeepViewConfig): Promise<void
     pending.delete(resolvedId)
     supersedeSessionWaiters(waiters, resolvedId, 'The question card was superseded by a new user message.')
   }), 'deep-view.close-pending')
-  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes), { logger }), 'deep-view.rpc')
+  ctx.effect(() => registerHostRpc(host, RPC_CHANNEL, createRpc(host, pending, redirects, logger, waiters, latest, canvasProbes, config?.selectionFollowups === true), { logger }), 'deep-view.rpc')
 }

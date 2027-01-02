@@ -211,6 +211,7 @@ export async function syncRequest(
 ): Promise<unknown> {
   const base = resolveBase(options)
   const url = syncUrl(pathOrUrl, base)
+  if (signal?.aborted) throw new ZhihuSyncApiError('CANCELLED', '请求已取消。', true)
   const credentials = await options.resolveCredentials()
   const appKey = credentials.appKey?.trim()
   const appSecret = credentials.appSecret?.trim()
@@ -252,15 +253,21 @@ export async function syncRequest(
     })
     // 超时覆盖整个请求：headers 返回不代表结束，body 读取同样计入。
     // response.text() 不接收 abort signal——手动 race 超时；finally 移除监听防泄漏。
-    let abortReject!: (e: unknown) => void
+    if (combined.aborted) {
+      void response.body?.cancel().catch(() => {})
+      throw combined.reason ?? new DOMException('aborted', 'AbortError')
+    }
+    let abortReject!: () => void
     const abortPromise = new Promise<never>((_, reject) => {
-      abortReject = () => reject(new DOMException('aborted', 'AbortError'))
+      abortReject = () => reject(combined.reason ?? new DOMException('aborted', 'AbortError'))
       combined.addEventListener('abort', abortReject, { once: true })
     })
     // 未决 reject 被 GC 前无害：race 已结束后 abort 触发只产生未消费拒绝。
     abortPromise.catch(() => {})
+    const bodyPromise = response.text()
+    bodyPromise.catch(() => {})
     try {
-      text = await Promise.race([response.text(), abortPromise])
+      text = await Promise.race([bodyPromise, abortPromise])
     } finally {
       combined.removeEventListener('abort', abortReject)
     }
